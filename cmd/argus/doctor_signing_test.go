@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -85,4 +87,69 @@ func TestAgentSigningKeyStatusFor_DoesNotAffectExitCode(t *testing.T) {
 	cfg := config.Config{Git: config.GitConfig{AgentCommitSigning: "agent-key", AgentSigningKey: doctorSigningRef}}
 	testutil.Equal(t, agentSigningKeyStatusFor(cfg, mapResolver(nil)).State, "BROKEN")
 	testutil.Equal(t, doctor.Diagnose(actors).Verdict, doctor.Healthy)
+}
+
+// A config.toml that selects agent-key but fails validation is discarded by
+// FileLoader.Apply (effective policy inherit); doctor must say so instead of
+// reporting OFF. A valid file is unaffected.
+func TestAgentSigningKeyStatusFromFile(t *testing.T) {
+	pub, priv := doctorSigningKey(t)
+	good := mapResolver(map[string]string{
+		gitsign.PublicKeyRef(doctorSigningRef):  pub,
+		gitsign.PrivateKeyRef(doctorSigningRef): priv,
+	})
+	resolverFor := func(config.SecretsConfig) gitsign.Resolver { return good }
+	for _, tc := range []struct {
+		name, body, wantState string
+		wantCause             []string
+	}{
+		{
+			name:      "agent-key missing key ref",
+			body:      "[git]\nagent_commit_signing = \"agent-key\"\n",
+			wantState: "BROKEN",
+			wantCause: []string{"config.toml rejected: ", "git.agent_signing_key is required"},
+		},
+		{
+			name:      "agent-key with non-op ref",
+			body:      "[git]\nagent_commit_signing = \"agent-key\"\nagent_signing_key = \"/tmp/key\"\n",
+			wantState: "BROKEN",
+			wantCause: []string{"config.toml rejected: ", "must be an op:// reference"},
+		},
+		{
+			name:      "agent-key plus syntax error",
+			body:      "[git]\nagent_commit_signing = \"agent-key\"\nagent_signing_key = \"" + doctorSigningRef + "\"\n[api\n",
+			wantState: "BROKEN",
+			wantCause: []string{"config.toml rejected: "},
+		},
+		{
+			name:      "unrelated syntax error, no agent-key",
+			body:      "[git]\nagent_commit_signing = \"unsigned\"\n[api\n",
+			wantState: "OFF",
+		},
+		{
+			name:      "valid agent-key",
+			body:      "[git]\nagent_commit_signing = \"agent-key\"\nagent_signing_key = \"" + doctorSigningRef + "\"\n[api]\nenabled = true\n",
+			wantState: "OK",
+		},
+		{
+			name:      "valid unsigned",
+			body:      "[git]\nagent_commit_signing = \"unsigned\"\n",
+			wantState: "OFF",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			testutil.NoError(t, os.WriteFile(path, []byte(tc.body), 0o600))
+			st := agentSigningKeyStatusFromFile(config.DefaultConfig(), path, resolverFor)
+			testutil.Equal(t, st.State, tc.wantState)
+			for _, c := range tc.wantCause {
+				testutil.Contains(t, st.Cause, c)
+			}
+			testutil.False(t, strings.Contains(st.Cause, priv))
+		})
+	}
+
+	// No config.toml at all: nothing was rejected.
+	st := agentSigningKeyStatusFromFile(config.DefaultConfig(), filepath.Join(t.TempDir(), "absent.toml"), resolverFor)
+	testutil.Equal(t, st.State, "OFF")
 }

@@ -1,8 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 // Agent commit-signing policies for GitConfig.AgentCommitSigning.
@@ -40,4 +43,21 @@ func (g GitConfig) Validate() error {
 	default:
 		return fmt.Errorf("git.agent_commit_signing must be inherit, unsigned or agent-key")
 	}
+}
+
+// SelectsAgentKey reports whether raw config.toml bytes ask for the agent-key
+// policy, decoding only [git] so an unrelated bad table does not hide it. On a
+// TOML syntax error nothing decodes, so it falls back to whether the text
+// names "agent-key" at all. `argus doctor` uses it to report a rejected
+// overlay as BROKEN rather than OFF (FileLoader.Apply then runs inherit).
+func SelectsAgentKey(raw []byte) bool {
+	var f struct {
+		Git struct {
+			AgentCommitSigning string `toml:"agent_commit_signing"`
+		} `toml:"git"`
+	}
+	if _, err := toml.Decode(string(raw), &f); err != nil {
+		return bytes.Contains(raw, []byte(GitSigningAgentKey))
+	}
+	return strings.TrimSpace(f.Git.AgentCommitSigning) == GitSigningAgentKey
 }

@@ -340,8 +340,24 @@ func gatherAgentSigningKeyStatus() gitsign.Status {
 	if v, found, err := db.ReadConfigValueReadOnly(db.DefaultPath(), "api.enabled"); err == nil && found {
 		cfg.API.Enabled = v == "true"
 	}
-	cfg = config.NewFileLoader(filepath.Join(db.DataDir(), config.FileName)).Apply(cfg)
-	return agentSigningKeyStatusFor(cfg, gitsign.Resolver(agent.ResolverFor(cfg.Secrets)))
+	return agentSigningKeyStatusFromFile(cfg, filepath.Join(db.DataDir(), config.FileName),
+		func(sc config.SecretsConfig) gitsign.Resolver { return gitsign.Resolver(agent.ResolverFor(sc)) })
+}
+
+// agentSigningKeyStatusFromFile overlays config.toml at path onto base and
+// checks the result. When the loader rejected the file (FileLoader.Apply
+// then discards the WHOLE overlay, so the effective policy is inherit) but
+// the file selects agent-key, it reports `BROKEN: config.toml rejected:
+// <error>` instead of a misleading OFF.
+func agentSigningKeyStatusFromFile(base config.Config, path string, resolverFor func(config.SecretsConfig) gitsign.Resolver) gitsign.Status {
+	loader := config.NewFileLoader(path)
+	cfg := loader.Apply(base)
+	if loadErr := loader.Err(); loadErr != nil && cfg.Git.AgentCommitSigning != config.GitSigningAgentKey {
+		if raw, err := os.ReadFile(path); err == nil && config.SelectsAgentKey(raw) { //nolint:gosec // the user's own config.toml
+			return gitsign.Status{State: "BROKEN", Cause: "config.toml rejected: " + loadErr.Error()}
+		}
+	}
+	return agentSigningKeyStatusFor(cfg, resolverFor(cfg.Secrets))
 }
 
 // agentSigningKeyStatusFor reports OFF / OK / BROKEN for cfg's agent signing
