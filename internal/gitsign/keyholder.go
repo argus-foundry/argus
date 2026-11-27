@@ -49,7 +49,7 @@ func NewKeyHolder(resolve Resolver, ref string) *KeyHolder {
 // Signer returns the memoized signer, resolving it first if needed. Errors
 // wrap ErrUnresolved or ErrMismatch with a cause that never includes key
 // material.
-func (h *KeyHolder) Signer() (ssh.Signer, error) {
+func (h *KeyHolder) Signer() (s ssh.Signer, err error) {
 	h.mu.Lock()
 	if h.signer != nil {
 		s := h.signer
@@ -66,15 +66,24 @@ func (h *KeyHolder) Signer() (ssh.Signer, error) {
 	h.inflight = a
 	h.mu.Unlock()
 
-	a.s, a.err = loadSigner(h.resolve, h.ref)
+	// Cleanup is deferred so a panic in the resolver or the key parser still
+	// clears inflight and closes done; otherwise every later caller would
+	// block forever on this attempt. The panic becomes a named failure.
+	defer func() {
+		if r := recover(); r != nil {
+			a.s, a.err = nil, fmt.Errorf("%w: key parse panicked", ErrUnresolved)
+		}
+		h.mu.Lock()
+		if a.err == nil {
+			h.signer = a.s
+		}
+		h.inflight = nil
+		h.mu.Unlock()
+		close(a.done)
+		s, err = a.s, a.err
+	}()
 
-	h.mu.Lock()
-	if a.err == nil {
-		h.signer = a.s
-	}
-	h.inflight = nil
-	h.mu.Unlock()
-	close(a.done)
+	a.s, a.err = loadSigner(h.resolve, h.ref)
 	return a.s, a.err
 }
 

@@ -104,3 +104,46 @@ func TestKeyHolder_PassphraseProtected(t *testing.T) {
 	testutil.False(t, strings.Contains(err.Error(), "PRIVATE KEY"))
 	testutil.False(t, strings.Contains(err.Error(), pub))
 }
+
+// A panic inside the resolve (a resolver bug, or ssh.ParsePrivateKey) must
+// not wedge the holder: the attempt is cleaned up, the panic surfaces as a
+// named ErrUnresolved, and later callers start a fresh attempt instead of
+// blocking forever on a done channel that never closes.
+func TestKeyHolder_PanicDoesNotWedge(t *testing.T) {
+	k := newTestKey(t)
+	var healthy atomic.Bool
+	resolve := func(source string) (string, bool) {
+		if !healthy.Load() {
+			panic("resolver exploded")
+		}
+		switch source {
+		case PrivateKeyRef(testRef):
+			return k.priv, true
+		case PublicKeyRef(testRef):
+			return k.pub, true
+		}
+		return "", false
+	}
+	h := NewKeyHolder(resolve, testRef)
+
+	s, err := h.Signer()
+	testutil.ErrorIs(t, err, ErrUnresolved)
+	testutil.Contains(t, err.Error(), "key parse panicked")
+	testutil.Nil(t, s)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Signer()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		testutil.ErrorIs(t, err, ErrUnresolved)
+	case <-time.After(5 * time.Second):
+		t.Fatal("second Signer() blocked after a panicking resolve")
+	}
+
+	healthy.Store(true)
+	got := mustSigner(t, h)
+	testutil.Equal(t, string(got.PublicKey().Marshal()), string(k.ssh.Marshal()))
+}
