@@ -165,6 +165,12 @@ func gitSign(args []string, env gitSignEnv) error {
 	if err != nil {
 		return fmt.Errorf("read public key file: %w", err)
 	}
+	if len(bytes.TrimSpace(pubBytes)) == 0 {
+		// BuildCmd still routes signing here when the public key failed to
+		// resolve at launch (user.signingkey=key:: with nothing after it),
+		// so git hands over an empty key file. No daemon call can fix that.
+		return errors.New(`the agent signing public key (git.agent_signing_key "/public key") did not resolve when this session launched; run ` + "`argus doctor`" + `, fix the key, then restart or recycle this session`)
+	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey(pubBytes)
 	if err != nil {
 		return errors.New("the -f file is not an SSH public key")
@@ -179,7 +185,7 @@ func gitSign(args []string, env gitSignEnv) error {
 		return err
 	}
 	if err := gitsign.Verify(pub, gitsign.Namespace, data, sig); err != nil {
-		return fmt.Errorf("signature was not made by the session's configured key (daemon may hold a rotated-out key — restart the daemon): %w", err)
+		return fmt.Errorf("signature was not made by the session's configured key (the key was likely rotated — restart the daemon, then restart or recycle this session): %w", err)
 	}
 	if err := os.WriteFile(dataPath+".sig", sig, 0o644); err != nil { //nolint:gosec // a public signature, same mode as ssh-keygen
 		return fmt.Errorf("write signature: %w", err)

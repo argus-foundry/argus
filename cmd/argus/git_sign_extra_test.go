@@ -145,6 +145,7 @@ func TestGitSignCommand_RejectsSignatureFromOtherKey(t *testing.T) {
 			var out, errOut bytes.Buffer
 			testutil.NotEqual(t, gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", pub, data}, env, &out, &errOut), 0)
 			testutil.Contains(t, errOut.String(), "signature was not made by the session's configured key")
+			testutil.Contains(t, errOut.String(), "restart the daemon, then restart or recycle this session")
 			testutil.Contains(t, errOut.String(), coordinatorMsg)
 			assertNoSigFile(t, data)
 		})
@@ -245,4 +246,29 @@ func TestGitSignCommand_DiscoveryTimeoutIsFinal(t *testing.T) {
 	testutil.NotEqual(t, gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", pub, data}, env, &out, &errOut), 0)
 	testutil.Equal(t, sl.n, 0)
 	assertNoSigFile(t, data)
+}
+
+// A session whose public key did not resolve at launch gets an empty -f file
+// (user.signingkey=key:: with no key) plus -U. The helper names that cause
+// and the remedy without contacting the daemon.
+func TestGitSignCommand_UnresolvedPublicKeyAtLaunch(t *testing.T) {
+	for _, content := range []string{"", "  \n\t\n"} {
+		t.Run(fmt.Sprintf("%q", content), func(t *testing.T) {
+			_, data := writeSignInputs(t)
+			empty := filepath.Join(t.TempDir(), "k.pub")
+			testutil.NoError(t, os.WriteFile(empty, []byte(content), 0o600))
+			srv, reqs := fakeSignDaemon(t, nil)
+			env, sl := newGitSignEnv(t, srv, &keygenStub{})
+			discovered := 0
+			env.daemon = func() (string, string, error) { discovered++; return srv.URL, helperToken, nil }
+			var out, errOut bytes.Buffer
+			testutil.NotEqual(t, gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", empty, "-U", data}, env, &out, &errOut), 0)
+			testutil.Contains(t, errOut.String(), `the agent signing public key (git.agent_signing_key "/public key") did not resolve when this session launched; run `+"`argus doctor`"+`, fix the key, then restart or recycle this session`)
+			testutil.Contains(t, errOut.String(), coordinatorMsg)
+			testutil.Equal(t, len(*reqs), 0)
+			testutil.Equal(t, discovered, 0)
+			testutil.Equal(t, sl.n, 0)
+			assertNoSigFile(t, data)
+		})
+	}
 }

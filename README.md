@@ -1258,13 +1258,13 @@ To sign agent commits with an agent key (`agent-key`):
 
 1. In 1Password, create an SSH Key item in the `claude` vault (New Item → SSH Key → Generate, Ed25519), e.g. "Argus agent signing key". The `[secrets.op]` service account must be able to read it.
 2. On GitHub, add its public key as a **Signing Key** (Settings → SSH and GPG keys → New SSH key → Key type: Signing Key).
-3. Upgrade argus, then restart the session-supervisor FIRST (`argus session-supervisor stop`; the daemon restarts it) and restart the daemon too. A stale supervisor rejects the new value and then ignores all of config.toml; a stale daemon rejects `agent-key` and has no `/api/git/sign`.
+3. Upgrade argus, then restart the session-supervisor FIRST (`argus session-supervisor stop`; the daemon restarts it) and restart the daemon too. A stale supervisor rejects the new value and then ignores all of config.toml; a stale daemon rejects `agent-key` and has no `/api/git/sign`. (Stopping the session-supervisor ends every running agent session — do it at a quiet moment.)
 4. Set `api.enabled = true` (Settings → API, or config.toml). The signing helper reaches the daemon only over its REST API.
 5. Set `agent_commit_signing = "agent-key"` and `agent_signing_key = "op://claude/<item>"` under `[git]`.
 6. Run `argus doctor` and expect `Git agent signing key: OK`. `BROKEN: <cause>` names what failed, including `BROKEN: api.enabled is false`.
 7. Restart or recycle agent sessions.
 
-Signing runs in the daemon: Git calls `argus -Y sign`, which asks the daemon over its REST API (loopback and master token only) and retries for 30 seconds across a daemon restart before failing the commit. The helper checks every signature against the session's public key before writing it, so after rotating the key restart the daemon (it keeps the resolved key in memory) or commits fail loudly. Roll back by setting the policy to `unsigned` or `inherit` and restarting or recycling sessions.
+Signing runs in the daemon: Git calls `argus -Y sign`, which asks the daemon over its REST API (loopback and master token only) and retries for 30 seconds across a daemon restart before failing the commit. The helper checks every signature against the session's public key before writing it, so after rotating the key, restart the daemon (it keeps the parsed key in memory), then restart or recycle the session; until then its commits fail loudly. No session-supervisor restart is needed: new sessions read the public key fresh. Roll back by setting the policy to `unsigned` or `inherit` and restarting or recycling sessions.
 
 #### `[backends.<name>]`
 
