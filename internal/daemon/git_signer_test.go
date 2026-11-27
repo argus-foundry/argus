@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/gitsign"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -146,4 +147,22 @@ func TestNewGitSigner(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.Equal(t, e.calls[gitsign.PrivateKeyRef(gsRef)], 2)
 	})
+}
+
+// The daemon's key-holder resolver bypasses agent.Resolve's process-wide
+// memo: a value changed behind the same source is seen on the next resolve,
+// and nothing is retained for a replaced holder's old reference.
+func TestNewGitSigner_ResolverUncached(t *testing.T) {
+	agent.ResetSecretMemoCache()
+	t.Cleanup(agent.ResetSecretMemoCache)
+	value := "old"
+	prev := agent.SetSecretResolver(func(string) (string, bool) { return value, true })
+	t.Cleanup(func() { agent.SetSecretResolver(prev) })
+
+	v, ok := gitSignResolve(config.SecretsConfig{}, "env://GS_UNCACHED")
+	testutil.Equal(t, ok, true)
+	testutil.Equal(t, v, "old")
+	value = "new"
+	v, _ = gitSignResolve(config.SecretsConfig{}, "env://GS_UNCACHED")
+	testutil.Equal(t, v, "new")
 }

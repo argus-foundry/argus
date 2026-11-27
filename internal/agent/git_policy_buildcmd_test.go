@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/model"
@@ -139,4 +141,36 @@ func TestBuildCmd_NonAgentKeyPoliciesUnchanged(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The production public-key seam reads the field fresh on every spawn (never
+// the process-wide memo), so a key rotated behind the same reference reaches
+// the next session without restarting the session-supervisor.
+func TestAgentSigningEnvFor_PublicKeyUncached(t *testing.T) {
+	ResetSecretMemoCache()
+	t.Cleanup(ResetSecretMemoCache)
+	prevExe := argusExecutable
+	t.Cleanup(func() { argusExecutable = prevExe })
+	argusExecutable = func() (string, error) { return "/opt/argus/bin/argus", nil }
+	pub := "ssh-ed25519 OLD"
+	installSubprocessRunner(t, func(_ context.Context, name string, _ []string, _ []string, _ time.Duration) (string, bool) {
+		switch name {
+		case "security":
+			return "bootstrap", true
+		case "op":
+			return pub, true
+		}
+		return "", false
+	})
+	cfg := config.Config{
+		Git:     config.GitConfig{AgentCommitSigning: config.GitSigningAgentKey, AgentSigningKey: testAgentKeyRef},
+		Secrets: config.SecretsConfig{Op: config.OpConfig{BootstrapSource: "keychain://svc", BootstrapTarget: "OP_SERVICE_ACCOUNT_TOKEN"}},
+	}
+	testutil.Equal(t, agentSigningEnvFor(cfg, "t").PublicKey, "ssh-ed25519 OLD")
+	pub = "ssh-ed25519 NEW"
+	testutil.Equal(t, agentSigningEnvFor(cfg, "t").PublicKey, "ssh-ed25519 NEW")
+	secretMemoMu.Lock()
+	_, cached := secretMemo[testAgentKeyRef+"/public key"]
+	secretMemoMu.Unlock()
+	testutil.Equal(t, cached, false)
 }

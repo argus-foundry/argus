@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/api"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/gitsign"
@@ -15,6 +16,11 @@ import (
 // while the live policy is not agent-key. It matches the route's own
 // unset-signer message.
 var errGitSigningOff = errors.New("agent commit signing not configured (git.agent_commit_signing is not agent-key)")
+
+// gitSignResolve is the daemon key holder's resolver: uncached, so neither
+// key field lands in the process-wide secret memo (add-agent-signing-key,
+// "Daemon-held agent signing key").
+var gitSignResolve = agent.ResolveUncached
 
 // newGitSigner returns the daemon's POST /api/git/sign signer
 // (add-agent-signing-key D5).
@@ -28,12 +34,14 @@ var errGitSigningOff = errors.New("agent commit signing not configured (git.agen
 //
 // Only the current reference's gitsign.KeyHolder is kept: its private key is
 // resolved once (success-only) and held while the reference is unchanged. A
-// changed reference replaces the holder and drops the old key. The holder's
-// resolver reads [secrets] live too, so fixing the 1Password bootstrap after
-// a failed resolve needs no restart either. Rotating the key behind an
-// UNCHANGED reference still needs a daemon restart (the key and
-// agent.Resolve's value are memoized); the helper's verify-before-write turns
-// a stale key into a loud failure.
+// changed reference replaces the holder; the old holder (and its parsed key)
+// becomes unreachable, and because the key fields are resolved through
+// gitSignResolve (never agent.Resolve's process-wide memo) no copy of the old
+// key's text is retained either. The holder's resolver reads [secrets] live
+// too, so fixing the 1Password bootstrap after a failed resolve needs no
+// restart. Rotating the key behind an UNCHANGED reference still needs a
+// daemon restart, because the holder keeps its parsed signer; the helper's
+// verify-before-write turns a stale key into a loud failure.
 func newGitSigner(cfgFn func() config.Config, resolve func(config.SecretsConfig, string) (string, bool)) api.GitSignFunc {
 	var (
 		mu        sync.Mutex

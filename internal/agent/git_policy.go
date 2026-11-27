@@ -88,9 +88,12 @@ func gitConfigParameter(s string) string {
 
 // resolveAgentSigningPublicKey resolves a secret source (always the agent
 // key's "/public key" field) for agentSigningEnvFor. A test seam; production
-// is the per-backend secret path (op:// via the service-account bootstrap,
-// success-only memoized).
-var resolveAgentSigningPublicKey = resolveBackendEnvSource
+// reads the field fresh on every spawn via ResolveUncached (op:// through the
+// memoized service-account bootstrap), so a key rotated behind the same
+// reference reaches new sessions without a session-supervisor restart.
+var resolveAgentSigningPublicKey = func(cfg config.Config, source string) (string, bool) {
+	return ResolveUncached(cfg.Secrets, source)
+}
 
 // argusExecutable returns the absolute path of the running argus binary,
 // which Git invokes as gpg.ssh.program. Symlinks are deliberately NOT
