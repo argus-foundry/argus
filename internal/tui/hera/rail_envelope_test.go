@@ -69,18 +69,22 @@ func TestRailEnvelopeColors(t *testing.T) {
 	}
 }
 
-// A blocking action alone colors the envelope but is never a ctrl+g target.
-func TestBoardJumpIgnoresActions(t *testing.T) {
+// Every colored envelope must be reachable through the hopper.
+func TestBoardJumpMatchesEnvelopeAttention(t *testing.T) {
 	tests := []struct {
 		name   string
 		items  []*db.HeraBoardItem
 		target bool
 	}{
-		{"blocking action alone", []*db.HeraBoardItem{{Kind: "action", Blocking: true}}, false},
-		{"ready action alone", []*db.HeraBoardItem{{Kind: "action"}}, false},
-		{"fyi alone", []*db.HeraBoardItem{{Kind: "fyi"}}, false},
+		{"blocking action alone", []*db.HeraBoardItem{{Kind: "action", Blocking: true}}, true},
+		{"ready action alone", []*db.HeraBoardItem{{Kind: "action"}}, true},
+		{"fyi alone", []*db.HeraBoardItem{{Kind: "fyi"}}, true},
 		{"decision", []*db.HeraBoardItem{{Kind: "decision"}}, true},
 		{"decision with blocking action", []*db.HeraBoardItem{{Kind: "decision"}, {Kind: "action", Blocking: true}}, true},
+		{"todo", []*db.HeraBoardItem{{Kind: "todo"}}, false},
+		{"pending blocking action", []*db.HeraBoardItem{{Kind: "action", Blocking: true, TriggerPending: true}}, false},
+		{"read action", []*db.HeraBoardItem{{Kind: "action", Read: true}}, false},
+		{"resolved decision", []*db.HeraBoardItem{{Kind: "decision", Resolved: true}}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,8 +92,13 @@ func TestBoardJumpIgnoresActions(t *testing.T) {
 			r.boardAuto = true
 			m := envelopeModel(tc.items...)
 			r.SetModel(m)
-			_, ok := r.nextNeedsInputRow()
+			id, ok := r.NextNeedsInputTaskID()
 			testutil.Equal(t, ok, tc.target)
+			testutil.Equal(t, r.coordMarker(m.Active[0].ID) == rune(0xf01ee), tc.target)
+			testutil.Equal(t, r.NeedsInputCount(), map[bool]int{true: 1, false: 0}[tc.target])
+			if tc.target {
+				testutil.Equal(t, id, m.Active[0].CoordRole().TaskID)
+			}
 		})
 	}
 }

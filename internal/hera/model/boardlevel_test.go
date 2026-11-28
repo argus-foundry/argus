@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -14,14 +15,15 @@ func TestBoardItemLevel(t *testing.T) {
 		want BoardLevel
 		jump bool
 	}{
-		{"blocking action", db.HeraBoardItem{Kind: "action", Blocking: true}, BoardLevelCritical, false},
-		{"ready action", db.HeraBoardItem{Kind: "action"}, BoardLevelWarn, false},
+		{"blocking action", db.HeraBoardItem{Kind: "action", Blocking: true}, BoardLevelCritical, true},
+		{"ready action", db.HeraBoardItem{Kind: "action"}, BoardLevelWarn, true},
 		{"decision", db.HeraBoardItem{Kind: "decision"}, BoardLevelWarn, true},
-		{"fyi", db.HeraBoardItem{Kind: "fyi"}, BoardLevelInfo, false},
+		{"fyi", db.HeraBoardItem{Kind: "fyi"}, BoardLevelInfo, true},
 		{"todo", db.HeraBoardItem{Kind: "todo"}, BoardLevelNone, false},
 		{"pending blocking action", db.HeraBoardItem{Kind: "action", Blocking: true, TriggerPending: true}, BoardLevelNone, false},
 		{"read decision", db.HeraBoardItem{Kind: "decision", Read: true}, BoardLevelNone, false},
 		{"resolved blocking action", db.HeraBoardItem{Kind: "action", Blocking: true, Resolved: true}, BoardLevelNone, false},
+		{"deferred blocking action", db.HeraBoardItem{Kind: "action", Blocking: true, DeferredAt: new(time.Time)}, BoardLevelNone, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
