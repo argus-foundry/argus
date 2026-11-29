@@ -74,7 +74,7 @@ The table SHALL be sourced from a `rates.toml` file, mirroring the diligence-pro
 - An in-repo `rates.toml` (analogous to a profile's `RepoDir`) SHALL take precedence over the installed library copy when both are present.
 - Unlike the profiles precedent's explicit-invocation-only install trigger, the system SHALL invoke the install step automatically (idempotently, at daemon startup or equivalent), since rate data is required for always-on accrual rather than an opt-in customization.
 - Lookup SHALL re-read the file fresh on every access, with no caching and no separate reload mechanism, so a hand-edit takes effect on the next lookup.
-- The embedded default SHALL include entries for `gpt-6.1-sol`, `gpt-6.2-sol` and `gpt-6.2-astra` at OpenAI's published standard rates, plus a long-context tier for each model where one is published (`gpt-6.1-sol` and `gpt-6.2-astra`).
+- The embedded default SHALL include entries for `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-sol` and `gpt-6.2-astra` at OpenAI's published standard rates, each with a long-context tier. Each Codex entry's `cache_write_5m` SHALL hold OpenAI's 30-minute cache-write price and its `cache_write_1h` SHALL hold the 12-hour cache-write price.
 
 Derived from: `internal/agent/agent.go` (`KnownModels`, `ResolveModel`), `internal/tui/hera_tiering.go` (`resolveHeraTier`, `RoleView.AppliedModel`), `internal/profiles/seeds.go` (`seedFS`, `SeedNames`), `internal/profiles/install.go` (`InstallDefaults`), `internal/profiles/load.go` (`Loader.locate`, `Loader.Load` — the pattern this requirement mirrors).
 
@@ -118,10 +118,15 @@ Derived from: `internal/agent/agent.go` (`KnownModels`, `ResolveModel`), `intern
 - **WHEN** a Codex call is recorded under model `gpt-6.1-sol` and the rate table has a `gpt-6.1-sol` entry
 - **THEN** the call is priced from that entry, regardless of the model alias Argus resolved for the task
 
-#### Scenario: GPT-6.2 Codex calls are priced from the embedded default
+#### Scenario: GPT-6 and GPT-6.2 Codex calls are priced from the embedded default
 
-- **WHEN** a Codex call is recorded under model `gpt-6.2-sol` or `gpt-6.2-astra` and the rate table in use is the embedded default
+- **WHEN** a Codex call is recorded under model `gpt-6-astra`, `gpt-6.2-sol` or `gpt-6.2-astra` and the rate table in use is the embedded default
 - **THEN** the call is priced from that model's entry rather than producing no cost figure
+
+#### Scenario: A long GPT-6.2 Sol call is priced at its long-context rates
+
+- **WHEN** a Codex call is recorded under model `gpt-6.2-sol` with more than 272,000 total input tokens and the rate table in use is the embedded default
+- **THEN** the call is priced at `gpt-6.2-sol`'s long-context rates, not its base rates
 
 ### Requirement: Accrual-time cost stamping — historical cost is immutable
 

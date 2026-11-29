@@ -311,7 +311,11 @@ const (
 	// ARGUS_GIT_SIGN_CONFIG_ERROR (the load error) instead of the default
 	// inherit policy; an inherited copy of that variable is always stripped
 	// (fail-closed-signing-on-bad-config).
-	SupervisorSpawnSurface = 62
+	// 63: the codex KnownModels list narrowed to gpt-6.2-sol and gpt-6.2-astra,
+	// so a task, profile or schedule naming any older Codex id no longer
+	// receives a --model flag (tasks fall through to the default; explicit
+	// create and schedule validation reject it).
+	SupervisorSpawnSurface = 63
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -659,7 +663,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "56df902d0a8ee9d428a0a0e3010791a05ed96118850988a5d2c8a20a0db3746d"
+	SpawnSurfaceDigest  = "f660e37a442d35562fe4d51e28c1428544ac6974430b80cdb44b5a10f08afaf4"
 	StreamSurfaceDigest = "7d6fe4e16399abae70093546fd8880ada92218d3fe4a97123ffe68c2679699db"
 )
 

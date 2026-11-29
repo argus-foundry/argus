@@ -16,8 +16,9 @@ func TestValidateScheduleModel(t *testing.T) {
 	}{
 		{"empty", "claude", "", nil, false},
 		{"whitespace", "claude", "  ", nil, false},
-		{"curated allowed", "codex", "gpt-6.1-sol", nil, false},
+		{"curated allowed", "codex", "gpt-6.2-sol", nil, false},
 		{"curated rejected", "codex", "opus", nil, true},
+		{"retired codex rejected", "codex", "gpt-6.1-sol", nil, true},
 		{"freeform allowed", "pi", "provider/model", nil, false},
 		{"configured allowed", "pi", "only", []string{"only"}, false},
 		{"configured rejected", "pi", "provider/model", []string{"only"}, true},

@@ -21,7 +21,7 @@ func TestRunAutoRenameForTask(t *testing.T) {
 			t.Cleanup(func() { _ = d.Close() })
 			id := addTask(t, d, "original-slug")
 			task := model.Task{ID: id, Name: "original-slug", Backend: "selected"}
-			cfg := config.Config{Backends: map[string]config.Backend{"selected": {Command: "codex --model gpt-6-astra"}}}
+			cfg := config.Config{Backends: map[string]config.Backend{"selected": {Command: "codex --model gpt-6.2-astra"}}}
 			if outcome == "unsupported" {
 				cfg.Backends["selected"] = config.Backend{Command: "pi"}
 			}
@@ -34,7 +34,7 @@ func TestRunAutoRenameForTask(t *testing.T) {
 				testutil.Equal(t, deadline, true)
 				testutil.Equal(t, prompt, "actual task prompt")
 				testutil.Equal(t, backend.Binary, "codex")
-				testutil.Contains(t, backend.Args(prompt, "instructions")[2], "gpt-6-luna")
+				testutil.Contains(t, backend.Args(prompt, "instructions")[2], "gpt-6.2-sol")
 				if outcome == "error" {
 					return "", errors.New("model unavailable")
 				}
