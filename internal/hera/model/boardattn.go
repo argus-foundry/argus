@@ -44,10 +44,10 @@ func BoardItemLevel(i *db.HeraBoardItem) BoardLevel {
 }
 
 // BoardJumpable reports whether an item makes its coordinator a ctrl+g jump
-// target: an attention item that is a decision. FYIs and actions never do, even
-// blocking ones (the jump hotkey is deliberately unchanged by board kinds).
+// target. Keep this identical to envelope attention so every colored mailbox
+// is reachable, including blocking/ready actions and FYIs.
 func BoardJumpable(i *db.HeraBoardItem) bool {
-	return BoardAttention(i) && i.Kind == "decision"
+	return BoardAttention(i)
 }
 
 func boardBand(i *db.HeraBoardItem) int {
