@@ -345,17 +345,14 @@ func gatherAgentSigningKeyStatus() gitsign.Status {
 }
 
 // agentSigningKeyStatusFromFile overlays config.toml at path onto base and
-// checks the result. When the loader rejected the file (FileLoader.Apply
-// then discards the WHOLE overlay, so the effective policy is inherit) but
-// the file selects agent-key, it reports `BROKEN: config.toml rejected:
-// <error>` instead of a misleading OFF.
+// checks the result. A rejected file (FileLoader.Apply then discards the WHOLE
+// overlay) is `BROKEN: config.toml rejected: <error>` whatever policy it
+// names, because agent sessions then fail commit signing closed
+// (fail-closed-signing-on-bad-config). A missing file is not rejected.
 func agentSigningKeyStatusFromFile(base config.Config, path string, resolverFor func(config.SecretsConfig) gitsign.Resolver) gitsign.Status {
-	loader := config.NewFileLoader(path)
-	cfg := loader.Apply(base)
-	if loadErr := loader.Err(); loadErr != nil && cfg.Git.AgentCommitSigning != config.GitSigningAgentKey {
-		if raw, err := os.ReadFile(path); err == nil && config.SelectsAgentKey(raw) { //nolint:gosec // the user's own config.toml
-			return gitsign.Status{State: "BROKEN", Cause: "config.toml rejected: " + loadErr.Error()}
-		}
+	cfg := config.NewFileLoader(path).Apply(base)
+	if cfg.ConfigFileError != "" {
+		return gitsign.Status{State: "BROKEN", Cause: "config.toml rejected: " + cfg.ConfigFileError}
 	}
 	return agentSigningKeyStatusFor(cfg, resolverFor(cfg.Secrets))
 }

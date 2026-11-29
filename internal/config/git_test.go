@@ -81,25 +81,3 @@ func TestGitConfigValidate(t *testing.T) {
 		})
 	}
 }
-
-// SelectsAgentKey reports whether a config.toml (even one Apply rejected)
-// asks for the agent-key policy, so doctor can say BROKEN instead of OFF.
-func TestSelectsAgentKey(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		raw  string
-		want bool
-	}{
-		{"agent-key without key", "[git]\nagent_commit_signing = \"agent-key\"\n", true},
-		{"agent-key with bad other table", "[git]\nagent_commit_signing = \"agent-key\"\n[api]\nenabled = \"yes\"\n", true},
-		{"unsigned", "[git]\nagent_commit_signing = \"unsigned\"\n", false},
-		{"no git table", "[api]\nenabled = true\n", false},
-		{"syntax error mentioning agent-key", "[git\nagent_commit_signing = \"agent-key\"\n", true},
-		{"syntax error without agent-key", "[git\nagent_commit_signing = \"unsigned\"\n", false},
-		{"empty", "", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			testutil.Equal(t, SelectsAgentKey([]byte(tc.raw)), tc.want)
-		})
-	}
-}

@@ -121,10 +121,19 @@ func TestAgentSigningKeyStatusFromFile(t *testing.T) {
 			wantState: "BROKEN",
 			wantCause: []string{"config.toml rejected: "},
 		},
+		// fail-closed-signing-on-bad-config: commits fail closed for any
+		// rejected file, so doctor says so whatever policy the file names.
 		{
-			name:      "unrelated syntax error, no agent-key",
+			name:      "syntax error under unsigned",
 			body:      "[git]\nagent_commit_signing = \"unsigned\"\n[api\n",
-			wantState: "OFF",
+			wantState: "BROKEN",
+			wantCause: []string{"config.toml rejected: ", "parsing "},
+		},
+		{
+			name:      "syntax error with no [git] table",
+			body:      "[api\n",
+			wantState: "BROKEN",
+			wantCause: []string{"config.toml rejected: "},
 		},
 		{
 			name:      "valid agent-key",
