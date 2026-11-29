@@ -178,17 +178,35 @@ func TestSeed_PricesGPT62(t *testing.T) {
 
 	sol, ok := table.Models["gpt-6.2-sol"]
 	testutil.Equal(t, ok, true)
-	testutil.Equal(t, sol.Input, 2.0)
-	testutil.Equal(t, sol.CacheRead, 0.10)
-	testutil.Equal(t, sol.Output, 10.0)
-	testutil.Nil(t, sol.LongContext)
+	testutil.DeepEqual(t, sol, Rate{
+		Input: 2.0, CacheWrite1h: 2.50, CacheWrite5m: 2.50, CacheRead: 0.10, Output: 10.0,
+	})
 
 	astra, ok := table.Models["gpt-6.2-astra"]
 	testutil.Equal(t, ok, true)
-	testutil.Equal(t, astra.Input, 8.0)
-	testutil.Equal(t, astra.CacheRead, 0.40)
-	testutil.Equal(t, astra.Output, 40.0)
-	testutil.Equal(t, astra.LongContextThreshold, int64(272000))
-	testutil.Equal(t, astra.LongContext != nil, true)
-	testutil.Equal(t, astra.LongContext.Output, 60.0)
+	testutil.DeepEqual(t, astra, Rate{
+		Input: 8.0, CacheWrite1h: 10.0, CacheWrite5m: 10.0, CacheRead: 0.40, Output: 40.0,
+		LongContextThreshold: 272000,
+		LongContext: &Rate{
+			Input: 16.0, CacheWrite1h: 20.0, CacheWrite5m: 20.0, CacheRead: 0.80, Output: 60.0,
+		},
+	})
+
+	for _, tc := range []struct {
+		name  string
+		model string
+		input int64
+		want  float64
+	}{
+		{"Sol base", "gpt-6.2-sol", 272000, 10.0},
+		{"Sol stays flat", "gpt-6.2-sol", 272001, 10.0},
+		{"Astra at threshold", "gpt-6.2-astra", 272000, 40.0},
+		{"Astra above threshold", "gpt-6.2-astra", 272001, 60.0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usd, priced := table.PriceCall(tc.model, TokenDeltas{Output: 1_000_000}, tc.input)
+			testutil.True(t, priced)
+			testutil.Equal(t, usd, tc.want)
+		})
+	}
 }

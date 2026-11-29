@@ -89,3 +89,28 @@ func TestSeeds_DefaultArchetypeDefaultsMatchFramework(t *testing.T) {
 	// brainstorm carries the high-effort hint from §2.
 	testutil.Equal(t, p.Archetype["brainstorm"].Effort, "high")
 }
+
+func TestSeeds_CodexGPT62Tiers(t *testing.T) {
+	for _, name := range []string{"default", "lean", "customer_grade"} {
+		t.Run(name, func(t *testing.T) {
+			p, err := seedLoader().Load(name)
+			testutil.NoError(t, err)
+			for _, archetype := range CanonicalArchetypes {
+				t.Run(archetype, func(t *testing.T) {
+					want := "gpt-6.2-sol"
+					switch archetype {
+					case "brainstorm", "review", "security_review":
+						want = "gpt-6.2-astra"
+					case "ci_loop", "verify", "docs":
+						want = "gpt-6-luna"
+					case "orchestrator", "big_build", "spec_audit":
+						if name == "customer_grade" {
+							want = "gpt-6.2-astra"
+						}
+					}
+					testutil.Equal(t, p.Archetype[archetype].Models["codex"], want)
+				})
+			}
+		})
+	}
+}

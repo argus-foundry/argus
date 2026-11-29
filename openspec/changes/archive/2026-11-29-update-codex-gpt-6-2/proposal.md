@@ -18,9 +18,11 @@ None.
 ### Modified Capabilities
 
 - `cost-estimation`: the embedded default rate table must also seed `gpt-6.2-sol` and `gpt-6.2-astra`.
+- `diligence-profiles`: accept both GPT-6.2 ids and move the embedded seed profiles' Sol/Astra choices to GPT-6.2 while retaining older selectable ids and Luna choices.
 
 ## Impact
 
 - **Code:** `internal/agent/backends.go`, `internal/profiles/seeds/*.toml`, `internal/pricing/rates.toml`, `internal/daemon/surface.go`, and the tests that mirror `KnownModels`.
 - **Docs:** README model list, knowledge gotchas, and the `update-agent-models` skill text.
 - **Existing installs:** an already-installed `~/.argus/rates.toml` is never overwritten, so the 6.2 blocks have to be added there by hand.
+- **Frontend parity:** the TUI reads the curated backend list directly; REST exposes the same list through backend configuration for web and macOS clients. Costs remain daemon-computed for all three surfaces, with no wire-contract or client-specific behavior change.

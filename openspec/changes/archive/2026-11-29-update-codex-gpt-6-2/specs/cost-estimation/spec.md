@@ -61,4 +61,3 @@ Derived from: `internal/agent/agent.go` (`KnownModels`, `ResolveModel`), `intern
 
 - **WHEN** a Codex call is recorded under model `gpt-6.2-sol` or `gpt-6.2-astra` and the rate table in use is the embedded default
 - **THEN** the call is priced from that model's entry rather than producing no cost figure
-
