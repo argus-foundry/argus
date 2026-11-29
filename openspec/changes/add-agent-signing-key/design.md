@@ -132,7 +132,6 @@ Stage 1 clarifications (adopted):
 - [The sandbox blocks the helper from reaching the daemon] → `argus artifact` already uses this exact discovery path from sandboxed sessions. The tests cover the helper's discovery, and a live smoke test is part of the tasks.
 - [The supervisor's spawn surface changes] → Re-record the `SupervisorSpawnSurface` digest per `gotchas/ci-gates.md`. Running sessions keep their old environment until restarted or recycled, same as the existing policy. A supervisor started before the upgrade must be restarted before enabling the policy, which ends every running agent session; the README warns about this.
 - [Every spawn under `agent-key` reads the public key from 1Password] → Accepted: it is what lets a rotation reach new sessions without a supervisor restart.
-
 - [Sessions hold the `[secrets.op]` service-account token] → **Open limitation.** `BuildCmd` exports the bootstrap credential into every agent session (`fix-agent-secret-bootstrap`), and the daemon reads the private key with that same account. Argus never hands a session the key, but a process in a session that can run `op` could read it from 1Password itself, outside the signing route and its log. So "never inside an agent process" describes what argus delivers, not what a session is able to fetch, and D1's advantage over a per-session ssh-agent is correspondingly weaker. Closing it needs the signing key to be readable only by a daemon-only credential (a second service account and vault); that is not part of this change.
 
 ## Migration Plan
