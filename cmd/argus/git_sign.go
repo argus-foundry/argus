@@ -45,6 +45,9 @@ type gitSignEnv struct {
 	retryFor time.Duration
 	sleep    func(time.Duration)
 	taskID   string
+	// configError is the rejected config.toml load error the session was
+	// launched with (gitsign.ConfigErrorEnv); when set, every -Y sign fails.
+	configError string
 }
 
 // realGitSignEnv discovers the daemon like `argus artifact`: REST port over
@@ -80,6 +83,9 @@ func realGitSignEnv() gitSignEnv {
 		retryFor:  30 * time.Second,
 		sleep:     time.Sleep,
 		taskID:    os.Getenv("ARGUS_TASK_ID"),
+		// Set by BuildCmd when config.toml was rejected at launch
+		// (fail-closed-signing-on-bad-config).
+		configError: os.Getenv(gitsign.ConfigErrorEnv),
 	}
 }
 
@@ -123,6 +129,11 @@ func gitSignCommand(args []string, env gitSignEnv, stdout, stderr io.Writer) int
 // gitSign parses `-Y sign` options, signs the data file through the daemon,
 // and writes <file>.sig. No .sig is written on any failure.
 func gitSign(args []string, env gitSignEnv) error {
+	if env.configError != "" {
+		// Checked before anything else: no key file, data file or daemon
+		// call can make a signature legitimate while the policy is unknown.
+		return fmt.Errorf("config.toml was rejected when this session launched (%s), so agent commit signing fails closed instead of using your personal key; run `argus doctor`, fix config.toml, then restart or recycle this session", env.configError)
+	}
 	var namespace, keyPath string
 	var files []string
 	// Consume args from the front so every value read is bounds-checked by

@@ -36,6 +36,11 @@ type StatusBar struct {
 	infoMsg   string
 	activeTab Tab
 
+	// configWarning is a persistent (no TTL) warning shown in place of the
+	// default counts, below any transient notice. The app sets it while
+	// config.toml is rejected (fail-closed-signing-on-bad-config).
+	configWarning string
+
 	// Transient-notice expiry (BUG-030). errMsg/infoMsg auto-revert to the
 	// default task counts once now() passes the matching expiresAt. Zero value
 	// means "no pending expiry". now is injectable so tests exercise expiry
@@ -243,6 +248,18 @@ func (sb *StatusBar) ClearInfo() {
 	sb.infoExpiresAt = time.Time{}
 }
 
+// SetConfigWarning sets (or, with "", clears) the persistent config warning.
+// Unlike SetError it never expires: it shows whenever no transient notice is
+// up, until the app clears it.
+func (sb *StatusBar) SetConfigWarning(msg string) {
+	sb.configWarning = msg
+}
+
+// ConfigWarning returns the persistent config warning ("" if none).
+func (sb *StatusBar) ConfigWarning() string {
+	return sb.configWarning
+}
+
 // Info returns the currently-displayed informational message ("" if none).
 // Exposed for tests that assert info-path wiring without scraping the row,
 // mirroring Error().
@@ -323,6 +340,8 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 		left = " ! " + sb.errMsg
 	} else if sb.infoMsg != "" {
 		left = " " + sb.infoMsg
+	} else if sb.configWarning != "" {
+		left = " ! " + sb.configWarning
 	} else {
 		active, pending, review, complete := 0, 0, 0, 0
 		for _, t := range sb.tasks {
@@ -342,7 +361,7 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 
 	// Draw left text
 	leftStyle := theme.StyleStatusBar
-	if sb.errMsg != "" {
+	if sb.errMsg != "" || (sb.infoMsg == "" && sb.configWarning != "") {
 		leftStyle = tcell.StyleDefault.Background(theme.ColorStatusBG).Foreground(theme.ColorError)
 	} else if sb.infoMsg != "" {
 		leftStyle = tcell.StyleDefault.Background(theme.ColorStatusBG).Foreground(theme.ColorDimmed)

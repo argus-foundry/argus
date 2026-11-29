@@ -306,7 +306,12 @@ const (
 	// agent-key, so its FileLoader warns and drops the WHOLE config.toml
 	// overlay, launching with the inherit policy (personal-key prompts) and
 	// every other config.toml setting ignored until it is restarted.
-	SupervisorSpawnSurface = 61
+	// 62: a present-but-rejected config.toml makes agent commit signing fail
+	// closed: sessions route signing through the argus helper and receive
+	// ARGUS_GIT_SIGN_CONFIG_ERROR (the load error) instead of the default
+	// inherit policy; an inherited copy of that variable is always stripped
+	// (fail-closed-signing-on-bad-config).
+	SupervisorSpawnSurface = 62
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -654,7 +659,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "ad4f2472267572abeb729b1ea325e56f4871d70d065460935e35f8c6a3267e9d"
+	SpawnSurfaceDigest  = "56df902d0a8ee9d428a0a0e3010791a05ed96118850988a5d2c8a20a0db3746d"
 	StreamSurfaceDigest = "7d6fe4e16399abae70093546fd8880ada92218d3fe4a97123ffe68c2679699db"
 )
 

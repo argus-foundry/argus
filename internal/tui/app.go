@@ -1889,7 +1889,7 @@ func (a *App) onTick() {
 		// a db.Config() read. Runs on the tview goroutine (this is inside the
 		// QueueUpdateDraw closure), matching the keymap cache's threading.
 		a.refreshKeymap()
-		a.refreshAutoRerender() // live ui.auto_rerender_on_resize flips (one db.Config() per tick, never per Draw)
+		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
 		a.refreshResidentTab()
 		a.pollResidentState()
 		a.pollResidentUnread()
@@ -6085,7 +6085,45 @@ func (a *App) autoRerenderOn() bool {
 // tick / startup, never from Draw), logs the effective value on first read and
 // on every live change, and invalidates every pane's owed state when it flips.
 func (a *App) refreshAutoRerender() {
-	on := a.db.Config().UI.AutoRerenderOnResize
+	a.applyAutoRerender(a.db.Config())
+}
+
+// refreshTickConfig is the tick's single db.Config() read, shared by the
+// settings it keeps live.
+func (a *App) refreshTickConfig() {
+	cfg := a.db.Config()
+	a.applyAutoRerender(cfg)
+	a.applyConfigWarning(cfg.ConfigFileError)
+}
+
+// configWarningText is the status bar's persistent warning while config.toml
+// is rejected. The full load error is in `argus doctor` and the logs.
+const configWarningText = "config.toml rejected: overrides ignored, agent commits blocked — run argus doctor"
+
+// applyConfigWarning shows the persistent status-bar warning while
+// config.toml is rejected and clears it once the file loads again
+// (fail-closed-signing-on-bad-config). Works locally and remotely: the remote
+// store's Config() comes from GET /api/config, which carries
+// ConfigFileError. Logs each transition, never per tick. UI goroutine only.
+func (a *App) applyConfigWarning(loadErr string) {
+	want := ""
+	if loadErr != "" {
+		want = configWarningText
+	}
+	if a.statusbar.ConfigWarning() == want {
+		return
+	}
+	a.statusbar.SetConfigWarning(want)
+	if want != "" {
+		uxlog.Log("[config] config.toml rejected; status-bar warning shown: %s", loadErr)
+	} else {
+		uxlog.Log("[config] config.toml loads again; status-bar warning cleared")
+	}
+}
+
+// applyAutoRerender applies ui.auto_rerender_on_resize from cfg.
+func (a *App) applyAutoRerender(cfg config.Config) {
+	on := cfg.UI.AutoRerenderOnResize
 	changed := a.autoRerenderLogged && a.autoRerenderLast != on
 	if !a.autoRerenderLogged || changed {
 		uxlog.Log("[rerender] auto_rerender_on_resize=%t", on)

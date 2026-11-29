@@ -1604,20 +1604,18 @@ func BuildCmd(task *model.Task, cfg config.Config, resume bool, identity ...Resi
 		}
 	}
 
-	var sign AgentSigningEnv
-	if cfg.Git.AgentCommitSigning == config.GitSigningAgentKey {
-		sign = agentSigningEnvFor(cfg, task.ID)
-	}
-	cmd.Env, err = agentGitPolicy(cmd.Env, cfg.Git.AgentCommitSigning, sign)
+	policy, sign := agentSigningFor(cfg, task.ID)
+	cmd.Env, err = agentGitPolicy(cmd.Env, policy, sign)
 	if err != nil {
 		uxlog.Log("[agent-git] task %q: signing policy failed: %v", task.ID, err)
 		return nil, nil, err
 	}
-	policy := cfg.Git.AgentCommitSigning
 	if policy == "" {
 		policy = config.GitSigningInherit
 	}
-	if policy == config.GitSigningAgentKey {
+	if sign.ConfigError != "" {
+		logConfigRejectedSigning(task.ID, sign.ConfigError)
+	} else if policy == config.GitSigningAgentKey {
 		uxlog.Log("[agent-git] task %q: commit signing policy=%s public_key_resolved=%t", task.ID, policy, sign.PublicKey != "")
 	} else {
 		uxlog.Log("[agent-git] task %q: commit signing policy=%s", task.ID, policy)
