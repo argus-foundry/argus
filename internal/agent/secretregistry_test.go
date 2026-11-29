@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -520,7 +521,7 @@ func TestResolveUncached_OpKeepsMemoizedBootstrap(t *testing.T) {
 			return "bootstrap", true
 		case "op":
 			op++
-			return "field-" + string(rune('0'+op)), true
+			return "field-" + strconv.Itoa(op), true
 		}
 		return "", false
 	})
