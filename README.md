@@ -1264,7 +1264,9 @@ To sign agent commits with an agent key (`agent-key`):
 6. Run `argus doctor` and expect `Git agent signing key: OK`. `BROKEN: <cause>` names what failed, including `BROKEN: api.enabled is false`.
 7. Restart or recycle agent sessions.
 
-Signing runs in the daemon: Git calls `argus -Y sign`, which asks the daemon over its REST API (loopback and master token only) and retries for 30 seconds across a daemon restart before failing the commit. The helper checks every signature against the session's public key before writing it, so after rotating the key, restart the daemon (it keeps the parsed key in memory), then restart or recycle the session; until then its commits fail loudly. No session-supervisor restart is needed: new sessions read the public key fresh. Roll back by setting the policy to `unsigned` or `inherit` and restarting or recycling sessions.
+Signing runs in the daemon: Git calls `argus -Y sign`, which asks the daemon over its REST API (loopback and master token only) and retries for 30 seconds across a daemon restart before failing the commit. The helper checks every signature against the session's public key before writing it, so after rotating the key, restart the daemon (it keeps the parsed key in memory), then restart or recycle the session; until then its commits fail loudly. An up-to-date session-supervisor needs no restart for a rotation: new sessions read the public key fresh. Roll back by setting the policy to `unsigned` or `inherit` and restarting or recycling sessions.
+
+> **Warning: enabling or rotating the agent key may require a session-supervisor restart, which ends every running agent session.** `agent-key` changes the supervisor's spawn surface (how new sessions are launched), so a supervisor started before the upgrade must be restarted before you enable the policy. The same applies to a rotation if `argus doctor` reports the supervisor's spawn surface as out of date: until it is restarted, new sessions launch with its older spawn behavior. A daemon restart alone does not end sessions; a supervisor restart does, so do it at a quiet moment.
 
 #### `[backends.<name>]`
 
