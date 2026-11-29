@@ -168,3 +168,27 @@ func TestLoadInstalled(t *testing.T) {
 		testutil.True(t, err != nil)
 	})
 }
+
+func TestSeed_PricesGPT62(t *testing.T) {
+	raw, err := seedFS.ReadFile(seedFileName)
+	testutil.NoError(t, err)
+	var table Table
+	_, err = toml.Decode(string(raw), &table)
+	testutil.NoError(t, err)
+
+	sol, ok := table.Models["gpt-6.2-sol"]
+	testutil.Equal(t, ok, true)
+	testutil.Equal(t, sol.Input, 2.0)
+	testutil.Equal(t, sol.CacheRead, 0.10)
+	testutil.Equal(t, sol.Output, 10.0)
+	testutil.Nil(t, sol.LongContext)
+
+	astra, ok := table.Models["gpt-6.2-astra"]
+	testutil.Equal(t, ok, true)
+	testutil.Equal(t, astra.Input, 8.0)
+	testutil.Equal(t, astra.CacheRead, 0.40)
+	testutil.Equal(t, astra.Output, 40.0)
+	testutil.Equal(t, astra.LongContextThreshold, int64(272000))
+	testutil.Equal(t, astra.LongContext != nil, true)
+	testutil.Equal(t, astra.LongContext.Output, 60.0)
+}

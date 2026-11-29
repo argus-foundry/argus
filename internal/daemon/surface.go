@@ -298,7 +298,9 @@ const (
 	// readiness and Done/Dropped semantics in the materialized Hera skills.
 	// 59: injected Hera guidance reserves deferred_at for human deferral and
 	//     names non-blocking future steps later (add-board-deferral).
-	SupervisorSpawnSurface = 59
+	// 60: the codex KnownModels list gained gpt-6.2-sol and gpt-6.2-astra, so a
+	// task or profile naming a GPT-6.2 model now receives its --model flag.
+	SupervisorSpawnSurface = 60
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.

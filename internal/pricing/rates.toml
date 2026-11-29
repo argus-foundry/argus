@@ -18,7 +18,7 @@
 # installed override copy) accrues no cost — never a guess, never zero.
 #
 # Codex models are keyed by the model id Codex itself records in each rollout
-# turn (e.g. "gpt-6.1-sol"), not by an Argus alias — the daemon's Codex
+# turn (e.g. "gpt-6.2-sol"), not by an Argus alias — the daemon's Codex
 # rollout sweeper (internal/codexcost) prices every call individually, so the
 # optional long-context tier below applies per call:
 #   long_context_threshold    - a call whose total input tokens (cached
@@ -85,3 +85,36 @@ cache_write_1h = 5.00
 cache_write_5m = 5.00
 cache_read     = 0.20
 output         = 15.00
+
+[models."gpt-6.2-sol"]
+# GPT-6.2 Sol (Nov 2026): $2 input / $0.10 cached input / $2.50 cache write /
+# $10 output, per aggregator listings citing OpenAI's model page
+# (developers.openai.com/api/docs/models/gpt-6.2-sol). No long-context
+# surcharge was published for Sol, so none is modeled — if OpenAI adds one,
+# calls over 272K input tokens are underpriced until it is added here.
+input          = 2.00
+cache_write_1h = 2.50
+cache_write_5m = 2.50
+cache_read     = 0.10
+output         = 10.00
+
+[models."gpt-6.2-astra"]
+# GPT-6.2 Astra (Nov 2026): $8 input / $0.40 cached input / $10 cache write /
+# $40 output, per aggregator listings citing OpenAI's model page
+# (developers.openai.com/api/docs/models/gpt-6.2-astra). Above 272K input
+# tokens input and cache rates double and output is 1.5x; the long-context
+# cache figures below are derived from that rule — verify before relying on
+# them.
+input                  = 8.00
+cache_write_1h         = 10.00
+cache_write_5m         = 10.00
+cache_read             = 0.40
+output                 = 40.00
+long_context_threshold = 272000
+
+[models."gpt-6.2-astra".long_context]
+input          = 16.00
+cache_write_1h = 20.00
+cache_write_5m = 20.00
+cache_read     = 0.80
+output         = 60.00
