@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -715,4 +716,18 @@ func TestFileLoader_ConfigFileError(t *testing.T) {
 		got := NewFileLoader(writeFile(t, "[ui]\ntheme = \"x\"\n")).Apply(stale)
 		testutil.Equal(t, got.ConfigFileError, "")
 	})
+}
+
+// GET /api/config serves Config as JSON, and the remote TUI reads it back
+// into a Config; the rejection must survive that round trip under this name
+// (web and macOS banners are named follow-ups that read the same field).
+func TestConfigFileError_JSONRoundTrip(t *testing.T) {
+	in := DefaultConfig()
+	in.ConfigFileError = "parsing config.toml: bad"
+	raw, err := json.Marshal(in)
+	testutil.NoError(t, err)
+	testutil.Contains(t, string(raw), `"ConfigFileError":"parsing config.toml: bad"`)
+	var out Config
+	testutil.NoError(t, json.Unmarshal(raw, &out))
+	testutil.Equal(t, out.ConfigFileError, in.ConfigFileError)
 }
