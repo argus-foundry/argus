@@ -294,7 +294,9 @@ const (
 	// recovery guidance in the Hera builtin skill (add-decide-fyi-and-phone).
 	// 57: coordinator spawn/reclaim and the materialized Hera skill require
 	// addressing typed annotations and recovering full decision/FYI receipts.
-	SupervisorSpawnSurface = 57
+	// 58: the codex KnownModels list gained gpt-6.2-sol and gpt-6.2-astra, so a
+	// task or profile naming a GPT-6.2 model now receives its --model flag.
+	SupervisorSpawnSurface = 58
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
