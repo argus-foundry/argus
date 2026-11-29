@@ -1035,6 +1035,7 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `GET`  | `/api/tasks/{id}/artifacts`               | List artifacts the agent registered via `artifact_register` (name, title, type, size)                                |
 | `GET`  | `/api/tasks/{id}/artifacts/{filename...}` | Serve one artifact's raw bytes (`filename` may be a nested `folder/x.png`; `?thumb=1` returns a ≤320px JPEG thumbnail for images/video, 404 if none). Scoped to the registered manifest set (no path traversal); HTML served in a sandbox. |
 | `POST` | `/api/artifacts/publish`                  | Publish an HTML page to claude.ai as a configured account (what `argus artifact publish` calls). Multipart form: `account` (required), `title`, `update` (existing artifact link), `file` (the page, ≤16 MiB). `200` with `{"status":"published","url":…}` or `{"status":"unavailable","available_accounts":[…]}`; `400` invalid page / no `[artifact_tokens]` entry; `502` endpoint failure (incl. an expired token). |
+| `POST` | `/api/git/sign`                           | Sign an agent commit with the agent signing key (what the `argus -Y sign` Git signing helper calls when `[git] agent_commit_signing = "agent-key"`). JSON `{"namespace":"git","data":<base64>,"task_id":…}`. `200` with `{"signature":<armored SSHSIG>}`; `400` bad body or any namespace other than `git`; `503` signing not configured or the key is unresolved or mismatched (named cause in `error`). Loopback callers with the master token only; device tokens and Tailscale or proxied callers get `403`. Logs task and outcome only. |
 
 #### Maintenance
 
@@ -1251,9 +1252,24 @@ Every option below is overridable. A ⚠️ marks options that are **read but no
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `agent_commit_signing` | string | `"inherit"` | `inherit` preserves Git signing settings; opt-in `unsigned` sets `commit.gpgsign=false` only in agent process trees, so ordinary commits do not wait for a signing prompt. Restart or recycle sessions to pick up changes. Explicit `git commit -S` or `git -c` options still win. |
+| `agent_commit_signing` | string | `"inherit"` | `inherit` preserves Git signing settings; opt-in `unsigned` sets `commit.gpgsign=false` only in agent process trees, so ordinary commits do not wait for a signing prompt; opt-in `agent-key` signs every agent commit with a dedicated agent SSH key that the daemon holds in memory (no prompt, verified on GitHub). Restart or recycle sessions to pick up changes. Explicit `git commit -S` or `git -c` options still win. |
+| `agent_signing_key` | string | `""` | Required with `agent-key`: an `op://` reference to a 1Password SSH Key item, e.g. `"op://claude/Argus agent signing key"`. Resolved through `[secrets.op]`; agents receive only the public key, and a missing or mismatched key fails the commit loudly instead of committing unsigned. |
 
 To opt in, add `[git]` with `agent_commit_signing = "unsigned"` to `~/.argus/config.toml`. Unsigned feature commits have no individual signature; a GitHub squash-merge signature attests the merge. Confirm repository rules permit unsigned feature commits. The setting follows the session across branch switches and leaves global/shared Git configuration unchanged. An upgraded supervisor is required; restart a stale supervisor before restarting/recycling sessions. This is config.toml-only for TUI, web, and macOS launches; Settings controls are the named follow-up `agent-git-policy-settings-controls`.
+
+To sign agent commits with an agent key (`agent-key`):
+
+1. In 1Password, create an SSH Key item in the `claude` vault (New Item → SSH Key → Generate, Ed25519), e.g. "Argus agent signing key". The `[secrets.op]` service account must be able to read it.
+2. On GitHub, add its public key as a **Signing Key** (Settings → SSH and GPG keys → New SSH key → Key type: Signing Key).
+3. Upgrade argus, then restart the session-supervisor FIRST (`argus session-supervisor stop`; the daemon restarts it) and restart the daemon too. A stale supervisor rejects the new value and then ignores all of config.toml; a stale daemon rejects `agent-key` and has no `/api/git/sign`. (Stopping the session-supervisor ends every running agent session — do it at a quiet moment.)
+4. Set `api.enabled = true` (Settings → API, or config.toml). The signing helper reaches the daemon only over its REST API.
+5. Set `agent_commit_signing = "agent-key"` and `agent_signing_key = "op://claude/<item>"` under `[git]`.
+6. Run `argus doctor` and expect `Git agent signing key: OK`. `BROKEN: <cause>` names what failed, including `BROKEN: api.enabled is false`.
+7. Restart or recycle agent sessions.
+
+Signing runs in the daemon: Git calls `argus -Y sign`, which asks the daemon over its REST API (loopback and master token only) and retries for 30 seconds across a daemon restart before failing the commit. The helper checks every signature against the session's public key before writing it, so after rotating the key, restart the daemon (it keeps the parsed key in memory), then restart or recycle the session; until then its commits fail loudly. An up-to-date session-supervisor needs no restart for a rotation: new sessions read the public key fresh. Roll back by setting the policy to `unsigned` or `inherit` and restarting or recycling sessions.
+
+> **Warning: enabling or rotating the agent key may require a session-supervisor restart, which ends every running agent session.** `agent-key` changes the supervisor's spawn surface (how new sessions are launched), so a supervisor started before the upgrade must be restarted before you enable the policy. The same applies to a rotation if `argus doctor` reports the supervisor's spawn surface as out of date: until it is restarted, new sessions launch with its older spawn behavior. A daemon restart alone does not end sessions; a supervisor restart does, so do it at a quiet moment.
 
 #### `[backends.<name>]`
 
