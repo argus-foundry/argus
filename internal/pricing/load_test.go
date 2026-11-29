@@ -168,3 +168,45 @@ func TestLoadInstalled(t *testing.T) {
 		testutil.True(t, err != nil)
 	})
 }
+
+func TestSeed_PricesGPT62(t *testing.T) {
+	raw, err := seedFS.ReadFile(seedFileName)
+	testutil.NoError(t, err)
+	var table Table
+	_, err = toml.Decode(string(raw), &table)
+	testutil.NoError(t, err)
+
+	sol, ok := table.Models["gpt-6.2-sol"]
+	testutil.Equal(t, ok, true)
+	testutil.DeepEqual(t, sol, Rate{
+		Input: 2.0, CacheWrite1h: 2.50, CacheWrite5m: 2.50, CacheRead: 0.10, Output: 10.0,
+	})
+
+	astra, ok := table.Models["gpt-6.2-astra"]
+	testutil.Equal(t, ok, true)
+	testutil.DeepEqual(t, astra, Rate{
+		Input: 8.0, CacheWrite1h: 10.0, CacheWrite5m: 10.0, CacheRead: 0.40, Output: 40.0,
+		LongContextThreshold: 272000,
+		LongContext: &Rate{
+			Input: 16.0, CacheWrite1h: 20.0, CacheWrite5m: 20.0, CacheRead: 0.80, Output: 60.0,
+		},
+	})
+
+	for _, tc := range []struct {
+		name  string
+		model string
+		input int64
+		want  float64
+	}{
+		{"Sol base", "gpt-6.2-sol", 272000, 10.0},
+		{"Sol stays flat", "gpt-6.2-sol", 272001, 10.0},
+		{"Astra at threshold", "gpt-6.2-astra", 272000, 40.0},
+		{"Astra above threshold", "gpt-6.2-astra", 272001, 60.0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usd, priced := table.PriceCall(tc.model, TokenDeltas{Output: 1_000_000}, tc.input)
+			testutil.True(t, priced)
+			testutil.Equal(t, usd, tc.want)
+		})
+	}
+}
