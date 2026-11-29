@@ -93,6 +93,7 @@ func TestResizeKeepPlace_Gates(t *testing.T) {
 		{"scrolled up defers", nil, kickClientState{ScrolledUp: true}, false, "scrolled"},
 		{"explicit request ignores scroll", nil, kickClientState{RerenderNow: true, ScrolledUp: true}, true, ""},
 		{"explicit scroll request preserves draft", composerTail("save my text"), kickClientState{RerenderNow: true, ScrolledUp: true}, false, "draft"},
+		{"confirmed request overrides draft", composerTail("save my text"), kickClientState{RerenderNow: true, RerenderForce: true, ScrolledUp: true}, true, ""},
 		{"client flag defers", nil, kickClientState{ComposerDirty: true}, false, "draft"},
 		{"screen text defers without a flag", composerTail("fix the bug"), kickClientState{}, false, "draft"},
 		{"screen empty beats a stale client flag", composerTail(""), kickClientState{ComposerDirty: true}, true, ""},

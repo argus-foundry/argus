@@ -587,7 +587,8 @@ type App struct {
 
 	// kickForced queues explicit requests from either tab. Retries use the
 	// visible pane's current width without automatic dwell/backoff.
-	kickForced map[string]time.Time
+	kickForced    map[string]forcedRerender
+	rerenderPress rerenderPress // last explicit pane/process invocation; UI goroutine only
 
 	// autoRerenderLast/Logged dedupe the [rerender] auto_rerender_on_resize log
 	// line (resize-without-restart); UI goroutine only.
@@ -827,7 +828,7 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 		committedCols:           make(map[string]uint16),
 		committedColsPID:        make(map[string]int),
 		owedAnchors:             make(map[string]owedAnchor),
-		kickForced:              make(map[string]time.Time),
+		kickForced:              make(map[string]forcedRerender),
 		owedFetching:            make(map[string]bool),
 		ptySyncLoopGen:          make(map[string]uint64),
 		wtRoot:                  filepath.Join(db.DataDir(), "worktrees"),
@@ -6324,7 +6325,7 @@ func (a *App) retryForcedRerenders() {
 			a.dropKickWait(taskID)
 			continue
 		}
-		if time.Since(requested) > forcedRetryCap {
+		if time.Since(requested.at) > forcedRetryCap {
 			uxlog.Log("[rerender] hotkey retry gave up task=%s after %s", taskID, forcedRetryCap)
 			a.dropKickWait(taskID)
 			continue
@@ -6340,13 +6341,14 @@ func (a *App) retryForcedRerenders() {
 			if a.heraPage.Machine().Fullscreen() && a.heraPage.FocusedTerminalTaskID() != taskID {
 				continue
 			}
-			if _, _, ok := a.heraPage.PaneSizeForTask(taskID); ok {
+			if _, cols, ok := a.heraPage.PaneSizeForTask(taskID); ok {
 				uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s surface=hera", taskID)
-				a.rerenderHotkeyHera(taskID)
+				a.rerenderRequest(taskID, cols, nil, func() {}, false)
 			}
 		} else if a.mode == modeAgent && a.agentPane.TaskID() == taskID {
 			uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s surface=tasks", taskID)
-			a.rerenderHotkeyClassic()
+			_, cols := a.computePTYSize()
+			a.rerenderRequest(taskID, cols, nil, nil, false)
 		}
 	}
 }
@@ -6355,7 +6357,7 @@ func (a *App) retryForcedRerenders() {
 const forcedRetryCap = 10 * time.Minute
 
 // hotkeyOutcome logs the result of an on-demand re-render and tells the user
-// (status-bar notice). outcome is one of kicked|noop-no-drift|deferred-*|error|...
+// (status-bar notice). outcome is one of kicked|deferred-*|error|...
 func (a *App) hotkeyOutcome(taskID string, cols uint16, outcome, notice string) {
 	uxlog.Log("[rerender] hotkey task=%s cols=%d outcome=%s", taskID, cols, outcome)
 	if notice != "" {
@@ -6364,18 +6366,34 @@ func (a *App) hotkeyOutcome(taskID string, cols uint16, outcome, notice string) 
 }
 
 // forcedDefer queues a request in either tab until its safety blocker clears.
-func (a *App) forcedDefer(taskID string, cols uint16, outcome, notice string) {
+func (a *App) forcedDefer(taskID string, cols uint16, pid int, outcome, notice string) {
+	if outcome == "deferred-busy" || outcome == "deferred-prompt" || outcome == "deferred-draft" {
+		binding := "ctrl+n"
+		if b, ok := a.activeKeymap().BindingFor(keymap.CtxAgent, keymap.ActAgentRerender); ok {
+			binding = b.String()
+		}
+		notice = "press " + binding + " again to force (" + rerenderForceWindow.String() + " window); " + notice
+	}
 	a.hotkeyOutcome(taskID, cols, outcome, "Redraw queued: "+notice)
 	a.setRerenderPending(taskID)
-	if _, ok := a.kickForced[taskID]; !ok {
-		a.kickForced[taskID] = time.Now()
+	request := a.kickForced[taskID]
+	if request.at.IsZero() {
+		request.at = time.Now()
 	}
+	if request.pid == 0 {
+		request.pid = pid
+	}
+	a.kickForced[taskID] = request
 }
 
 // rerenderNow runs the on-demand re-render for taskID at the pane's current
 // width (the agent.rerender hotkey, the palette row and a click on the owed
 // notice all land here). UI goroutine only. Deferred requests retry in either tab.
 func (a *App) rerenderNow(taskID string, cols uint16, scrolled func() bool, onDeferred func()) {
+	a.rerenderRequest(taskID, cols, scrolled, onDeferred, true)
+}
+
+func (a *App) rerenderRequest(taskID string, cols uint16, scrolled func() bool, onDeferred func(), explicit bool) {
 	task, err := a.db.Get(taskID)
 	var sess agent.SessionHandle
 	if err == nil && task != nil {
@@ -6386,7 +6404,26 @@ func (a *App) rerenderNow(taskID string, cols uint16, scrolled func() bool, onDe
 		a.hotkeyOutcome(taskID, cols, "no-session", "No live session to re-render")
 		return
 	}
-	a.kickRerenderCore(task, sess, cols, onDeferred, scrolled, true)
+	if previousPID := a.kickForced[taskID].pid; previousPID > 0 && previousPID != sess.PID() {
+		uxlog.Log("[rerender] queued request dropped task=%s: process changed %d->%d", taskID, previousPID, sess.PID())
+		a.dropKickWait(taskID)
+		if !explicit {
+			return
+		}
+	}
+	override := false
+	if explicit {
+		pane := "tasks"
+		if onDeferred != nil {
+			pane = "hera-agent"
+			if a.heraPage != nil && a.heraPage.CoordPane().TaskID() == taskID && (a.heraPage.AgentPane().TaskID() != taskID || a.heraPage.Machine().State() == hera.FocusCoord) {
+				pane = "hera-coord"
+			}
+		}
+		override = a.rerenderPress.confirm(taskID, pane, sess.PID(), time.Now())
+		uxlog.Log("[rerender] explicit press task=%s pane=%s pid=%d safety_override=%t", taskID, pane, sess.PID(), override)
+	}
+	a.kickRerenderRequest(task, sess, cols, onDeferred, scrolled, true, override)
 }
 
 // rerenderHotkeyClassic is agent.rerender in the Tasks-tab agent view.
@@ -6547,15 +6584,14 @@ func (a *App) maybeKickRerenderGated(task *model.Task, sess agent.SessionHandle,
 	a.kickRerenderCore(task, sess, panelCols, onDeferred, scrolled, false)
 }
 
-// kickRerenderCore is the shared size-drift decision. forced is the on-demand
-// path (the agent.rerender hotkey / a click on the owed notice): it bypasses
-// the attach cache and scroll hold — the debounce never applies to it — and
-// reports every outcome to the user, but it keeps the work-loss safety gates
-// (idle, not blocked on a prompt, no unsent draft), so a
-// forced re-render can never kill an agent mid-tool-call or dismiss a question.
-// A forced call with no drift is a no-op with a status-bar notice. Everything
-// below is byte-identical to the automatic path when forced is false.
+// kickRerenderCore evaluates automatic or safe explicit requests. Only an
+// explicit, confirmed second press enters kickRerenderRequest with override;
+// queued retries always retain busy/prompt/draft protections.
 func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panelCols uint16, onDeferred func(), scrolled func() bool, forced bool) {
+	a.kickRerenderRequest(task, sess, panelCols, onDeferred, scrolled, forced, false)
+}
+
+func (a *App) kickRerenderRequest(task *model.Task, sess agent.SessionHandle, panelCols uint16, onDeferred func(), scrolled func() bool, forced, override bool) {
 	if task == nil || sess == nil || !sess.Alive() {
 		return
 	}
@@ -6581,7 +6617,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 		// An SSE connection publishes the PTY's identity before its output.
 		// A decision based on an unidentified process cannot follow it.
 		if forced {
-			a.forcedDefer(taskID, panelCols, "deferred-connecting", "Waiting for the terminal to connect")
+			a.forcedDefer(taskID, panelCols, pid, "deferred-connecting", "Waiting for the terminal to connect")
 		}
 		if onDeferred != nil {
 			onDeferred()
@@ -6636,9 +6672,18 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 	cfg := a.db.Config()
 	kickTask := *task
 	committedSnapshot := int(a.committedCols[taskID])
-	sig0 := a.composerSignals(taskID, sess, panelCols)
-	keepPlace := a.db.Config().UI.RerenderKeepPlace
+	var sig0 agent.ComposerDraftInput
+	keepPlace := cfg.UI.RerenderKeepPlace && !override
+	if keepPlace {
+		sig0 = a.composerSignals(taskID, sess, panelCols)
+	}
 	scrolled0 := !forced && keepPlace && scrolled != nil && scrolled()
+	decide := func(initCols, committed int, idle, needsInput, scroll, draft bool) agent.RerenderDecision {
+		if forced {
+			return agent.ShouldKickExplicitRerender(true, int(panelCols), idle, false, needsInput, draft, override)
+		}
+		return agent.ShouldKickRerenderKeepPlace(true, initCols, committed, int(panelCols), idle, false, needsInput, scroll, draft)
+	}
 	checkResume := agent.ResumableSessionAvailable
 	if remote, ok := a.runner.(interface {
 		ResumableSessionAvailable(*model.Task, config.Config) (bool, error)
@@ -6649,14 +6694,17 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 	go func() {
 		// RPC calls — must NOT happen on the tview main goroutine.
 		initCols, _ := sess.InitialPTYSize()
-		idle := sess.IsIdle()
-		needsInput := sessionBlockedOnPrompt(taskID, idle)
+		idle, needsInput := true, false
+		if !override {
+			idle = sess.IsIdle()
+			needsInput = sessionBlockedOnPrompt(taskID, idle)
+		}
 		// Read the rendered composer only for a would-be kick with no live
 		// draft-aware bridge to ask: it re-emulates the session's output tail.
 		var probe *draftProbe
 		draft0 := false
 		if keepPlace {
-			if !sig0.BridgeAware && agent.ShouldKickRerender(true, initCols, committedSnapshot, int(panelCols), idle, false, needsInput) == agent.RerenderKick {
+			if !sig0.BridgeAware && decide(initCols, committedSnapshot, idle, needsInput, false, false) == agent.RerenderKick {
 				p := a.probeComposerScreen(sess)
 				probe = &p
 				sig0.ScreenFound, sig0.ScreenHas = p.found, p.has
@@ -6665,7 +6713,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 		}
 		// Transcript probes require filesystem or REST I/O. Only probe a
 		// candidate kick; a changed decision below defers safely for retry.
-		checked := agent.ShouldKickRerenderKeepPlace(true, initCols, committedSnapshot, int(panelCols), idle, false, needsInput, scrolled0, draft0) == agent.RerenderKick
+		checked := decide(initCols, committedSnapshot, idle, needsInput, scrolled0, draft0) == agent.RerenderKick
 		var available bool
 		var transcriptErr error
 		if checked {
@@ -6682,22 +6730,31 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				return
 			}
 			committed := int(a.committedCols[taskID])
-			scrolledNow, draftNow := a.keepPlaceState(taskID, sess, panelCols, scrolled, probe)
+			scrolledNow, draftNow := false, false
+			if !override {
+				scrolledNow, draftNow = a.keepPlaceState(taskID, sess, panelCols, scrolled, probe)
+			} else {
+				uxlog.Log("[rerender] safety override task=%s pid=%d cols=%d: confirmed second press bypasses busy/prompt/draft holds", taskID, pid, panelCols)
+			}
 			if forced {
 				uxlog.Log("[rerender] forced immediate evaluation task=%s cols=%d scroll_hold_bypassed=%t", taskID, panelCols, scrolledNow)
 				scrolledNow = false
 			}
-			decision := agent.ShouldKickRerenderKeepPlace(true, initCols, committed, int(panelCols), idle, false, needsInput, scrolledNow, draftNow)
-			forcedAt := a.kickForced[taskID]
+			decision := decide(initCols, committed, idle, needsInput, scrolledNow, draftNow)
+			forcedAt := a.kickForced[taskID].at
 			if !forced && forcedAt.IsZero() && decision != agent.RerenderDeferScrolled && decision != agent.RerenderDeferDraft {
 				a.dropKickWait(taskID)
 			}
 			switch decision {
 			case agent.RerenderSkip:
+				if !forced && !forcedAt.IsZero() {
+					uxlog.Log("[rerender] automatic no-op preserves queued request task=%s", taskID)
+					return
+				}
 				a.dropKickWait(taskID)
 				a.setRerendering(taskID, false)
 				if forced {
-					a.hotkeyOutcome(taskID, panelCols, "noop-no-drift", "History already matches this width")
+					a.hotkeyOutcome(taskID, panelCols, "unavailable-size", "Waiting for the pane dimensions")
 				}
 				return
 			case agent.RerenderDeferScrolled, agent.RerenderDeferDraft:
@@ -6718,7 +6775,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 					if decision == agent.RerenderDeferDraft {
 						outcome, msg = "deferred-draft", "Unsent text in the composer — re-render waits until it clears"
 					}
-					a.forcedDefer(taskID, panelCols, outcome, msg)
+					a.forcedDefer(taskID, panelCols, pid, outcome, msg)
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6739,7 +6796,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.recordUnreconciledCommittedCols(taskID, panelCols, pid)
 				uxlog.Log("[tui] rerender deferred: task=%s busy (init=%d committed=%d panel=%d)", taskID, initCols, committed, panelCols)
 				if forced {
-					a.forcedDefer(taskID, panelCols, "deferred-busy", "Agent is busy — re-render pending")
+					a.forcedDefer(taskID, panelCols, pid, "deferred-busy", "Agent is busy — re-render pending")
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6754,7 +6811,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.recordUnreconciledCommittedCols(taskID, panelCols, pid)
 				uxlog.Log("[tui] rerender deferred: task=%s blocked on user prompt — preserving question (init=%d committed=%d panel=%d)", taskID, initCols, committed, panelCols)
 				if forced {
-					a.forcedDefer(taskID, panelCols, "deferred-prompt", "Agent is waiting on a question — re-render pending")
+					a.forcedDefer(taskID, panelCols, pid, "deferred-prompt", "Agent is waiting on a question — re-render pending")
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6778,7 +6835,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				if remoteOwner {
 					rows, _ := a.spawnPTYSize(taskID)
 					options := apiclient.RerenderResizeOptions{
-						ExpectedPID: pid, CommittedCols: a.committedCols[taskID], RerenderNow: forced,
+						ExpectedPID: pid, CommittedCols: a.committedCols[taskID], RerenderNow: forced, RerenderForce: override,
 						ScrolledUp: scrolledNow, ComposerDirty: draftNow,
 					}
 					go func() {
@@ -6886,9 +6943,11 @@ func (a *App) handleRemoteRerenderResult(taskID string, cols uint16, pid int, fo
 	a.recordUnreconciledCommittedCols(taskID, cols, pid)
 	if forced {
 		if !forcedAt.IsZero() {
-			a.kickForced[taskID] = forcedAt
+			request := a.kickForced[taskID]
+			request.at = forcedAt
+			a.kickForced[taskID] = request
 		}
-		a.forcedDefer(taskID, cols, "deferred-"+reason, notice)
+		a.forcedDefer(taskID, cols, pid, "deferred-"+reason, notice)
 	}
 	if onDeferred != nil {
 		onDeferred()

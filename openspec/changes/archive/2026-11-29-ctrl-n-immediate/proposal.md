@@ -6,7 +6,8 @@ Ctrl+N is an explicit request to repair the current pane, but the automatic rere
 
 - Bypass the scrolled-up hold for explicit rerenders in Tasks and Hera, including remote TUI requests.
 - Queue blocked explicit requests in either tab and retry on each UI tick without automatic dwell or backoff.
-- Preserve automatic rerender timing and work-loss protections pending the coordinator's safety decision.
+- Preserve automatic rerender gates; let a second explicit press within three seconds override busy/prompt/draft holds on the same pane and process.
+- Always restart explicit requests at the current pane width, even when the width matches.
 - Log the forced immediate path and cover it with regression tests.
 
 ## Capabilities

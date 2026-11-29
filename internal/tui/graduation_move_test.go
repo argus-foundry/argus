@@ -38,7 +38,7 @@ func TestPendingGraduate_DeferredForcedRetryDropped(t *testing.T) {
 		app.mu.Unlock()
 		app.mode = modeAgent
 		app.agentPane.SetTaskID(id)
-		app.kickForced[id] = time.Now()
+		app.kickForced[id] = forcedRerender{at: time.Now()}
 		app.kickWait[id] = time.Now().Add(-time.Minute)
 		delete(app.kickRetryAfter, id)
 	}

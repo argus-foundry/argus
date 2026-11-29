@@ -448,7 +448,7 @@ func TestAgentRerender_DefaultCtrlN(t *testing.T) {
 	got, ok := km.Resolve(CtxAgent, ev(tcell.KeyCtrlN, 0, 0))
 	testutil.True(t, ok)
 	testutil.Equal(t, got, ActAgentRerender)
-	testutil.Equal(t, km.ActionLabel(ActAgentRerender), "re-render at this width")
+	testutil.Equal(t, km.ActionLabel(ActAgentRerender), "re-render (twice to force)")
 }
 
 func TestAgentRerender_NoDefaultCollision(t *testing.T) {
