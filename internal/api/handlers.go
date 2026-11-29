@@ -1712,6 +1712,9 @@ func (s *Server) maybeKickRerender(taskID string, rows, cols uint16) bool {
 // keep-place gate that held an otherwise-eligible kick ("draft" or "scrolled")
 // so the client knows it owes a same-size retry; it is empty otherwise.
 func (s *Server) evalKickRerender(taskID string, rows, cols uint16, cs kickClientState) (kicked bool, deferred string) {
+	if cs.RerenderNow {
+		uxlog.Log("[rerender] forced immediate owner evaluation task=%s cols=%d expected_pid=%d scroll_hold_bypassed=%t", taskID, cols, cs.ExpectedPID, cs.ScrolledUp)
+	}
 	sess := s.runner.Get(taskID)
 	if s.runner.HasPendingRestart(taskID) {
 		return false, cs.deferReason("restarting")
@@ -2832,7 +2835,7 @@ func (s *Server) keepPlaceHold(taskID string, sess agent.SessionHandle, cols uin
 	switch {
 	case has:
 		reason = "draft"
-	case cs.ScrolledUp:
+	case cs.ScrolledUp && !cs.RerenderNow:
 		reason = "scrolled"
 	default:
 		return false, ""

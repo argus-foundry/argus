@@ -243,7 +243,7 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+t`              | Browse the current task's registered artifacts (intercepted before PTY input) |
 | `ctrl+r`              | Switch Claude session (searchable picker of this task's conversations; resumes the chosen one). Claude backends only |
 | `ctrl+p`              | Open PR for the worktree branch in browser (via `gh pr view --web`)       |
-| `ctrl+n`              | Re-render at this width: kill + `--resume` the agent so its history reprints at the current pane width. A width change alone only resizes the PTY; when history is owed a re-render the pane's top border shows `width changed · ctrl+n re-render` (clicking it does the same). Busy / prompt-blocked / scrolled-up / unsent-draft agents defer; no drift is a no-op. Also in the Projects view when a terminal pane is focused, and in the command palette |
+| `ctrl+n`              | Re-render at this width: kill + `--resume` the agent so its history reprints at the current pane width. A width change alone only resizes the PTY; when history is owed a re-render the pane's top border shows `width changed · ctrl+n re-render` (clicking it does the same). Ignores scroll position and automatic retry delays; busy / prompt-blocked / unsent-draft agents queue and retry on each UI tick in both Tasks and Projects. No drift is a no-op. Also in the command palette |
 | `ctrl+y`              | Copy agent-staged text; flashes "Nothing to copy" if no payload is pending (always intercepted — never sent to the PTY) |
 | `Shift+↑` / `Shift+↓` | Scroll terminal (with acceleration)                                       |
 

@@ -8,10 +8,13 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/app/agentview"
 	"github.com/argus-foundry/argus/internal/bridge"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/argus/internal/tui/hera"
+	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
@@ -172,8 +175,8 @@ func TestRerenderNow_OldExitDoesNotClobberManualResume(t *testing.T) {
 	testutil.Equal(t, stored.AgentPID, replacement.pid)
 }
 
-// The hotkey bypasses the attach cache (a second press at the same width is not
-// swallowed as "unchanged"), but never the safety gates.
+// The hotkey bypasses the attach cache and scroll hold, but retains work-loss
+// protections for prompts, busy sessions and unsent drafts.
 func TestRerenderNow_PromptBlocked_Defers(t *testing.T) {
 	r := newNowRig(t, "hk-prompt", 20)
 	logPath := agent.SessionLogPath(r.task.ID)
@@ -194,10 +197,21 @@ func TestRerenderNow_Busy_Defers(t *testing.T) {
 	testutil.False(t, r.sess.stopCalled.Load())
 }
 
-func TestRerenderNow_ScrolledUp_Defers(t *testing.T) {
-	r := newNowRig(t, "hk-scroll", 20)
-	r.press(t, 100, func() bool { return true }, nil, "deferred-scrolled")
-	testutil.False(t, r.sess.stopCalled.Load())
+func TestRerenderNow_ScrolledUp_KicksImmediately(t *testing.T) {
+	for _, heraPane := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Tasks", true: "Hera"}[heraPane], func(t *testing.T) {
+			r := newNowRig(t, "hk-scroll", 20)
+			var onDeferred func()
+			if heraPane {
+				onDeferred = func() { t.Error("forced scroll repair deferred") }
+			}
+			readUI(t, r.app.tapp, func() {
+				r.app.kickRetryAfter[r.task.ID] = time.Now().Add(time.Hour)
+			})
+			r.press(t, 100, func() bool { return true }, onDeferred, "kicked")
+			waitRerender(t, r.sess.stopCalled.Load)
+		})
+	}
 }
 
 func TestRerenderNow_Draft_Defers(t *testing.T) {
@@ -209,18 +223,103 @@ func TestRerenderNow_Draft_Defers(t *testing.T) {
 	testutil.False(t, r.sess.stopCalled.Load())
 }
 
-// A Hera-pane hotkey passes a no-op onDeferred: it must not arm the Tasks-view
-// kickWait retry (that would later re-fire when the task opens in the Tasks tab).
-func TestRerenderNow_HeraCaller_DoesNotArmTasksRetry(t *testing.T) {
+// A Hera-pane request enters the shared forced queue, independently of the
+// automatic Tasks-view keep-place retry.
+func TestRerenderNow_HeraCaller_QueuesRetry(t *testing.T) {
 	r := newNowRig(t, "hk-hera", 20)
 	r.sess.idle = false
 	r.press(t, 100, nil, func() {}, "deferred-busy")
 	readUI(t, r.app.tapp, func() {
 		_, forced := r.app.kickForced[r.task.ID]
 		_, waiting := r.app.kickWait[r.task.ID]
-		testutil.False(t, forced)
+		testutil.True(t, forced)
 		testutil.False(t, waiting)
 	})
+}
+
+func TestRerenderNow_QueueKeepsOriginalDeadline(t *testing.T) {
+	r := newNowRig(t, "hk-deadline", 20)
+	requested := time.Now().Add(-time.Minute)
+	readUI(t, r.app.tapp, func() {
+		r.app.kickForced[r.task.ID] = requested
+	})
+	r.sess.idle = false
+	r.press(t, 100, nil, nil, "deferred-busy")
+	readUI(t, r.app.tapp, func() {
+		testutil.Equal(t, r.app.kickForced[r.task.ID], requested)
+		testutil.Contains(t, r.app.header.Notice(), "Redraw queued")
+	})
+}
+
+func TestRerenderNow_AutomaticBusyEvaluationKeepsQueuedRequest(t *testing.T) {
+	r := newNowRig(t, "hk-auto-queue", 20)
+	r.sess.idle = false
+	r.press(t, 100, nil, nil, "deferred-busy")
+	readUI(t, r.app.tapp, func() {
+		r.app.maybeKickRerenderAtWidth(r.task, r.sess, 120, nil)
+	})
+	waitRerender(t, func() bool { return strings.Contains(r.logged(), "panel=120") })
+	readUI(t, r.app.tapp, func() {
+		_, queued := r.app.kickForced[r.task.ID]
+		testutil.True(t, queued)
+	})
+}
+
+func TestRerenderNow_QueuedRetryWaitsForVisibleUnreservedPane(t *testing.T) {
+	for _, inFlight := range []bool{false, true} {
+		t.Run(map[bool]string{false: "hidden", true: "restart in flight"}[inFlight], func(t *testing.T) {
+			r := newNowRig(t, "hk-held", 20)
+			readUI(t, r.app.tapp, func() {
+				r.app.kickForced[r.task.ID] = time.Now()
+				if inFlight {
+					r.app.mode = modeAgent
+					r.app.agentState.Reset(r.task.ID, r.task.Name)
+					r.app.agentPane.SetTaskID(r.task.ID)
+					r.app.pendingRerenderRestart[r.task.ID] = 1
+				}
+				r.app.retryForcedRerenders()
+				_, queued := r.app.kickForced[r.task.ID]
+				testutil.True(t, queued)
+			})
+			testutil.False(t, r.sess.stopCalled.Load())
+			testutil.False(t, strings.Contains(r.logged(), "retrying deferred hotkey"))
+		})
+	}
+}
+
+func TestRerenderNow_HeraQueuedRetryUsesPaneWidth(t *testing.T) {
+	r := newNowRig(t, "hk-hera-retry", 20)
+	d := r.app.db.(*db.DB)
+	o, err := d.CreateHeraOrchestrator("rerender", "")
+	testutil.NoError(t, err)
+	_, _, err = d.CreateHeraRoleWithBinding(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator}, r.task.ID, r.task.Worktree)
+	testutil.NoError(t, err)
+	readUI(t, r.app.tapp, func() {
+		r.app.header.SetTab(widget.TabHera)
+		r.app.heraPage.SetSessionResolver(func(string) agentview.TerminalAdapter { return r.sess })
+		r.app.heraPage.Refresh()
+		testutil.True(t, r.app.heraPage.SelectOrch(o.ID))
+		r.app.heraPage.CoordPane().SetRect(0, 0, 102, 26)
+		r.app.heraPage.CoordPane().Draw(r.app.screen)
+		_, cols, ok := r.app.heraPage.PaneSizeForTask(r.task.ID)
+		testutil.True(t, ok)
+		testutil.Equal(t, cols, uint16(100))
+	})
+	r.sess.idle = false
+	r.press(t, 100, nil, func() {}, "deferred-busy")
+	r.sess.idle = true
+	readUI(t, r.app.tapp, func() {
+		r.app.kickRetryAfter[r.task.ID] = time.Now().Add(time.Hour)
+		r.app.heraPage.Machine().SetRegion(hera.FocusAgent)
+		r.app.heraPage.Machine().ToggleFullscreen()
+		r.app.retryForcedRerenders()
+		testutil.False(t, strings.Contains(r.logged(), "surface=hera"))
+		r.app.heraPage.Machine().SetRegion(hera.FocusCoord)
+		r.app.retryForcedRerenders()
+	})
+	waitRerender(t, r.sess.stopCalled.Load)
+	testutil.Contains(t, r.logged(), "surface=hera")
+	testutil.Contains(t, r.logged(), "cols=100 outcome=kicked")
 }
 
 // A deferred Tasks-view hotkey re-render is retried forced (automatic kick off)
@@ -231,17 +330,19 @@ func TestRerenderNow_DeferredRetryRunsForced(t *testing.T) {
 	r.press(t, 100, nil, nil, "deferred-busy")
 	r.sess.idle = true
 	readUI(t, r.app.tapp, func() {
+		r.app.mode = modeAgent
+		r.app.agentState.Reset(r.task.ID, r.task.Name)
 		r.app.agentPane.SetTaskID(r.task.ID)
-		r.app.kickWait[r.task.ID] = time.Now().Add(-2 * time.Second)
-		r.app.kickRetryAfter[r.task.ID] = time.Time{}
-		r.app.retryDeferredKick(r.task.ID)
+		r.app.kickWait[r.task.ID] = time.Now()
+		r.app.kickRetryAfter[r.task.ID] = time.Now().Add(time.Hour)
+		r.app.retryForcedRerenders()
 	})
 	waitRerender(t, func() bool { return strings.Contains(r.logged(), "retrying deferred hotkey re-render") })
+	waitRerender(t, r.sess.stopCalled.Load)
 	// Past the cap: dropped, never retried.
 	readUI(t, r.app.tapp, func() {
 		r.app.kickForced[r.task.ID] = time.Now().Add(-2 * forcedRetryCap)
-		r.app.kickWait[r.task.ID] = time.Now().Add(-2 * time.Second)
-		r.app.retryDeferredKick(r.task.ID)
+		r.app.retryForcedRerenders()
 		_, still := r.app.kickForced[r.task.ID]
 		testutil.False(t, still)
 	})

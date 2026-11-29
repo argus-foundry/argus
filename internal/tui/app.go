@@ -585,9 +585,8 @@ type App struct {
 	// retry through their own onDeferred path instead.
 	kickWait map[string]time.Time
 
-	// kickForced marks Tasks-view deferrals that came from the on-demand
-	// re-render (value = first deferral time, for forcedRetryCap) so
-	// retryDeferredKick re-runs them forced even with the automatic kick off.
+	// kickForced queues explicit requests from either tab. Retries use the
+	// visible pane's current width without automatic dwell/backoff.
 	kickForced map[string]time.Time
 
 	// autoRerenderLast/Logged dedupe the [rerender] auto_rerender_on_resize log
@@ -1929,6 +1928,7 @@ func (a *App) onTick() {
 		// objects when streams are failing (connect→EOF→removeSessionStreamLost
 		// deletes from client map → next Get creates fresh session with empty
 		// buffer → SetSession resets emulator → "Waiting for output..." flash).
+		a.retryForcedRerenders()
 		if taskID != "" {
 			a.retryDeferredKick(taskID)
 			// Feed the bound task's status so the pane can suppress the
@@ -6276,6 +6276,9 @@ func (a *App) dropKickWait(taskID string) {
 // agent view: once the pane is at the bottom and the composer clear for a
 // KickDebounce dwell, the ordinary size-drift decision runs again.
 func (a *App) retryDeferredKick(taskID string) {
+	if _, forced := a.kickForced[taskID]; forced {
+		return // explicit requests have their own immediate retry path
+	}
 	// Idle tick: nothing is armed, so this is one map lookup — no runner, DB,
 	// RPC or file access on the 1s tick for the (usual) undeferred task.
 	clearedAt, waiting := a.kickWait[taskID]
@@ -6308,22 +6311,44 @@ func (a *App) retryDeferredKick(taskID string) {
 	if err != nil || task == nil {
 		return
 	}
-	if forcedAt, forced := a.kickForced[taskID]; forced {
-		// A deferred hotkey re-render keeps retrying even with the automatic kick
-		// off, but only for forcedRetryCap so a perpetually busy agent isn't polled
-		// forever; the safety gates still apply on every attempt.
-		if time.Since(forcedAt) > forcedRetryCap {
-			uxlog.Log("[rerender] hotkey retry gave up task=%s after %s", taskID, forcedRetryCap)
-			delete(a.kickForced, taskID)
-			return
-		}
-		uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s", taskID)
-		_, panelCols := a.computePTYSize()
-		a.kickRerenderCore(task, sess, panelCols, nil, func() bool { return a.agentPane.ScrollOffset() > 0 }, true)
-		return
-	}
 	uxlog.Log("[rerender] retrying deferred kick task=%s: pane at the bottom and composer clear", taskID)
 	a.maybeKickRerender(task, sess)
+}
+
+// retryForcedRerenders runs on the UI tick. Hidden panes wait until visible;
+// explicit requests never inherit automatic scroll/dwell/backoff timing.
+func (a *App) retryForcedRerenders() {
+	for taskID, requested := range a.kickForced {
+		if a.graduationPendingQuiet(taskID) {
+			uxlog.Log("[rerender] queued hotkey dropped task=%s: graduation restart pending", taskID)
+			a.dropKickWait(taskID)
+			continue
+		}
+		if time.Since(requested) > forcedRetryCap {
+			uxlog.Log("[rerender] hotkey retry gave up task=%s after %s", taskID, forcedRetryCap)
+			a.dropKickWait(taskID)
+			continue
+		}
+		if a.hasPendingRerenderRestart(taskID) {
+			continue
+		}
+		if a.heraViewActive() && a.heraPage != nil {
+			if !a.heraPage.RerenderAllowed(taskID) {
+				a.dropKickWait(taskID)
+				continue
+			}
+			if a.heraPage.Machine().Fullscreen() && a.heraPage.FocusedTerminalTaskID() != taskID {
+				continue
+			}
+			if _, _, ok := a.heraPage.PaneSizeForTask(taskID); ok {
+				uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s surface=hera", taskID)
+				a.rerenderHotkeyHera(taskID)
+			}
+		} else if a.mode == modeAgent && a.agentPane.TaskID() == taskID {
+			uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s surface=tasks", taskID)
+			a.rerenderHotkeyClassic()
+		}
+	}
 }
 
 // forcedRetryCap bounds how long a deferred hotkey re-render keeps retrying.
@@ -6338,32 +6363,18 @@ func (a *App) hotkeyOutcome(taskID string, cols uint16, outcome, notice string) 
 	}
 }
 
-// forcedDefer records a deferred on-demand re-render: log + notice, the
-// "Re-render pending" border status, and — for the Tasks view only
-// (classic, no caller retry of its own) — arm the kickWait retry so it fires
-// once the blocker clears. retryLater spaces busy/prompt/draft retries by
-// hera.KickRetryInterval so they don't poll every tick.
-func (a *App) forcedDefer(taskID string, cols uint16, classic bool, outcome, notice string, retryLater bool) {
-	a.hotkeyOutcome(taskID, cols, outcome, notice)
+// forcedDefer queues a request in either tab until its safety blocker clears.
+func (a *App) forcedDefer(taskID string, cols uint16, outcome, notice string) {
+	a.hotkeyOutcome(taskID, cols, outcome, "Redraw queued: "+notice)
 	a.setRerenderPending(taskID)
-	if !classic {
-		return
-	}
 	if _, ok := a.kickForced[taskID]; !ok {
 		a.kickForced[taskID] = time.Now()
-	}
-	if _, waiting := a.kickWait[taskID]; !waiting {
-		a.kickWait[taskID] = time.Time{}
-	}
-	if retryLater {
-		a.kickRetryAfter[taskID] = time.Now().Add(hera.KickRetryInterval)
 	}
 }
 
 // rerenderNow runs the on-demand re-render for taskID at the pane's current
 // width (the agent.rerender hotkey, the palette row and a click on the owed
-// notice all land here). UI goroutine only. onDeferred nil = Tasks-view caller
-// (kickWait retry); non-nil (a no-op for Hera panes) = no automatic retry.
+// notice all land here). UI goroutine only. Deferred requests retry in either tab.
 func (a *App) rerenderNow(taskID string, cols uint16, scrolled func() bool, onDeferred func()) {
 	task, err := a.db.Get(taskID)
 	var sess agent.SessionHandle
@@ -6371,6 +6382,7 @@ func (a *App) rerenderNow(taskID string, cols uint16, scrolled func() bool, onDe
 		sess = a.runner.Get(taskID)
 	}
 	if task == nil || sess == nil || !sess.Alive() {
+		a.dropKickWait(taskID)
 		a.hotkeyOutcome(taskID, cols, "no-session", "No live session to re-render")
 		return
 	}
@@ -6537,9 +6549,9 @@ func (a *App) maybeKickRerenderGated(task *model.Task, sess agent.SessionHandle,
 
 // kickRerenderCore is the shared size-drift decision. forced is the on-demand
 // path (the agent.rerender hotkey / a click on the owed notice): it bypasses
-// ONLY the same-width attach cache — the debounce never applies to it — and
-// reports every outcome to the user, but it NEVER bypasses the safety gates
-// (idle, not blocked on a prompt, pane at the bottom, no unsent draft), so a
+// the attach cache and scroll hold — the debounce never applies to it — and
+// reports every outcome to the user, but it keeps the work-loss safety gates
+// (idle, not blocked on a prompt, no unsent draft), so a
 // forced re-render can never kill an agent mid-tool-call or dismiss a question.
 // A forced call with no drift is a no-op with a status-bar notice. Everything
 // below is byte-identical to the automatic path when forced is false.
@@ -6569,7 +6581,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 		// An SSE connection publishes the PTY's identity before its output.
 		// A decision based on an unidentified process cannot follow it.
 		if forced {
-			a.forcedDefer(taskID, panelCols, onDeferred == nil, "deferred-connecting", "Waiting for the terminal to connect", true)
+			a.forcedDefer(taskID, panelCols, "deferred-connecting", "Waiting for the terminal to connect")
 		}
 		if onDeferred != nil {
 			onDeferred()
@@ -6626,7 +6638,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 	committedSnapshot := int(a.committedCols[taskID])
 	sig0 := a.composerSignals(taskID, sess, panelCols)
 	keepPlace := a.db.Config().UI.RerenderKeepPlace
-	scrolled0 := keepPlace && scrolled != nil && scrolled()
+	scrolled0 := !forced && keepPlace && scrolled != nil && scrolled()
 	checkResume := agent.ResumableSessionAvailable
 	if remote, ok := a.runner.(interface {
 		ResumableSessionAvailable(*model.Task, config.Config) (bool, error)
@@ -6671,13 +6683,18 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 			}
 			committed := int(a.committedCols[taskID])
 			scrolledNow, draftNow := a.keepPlaceState(taskID, sess, panelCols, scrolled, probe)
+			if forced {
+				uxlog.Log("[rerender] forced immediate evaluation task=%s cols=%d scroll_hold_bypassed=%t", taskID, panelCols, scrolledNow)
+				scrolledNow = false
+			}
 			decision := agent.ShouldKickRerenderKeepPlace(true, initCols, committed, int(panelCols), idle, false, needsInput, scrolledNow, draftNow)
 			forcedAt := a.kickForced[taskID]
-			if decision != agent.RerenderDeferScrolled && decision != agent.RerenderDeferDraft {
+			if !forced && forcedAt.IsZero() && decision != agent.RerenderDeferScrolled && decision != agent.RerenderDeferDraft {
 				a.dropKickWait(taskID)
 			}
 			switch decision {
 			case agent.RerenderSkip:
+				a.dropKickWait(taskID)
 				a.setRerendering(taskID, false)
 				if forced {
 					a.hotkeyOutcome(taskID, panelCols, "noop-no-drift", "History already matches this width")
@@ -6701,7 +6718,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 					if decision == agent.RerenderDeferDraft {
 						outcome, msg = "deferred-draft", "Unsent text in the composer — re-render waits until it clears"
 					}
-					a.forcedDefer(taskID, panelCols, onDeferred == nil, outcome, msg, decision == agent.RerenderDeferDraft)
+					a.forcedDefer(taskID, panelCols, outcome, msg)
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6722,7 +6739,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.recordUnreconciledCommittedCols(taskID, panelCols, pid)
 				uxlog.Log("[tui] rerender deferred: task=%s busy (init=%d committed=%d panel=%d)", taskID, initCols, committed, panelCols)
 				if forced {
-					a.forcedDefer(taskID, panelCols, onDeferred == nil, "deferred-busy", "Agent is busy — re-render pending", true)
+					a.forcedDefer(taskID, panelCols, "deferred-busy", "Agent is busy — re-render pending")
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6737,7 +6754,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.recordUnreconciledCommittedCols(taskID, panelCols, pid)
 				uxlog.Log("[tui] rerender deferred: task=%s blocked on user prompt — preserving question (init=%d committed=%d panel=%d)", taskID, initCols, committed, panelCols)
 				if forced {
-					a.forcedDefer(taskID, panelCols, onDeferred == nil, "deferred-prompt", "Agent is waiting on a question — re-render pending", true)
+					a.forcedDefer(taskID, panelCols, "deferred-prompt", "Agent is waiting on a question — re-render pending")
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6794,7 +6811,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.statusbar.SetInfo("Re-rendering at full width…")
 				if forced {
 					uxlog.Log("[rerender] hotkey task=%s cols=%d outcome=kicked", taskID, panelCols)
-					delete(a.kickForced, taskID)
+					a.dropKickWait(taskID)
 				}
 				a.pendingRerenderRestart[taskID] = generation
 				// Cooperative repair preserves descendants; an unresponsive
@@ -6824,7 +6841,7 @@ func (a *App) handleRemoteRerenderResult(taskID string, cols uint16, pid int, fo
 	reason := "unavailable"
 	if err == nil {
 		if resp.Rerendered {
-			delete(a.kickForced, taskID)
+			a.dropKickWait(taskID)
 			if forced {
 				a.hotkeyOutcome(taskID, cols, "kicked", "Re-rendering at full width…")
 			}
@@ -6871,7 +6888,7 @@ func (a *App) handleRemoteRerenderResult(taskID string, cols uint16, pid int, fo
 		if !forcedAt.IsZero() {
 			a.kickForced[taskID] = forcedAt
 		}
-		a.forcedDefer(taskID, cols, onDeferred == nil, "deferred-"+reason, notice, reason != "scrolled")
+		a.forcedDefer(taskID, cols, "deferred-"+reason, notice)
 	}
 	if onDeferred != nil {
 		onDeferred()

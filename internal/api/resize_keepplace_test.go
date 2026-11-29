@@ -91,6 +91,8 @@ func TestResizeKeepPlace_Gates(t *testing.T) {
 		wantDeferred string
 	}{
 		{"scrolled up defers", nil, kickClientState{ScrolledUp: true}, false, "scrolled"},
+		{"explicit request ignores scroll", nil, kickClientState{RerenderNow: true, ScrolledUp: true}, true, ""},
+		{"explicit scroll request preserves draft", composerTail("save my text"), kickClientState{RerenderNow: true, ScrolledUp: true}, false, "draft"},
 		{"client flag defers", nil, kickClientState{ComposerDirty: true}, false, "draft"},
 		{"screen text defers without a flag", composerTail("fix the bug"), kickClientState{}, false, "draft"},
 		{"screen empty beats a stale client flag", composerTail(""), kickClientState{ComposerDirty: true}, true, ""},
@@ -163,7 +165,7 @@ func TestRemoteRerenderThroughResize(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.False(t, ordinaryRepeat.Rerendered)
 		explicitRepeat, err := c.ResizeForRerender(t.Context(), task.ID, 24, 120, apiclient.RerenderResizeOptions{
-			ExpectedPID: runner.sess.PID(), RerenderNow: true,
+			ExpectedPID: runner.sess.PID(), RerenderNow: true, ScrolledUp: true,
 		})
 		testutil.NoError(t, err)
 		testutil.True(t, explicitRepeat.Rerendered)
