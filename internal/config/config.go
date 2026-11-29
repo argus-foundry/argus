@@ -9,26 +9,34 @@ import (
 type Config struct {
 	// MCPPort is the daemon's actual listener port for task launch. It is runtime
 	// only; the configured KB.HTTPPort may differ when the listener retries.
-	MCPPort        int                  `toml:"-"`
-	Defaults       Defaults             `toml:"defaults"`
-	Backends       map[string]Backend   `toml:"backends"`
-	Projects       map[string]Project   `toml:"projects"`
-	Keybindings    Keybindings          `toml:"keybindings"`
-	UI             UIConfig             `toml:"ui"`
-	Sandbox        SandboxConfig        `toml:"sandbox"`
-	KB             KBConfig             `toml:"kb"`
-	API            APIConfig            `toml:"api"`
-	Voice          VoiceConfig          `toml:"voice"`
-	Hera           HeraConfig           `toml:"hera"`
-	Resident       ResidentConfig       `toml:"resident"`
-	DevStack       DevStackConfig       `toml:"devstack"`
-	BounceRecovery BounceRecoveryConfig `toml:"bounce_recovery"`
-	Supervisor     SupervisorConfig     `toml:"supervisor"`
-	Bridge         BridgeConfig         `toml:"bridge"`
-	Argus          ArgusConfig          `toml:"argus"`
-	Secrets        SecretsConfig        `toml:"secrets"`
-	Git            GitConfig            `toml:"git"`
-	Agents         AgentsConfig         `toml:"agents"`
+	MCPPort int `toml:"-"`
+	// ConfigFileError is runtime-only: FileLoader.Apply sets it to the load
+	// error when config.toml is present but rejected (unreadable, a syntax
+	// error, or a validation failure) and clears it otherwise; a missing file
+	// is not an error. Agent launches read it to fail commit signing closed
+	// instead of running the default inherit policy (personal-key prompts),
+	// and the TUI shows it as a persistent warning
+	// (fail-closed-signing-on-bad-config). Served by GET /api/config.
+	ConfigFileError string               `toml:"-"`
+	Defaults        Defaults             `toml:"defaults"`
+	Backends        map[string]Backend   `toml:"backends"`
+	Projects        map[string]Project   `toml:"projects"`
+	Keybindings     Keybindings          `toml:"keybindings"`
+	UI              UIConfig             `toml:"ui"`
+	Sandbox         SandboxConfig        `toml:"sandbox"`
+	KB              KBConfig             `toml:"kb"`
+	API             APIConfig            `toml:"api"`
+	Voice           VoiceConfig          `toml:"voice"`
+	Hera            HeraConfig           `toml:"hera"`
+	Resident        ResidentConfig       `toml:"resident"`
+	DevStack        DevStackConfig       `toml:"devstack"`
+	BounceRecovery  BounceRecoveryConfig `toml:"bounce_recovery"`
+	Supervisor      SupervisorConfig     `toml:"supervisor"`
+	Bridge          BridgeConfig         `toml:"bridge"`
+	Argus           ArgusConfig          `toml:"argus"`
+	Secrets         SecretsConfig        `toml:"secrets"`
+	Git             GitConfig            `toml:"git"`
+	Agents          AgentsConfig         `toml:"agents"`
 	// CacheDirs maps a TARGET environment-variable name to a subdirectory name
 	// under `~/.argus/cache/`, shared across every worktree of every task —
 	// the opt-in, project-configurable generalization of the GOCACHE /

@@ -20,6 +20,13 @@ func writeFile(t *testing.T, contents string) string {
 	return path
 }
 
+// withoutFileError drops the runtime ConfigFileError a rejected file sets, so
+// "returns base otherwise unchanged" assertions compare everything else.
+func withoutFileError(c Config) Config {
+	c.ConfigFileError = ""
+	return c
+}
+
 func TestFileLoader_NilAndEmptyAreNoOps(t *testing.T) {
 	base := DefaultConfig()
 
@@ -389,7 +396,7 @@ func TestFileLoader_ParseErrorLeavesBaseUnchanged(t *testing.T) {
 
 	got := l.Apply(base)
 
-	testutil.DeepEqual(t, got, base)
+	testutil.DeepEqual(t, withoutFileError(got), base)
 	if l.Err() == nil {
 		t.Fatal("expected a parse error")
 	}
@@ -397,7 +404,7 @@ func TestFileLoader_ParseErrorLeavesBaseUnchanged(t *testing.T) {
 
 	// Second call on the same broken file: cache hit, decode fails again, but
 	// the error is already set so it is not re-logged. Still returns base.
-	testutil.DeepEqual(t, l.Apply(base), base)
+	testutil.DeepEqual(t, withoutFileError(l.Apply(base)), base)
 	testutil.Contains(t, l.Err().Error(), "parsing")
 }
 
@@ -408,7 +415,7 @@ func TestFileLoader_RecoversAfterParseErrorFixed(t *testing.T) {
 	l := NewFileLoader(path)
 	base := DefaultConfig()
 
-	testutil.DeepEqual(t, l.Apply(base), base)
+	testutil.DeepEqual(t, withoutFileError(l.Apply(base)), base)
 	if l.Err() == nil {
 		t.Fatal("expected a parse error before the fix")
 	}
@@ -583,7 +590,7 @@ func TestFileLoader_ReadErrorSurfaced(t *testing.T) {
 
 	got := l.Apply(base)
 
-	testutil.DeepEqual(t, got, base)
+	testutil.DeepEqual(t, withoutFileError(got), base)
 	if l.Err() == nil {
 		t.Fatal("expected a read error for a directory path")
 	}
@@ -591,7 +598,7 @@ func TestFileLoader_ReadErrorSurfaced(t *testing.T) {
 
 	// A second call with the same persistent error exercises the
 	// already-errored (no re-log) branch and must stay consistent.
-	testutil.DeepEqual(t, l.Apply(base), base)
+	testutil.DeepEqual(t, withoutFileError(l.Apply(base)), base)
 	testutil.Contains(t, l.Err().Error(), "reading")
 }
 
@@ -604,7 +611,7 @@ func TestFileLoader_StatErrorSurfaced(t *testing.T) {
 
 	got := l.Apply(base)
 
-	testutil.DeepEqual(t, got, base)
+	testutil.DeepEqual(t, withoutFileError(got), base)
 	if l.Err() == nil {
 		t.Fatal("expected a stat error for a path under a regular file")
 	}
@@ -657,4 +664,55 @@ strategy = "headroom"
 	testutil.Equal(t, got.BackendRouting.Strategy, StrategyHeadroom)
 	testutil.DeepEqual(t, got.BackendRouting.Tiers, dbTiers)
 	testutil.Equal(t, l.DefinesBackendRoutingTiers(), false)
+}
+
+// TestFileLoader_ConfigFileError pins fail-closed-signing-on-bad-config: a
+// present-but-rejected file reports its load error on the returned Config so
+// every launch path sees it through the same db.Config() read, while a
+// missing file (not an error) and a loaded file leave it empty.
+func TestFileLoader_ConfigFileError(t *testing.T) {
+	base := DefaultConfig()
+	t.Run("syntax error", func(t *testing.T) {
+		path := writeFile(t, "not = = valid [[[")
+		got := NewFileLoader(path).Apply(base)
+		testutil.Contains(t, got.ConfigFileError, path)
+		testutil.Contains(t, got.ConfigFileError, "parsing")
+		got.ConfigFileError = ""
+		testutil.DeepEqual(t, got, base)
+	})
+	t.Run("git validation failure", func(t *testing.T) {
+		path := writeFile(t, "[git]\nagent_commit_signing = \"agent-key\"\n")
+		got := NewFileLoader(path).Apply(base)
+		testutil.Contains(t, got.ConfigFileError, "git.agent_signing_key")
+		testutil.Equal(t, got.Git.AgentCommitSigning, base.Git.AgentCommitSigning)
+	})
+	t.Run("unreadable file", func(t *testing.T) {
+		got := NewFileLoader(t.TempDir()).Apply(base)
+		testutil.Contains(t, got.ConfigFileError, "reading")
+	})
+	t.Run("stat error", func(t *testing.T) {
+		got := NewFileLoader(filepath.Join(writeFile(t, ""), "child.toml")).Apply(base)
+		testutil.Contains(t, got.ConfigFileError, "stat")
+	})
+	t.Run("missing file", func(t *testing.T) {
+		stale := base
+		stale.ConfigFileError = "stale"
+		got := NewFileLoader(filepath.Join(t.TempDir(), FileName)).Apply(stale)
+		testutil.Equal(t, got.ConfigFileError, "")
+	})
+	t.Run("fixed file clears it", func(t *testing.T) {
+		path := writeFile(t, "not = = valid [[[")
+		l := NewFileLoader(path)
+		testutil.Contains(t, l.Apply(base).ConfigFileError, "parsing")
+		testutil.NoError(t, os.WriteFile(path, []byte("[ui]\ntheme = \"fixed\"\n"), 0o644))
+		got := l.Apply(base)
+		testutil.Equal(t, got.ConfigFileError, "")
+		testutil.Equal(t, got.UI.Theme, "fixed")
+	})
+	t.Run("loaded file clears a stale base value", func(t *testing.T) {
+		stale := base
+		stale.ConfigFileError = "stale"
+		got := NewFileLoader(writeFile(t, "[ui]\ntheme = \"x\"\n")).Apply(stale)
+		testutil.Equal(t, got.ConfigFileError, "")
+	})
 }
