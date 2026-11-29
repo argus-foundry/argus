@@ -10,12 +10,45 @@ import (
 // and board-only jump targets: every board todo (team work) and any action or
 // todo whose trigger has not been marked ready. Mirrors the store's rule.
 func BoardQuiet(i *db.HeraBoardItem) bool {
-	return i.Kind == "todo" || ((i.Kind == "action" || i.Kind == "todo") && i.TriggerPending)
+	return i.DeferredAt != nil || i.Kind == "todo" || ((i.Kind == "action" || i.Kind == "todo") && i.TriggerPending)
 }
 
 // BoardAttention reports whether an item contributes to the human-attention
 // unread count (unread and not quiet).
 func BoardAttention(i *db.HeraBoardItem) bool { return i.AttentionUnread() }
+
+// BoardLevel is the urgency of a coordinator's open board attention, ordered so
+// the maximum over its items is the most urgent.
+type BoardLevel int
+
+const (
+	BoardLevelNone     BoardLevel = iota // nothing demanding attention (quiet items never count)
+	BoardLevelInfo                       // only FYIs
+	BoardLevelWarn                       // an open decision or a ready non-blocking action
+	BoardLevelCritical                   // an open blocking action
+)
+
+// BoardItemLevel grades one item through the shared attention predicate, so a
+// quiet item (todo, trigger-pending action) or a read/resolved one is None.
+func BoardItemLevel(i *db.HeraBoardItem) BoardLevel {
+	if !BoardAttention(i) {
+		return BoardLevelNone
+	}
+	switch {
+	case i.Kind == "fyi":
+		return BoardLevelInfo
+	case i.Kind == "action" && i.Blocking:
+		return BoardLevelCritical
+	}
+	return BoardLevelWarn
+}
+
+// BoardJumpable reports whether an item makes its coordinator a ctrl+g jump
+// target. Keep this identical to envelope attention so every colored mailbox
+// is reachable, including blocking/ready actions and FYIs.
+func BoardJumpable(i *db.HeraBoardItem) bool {
+	return BoardAttention(i)
+}
 
 func boardBand(i *db.HeraBoardItem) int {
 	switch {

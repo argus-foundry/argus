@@ -296,13 +296,15 @@ const (
 	// addressing typed annotations and recovering full decision/FYI receipts.
 	// 58: new sessions receive action/todo board guidance, explicit trigger
 	// readiness and Done/Dropped semantics in the materialized Hera skills.
-	// 59: git.agent_commit_signing = "agent-key" exports commit.gpgsign=true,
+	// 59: injected Hera guidance reserves deferred_at for human deferral and
+	//     names non-blocking future steps later (add-board-deferral).
+	// 60: git.agent_commit_signing = "agent-key" exports commit.gpgsign=true,
 	// gpg.format=ssh, the agent key's public half and gpg.ssh.program=<argus>
 	// (add-agent-signing-key). A stale supervisor fails config validation on
 	// agent-key, so its FileLoader warns and drops the WHOLE config.toml
 	// overlay, launching with the inherit policy (personal-key prompts) and
 	// every other config.toml setting ignored until it is restarted.
-	SupervisorSpawnSurface = 59
+	SupervisorSpawnSurface = 60
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -650,7 +652,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "6c25d49302525d2d070332b58766793e606a75b3b7dc382b214cf5c50130e7e7"
+	SpawnSurfaceDigest  = "e5e7adaec2a100f0999acea10b1201eff226bd66b3272f342f26f022d2d421c9"
 	StreamSurfaceDigest = "7d6fe4e16399abae70093546fd8880ada92218d3fe4a97123ffe68c2679699db"
 )
 
