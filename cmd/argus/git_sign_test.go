@@ -353,3 +353,60 @@ func TestGitSignCommand_LocalFailures(t *testing.T) {
 		})
 	}
 }
+
+// fail-closed-signing-on-bad-config: a session launched while config.toml
+// was rejected refuses every signature without contacting the daemon, naming
+// the load error and `argus doctor`, and writes no .sig. git hands over an
+// empty -f key file in that session; a real key file is refused the same way.
+func TestGitSignCommand_ConfigRejectedRefuses(t *testing.T) {
+	const loadErr = "parsing /home/u/.argus/config.toml: toml: line 3: expected '='"
+	for _, tc := range []struct {
+		name     string
+		emptyKey bool
+	}{{"empty key file", true}, {"real key file", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, reqs := fakeSignDaemon(t, nil)
+			keygen := &keygenStub{}
+			env, sl := newGitSignEnv(t, srv, keygen)
+			env.configError = loadErr
+			pub, data := writeSignInputs(t)
+			if tc.emptyKey {
+				testutil.NoError(t, os.WriteFile(pub, nil, 0o600))
+			}
+			var out, errOut bytes.Buffer
+			code := gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", pub, "-U", data}, env, &out, &errOut)
+			testutil.Equal(t, code, 1)
+			msg := errOut.String()
+			testutil.Contains(t, msg, "config.toml was rejected when this session launched")
+			testutil.Contains(t, msg, loadErr)
+			testutil.Contains(t, msg, "`argus doctor`")
+			testutil.Contains(t, msg, "restart or recycle this session")
+			testutil.Contains(t, msg, coordinatorMsg)
+			testutil.Equal(t, len(*reqs), 0)
+			testutil.Equal(t, len(keygen.calls), 0)
+			testutil.Equal(t, sl.n, 0)
+			assertNoSigFile(t, data)
+		})
+	}
+}
+
+// Verification never depends on config health: -Y verify still runs the real
+// ssh-keygen in a fail-closed session.
+func TestGitSignCommand_ConfigRejectedVerifyPassesThrough(t *testing.T) {
+	srv, reqs := fakeSignDaemon(t, nil)
+	keygen := &keygenStub{}
+	env, _ := newGitSignEnv(t, srv, keygen)
+	env.configError = "parsing config.toml: bad"
+	args := []string{"-Y", "verify", "-n", "git", "-f", "/tmp/allowed", "-I", "agent@argus", "-s", "/tmp/x.sig"}
+	var out, errOut bytes.Buffer
+	testutil.Equal(t, gitSignCommand(args, env, &out, &errOut), 0)
+	testutil.DeepEqual(t, keygen.calls, [][]string{args})
+	testutil.Equal(t, len(*reqs), 0)
+}
+
+func TestRealGitSignEnv_ReadsConfigError(t *testing.T) {
+	t.Setenv(gitsign.ConfigErrorEnv, "parsing config.toml: bad")
+	testutil.Equal(t, realGitSignEnv().configError, "parsing config.toml: bad")
+	t.Setenv(gitsign.ConfigErrorEnv, "")
+	testutil.Equal(t, realGitSignEnv().configError, "")
+}

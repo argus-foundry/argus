@@ -148,3 +148,67 @@ func TestGitSign_EndToEnd(t *testing.T) {
 	testutil.Contains(t, logOut, `Good "git" signature for agent@argus`)
 	t.Logf("verify-commit:\n%s\nlog --show-signature:\n%s", out, logOut)
 }
+
+// TestGitSign_ConfigRejectedEndToEnd: a real `git commit` in a session env
+// built under a rejected config.toml (the entries agentGitPolicy exports in
+// that case: helper as gpg.ssh.program, empty key::, the load error) fails in
+// a freshly built argus helper, names the error, never reaches the signing
+// server, and creates no commit (fail-closed-signing-on-bad-config).
+func TestGitSign_ConfigRejectedEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the argus binary and runs real git")
+	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	argusBin := filepath.Join(dir, "argus")
+	if out, err := exec.Command("go", "build", "-o", argusBin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	repo := filepath.Join(dir, "repo")
+	home := filepath.Join(dir, "home")
+	testutil.NoError(t, os.MkdirAll(repo, 0o755))
+	testutil.NoError(t, os.MkdirAll(home, 0o755))
+	const loadErr = "parsing /home/u/.argus/config.toml: toml: line 3: expected '='"
+	env := append(os.Environ(),
+		"HOME="+home,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"ARGUS_GIT_SIGN_URL="+srv.URL,
+		"ARGUS_GIT_SIGN_TOKEN=t",
+		gitsign.ConfigErrorEnv+"="+loadErr,
+	)
+	git := func(args ...string) (string, error) {
+		cmd := exec.Command(gitBin, append([]string{
+			"-c", "user.name=Agent", "-c", "user.email=agent@argus",
+			"-c", "commit.gpgsign=true", "-c", "gpg.format=ssh",
+			"-c", "user.signingkey=key::", "-c", "gpg.ssh.program=" + argusBin,
+		}, args...)...)
+		cmd.Dir = repo
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	_, err = git("init", "-q")
+	testutil.NoError(t, err)
+	out, err := git("commit", "-q", "--allow-empty", "-m", "must not land")
+	if err == nil {
+		t.Fatalf("commit succeeded under a rejected config.toml:\n%s", out)
+	}
+	testutil.Contains(t, out, "config.toml was rejected when this session launched")
+	testutil.Contains(t, out, loadErr)
+	testutil.Contains(t, out, "argus doctor")
+	testutil.Equal(t, hits.Load(), int32(0))
+	if _, err := git("rev-parse", "--verify", "HEAD"); err == nil {
+		t.Fatal("a commit was created")
+	}
+}
