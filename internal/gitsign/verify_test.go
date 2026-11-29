@@ -88,3 +88,66 @@ func TestVerify_RSAAlgorithms(t *testing.T) {
 	testutil.ErrorIs(t, err, ErrBadSignature)
 	testutil.Contains(t, err.Error(), "SHA-1")
 }
+
+// sshsigParts is one SSHSIG blob's fields, mutable per malformed-blob case.
+type sshsigParts struct {
+	magic    string
+	version  uint32
+	pub      []byte
+	hash     string
+	sig      []byte
+	trailing []byte
+}
+
+// validSSHSIGParts signs data the way Sign does and returns the parts.
+func validSSHSIGParts(t *testing.T, s ssh.Signer, data []byte) sshsigParts {
+	t.Helper()
+	digest := sha512.Sum512(data)
+	toSign := []byte(sshsigMagic)
+	toSign = appendString(toSign, []byte("git"))
+	toSign = appendString(toSign, nil)
+	toSign = appendString(toSign, []byte(sshsigHash))
+	toSign = appendString(toSign, digest[:])
+	sig, err := s.Sign(rand.Reader, toSign)
+	testutil.NoError(t, err)
+	return sshsigParts{magic: sshsigMagic, version: sshsigVersion, pub: s.PublicKey().Marshal(), hash: sshsigHash, sig: ssh.Marshal(sig)}
+}
+
+func (p sshsigParts) armored() []byte {
+	blob := []byte(p.magic)
+	blob = binary.BigEndian.AppendUint32(blob, p.version)
+	blob = appendString(blob, p.pub)
+	blob = appendString(blob, []byte("git"))
+	blob = appendString(blob, nil)
+	blob = appendString(blob, []byte(p.hash))
+	blob = appendString(blob, p.sig)
+	blob = append(blob, p.trailing...)
+	return armor(blob)
+}
+
+// Each structural defect in an otherwise valid blob is a named failure.
+func TestVerify_MalformedBlobs(t *testing.T) {
+	key := newTestKey(t)
+	data := []byte("commit payload")
+	base := validSSHSIGParts(t, key.signer(t), data)
+	testutil.NoError(t, Verify(key.ssh, "git", data, base.armored()))
+	for _, tc := range []struct {
+		name   string
+		mutate func(p *sshsigParts)
+		cause  string
+	}{
+		{"missing magic", func(p *sshsigParts) { p.magic = "NOTSIG" }, "missing SSHSIG magic"},
+		{"unsupported version", func(p *sshsigParts) { p.version = 2 }, "unsupported SSHSIG version"},
+		{"trailing bytes", func(p *sshsigParts) { p.trailing = []byte{0, 1} }, "trailing bytes after SSHSIG blob"},
+		{"unsupported hash", func(p *sshsigParts) { p.hash = "md5" }, "unsupported hash algorithm"},
+		{"malformed signature blob", func(p *sshsigParts) { p.sig = []byte{0, 0, 0, 9, 'x'} }, "malformed signature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := base
+			tc.mutate(&p)
+			err := Verify(key.ssh, "git", data, p.armored())
+			testutil.ErrorIs(t, err, ErrBadSignature)
+			testutil.Contains(t, err.Error(), tc.cause)
+		})
+	}
+}
