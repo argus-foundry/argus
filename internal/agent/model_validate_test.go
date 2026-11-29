@@ -122,7 +122,7 @@ func TestResolveModel_ExplicitInvalidStillFallsOpenForPersistedTasks(t *testing.
 func TestValidateExplicitModel_FamilyMatrix(t *testing.T) {
 	for _, c := range []struct{ command, valid, invalid string }{
 		{"claude", "opus", "provider/arbitrary"},
-		{"codex", "gpt-6.1-sol", "opus"},
+		{"codex", "gpt-6.2-sol", "opus"},
 		{"pi", "ollama/qwen3:8b", ""},
 		{"opencode", "anthropic/claude-future", ""},
 		{"agy", "provider/model", ""},
@@ -185,6 +185,39 @@ func TestCreateAndStart_ResolvedModelRejection(t *testing.T) {
 			testutil.Equal(t, len(tasks), 0)
 			_, err = os.Stat(WorktreeDir("proj", "reject"))
 			testutil.True(t, os.IsNotExist(err))
+		})
+	}
+}
+
+// retiredCodexModels are ids Codex selection offered before it narrowed to
+// GPT-6.2 Sol and Astra. None may be selected any more.
+var retiredCodexModels = []string{"gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"}
+
+func TestValidateExplicitModel_RejectsRetiredCodexModels(t *testing.T) {
+	b := config.Backend{Command: "codex --dangerously-bypass-approvals-and-sandbox"}
+	for _, m := range retiredCodexModels {
+		t.Run(m, func(t *testing.T) {
+			testutil.ErrorIs(t, ValidateExplicitModel("codex", b, m), ErrModelNotAllowed)
+		})
+	}
+	for _, m := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+		t.Run(m, func(t *testing.T) {
+			testutil.NoError(t, ValidateExplicitModel("codex", b, m))
+		})
+	}
+}
+
+// A task persisted with a now-retired Codex model still launches: the stale
+// pin is ignored and resolution falls through to the backend default, so
+// restart and resume never fail on it.
+func TestResolveModel_RetiredCodexPinFallsThrough(t *testing.T) {
+	b := config.Backend{Command: "codex"}
+	for _, m := range retiredCodexModels {
+		t.Run(m, func(t *testing.T) {
+			got, rp, explicit := ResolveModelDetailed(&model.Task{ID: "t", Backend: "codex", Model: m}, b, config.Config{})
+			testutil.Equal(t, got, "")
+			testutil.Nil(t, rp)
+			testutil.Equal(t, explicit, false)
 		})
 	}
 }

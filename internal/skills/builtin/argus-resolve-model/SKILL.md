@@ -44,7 +44,7 @@ The response shape (per `internal/mcp/profiles.go`):
 
 ```json
 {"resolved": true|false, "name": "...", "source": "...",
- "archetype": {"code_slice": {"models": {"claude": "sonnet", "codex": "gpt-5"}, "effort": ""}, ...},
+ "archetype": {"code_slice": {"models": {"claude": "sonnet", "codex": "gpt-6.2-astra"}, "effort": ""}, ...},
  "rigor": {...}, "panel": {...}, "errors": [...]}
 ```
 
@@ -78,14 +78,14 @@ knownInSession = {"opus", "sonnet", "haiku", "fable"}
   dispatch has **no path to a different backend at all** — it can only ever spawn one of the four
   in-session Claude models. Rather than dropping model selection entirely, map to the **closest
   available in-session Claude model** and forward that instead:
-  - A foreign flagship/top-tier model (e.g. `gpt-5`, `gpt-5-codex`, or any other backend's
+  - A foreign flagship/top-tier model (e.g. `gpt-6.2-astra`, or any other backend's
     highest-capability model) → `opus`.
   - A foreign backend's smaller/cheaper tier (e.g. a `-mini`-class model) → `haiku`.
   - Anything ambiguous, or a foreign model whose tier isn't obvious from its name → `sonnet` (the
     safe middle default).
   - Always emit a loud, visible note when this substitution happens — e.g.
     `[argus-resolve-model] archetype "code_slice" resolved to a non-in-session model
-    ("gpt-5-codex") — substituting "opus" (closest in-session equivalent) for native dispatch.`
+    ("gpt-6.2-astra") — substituting "opus" (closest in-session equivalent) for native dispatch.`
     Never silently substitute; the caller (or a report reader) needs to know the profile's actual
     choice wasn't honored. **This tiering is a best-effort heuristic, not a principled
     cross-vendor equivalence** — there is no validated quality mapping between vendors' model

@@ -90,6 +90,9 @@ func TestSeeds_DefaultArchetypeDefaultsMatchFramework(t *testing.T) {
 	testutil.Equal(t, p.Archetype["brainstorm"].Effort, "high")
 }
 
+// TestSeeds_CodexGPT62Tiers pins every seed archetype to one of the two
+// selectable Codex ids. There is no GPT-6.2 Luna, so the former gpt-6-luna
+// archetypes (ci_loop, verify, docs) run on gpt-6.2-sol.
 func TestSeeds_CodexGPT62Tiers(t *testing.T) {
 	for _, name := range []string{"default", "lean", "customer_grade"} {
 		t.Run(name, func(t *testing.T) {
@@ -101,8 +104,6 @@ func TestSeeds_CodexGPT62Tiers(t *testing.T) {
 					switch archetype {
 					case "brainstorm", "review", "security_review":
 						want = "gpt-6.2-astra"
-					case "ci_loop", "verify", "docs":
-						want = "gpt-6-luna"
 					case "orchestrator", "big_build", "spec_audit":
 						if name == "customer_grade" {
 							want = "gpt-6.2-astra"
