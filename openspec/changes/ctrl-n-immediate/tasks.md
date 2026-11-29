@@ -6,7 +6,8 @@
 
 ## 2. Implement and verify
 
-- [ ] 2.1 Add failing regression tests for explicit timing bypasses and retained protections.
-- [ ] 2.2 Implement forced rerender handling in TUI and REST with uxlog calls.
-- [ ] 2.3 Update terminal gotchas and verify automatic rerenders retain their gates.
-- [ ] 2.4 Run make pre-pr, archive the change, commit and open the PR through iris.
+- [x] 2.1 Add failing regression tests for explicit timing bypasses and retained protections.
+- [x] 2.2 Implement forced rerender handling in TUI and REST with uxlog calls.
+- [x] 2.3 Update terminal gotchas and verify automatic rerenders retain their gates.
+- [x] 2.4 Run make pre-pr and strict spec validation.
+- [ ] 2.5 Archive the finalized change, commit and open the PR through iris.

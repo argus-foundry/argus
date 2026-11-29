@@ -2,7 +2,7 @@
 
 ### Requirement: On-demand re-render hotkey
 
-The `agent.rerender` action SHALL run the size-drift kick (stop and resume at the current pane width) for the focused agent. It SHALL bypass debounce, automatic retry timers and the scrolled-up keep-place hold in both Tasks and Hera, including a remote TUI. A busy, prompt-blocked or draft-holding agent SHALL queue with a status-bar explanation and the existing "Re-render pending" status. Both Tasks and Hera SHALL retry a queued request on the next UI tick while its pane is visible, without the automatic dwell or backoff, until it succeeds or 10 minutes pass. With no drift it SHALL be a no-op with a status-bar notice. Each invocation SHALL be logged with its outcome. Process identity, resumable transcript, in-flight restart, resident ownership and graduation guards SHALL remain enforced.
+The `agent.rerender` action SHALL run the size-drift kick (stop and resume at the current pane width, retaining existing composer draft restoration) for the focused agent. It SHALL bypass debounce, automatic retry timers and the scrolled-up keep-place hold in both Tasks and Hera, including a remote TUI. A busy, prompt-blocked or draft-holding agent SHALL queue with a status-bar explanation and the existing "Re-render pending" status. Both Tasks and Hera SHALL retry a queued request on the next UI tick while its pane is visible, without the automatic dwell or backoff, until it succeeds or 10 minutes pass. With no drift it SHALL be a no-op with a status-bar notice. Each invocation SHALL be logged with its outcome. Process identity, resumable transcript, in-flight restart, resident ownership and graduation guards SHALL remain enforced.
 
 #### Scenario: Hotkey re-renders
 

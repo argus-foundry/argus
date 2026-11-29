@@ -18,6 +18,7 @@ Tasks and Hera explicit actions already enter `kickRerenderCore` directly with `
 ## Decisions
 
 - Treat a forced scroll hold as user consent to lose their reading position. Carry the forced flag through REST so a remote owner applies the same rule.
+- Share a bounded explicit-request queue across Tasks and Hera. Retry at the visible pane's current width on each UI tick, without the automatic clear dwell or backoff; retain the first request timestamp for expiry and drop requests when graduation takes ownership.
 - Busy/prompt/draft overrides and same-width repair await the coordinator's user decision before implementation.
 
 ## Risks / Trade-offs
