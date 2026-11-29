@@ -18,7 +18,7 @@ The ralph fix agent's session ran unsandboxed and is gone, and its findings list
 
 ## Also fixed while finishing
 
-- Merged `origin/master`. Master had taken supervisor spawn-surface version 59, so this change is now 60, with the digest re-recorded.
+- Merged `origin/master`. Master took supervisor spawn-surface versions 59 and then 60 (the second while CI was running), so this change is now 61, with the digest re-recorded.
 - Fixed a gosec G115 lint failure in the new uncached-resolve test.
 
 ## Gate
