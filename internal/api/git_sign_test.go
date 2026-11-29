@@ -170,6 +170,8 @@ func TestGitSign_LogsTaskAndOutcomeOnly(t *testing.T) {
 	testutil.Equal(t, w.Code, http.StatusServiceUnavailable)
 	w = doGitSign(t, testGitSignAPI(t, okSign), "test-token", gitSignBody(t, "file", gitSignData, "task-ns"))
 	testutil.Equal(t, w.Code, http.StatusBadRequest)
+	w = doGitSign(t, testGitSignAPI(t, okSign), "test-token", "{not json")
+	testutil.Equal(t, w.Code, http.StatusBadRequest)
 
 	raw, err := os.ReadFile(logPath)
 	testutil.NoError(t, err)
@@ -178,6 +180,9 @@ func TestGitSign_LogsTaskAndOutcomeOnly(t *testing.T) {
 	testutil.Contains(t, log, "[agent-git] sign task=task-err err=")
 	testutil.Contains(t, log, "mismatch")
 	testutil.Contains(t, log, "[agent-git] sign task=task-ns err=")
+	// No task ID could be read: logged as "-", never an empty field.
+	testutil.Contains(t, log, "[agent-git] sign task=- err=invalid JSON body")
+	testutil.False(t, strings.Contains(log, "task= "))
 	for _, secret := range []string{
 		"agent-commit-payload-marker",
 		base64.StdEncoding.EncodeToString([]byte(gitSignData)),

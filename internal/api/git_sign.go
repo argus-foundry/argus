@@ -51,7 +51,7 @@ func (s *Server) handleGitSign(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxGitSignBody)
 	var req gitSignRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		logGitSign("", "invalid JSON body")
+		logGitSign("-", "invalid JSON body")
 		writeErr(w, http.StatusBadRequest, "expected a JSON body {namespace, data, task_id}", nil)
 		return
 	}
