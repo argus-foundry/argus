@@ -245,7 +245,7 @@ var actionLabels = map[Action]string{
 	ActAgentLinks: "link picker", ActAgentSession: "switch Claude session",
 	ActAgentArtifacts: "view task artifacts",
 	ActAgentOpenPR:    "open PR", ActAgentZoom: "toggle single-pane (zoom)", ActAgentCopy: "copy staged text",
-	ActAgentRerender: "re-render at this width",
+	ActAgentRerender: "re-render (twice to force)",
 	ActAgentPaneLeft: "focus pane left", ActAgentPaneRight: "focus pane right",
 	ActAgentTaskPrev: "previous task", ActAgentTaskNext: "next task",
 	ActAgentScrollUp: "scroll up", ActAgentScrollDown: "scroll down",

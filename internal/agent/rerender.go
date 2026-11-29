@@ -168,6 +168,28 @@ func ShouldKickRerenderKeepPlace(hasSessionID bool, initCols, committedCols, pan
 	return RerenderKick
 }
 
+// ShouldKickExplicitRerender repairs even matching widths. A confirmed second
+// invocation overrides work-loss holds; ownership and transcript guards remain
+// the caller's responsibility, just as for automatic width repairs.
+func ShouldKickExplicitRerender(hasSessionID bool, panelCols int, idle, alreadyPending, needsInput, hasDraft, override bool) RerenderDecision {
+	if !hasSessionID || panelCols <= 0 || alreadyPending {
+		return RerenderSkip
+	}
+	if override {
+		return RerenderKick
+	}
+	if !idle {
+		return RerenderDeferBusy
+	}
+	if needsInput {
+		return RerenderDeferPrompt
+	}
+	if hasDraft {
+		return RerenderDeferDraft
+	}
+	return RerenderKick
+}
+
 // KickDeferCap bounds how long the heuristic typed-since-submit flag may hold a
 // size-drift kick at one width. The flag cannot see Backspace emptying the box,
 // so without a cap a stale bit would defer the re-wrap forever.

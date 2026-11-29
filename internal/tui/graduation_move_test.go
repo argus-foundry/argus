@@ -36,7 +36,9 @@ func TestPendingGraduate_DeferredForcedRetryDropped(t *testing.T) {
 		app.mu.Lock()
 		app.agentState.TaskID = id
 		app.mu.Unlock()
-		app.kickForced[id] = time.Now()
+		app.mode = modeAgent
+		app.agentPane.SetTaskID(id)
+		app.kickForced[id] = forcedRerender{at: time.Now()}
 		app.kickWait[id] = time.Now().Add(-time.Minute)
 		delete(app.kickRetryAfter, id)
 	}
@@ -44,7 +46,7 @@ func TestPendingGraduate_DeferredForcedRetryDropped(t *testing.T) {
 	sess := resumableGraduate(t, app, d, task)
 	_, stop := wireApp(t, app)
 	defer stop()
-	readUI(t, app.tapp, func() { arm(app, task.ID); app.retryDeferredKick(task.ID) })
+	readUI(t, app.tapp, func() { arm(app, task.ID); app.retryForcedRerenders() })
 	time.Sleep(150 * time.Millisecond)
 	testutil.False(t, sess.stopCalled.Load())
 	readUI(t, app.tapp, func() {
@@ -56,7 +58,7 @@ func TestPendingGraduate_DeferredForcedRetryDropped(t *testing.T) {
 
 	// Control: after abandon the same armed retry kicks.
 	testutil.NoError(t, d.AbandonGraduationPending(task.ID))
-	readUI(t, app.tapp, func() { arm(app, task.ID); app.retryDeferredKick(task.ID) })
+	readUI(t, app.tapp, func() { arm(app, task.ID); app.retryForcedRerenders() })
 	waitRerender(t, sess.stopCalled.Load)
 }
 
