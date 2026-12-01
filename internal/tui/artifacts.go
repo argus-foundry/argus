@@ -108,8 +108,10 @@ func (a *App) openArtifactsAt(task *model.Task, filename string) {
 	a.artifactBrowser = b
 	a.artifactTaskID = task.ID
 	a.artifactPrevPage, _ = a.pages.GetFrontPage()
+	a.mu.Lock()
 	a.artifactPrevMode = a.mode
 	a.mode = modeArtifacts
+	a.mu.Unlock()
 	b.OnClose = a.closeArtifacts
 	b.OnRefresh = a.loadArtifacts
 	b.OnPreview = a.previewArtifact
@@ -172,7 +174,9 @@ func (a *App) closeArtifacts() {
 	a.artifactBrowser = nil
 	a.artifactTaskID = ""
 	a.pages.RemovePage("artifacts")
+	a.mu.Lock()
 	a.mode = a.artifactPrevMode
+	a.mu.Unlock()
 	if a.artifactPrevPage == "agent" {
 		a.pages.SwitchToPage("agent")
 		if a.agentFocus == focusFiles {
@@ -183,6 +187,10 @@ func (a *App) closeArtifacts() {
 		if sess := a.runner.Get(a.agentState.TaskID); sess != nil && sess.Alive() {
 			a.startAgentPTYSyncLoop(a.agentState.TaskID, sess)
 		}
+	} else if a.artifactPrevPage == "tasks-rail" {
+		a.pages.SwitchToPage("tasks-rail")
+		// The wrapper routes paste to the terminal or rail using the restored mode.
+		a.tapp.SetFocus(a.tasksRailPage)
 	} else {
 		a.restorePageFocus(a.artifactPrevPage)
 	}
