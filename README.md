@@ -934,6 +934,22 @@ curl -s http://127.0.0.1:7742/mcp \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"argus_command","arguments":{"command":"stop","name":"review","confirm":true,"idempotency_key":"turn-7"}}}'
 ```
 
+#### Lumi tools (no API token)
+
+These tools are for a voice assistant that cannot hold the API token. Mutating ones require a loopback request (loopback Host, no foreign `Origin`); none returns or needs the token. Every result is `{ok, speech, ...}`; read `speech` aloud. Tools that name a task take `id` (or a unique prefix of 3+ characters) or a fuzzy spoken `name`, plus an optional `project`; an ambiguous name fails with `error: "ambiguous"` and the candidates. The builtin skill `argus-voice-control` documents the whole workflow.
+
+| Tool | Description |
+| --- | --- |
+| `task_overview` | Every live session, needs-input first, with `state`, `needs_input`, elapsed time, a one-line `say`, and `prompt_kind` for blocked ones. Params: `query`, `project`, `include_finished`, `limit`. |
+| `task_activity` | Last `limit` (default 12, max 50) events from the agent's transcript: assistant text, tool calls, files edited, test outcomes. Other backends return cleaned terminal `lines`. |
+| `task_changes` | Files, lines added/removed, commits ahead of base and uncommitted files for the task's worktree. |
+| `task_send_input` | Type `text` (or press `key: "enter"`) in a live session. Refused when not live or blocked on a prompt. Queues for the next turn if the agent is mid-turn. |
+| `task_pending_prompts` | Questions, plans and permission requests as structured data with `prompt_id`, `options`, `risk` and `risk_reason`. No target lists every blocked session. |
+| `task_answer_prompt` | Answer by `option` (index, label fragment, `approve`/`deny`) or `text`. Destructive approvals need `confirmed_by_user: true`; a stale `prompt_id` is refused. |
+| `task_pr_status` / `task_pr_open` / `task_pr_merge` | PR state, CI, review and mergeability; open via `gh` or by typing `/pr` into the session; merge only with `confirm: true` and a green, non-draft, approved-or-unreviewed PR. |
+| `argus_projects` / `task_start` | Spoken project list and model aliases; create a task with fuzzy project and aliased model. A duplicate name returns the existing task with `created: false`. |
+| `skill_list` / `skill_read` / `skill_save_from_task` | Read builtin, user and draft skills; save a draft to `~/.argus/skill-drafts/<name>/SKILL.md` (never the KB, never a live skills directory). |
+
 To hear about changes without polling, set a loopback URL:
 
 ```toml

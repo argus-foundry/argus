@@ -1990,6 +1990,7 @@ func (d *Daemon) Serve(sockPath string) error {
 				d.mcpServer.SetAPIGetter(apiSrv.ReadOnlyGet)
 				d.mcpServer.SetAccountMover(apiSrv.MoveTaskAccount)
 				d.mcpServer.SetVoice(voice.NewRouter(apiSrv.VoiceOperator()), token)
+				d.mcpServer.SetLumi(apiSrv.LumiBackend(), lumiSkillDirs())
 			}
 			// Wire the events.Sink to the API server's event bus so emission
 			// sites (db, orch, runner, this file) feed /api/events/stream.
@@ -2324,5 +2325,19 @@ func headlessInputFromMCP(input mcp.TaskCreateInput) HeadlessInput {
 		Account:          input.Account,
 		InheritedAccount: input.InheritedAccount,
 		SandboxOverride:  input.SandboxOverride,
+	}
+}
+
+// lumiSkillDirs locates the user skills directory (read-only) and the draft
+// directory the skill_save_from_task tool writes to. Drafts are not the KB and
+// not a live skills directory.
+func lumiSkillDirs() mcp.LumiSkillDirs {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return mcp.LumiSkillDirs{}
+	}
+	return mcp.LumiSkillDirs{
+		User:   filepath.Join(home, ".claude", "skills"),
+		Drafts: filepath.Join(home, ".argus", "skill-drafts"),
 	}
 }

@@ -439,3 +439,13 @@
 
 - **`DB.RenameProject` rewrites every project reference in one transaction, including the key inside the `accounts.projects` config JSON.** A new reference column or JSON-keyed map keyed by project name must be added there or a rename silently orphans it.
 - **Rename does not move worktree directories under `~/.argus/worktrees/<oldname>`, and config.toml-defined projects cannot be renamed (409).** Existing tasks keep their old on-disk paths; only the stored names change.
+
+## Lumi voice-control tools (add-lumi-voice-tools)
+
+- **Mutating Lumi tools gate on loopback (`call.voiceLocal`: loopback Host and no foreign Origin), not the master token.** Reads are open like `task_list`; the old `argus_command` still needs the token. Keep it that way: a token-free write path is only safe because it is loopback-only.
+- **`task_answer_prompt` sends digits, not Enter, and the digits come from the terminal.** `lumi.ParseScreenOptions` reads the chooser's numbers from the stripped ring tail; transcript labels are matched to screen rows. `deny` is Escape. The keystroke protocol (digit selects, no Enter) is not verified against a live Claude TUI in CI; an answer that leaves the session blocked reports `still_waiting` rather than claiming success.
+- **Destructive classification is a broad regex list in `internal/lumi/risk.go`.** A false positive costs one `confirmed_by_user`; widen it, never narrow it, when in doubt. `approve` must never pick a "don't ask again" or "clear context" option.
+- **Activity comes from the Claude JSONL transcript tail (2 MiB), not PTY output.** Non-Claude backends fall back to `sanitize.CleanPTYOutput` lines. Sidechain and system-reminder entries are skipped.
+- **`skill_save_from_task` writes drafts only.** The drafts directory is neither the KB nor a live skills directory; saving can never change an agent's behavior until Darren moves the file.
+- **`task_send_input` refuses a session that is blocked on a prompt** (typing into a chooser corrupts it) and only allows the Enter key; Escape would interrupt a working agent.
+
