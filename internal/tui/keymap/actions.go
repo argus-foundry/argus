@@ -238,7 +238,7 @@ var actionLabels = map[Action]string{
 
 	ActTaskNew: "new task", ActTaskStatusAdv: "advance status", ActTaskStatusRev: "revert status",
 	ActTaskArchive: "toggle archive", ActTaskPin: "toggle pin", ActTaskRename: "rename",
-	ActTaskExpandAll: "toggle all Tasks projects open", ActTaskCopy: "copy name / prompt", ActTaskFilter: "filter", ActTaskHera: "show/hide hera-managed (workers+coords)",
+	ActTaskExpandAll: "toggle all Tasks projects open", ActTaskCopy: "copy name / prompt / ID / directory", ActTaskFilter: "filter", ActTaskHera: "show/hide hera-managed (workers+coords)",
 	ActTaskDown: "navigate down", ActTaskUp: "navigate up", ActTaskInbox: "view message inbox (read-only)",
 	ActTaskArtifacts: "view task artifacts", ActTaskMoveAccount: "move to another account (resumes there)",
 

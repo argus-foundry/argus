@@ -567,85 +567,70 @@ func TestSmoke_PinToggleDoesNotClobberBackgroundRename(t *testing.T) {
 	testutil.Equal(t, got.Status, model.StatusInReview)
 }
 
-// TestSmoke_CopyChoiceModal exercises the full task-list `c` flow: opening the
-// copy-choice modal, then selecting Name or Prompt copies the right field to the
-// OS clipboard writer and returns focus to the task list.
+// TestSmoke_CopyChoiceModal drives the copy menu from the Tasks tab through
+// the real event loop, substituting only the OS clipboard writer.
 func TestSmoke_CopyChoiceModal(t *testing.T) {
-	d := testDB(t)
-	task := &model.Task{Name: "my-task", Status: model.StatusInProgress, Project: "p", Prompt: "fix the bug"}
-	if err := d.Add(task); err != nil {
-		t.Fatal(err)
+	const worktree = "/not-local/worktrees/my task"
+	for _, tc := range []struct {
+		name, prompt, worktree, want string
+		moves                        int
+		cancel                       bool
+	}{
+		{name: "name", prompt: "fix the bug", worktree: worktree, want: "my-task"},
+		{name: "prompt", prompt: "fix the bug", worktree: worktree, moves: 1, want: "fix the bug"},
+		{name: "id", prompt: "fix the bug", worktree: worktree, moves: 2, want: "task-id"},
+		{name: "directory", prompt: "fix the bug", worktree: worktree, moves: 3, want: worktree},
+		{name: "directory without prompt", worktree: worktree, moves: 2, want: worktree},
+		{name: "no directory despite project path", prompt: "fix the bug", moves: 3, want: "task-id"},
+		{name: "cancel on directory", prompt: "fix the bug", worktree: worktree, moves: 3, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			testutil.NoError(t, d.SetProject("p", config.Project{Path: t.TempDir()}))
+			task := &model.Task{ID: "task-id", Name: "my-task", Project: "p", Status: model.StatusPending, Prompt: tc.prompt, Worktree: tc.worktree}
+			testutil.NoError(t, d.Add(task))
+			app := New(d, agent.NewRunner(nil), false)
+			wrote := make(chan string, 1)
+			app.clipboardWriter = func(s string) error {
+				wrote <- s
+				return nil
+			}
+			sim, stop := wireApp(t, app)
+			defer stop()
+
+			sim.InjectKey(tcell.KeyRune, 'c', 0)
+			syncUI(t, app.tapp)
+			readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeCopyChoice) })
+
+			for range tc.moves {
+				sim.InjectKey(tcell.KeyDown, 0, 0)
+			}
+			if tc.cancel {
+				sim.InjectKey(tcell.KeyEscape, 0, 0)
+			} else {
+				sim.InjectKey(tcell.KeyEnter, 0, 0)
+			}
+			syncUI(t, app.tapp)
+			readUI(t, app.tapp, func() {
+				testutil.Equal(t, app.mode, modeTaskList)
+				testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.tasklist))
+			})
+			if tc.cancel {
+				select {
+				case s := <-wrote:
+					t.Fatalf("cancel copied %q", s)
+				case <-time.After(20 * time.Millisecond):
+				}
+				return
+			}
+			select {
+			case s := <-wrote:
+				testutil.Equal(t, s, tc.want)
+			case <-time.After(uiTimeout):
+				t.Fatal("clipboard writer never called")
+			}
+		})
 	}
-	app := New(d, agent.NewRunner(nil), false)
-
-	wrote := make(chan string, 2)
-	app.clipboardWriter = func(s string) error {
-		wrote <- s
-		return nil
-	}
-
-	_, stop := wireApp(t, app)
-	defer stop()
-
-	// `c` opens the modal via the OnCopy callback.
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		testutil.Equal(t, app.mode, modeCopyChoice)
-		testutil.Equal(t, app.copyChoiceModal != nil, true)
-	})
-
-	// Enter on the default cursor copies the Name.
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-	})
-	select {
-	case s := <-wrote:
-		testutil.Equal(t, s, "my-task")
-	case <-time.After(time.Second):
-		t.Fatal("clipboard writer never called for Name")
-	}
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeTaskList) })
-
-	// Re-open and select Prompt (Down then Enter).
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-	})
-	select {
-	case s := <-wrote:
-		testutil.Equal(t, s, "fix the bug")
-	case <-time.After(time.Second):
-		t.Fatal("clipboard writer never called for Prompt")
-	}
-
-	// Re-open and select ID (Down x2 then Enter).
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-	})
-	select {
-	case s := <-wrote:
-		testutil.Equal(t, s, task.ID)
-	case <-time.After(time.Second):
-		t.Fatal("clipboard writer never called for ID")
-	}
-	syncUI(t, app.tapp)
-
-	// Re-open and cancel with Esc — no copy, focus returns to the list.
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
-		testutil.Equal(t, app.mode, modeTaskList)
-		testutil.Equal(t, app.copyChoiceModal == nil, true)
-	})
 }
 
 // TestSmoke_ReconciliationUsesNameSafeStatusWrite covers the daemon-mode

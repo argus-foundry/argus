@@ -71,7 +71,7 @@ const (
 	modeScheduleForm
 	modeForkTask
 	modeRenameTask
-	modeCopyChoice // task-list `c` copy-name-or-prompt menu
+	modeCopyChoice // task-list `c` copy menu
 	modeLinkPicker
 	modeFuzzyLinkPicker
 	modeSessionPicker
@@ -675,7 +675,7 @@ type App struct {
 	// OS clipboard writer. `New()` always populates it with `pbcopyWriter`,
 	// which shells out to the real `pbcopy` and clobbers the developer's
 	// clipboard. Any test whose code path can reach `copyToClipboard` (via
-	// `OnCopyPrompt`, ctrl+y → `copyStagedClipboard`, or a direct call) MUST
+	// the task copy menu, ctrl+y → `copyStagedClipboard`, or a direct call) MUST
 	// overwrite this field with a no-op (`func(string) error { return nil }`)
 	// immediately after `New()` — otherwise the test writes its sample text to
 	// the host's real clipboard. There is no nil-fallback or in-test auto-stub;
@@ -8823,11 +8823,10 @@ func (a *App) closeRenameModal() {
 	a.tapp.SetFocus(a.tasklist)
 }
 
-// openCopyChoiceModal shows the copy-choice menu for the given task, offering
-// to copy the name or (when present) the prompt to the OS clipboard.
+// openCopyChoiceModal shows the clipboard targets available for the given task.
 func (a *App) openCopyChoiceModal(t *model.Task) {
 	a.copyChoiceTask = t
-	a.copyChoiceModal = modal.NewCopyChoiceModal("Copy to clipboard", t.Prompt != "")
+	a.copyChoiceModal = modal.NewCopyChoiceModal("Copy to clipboard", t.Prompt != "", t.Worktree != "")
 	a.mode = modeCopyChoice
 	a.pages.AddPage("copychoice", a.copyChoiceModal, true, true)
 	a.pages.SwitchToPage("copychoice")
@@ -8862,6 +8861,12 @@ func (a *App) handleCopyChoiceKey(event *tcell.EventKey) {
 		taskID, taskName := a.copyChoiceTask.ID, a.copyChoiceTask.Name
 		a.copyToClipboard(taskID, "ID copied", func() {
 			uxlog.Log("[tui] copied id to clipboard: task %s (%s)", taskID, taskName)
+		})
+		a.closeCopyChoiceModal()
+	case modal.CopyDirectory:
+		taskID, directory := a.copyChoiceTask.ID, a.copyChoiceTask.Worktree
+		a.copyToClipboard(directory, "Directory copied", func() {
+			uxlog.Log("[tui] copied directory to clipboard: task %s", taskID)
 		})
 		a.closeCopyChoiceModal()
 	case modal.CopyNone:
