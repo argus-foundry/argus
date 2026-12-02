@@ -23,6 +23,7 @@ func TestBuiltinItems_IncludesAllExpectedSkills(t *testing.T) {
 		"argus-recycle",
 		"argus-resolve-model",
 		"argus-schedule",
+		"argus-voice-control",
 		"hera",
 		"hera-plan",
 		"hera-remind-me",
@@ -180,6 +181,7 @@ func TestMaterializeBuiltinSkillsInto_WritesEmbeddedSet(t *testing.T) {
 		"argus-recycle",
 		"argus-resolve-model",
 		"argus-schedule",
+		"argus-voice-control",
 		"hera",
 		"hera-plan",
 		"hera-remind-me",
@@ -903,4 +905,14 @@ func TestEnsureCodexSkills_GeneratesAgentsMd(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.Equal(t, len(matches), 1)
 	})
+}
+
+func TestReadBuiltin(t *testing.T) {
+	body, ok := ReadBuiltin("argus-voice-control")
+	testutil.True(t, ok)
+	testutil.Contains(t, body, "name: argus-voice-control")
+	for _, bad := range []string{"", "missing-skill", "../hera", "a/b", `a\b`, ".x"} {
+		_, ok := ReadBuiltin(bad)
+		testutil.False(t, ok)
+	}
 }

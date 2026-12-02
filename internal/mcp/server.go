@@ -270,7 +270,8 @@ type Server struct {
 	apiGet       APIGetter    // optional; set via SetAPIGetter (argus_api_get)
 	voiceMu      sync.RWMutex // guards voice (set after the listener is serving)
 	voice        *voice.Router
-	voiceToken   string // guarded by voiceMu
+	voiceToken   string    // guarded by voiceMu
+	lumi         lumiState // voice-control tools; set via SetLumi
 	// accountMover backs task_move_account; set via SetAccountMover.
 	accountMover accountMoverSlot
 	createMu     sync.Mutex
@@ -1192,6 +1193,9 @@ func (s *Server) handleToolsList(req *Request) *Response {
 	if s.voiceRouter() != nil {
 		tools = append(tools, voiceToolDefs...)
 	}
+	if s.lumiEnabled() {
+		tools = append(tools, lumiToolDefs...)
+	}
 	if s.accountMoveEnabled() {
 		tools = append(tools, accountMoveToolDefs...)
 	}
@@ -1373,6 +1377,13 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		return s.toolAPIGet(req.ID, params.Arguments)
 	case "argus_brief", "argus_command", "argus_commands":
 		return s.toolVoice(req, params.Name, params.Arguments)
+	case "task_overview", "task_activity", "task_changes", "task_send_input", "task_pending_prompts",
+		"task_answer_prompt", "task_pr_status", "task_pr_open", "task_pr_merge", "argus_projects",
+		"task_start", "skill_list", "skill_read", "skill_save_from_task":
+		if !s.lumiEnabled() {
+			return errorResp(req.ID, -32601, "unknown tool: "+params.Name)
+		}
+		return s.toolLumi(req, params.Name, params.Arguments)
 	case "todo_create":
 		if !s.todoToolsActive() {
 			return errorResp(req.ID, -32601, "unknown tool: "+params.Name)
@@ -1482,7 +1493,7 @@ func builtinToolDefs() []Tool {
 	for _, defs := range [][]Tool{toolDefs, taskToolDefs, taskRecycleToolDefs, todoToolDefs, clipboardToolDefs,
 		sandboxProposalToolDefs, scheduleToolDefs, messagingToolDefs, artifactToolDefs, artifactOpenToolDefs,
 		artifactPublishToolDefs, heraToolDefs, profileToolDefs, apiGetToolDefs, accountMoveToolDefs, residentTimerToolDefs,
-		voiceToolDefs} {
+		voiceToolDefs, lumiToolDefs} {
 		out = append(out, defs...)
 	}
 	return append(out, residentDeleteTool, residentGraduateTool)
