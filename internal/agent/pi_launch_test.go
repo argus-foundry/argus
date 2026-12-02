@@ -11,8 +11,8 @@ import (
 
 func TestBuildCmd_PiLaunchModel(t *testing.T) {
 	for _, tc := range []struct {
-		name, command, backendModel, taskModel, sessionID, wantModel string
-		resume                                                       bool
+		name, command, backendModel, taskModel, sessionID, wantModel, wantCommand string
+		resume                                                                    bool
 	}{
 		{name: "fresh default", wantModel: "anthropic/claude-sonnet-5"},
 		{name: "backend model", backendModel: "openai-codex/gpt-5.4", wantModel: "openai-codex/gpt-5.4"},
@@ -22,6 +22,7 @@ func TestBuildCmd_PiLaunchModel(t *testing.T) {
 		{name: "explicit local provider fallback", command: "pi --provider 'ollama'", wantModel: "qwen3:32b"},
 		{name: "resume keeps model", resume: true, sessionID: "pi-session"},
 		{name: "command resumes explicitly", command: "pi --continue"},
+		{name: "resume with provider only restores saved model", command: "pi --provider 'ollama' --name 'kept title' --provider ollama", wantCommand: "pi --name 'kept title'", resume: true, sessionID: "pi-session"},
 		{name: "resume override", resume: true, sessionID: "pi-session", taskModel: "ollama/qwen3:8b", wantModel: "ollama/qwen3:8b"},
 		{name: "resume without id is fresh", resume: true, wantModel: "anthropic/claude-sonnet-5"},
 		{name: "quoted mention is not a model flag", command: `pi --system-prompt 'try --model example'`, wantModel: "anthropic/claude-sonnet-5"},
@@ -36,6 +37,9 @@ func TestBuildCmd_PiLaunchModel(t *testing.T) {
 			task := &model.Task{Backend: "pi", Worktree: t.TempDir(), Model: tc.taskModel, SessionID: tc.sessionID}
 			cmd, _, err := BuildCmd(task, cfg, tc.resume)
 			testutil.NoError(t, err)
+			if tc.wantCommand != "" {
+				command = tc.wantCommand
+			}
 			if tc.wantModel != "" {
 				command += " --model '" + tc.wantModel + "'"
 			}

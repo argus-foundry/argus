@@ -1055,7 +1055,7 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	injectModel := resolvedModel
 	var preloadModel string
 	if fam.LaunchModels != nil {
-		injectModel, preloadModel = fam.LaunchModels(backend.Command, resolvedModel, resume && task.SessionID != "")
+		injectModel, preloadModel = fam.LaunchModels(&cmdStr, resolvedModel, resume && task.SessionID != "")
 	} else if hasModelFlag(backend.Command) {
 		injectModel = ""
 	}

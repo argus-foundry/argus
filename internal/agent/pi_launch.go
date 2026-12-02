@@ -11,13 +11,14 @@ const piDefaultModel = "anthropic/claude-sonnet-5"
 // piLaunchModels selects both the --model to append and the local model to
 // preload. Argus deliberately doesn't infer Ollama from a bare model name or
 // read Pi's saved settings/transcript for a provider that wasn't requested.
-func piLaunchModels(command, resolved string, resuming bool) (inject, preload string) {
-	words, err := splitShellWords(command)
+func piLaunchModels(command *string, resolved string, resuming bool) (inject, preload string) {
+	words, err := splitShellWords(*command)
 	if err != nil || len(words) == 0 {
 		// Leave malformed commands to the shell; don't guess what to preload.
 		return "", ""
 	}
 	var provider, model string
+	var providerFlags [][2]int
 	var hasCommandModel bool
 flags:
 	for i := 1; i < len(words); i++ {
@@ -42,6 +43,7 @@ flags:
 				resuming = true
 			case "--provider":
 				provider = value
+				providerFlags = append(providerFlags, [2]int{words[i-2].end, words[i].end})
 			case "--model":
 				model, hasCommandModel = value, true
 			}
@@ -64,6 +66,14 @@ flags:
 			}
 		}
 		inject = model
+	}
+	if resuming && !hasCommandModel && model == "" {
+		// Pi rejects --provider without --model even on resume. A provider
+		// alone isn't a model override: remove it so Pi restores the saved one.
+		for i := len(providerFlags) - 1; i >= 0; i-- {
+			start, end := providerFlags[i][0], providerFlags[i][1]
+			*command = (*command)[:start] + (*command)[end:]
+		}
 	}
 	if provider != "" && !strings.EqualFold(provider, "ollama") {
 		// Pi constrains model lookup to --provider when present.

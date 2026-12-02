@@ -226,9 +226,9 @@ type Family struct {
 	// widen permissions outside the resident's inline settings.
 	ResidentCommandCheck func(command string) error
 
-	// LaunchModels optionally overrides injected model selection and returns the
-	// model to pass to the family's prelaunch hook.
-	LaunchModels func(command, resolved string, resuming bool) (inject, preload string)
+	// LaunchModels optionally adjusts the launch command, overrides injected
+	// model selection, and selects the model for the prelaunch hook.
+	LaunchModels func(command *string, resolved string, resuming bool) (inject, preload string)
 	// Prelaunch runs before the fork; nil skips.
 	Prelaunch func(ctx context.Context, task *model.Task, model string) error
 	// StartTimeout overrides the daemon client's Start RPC budget when
