@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 
 	"github.com/argus-foundry/argus/internal/agent"
@@ -411,6 +412,7 @@ type SettingsView struct {
 	// Backend default-model editing.
 	editingBackendModel string // backend name while inline-editing its model, "" otherwise
 	editModelBuf        string // buffer for the in-progress model edit
+	editModelCaret      int    // byte offset at a UTF-8 code point boundary
 
 	// Self-update.
 	argusSourcePath string
@@ -1385,8 +1387,7 @@ func (sv *SettingsView) PasteHandler() func(pastedText string, setFocus func(p t
 			sv.editSourceBuf += pastedText
 			sv.rebuildRows()
 		} else if sv.editingBackendModel != "" {
-			sv.editModelBuf += pastedText
-			sv.rebuildRows()
+			sv.insertModelText(pastedText)
 		} else if sv.activeEditKey != "" {
 			sv.editPluginBuf += pastedText
 			sv.rebuildRows()
@@ -2716,6 +2717,7 @@ func (sv *SettingsView) handleEditModel() bool {
 	}
 	sv.editingBackendModel = be.Name
 	sv.editModelBuf = be.Backend.Model
+	sv.editModelCaret = len(sv.editModelBuf)
 	uxlog.Log("[settings] editing model for backend %s (current %q)", be.Name, be.Backend.Model)
 	return true
 }
@@ -2748,21 +2750,35 @@ func (sv *SettingsView) handleEditModelKey(ev *tcell.EventKey) bool {
 		uxlog.Log("[settings] model edit canceled")
 		sv.rebuildRows()
 		return true
-	case tcell.KeyDown, tcell.KeyUp, tcell.KeyLeft, tcell.KeyRight:
-		return true // consume to avoid cursor movement while editing
+	case tcell.KeyLeft:
+		_, size := utf8.DecodeLastRuneInString(sv.editModelBuf[:sv.editModelCaret])
+		sv.editModelCaret -= size
+		return true
+	case tcell.KeyRight:
+		_, size := utf8.DecodeRuneInString(sv.editModelBuf[sv.editModelCaret:])
+		sv.editModelCaret += size
+		return true
+	case tcell.KeyDown, tcell.KeyUp:
+		return true // keep the selected backend while editing
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if len(sv.editModelBuf) > 0 {
-			_, size := utf8.DecodeLastRuneInString(sv.editModelBuf)
-			sv.editModelBuf = sv.editModelBuf[:len(sv.editModelBuf)-size]
-			sv.rebuildRows()
+		_, size := utf8.DecodeLastRuneInString(sv.editModelBuf[:sv.editModelCaret])
+		if size > 0 {
+			start := sv.editModelCaret - size
+			sv.editModelBuf = sv.editModelBuf[:start] + sv.editModelBuf[sv.editModelCaret:]
+			sv.editModelCaret = start
 		}
 		return true
 	case tcell.KeyRune:
-		sv.editModelBuf += string(ev.Rune())
-		sv.rebuildRows()
+		sv.insertModelText(string(ev.Rune()))
 		return true
 	}
 	return false
+}
+
+func (sv *SettingsView) insertModelText(text string) {
+	pos := sv.editModelCaret
+	sv.editModelBuf = sv.editModelBuf[:pos] + text + sv.editModelBuf[pos:]
+	sv.editModelCaret += len(text)
 }
 
 // SetUpdateResult records the outcome of a self-update run for display.
@@ -3918,7 +3934,7 @@ func (sv *SettingsView) renderBackendDetail(screen tcell.Screen, x, y, w, h int,
 	// the bottom-anchored hints row at minimal pane heights.
 	if r < h-1 {
 		if sv.editingBackendModel == be.Name {
-			widget.DrawText(screen, x, y+r, w, "  Model: "+sv.editModelBuf+"▎", tcell.StyleDefault.Foreground(theme.ColorComplete))
+			sv.drawModelEdit(screen, x, y+r, w)
 		} else {
 			modelVal := be.Backend.Model
 			if modelVal == "" {
@@ -3930,7 +3946,7 @@ func (sv *SettingsView) renderBackendDetail(screen tcell.Screen, x, y, w, h int,
 
 	hints := "[d] set as default  [m] edit model  (command is hardcoded)"
 	if sv.editingBackendModel == be.Name {
-		hints = "[enter] save model  [esc] cancel"
+		hints = "[enter] save model  [esc] cancel  [←/→] move caret"
 	} else if be.Name == sv.defaultBackend {
 		hints = "[m] edit model  (already default; command is hardcoded)"
 	}
@@ -3939,6 +3955,25 @@ func (sv *SettingsView) renderBackendDetail(screen tcell.Screen, x, y, w, h int,
 	if h > 2 {
 		widget.DrawText(screen, x, y+h-1, w, hints, theme.StyleDimmed)
 	}
+}
+
+func (sv *SettingsView) drawModelEdit(screen tcell.Screen, x, y, w int) {
+	const label, caret = "  Model: ", "▎"
+	style := tcell.StyleDefault.Foreground(theme.ColorComplete)
+	widget.DrawText(screen, x, y, w, label, style)
+	width := w - len(label)
+	room := width - runewidth.StringWidth(caret)
+	if room < 0 {
+		return
+	}
+
+	// Trim the left edge of a long model so the caret stays visible.
+	before, after := sv.editModelBuf[:sv.editModelCaret], sv.editModelBuf[sv.editModelCaret:]
+	if skip := runewidth.StringWidth(before) - room; skip > 0 {
+		before = runewidth.TruncateLeft(before, skip, "")
+	}
+	line := runewidth.Truncate(before+caret+after, width, "")
+	tview.Print(screen, tview.Escape(line), x+len(label), y, width, tview.AlignLeft, theme.ColorComplete)
 }
 
 // renderBackendTierDetail draws the selected backend-routing tier's detail

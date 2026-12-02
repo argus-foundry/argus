@@ -92,6 +92,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "back to projects; Esc again cancels")
 	testutil.Contains(t, body, "Settings")
 	testutil.Contains(t, body, "cycle tier account")
+	testutil.Contains(t, body, "move model caret")
 	testutil.Contains(t, body, "[esc / ?] close")
 	// Sample a few bindings to catch regressions in the section list.
 	testutil.Contains(t, body, "new task")

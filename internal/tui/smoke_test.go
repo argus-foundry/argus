@@ -2272,6 +2272,60 @@ func TestSmoke_SettingsPageMouseClickKeepsFocus(t *testing.T) {
 // to sv.PasteHandler, tview's default Box paste handler swallows the
 // pasted text silently — only visible when the user is mid-edit on a
 // vault or source-path row.
+func TestSmoke_SettingsPiModelCaret(t *testing.T) {
+	d := testDB(t)
+	backends, err := d.Backends()
+	testutil.NoError(t, err)
+	pi := backends["pi"]
+	pi.Model = "provider/modl"
+	testutil.NoError(t, d.SetBackend("pi", pi))
+	app := New(d, agent.NewRunner(nil), false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+
+	var selected string
+	app.tapp.QueueUpdateDraw(func() {
+		app.switchTab(widget.TabSettings)
+		app.settings.setCategory(catBackends)
+		for i, row := range app.settings.rows {
+			if row.kind == srBackend && row.key == "pi" {
+				app.settings.cursor = i
+				break
+			}
+		}
+		if backend := app.settings.SelectedBackend(); backend != nil {
+			selected = backend.Name
+		}
+	})
+	testutil.Equal(t, selected, "pi")
+
+	sim.InjectKey(tcell.KeyRune, 'm', 0)
+	sim.InjectKey(tcell.KeyLeft, 0, 0)
+	sim.InjectKey(tcell.KeyRune, 'e', 0)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	syncUI(t, app.tapp)
+
+	backends, err = d.Backends()
+	testutil.NoError(t, err)
+	testutil.Equal(t, backends["pi"].Model, "provider/model")
+
+	var tab widget.Tab
+	var focus settingsFocus
+	readUI(t, app.tapp, func() {
+		tab = app.header.ActiveTab()
+		focus = app.settings.focus
+		selected = app.settings.SelectedRow().key
+	})
+	testutil.Equal(t, tab, widget.TabSettings)
+	testutil.Equal(t, focus, focusPane)
+	testutil.Equal(t, selected, "pi")
+
+	sim.InjectKey(tcell.KeyLeft, 0, 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() { focus = app.settings.focus })
+	testutil.Equal(t, focus, focusRail)
+}
+
 func TestSmoke_SettingsPagePasteRouting(t *testing.T) {
 	d := testDB(t)
 	runner := agent.NewRunner(nil)
