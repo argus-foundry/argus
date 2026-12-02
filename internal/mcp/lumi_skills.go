@@ -21,7 +21,7 @@ var (
 	skillNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	// credentialRe matches common credential shapes; a saved skill must never
 	// carry a secret out of a task's result.
-	credentialRe = regexp.MustCompile(`AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`)
+	credentialRe = regexp.MustCompile(`AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|ASIA[0-9A-Z]{16}|github_pat_[A-Za-z0-9_]{20,}|ntn_[A-Za-z0-9]{20,}|sntrys_[A-Za-z0-9]{20,}|pdkey_[A-Za-z0-9]{10,}|\bdd[a-z]{1,2}[0-9a-f]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)
 )
 
 type skillEntry struct {

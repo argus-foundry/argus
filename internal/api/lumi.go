@@ -186,14 +186,14 @@ func (a apiLumi) prompt(id string, sess agent.SessionHandle) (*lumi.Prompt, erro
 			switch {
 			case scan.Question != nil:
 				p = scan.Question
-			case scan.Subject != nil:
-				p = lumi.PermissionPrompt(*scan.Subject)
+			case len(scan.Subjects) > 0:
+				p = lumi.PermissionPrompt(scan.Subjects)
 			}
 		}
 	}
 	screen := lumi.ParseScreenOptions(string(sess.RecentOutputTail(8 << 10)))
 	if p == nil {
-		p = &lumi.Prompt{ID: lumi.PromptID(id + fmt.Sprint(len(screen))), Kind: lumi.PromptUnknown, Question: "The session is waiting for input.", Risk: lumi.RiskNone}
+		p = lumi.UnknownPrompt(lumi.PromptID(id + fmt.Sprint(len(screen))))
 	}
 	mergeScreen(p, screen)
 	return p, nil
@@ -210,9 +210,20 @@ func mergeScreen(p *lumi.Prompt, screen []lumi.Option) {
 		return
 	}
 	for i := range p.Options {
+		matched := false
 		for _, so := range screen {
-			if strings.EqualFold(so.Label, p.Options[i].Label) || strings.HasPrefix(strings.ToLower(so.Label), strings.ToLower(p.Options[i].Label)) {
+			if strings.EqualFold(so.Label, p.Options[i].Label) {
+				p.Options[i].Index, matched = so.Index, true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		for _, so := range screen {
+			if strings.HasPrefix(strings.ToLower(so.Label), strings.ToLower(p.Options[i].Label)) {
 				p.Options[i].Index = so.Index
+				break
 			}
 		}
 	}
@@ -287,6 +298,9 @@ func (a apiLumi) Send(ctx context.Context, id, text string, enter bool) (bool, e
 	if sess == nil {
 		return false, errors.New("no live session")
 	}
+	if a.needsInputSet()[id] || agent.BlockedOnPrompt(sess) {
+		return false, errors.New("the session is waiting on a prompt")
+	}
 	queued := !sess.IsIdle()
 	if enter && text == "" {
 		text = "\r"
@@ -306,6 +320,7 @@ type ghPR struct {
 	IsDraft        bool   `json:"isDraft"`
 	ReviewDecision string `json:"reviewDecision"`
 	Mergeable      string `json:"mergeable"`
+	HeadRefOid     string `json:"headRefOid"`
 	Checks         []struct {
 		Name       string `json:"name"`
 		Context    string `json:"context"`
@@ -315,12 +330,12 @@ type ghPR struct {
 	} `json:"statusCheckRollup"`
 }
 
-const ghPRFields = "number,url,title,state,isDraft,reviewDecision,mergeable,statusCheckRollup"
+const ghPRFields = "number,url,title,state,isDraft,reviewDecision,mergeable,headRefOid,statusCheckRollup"
 
 func summarizePR(g ghPR) mcp.LumiPR {
 	pr := mcp.LumiPR{
 		Exists: true, Number: g.Number, URL: g.URL, Title: g.Title, State: strings.ToLower(g.State), Draft: g.IsDraft,
-		Mergeable: strings.ToLower(g.Mergeable), Source: "live", Review: "none", CI: "none",
+		Mergeable: strings.ToLower(g.Mergeable), HeadSHA: g.HeadRefOid, Source: "live", Review: "none", CI: "none",
 	}
 	switch g.ReviewDecision {
 	case "APPROVED":
@@ -342,7 +357,7 @@ func summarizePR(g ghPR) mcp.LumiPR {
 			pr.Failing = append(pr.Failing, name)
 			continue
 		}
-		if (c.Status != "" && !strings.EqualFold(c.Status, "COMPLETED")) || strings.EqualFold(c.State, "PENDING") {
+		if (c.Status != "" && !strings.EqualFold(c.Status, "COMPLETED")) || strings.EqualFold(c.State, "PENDING") || strings.EqualFold(c.State, "EXPECTED") {
 			pending = true
 		}
 	}
@@ -464,12 +479,14 @@ func (a apiLumi) PRMerge(ctx context.Context, id, method string) (mcp.LumiPR, er
 		return mcp.LumiPR{}, errors.New("cannot verify CI right now")
 	case pr.Draft:
 		return mcp.LumiPR{}, errors.New("it is a draft")
-	case pr.CI == "failing" || pr.CI == "pending":
-		return mcp.LumiPR{}, errors.New("CI is " + pr.CI)
-	case pr.Review == "changes_requested":
-		return mcp.LumiPR{}, errors.New("changes were requested")
-	case pr.Mergeable == "conflicting":
-		return mcp.LumiPR{}, errors.New("it has merge conflicts")
+	case pr.CI != "passing":
+		return mcp.LumiPR{}, errors.New("CI is " + pr.CI + ", not passing")
+	case pr.Review == "changes_requested" || pr.Review == "review_required":
+		return mcp.LumiPR{}, errors.New("review is " + strings.ReplaceAll(pr.Review, "_", " "))
+	case pr.Mergeable != "mergeable":
+		return mcp.LumiPR{}, errors.New("mergeability is " + pr.Mergeable)
+	case pr.HeadSHA == "":
+		return mcp.LumiPR{}, errors.New("cannot pin the head commit")
 	}
 	flag := "--squash"
 	switch method {
@@ -478,7 +495,7 @@ func (a apiLumi) PRMerge(ctx context.Context, id, method string) (mcp.LumiPR, er
 	case "rebase":
 		flag = "--rebase"
 	}
-	if out, gerr := lumiGhRun(ctx, task.Worktree, "pr", "merge", fmt.Sprint(pr.Number), flag); gerr != nil {
+	if out, gerr := lumiGhRun(ctx, task.Worktree, "pr", "merge", fmt.Sprint(pr.Number), flag, "--match-head-commit", pr.HeadSHA); gerr != nil {
 		uxlog.Log("[lumi] merge failed task=%s out=%q", id, out)
 		return mcp.LumiPR{}, errors.New("GitHub refused the merge")
 	}

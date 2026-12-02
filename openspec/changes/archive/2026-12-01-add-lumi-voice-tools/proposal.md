@@ -19,7 +19,8 @@ New MCP tools, all returning `{ok, speech, ...}` JSON, registered when the REST 
 ## Decisions (non-destructive design choices, safest option taken)
 
 - **Auth:** mutating tools require a loopback request (Host loopback, no foreign Origin) instead of the master token, as asked. Existing `argus_command` keeps its token requirement.
-- **Answering:** destructive prompts (delete, force-push, merge, spend, send) refuse approval without `confirmed_by_user`. `approve` never selects a "don't ask again" grant. Multi-question and multi-select prompts are refused.
+- **Answering:** approval fails closed: anything not recognized as routine (including unidentifiable prompts and any pending parallel call) refuses approval without `confirmed_by_user`; `prompt_id` is required.
+- **Trust boundary:** loopback does not identify the caller; local agents can reach these tools and the confirm flags are caller-asserted. `approve` never selects a "don't ask again" grant. Multi-question and multi-select prompts are refused.
 - **send while blocked:** `task_send_input` refuses a session blocked on a prompt; typing there would corrupt the chooser.
 - **Only the Enter key** can be pressed; Escape is reachable only as `deny` on a prompt, because Escape mid-turn interrupts the agent.
 - **Skills:** saved to `~/.argus/skill-drafts/<name>/SKILL.md`, never the knowledge base and never a live skills directory; existing names and credential-looking text are refused.

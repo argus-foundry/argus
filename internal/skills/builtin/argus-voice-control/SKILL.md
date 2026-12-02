@@ -26,20 +26,20 @@ Every task tool takes **`id`** (full id or a unique prefix of 3+ characters) **o
 
 ## 3. Type into a live session
 
-`task_send_input` `{id|name, text}` or `{id|name, key: "enter"}`. Refused with `not_live` when no session is running, and with `blocked_on_prompt` when the session is waiting on a prompt (use the prompt tools). If the agent is mid-turn the result is `state: "queued"`; otherwise `delivered`. Text is one plain line up to 8 KiB; control characters are refused.
+`task_send_input` `{id|name, text}` or `{id|name, key: "enter"}`. Refused with `not_live` when no session is running, and with `blocked_on_prompt` when the session is waiting on a prompt (use the prompt tools). If the agent is mid-turn the result is `state: "queued"`; otherwise `delivered`. Text is one plain line up to 8 KiB; control characters are refused, and text starting with `!` or `/` is refused because those run commands. Mutating tools need the full task name (or id), not a loose fragment (`name_too_loose`).
 
 ## 4. Answer prompts
 
 1. `task_pending_prompts` `{}` lists every blocked session; with `id|name` it returns that session's prompt. A prompt has `prompt_id`, `kind` (`question`, `plan`, `permission`, `unknown`), `question`, `options[{index,label,description,risky}]`, `risk` (`none` or `destructive`) and `risk_reason`.
-2. `task_answer_prompt` `{id|name, option | text, prompt_id?, confirmed_by_user?}`. `option` is a 1-based index, a label fragment, or for permission and plan prompts `approve` / `deny`. `text` answers a question's free-text option. Always pass `prompt_id` so an answer meant for an earlier prompt is refused.
+2. `task_answer_prompt` `{id|name, option | text, prompt_id?, confirmed_by_user?}`. `option` is a 1-based index, a label fragment, or for permission and plan prompts `approve` / `deny`. `text` answers a question's free-text option. `prompt_id` is required (from `task_pending_prompts`) so an answer meant for an earlier prompt is refused.
 
-Standing rules live with the caller. Argus enforces one rule itself: **a destructive prompt (delete, force-push, merge, spend, send) is refused on approval with `error: "needs_confirm"` unless `confirmed_by_user: true`.** Set that flag only after the human has said yes to that specific action. `deny` never needs it. `approve` never picks a "don't ask again" grant, and plan `approve` picks "manually approve edits". Prompts with several questions or multi-select are refused; answer them in the terminal. If the result says `still_waiting: true`, re-read the prompt before retrying.
+Standing rules live with the caller. Argus enforces one rule itself: **a prompt that is not recognized as routine (anything that may delete, push, merge, spend or send, any unrecognized command or tool, or a prompt Argus cannot identify) is refused on approval with `error: "needs_confirm"` unless `confirmed_by_user: true`.** Set that flag only after the human has said yes to that specific action. `deny` never needs it. `approve` never picks a "don't ask again" grant, and plan `approve` picks "manually approve edits". Prompts with several questions or multi-select are refused; answer them in the terminal. If the result says `still_waiting: true`, re-read the prompt before retrying.
 
 ## 5. Pull requests
 
 - `task_pr_status` `{id|name}` returns state, draft, `ci` (`passing`, `failing`, `pending`, `none`), `failing_checks`, `review`, `mergeable`; `source` is `cached` if GitHub was unreachable.
 - `task_pr_open` `{id|name, title?, body?, draft?, method?}`. `method: "gh"` (default) pushes the branch and creates the PR, and refuses uncommitted changes or a branch with no commits; `method: "skill"` types `/pr` into the live session so the agent runs the full open, wait for CI, fix loop. An already open PR is returned instead of duplicated.
-- `task_pr_merge` `{id|name, confirm: true, method?: squash|merge|rebase}`. Refused unless `confirm` is true, and refused while CI is failing or pending, the PR is a draft, changes are requested, or it conflicts. Never call it without the human's explicit instruction to merge.
+- `task_pr_merge` `{id|name, confirm: true, method?: squash|merge|rebase}`. Refused unless `confirm` is true, and refused unless CI is passing, the PR is not a draft, review is not required or requested-changes, it is mergeable, and the head commit is pinned (`--match-head-commit`). Never call it without the human's explicit instruction to merge.
 
 ## 6. Skills
 
@@ -58,3 +58,7 @@ Skills are `<name>/SKILL.md` directories. Builtin skills ship inside Argus; user
 - Do not stop, archive or delete tasks with this surface; it has no such tool.
 - Never approve a destructive prompt or merge on your own authority.
 - Never speak, store or log the Argus API token; none of these tools needs it.
+
+## Trust boundary
+
+These tools trust any local caller on the loopback listener, including agent sessions on this machine; there is no per-caller identity. `confirmed_by_user` and `confirm` are caller-asserted. Only the voice assistant should set them, and only after the human said yes.

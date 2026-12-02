@@ -38,6 +38,7 @@ type LumiPR struct {
 	CI        string   `json:"ci,omitempty"`     // passing, failing, pending, none
 	Failing   []string `json:"failing_checks,omitempty"`
 	Mergeable string   `json:"mergeable,omitempty"`
+	HeadSHA   string   `json:"head_sha,omitempty"`
 	Source    string   `json:"source,omitempty"` // live or cached
 }
 
@@ -154,7 +155,7 @@ var lumiToolDefs = []Tool{
 		})},
 	{Name: "task_pending_prompts", Description: "Sessions blocked on a human, as structured data: a question with options, a plan awaiting approval, or a tool-permission request, each with a prompt_id, risk (none or destructive) and risk_reason. With no id or name it lists every blocked session." + lumiRead,
 		InputSchema: lumiObj(nil)},
-	{Name: "task_answer_prompt", Description: "Answer a pending prompt. option is a 1-based index, a label or fragment, or for permission and plan prompts approve or deny. text answers a question's free-text option. Pass prompt_id from task_pending_prompts so a stale answer is refused. A destructive prompt (delete, force-push, merge, spend, send) is refused on approval unless confirmed_by_user is true, which the caller sets only after the human said yes. Needs a loopback caller; no API token." + lumiRead,
+	{Name: "task_answer_prompt", Description: "Answer a pending prompt. option is a 1-based index, a label or fragment, or for permission and plan prompts approve or deny. text answers a question's free-text option. Pass prompt_id (required) from task_pending_prompts so a stale answer is refused. A destructive prompt (delete, force-push, merge, spend, send) is refused on approval unless confirmed_by_user is true, which the caller sets only after the human said yes. Needs a loopback caller; no API token." + lumiRead,
 		InputSchema: lumiObj(map[string]interface{}{
 			"option":            map[string]interface{}{"type": "string"},
 			"text":              map[string]interface{}{"type": "string"},
@@ -257,7 +258,7 @@ func (s *Server) toolLumi(call *Request, name string, args json.RawMessage) *Res
 			return s.lumiAllPrompts(ctx, id, b)
 		}
 	}
-	sess, fail := s.lumiResolve(ctx, id, b, p)
+	sess, fail := s.lumiResolve(ctx, id, b, p, lumiMutations[name])
 	if fail != nil {
 		return fail
 	}
@@ -439,7 +440,7 @@ func stateRank(a LumiSession) int {
 }
 
 // lumiResolve finds one task by id or fuzzy spoken name.
-func (s *Server) lumiResolve(ctx context.Context, id interface{}, b LumiBackend, p lumiArgs) (LumiSession, *Response) {
+func (s *Server) lumiResolve(ctx context.Context, id interface{}, b LumiBackend, p lumiArgs, strict bool) (LumiSession, *Response) {
 	if strings.TrimSpace(p.ID) == "" && strings.TrimSpace(p.Name) == "" {
 		return LumiSession{}, lumiFail(id, "missing_target", "Tell me which task, by id or name.", nil)
 	}
@@ -474,8 +475,10 @@ func (s *Server) lumiResolve(ctx context.Context, id interface{}, b LumiBackend,
 		byID[a.ID] = a
 	}
 	ms := lumi.FindByName(p.Name, p.Project, cands)
-	if m, ok := lumi.Best(ms); ok {
+	if m, ok := lumi.Best(ms); ok && (!strict || m.Score >= 80) {
 		return byID[m.ID], nil
+	} else if ok {
+		return LumiSession{}, lumiFail(id, "name_too_loose", "I need the full task name or id before I change anything. Did you mean "+m.Name+"?", lumiOut{"matches": []map[string]string{{"id": m.ID, "name": m.Name, "project": m.Project}}})
 	}
 	if len(ms) == 0 {
 		return LumiSession{}, lumiFail(id, "not_found", "I can't find a task called "+p.Name+".", nil)
@@ -525,6 +528,8 @@ func lumiSend(ctx context.Context, id interface{}, b LumiBackend, sess LumiSessi
 		return lumiFail(id, "bad_arguments", "Give text or key, not both.", nil)
 	case p.Key != "" && p.Key != "enter":
 		return lumiFail(id, "bad_key", "Only the enter key can be pressed.", nil)
+	case strings.HasPrefix(strings.TrimSpace(p.Text), "!") || strings.HasPrefix(strings.TrimSpace(p.Text), "/"):
+		return lumiFail(id, "bad_text", "Messages can't start with ! or /, which run commands.", nil)
 	case len(p.Text) > maxLumiText:
 		return lumiFail(id, "too_long", "That message is too long.", nil)
 	case strings.ContainsFunc(p.Text, func(r rune) bool { return (r < 0x20 && r != '\t') || r == 0x7f }):
@@ -592,6 +597,9 @@ func lumiOnePrompt(ctx context.Context, id interface{}, b LumiBackend, sess Lumi
 func lumiAnswer(ctx context.Context, id interface{}, b LumiBackend, sess LumiSession, p lumiArgs) *Response {
 	if !sess.Live {
 		return lumiFail(id, "not_live", sess.Name+" isn't running.", lumiOut{"task_id": sess.ID})
+	}
+	if strings.TrimSpace(p.PromptID) == "" {
+		return lumiFail(id, "missing_prompt_id", "Read the prompt first and pass its prompt_id.", lumiOut{"task_id": sess.ID})
 	}
 	res, err := b.Answer(ctx, sess.ID, p.PromptID, lumi.Answer{Option: p.Option, Text: p.Text, ConfirmedByUser: p.ConfirmedByUser})
 	if err != nil {

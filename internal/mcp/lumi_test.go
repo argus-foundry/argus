@@ -224,13 +224,20 @@ func TestLumiSendInput(t *testing.T) {
 		"missing_text":      `{"id":"abc123"}`,
 		"bad_arguments":     `{"id":"abc123","text":"x","key":"enter"}`,
 		"bad_key":           `{"id":"abc123","key":"escape"}`,
+		"bad_text#bang":     `{"id":"abc123","text":"!rm -rf ."}`,
+		"bad_text#slash":    `{"id":"abc123","text":" /exit"}`,
 		"bad_text":          `{"id":"abc123","text":"a\u001b[31mb"}`,
 		"too_long":          `{"id":"abc123","text":"` + strings.Repeat("a", maxLumiText+1) + `"}`,
 	} {
 		r := local(t, s, "task_send_input", args)
 		testutil.False(t, r.OK)
-		testutil.Equal(t, r.Error, want)
+		testutil.Equal(t, r.Error, strings.Split(want, "#")[0])
 	}
+	testutil.Equal(t, len(f.sent), 0)
+	// A loose name is fine for reads but not for a mutation.
+	testutil.True(t, local(t, s, "task_activity", `{"name":"login"}`).OK)
+	loose := local(t, s, "task_send_input", `{"name":"login","text":"x"}`)
+	testutil.Equal(t, loose.Error, "name_too_loose")
 	testutil.Equal(t, len(f.sent), 0)
 	f.sendErr = errors.New("x")
 	testutil.Equal(t, local(t, s, "task_send_input", `{"id":"abc123","text":"x"}`).Error, "send_failed")
@@ -281,16 +288,17 @@ func TestLumiPendingPromptsAndAnswer(t *testing.T) {
 	testutil.Equal(t, f.answeredID, "p1")
 	testutil.True(t, f.answered[0].ConfirmedByUser)
 	f.answer.StillWaiting = true
-	testutil.Contains(t, local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"1"}`).Speech, "still looks blocked")
+	testutil.Contains(t, local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"1","prompt_id":"p1"}`).Speech, "still looks blocked")
 
 	f.answerErr = &lumi.ErrNeedsConfirm{Reason: "deletes files"}
-	r = local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"approve"}`)
+	r = local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"approve","prompt_id":"p1"}`)
 	testutil.Equal(t, r.Error, "needs_confirm")
 	testutil.Equal(t, r.Raw["risk_reason"].(string), "deletes files")
 	f.answerErr = errors.New("that prompt has changed")
-	r = local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"1"}`)
+	r = local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"1","prompt_id":"p1"}`)
 	testutil.Equal(t, r.Error, "answer_failed")
-	testutil.Equal(t, local(t, s, "task_answer_prompt", `{"id":"def456","option":"1"}`).Error, "not_live")
+	testutil.Equal(t, local(t, s, "task_answer_prompt", `{"id":"nnn111","option":"1"}`).Error, "missing_prompt_id")
+	testutil.Equal(t, local(t, s, "task_answer_prompt", `{"id":"def456","option":"1","prompt_id":"p"}`).Error, "not_live")
 }
 
 func TestLumiPullRequests(t *testing.T) {
@@ -405,8 +413,9 @@ func TestLumiSkills(t *testing.T) {
 		"bad_description": `{"id":"abc123","skill_name":"ok-name","description":" ","body":"b"}`,
 		"credential":      `{"id":"abc123","skill_name":"leaky","description":"d","body":"key ` + "AKI" + "A" + `ABCDEFGHIJKLMNOP"}`,
 		"no_body":         `{"id":"def456","skill_name":"empty-one","description":"d"}`,
+		"credential#ntn":  `{"id":"abc123","skill_name":"leaky2","description":"d","body":"` + "nt" + "n_" + `abcdefghijklmnopqrstuvwx"}`,
 	} {
-		testutil.Equal(t, local(t, s, "skill_save_from_task", args).Error, want)
+		testutil.Equal(t, local(t, s, "skill_save_from_task", args).Error, strings.Split(want, "#")[0])
 	}
 	// Nothing leaked into drafts from the refusals, and the builtin name is protected.
 	_, err = os.Stat(filepath.Join(drafts, "leaky"))

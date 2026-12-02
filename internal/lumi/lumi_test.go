@@ -101,7 +101,7 @@ func TestScanPending_QuestionPlanSubject(t *testing.T) {
 	testutil.Equal(t, len(s.Question.Options), 3)
 	testutil.Equal(t, s.Question.Risk, RiskDestructive)
 	testutil.True(t, s.Question.Options[1].Risky)
-	testutil.Nil(t, s.Subject)
+	testutil.Equal(t, len(s.Subjects), 0)
 
 	p := scan(t, tPlanPending).Question
 	testutil.Equal(t, p.Kind, PromptPlan)
@@ -109,8 +109,8 @@ func TestScanPending_QuestionPlanSubject(t *testing.T) {
 
 	b := scan(t, tBashPending)
 	testutil.Nil(t, b.Question)
-	testutil.Equal(t, b.Subject.Name, "Bash")
-	perm := PermissionPrompt(*b.Subject)
+	testutil.Equal(t, b.Subjects[0].Name, "Bash")
+	perm := PermissionPrompt(b.Subjects)
 	testutil.Equal(t, perm.Risk, RiskDestructive)
 	testutil.Equal(t, perm.ID, PromptID("x1"))
 }
@@ -121,7 +121,7 @@ func TestScanPending_AnsweredAndInterrupted(t *testing.T) {
 	interrupted := `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}`
 	s := scan(t, tAskPending, tBashPending, interrupted)
 	testutil.Nil(t, s.Question)
-	testutil.Nil(t, s.Subject)
+	testutil.Equal(t, len(s.Subjects), 0)
 	f := filepath.Join(t.TempDir(), "t.jsonl")
 	testutil.NoError(t, os.WriteFile(f, []byte(tAskPending+"\n"), 0o600))
 	fs, err := ScanFile(f)
@@ -215,10 +215,22 @@ func TestDestructive(t *testing.T) {
 	} {
 		testutil.True(t, DestructiveTool("Bash", cmd, cmd) != "")
 	}
-	for _, cmd := range []string{"go test ./...", "git push origin feature", "ls -la", "git status"} {
+	for _, cmd := range []string{
+		"/bin/rm -rf x", "(rm -rf x)", "$(rm -rf x)", "`rm x`", "git -C . push --force origin main", "git -c a=b push -f",
+		"git push origin feature", "git push --mirror", "gh api -X DELETE repos/a/b", "bash -c 'rm -rf x'", "xargs -a f rm",
+		"git tag -d v1", "git stash drop", "truncate -s0 f", "mv a /dev/null", "echo hi > important.txt", "dd if=/dev/zero of=x",
+		"chmod -R 777 .", "FOO=1 rm x", `\rm -rf x`, "ls && rm x", "sed -i s/a/b/ f", "", "python -c 'import shutil'",
+	} {
+		testutil.True(t, DestructiveTool("Bash", cmd, cmd) != "")
+	}
+	for _, cmd := range []string{"go test ./...", "ls -la", "git status", "git -C /w diff --stat", "make pre-pr 2>&1", "git add a.go && git commit -m x", "cat f | grep x"} {
 		testutil.Equal(t, DestructiveTool("Bash", cmd, cmd), "")
 	}
 	testutil.True(t, DestructiveTool("mcp__slack__send_message", "", "") != "")
+	testutil.True(t, DestructiveTool("mcp__argus__task_stop", "", "") != "")
+	testutil.True(t, DestructiveTool("mcp__x__share_file", "", "") != "")
+	testutil.True(t, DestructiveTool("SomethingNew", "", "") != "")
+	testutil.Equal(t, DestructiveTool("mcp__argus__task_list", "", ""), "")
 	testutil.Equal(t, DestructiveTool("Edit", "", ""), "")
 	testutil.True(t, DestructiveText("Force push now") != "")
 	testutil.Equal(t, DestructiveText("Use Postgres"), "")
@@ -298,4 +310,33 @@ func TestWorktreeChanges(t *testing.T) {
 	testutil.Equal(t, c.Speak(), "No changes yet.")
 	testutil.Equal(t, c.Base, "")
 	_, _ = ExecGit(context.Background(), t.TempDir(), "status")
+}
+
+func TestPermissionPrompt_WorstOfAllPendingCalls(t *testing.T) {
+	two := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rm -rf ~/work"}},{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"echo hi"}}]}}`
+	s := scan(t, two)
+	testutil.Equal(t, len(s.Subjects), 2)
+	testutil.Equal(t, s.Subjects[0].ID, "t1")
+	p := PermissionPrompt(s.Subjects)
+	testutil.Equal(t, p.Risk, RiskDestructive)
+	testutil.Contains(t, p.Detail, "1 more pending")
+	_, _, err := PlanAnswer(p, Answer{Option: "approve"})
+	var nc *ErrNeedsConfirm
+	testutil.True(t, errors.As(err, &nc))
+}
+
+func TestUnknownPromptFailsClosed(t *testing.T) {
+	p := UnknownPrompt("x")
+	p.Options = []Option{{Index: 1, Label: "Yes"}, {Index: 2, Label: "No"}}
+	_, _, err := PlanAnswer(p, Answer{Option: "1"})
+	var nc *ErrNeedsConfirm
+	testutil.True(t, errors.As(err, &nc))
+	_, _, err = PlanAnswer(p, Answer{Option: "1", ConfirmedByUser: true})
+	testutil.NoError(t, err)
+	for _, opt := range []string{"yes", "approve"} {
+		_, _, err = PlanAnswer(p, Answer{Option: opt})
+		testutil.Error(t, err)
+	}
+	_, _, err = PlanAnswer(p, Answer{Option: "deny"})
+	testutil.NoError(t, err)
 }

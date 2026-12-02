@@ -67,9 +67,9 @@ type ToolRef struct {
 type Scan struct {
 	// Question is the newest unanswered AskUserQuestion or ExitPlanMode call.
 	Question *Prompt
-	// Subject is the newest unanswered other tool call: the thing a
-	// permission dialog is asking about.
-	Subject *ToolRef
+	// Subjects are every unanswered other tool call, oldest first. A
+	// permission dialog may be about any of them, so risk is the worst.
+	Subjects []ToolRef
 }
 
 // ScanFile reads the tail of the transcript at path.
@@ -134,6 +134,7 @@ func ScanPending(r io.Reader) (Scan, error) {
 		}
 	}
 	var s Scan
+	var subjects []ToolRef
 	for i := len(order) - 1; i >= 0; i-- {
 		ref, ok := pending[order[i]]
 		if !ok {
@@ -149,11 +150,11 @@ func ScanPending(r io.Reader) (Scan, error) {
 				s.Question = planPrompt(ref)
 			}
 		default:
-			if s.Subject == nil {
-				r := ref
-				s.Subject = &r
-			}
+			subjects = append(subjects, ref)
 		}
+	}
+	for i := len(subjects) - 1; i >= 0; i-- {
+		s.Subjects = append(s.Subjects, subjects[i])
 	}
 	return s, nil
 }
@@ -201,18 +202,39 @@ func planPrompt(ref ToolRef) *Prompt {
 	}
 }
 
-// PermissionPrompt describes a tool-permission dialog about subject.
-func PermissionPrompt(subject ToolRef) *Prompt {
-	text, _ := ToolSummary(subject.Name, subject.Input)
+// PermissionPrompt describes a tool-permission dialog about the unanswered
+// calls. The dialog may be about any of them, so the prompt names the oldest
+// and its risk is the worst of all.
+func PermissionPrompt(subjects []ToolRef) *Prompt {
+	first := subjects[0]
+	text, _ := ToolSummary(first.Name, first.Input)
 	p := &Prompt{
-		ID: PromptID(subject.ID), Kind: PromptPermission, Tool: subject.Name, Detail: text,
+		ID: PromptID(first.ID), Kind: PromptPermission, Tool: first.Name, Detail: text,
 		Question: "Allow " + text + "?", Risk: RiskNone,
 	}
-	if reason := DestructiveTool(subject.Name, bashCommand(subject.Input), text); reason != "" {
-		p.Risk, p.RiskReason = RiskDestructive, reason
+	if len(subjects) > 1 {
+		p.Detail += " (and " + itoa(len(subjects)-1) + " more pending)"
+	}
+	for _, sub := range subjects {
+		t, _ := ToolSummary(sub.Name, sub.Input)
+		if reason := DestructiveTool(sub.Name, bashCommand(sub.Input), t); reason != "" {
+			p.Risk, p.RiskReason = RiskDestructive, reason
+			break
+		}
 	}
 	return p
 }
+
+// UnknownPrompt is a blocked session whose prompt could not be identified from
+// the transcript. It fails closed: any answer other than deny needs confirmation.
+func UnknownPrompt(id string) *Prompt {
+	return &Prompt{
+		ID: id, Kind: PromptUnknown, Question: "The session is waiting for input.",
+		Risk: RiskDestructive, RiskReason: "I could not identify what is being approved",
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // PromptID is a short stable id for a tool call, used to refuse an answer that
 // was meant for an earlier prompt.

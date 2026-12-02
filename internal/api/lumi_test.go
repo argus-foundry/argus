@@ -194,6 +194,11 @@ func TestLumiPendingAndAnswer(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, p.Kind, lumi.PromptUnknown)
 	testutil.Equal(t, len(p.Options), 3)
+	testutil.Equal(t, p.Risk, lumi.RiskDestructive)
+	f.sess.writes = nil
+	_, err = f.be.Answer(ctx, f.task.ID, p.ID, lumi.Answer{Option: "1"})
+	testutil.True(t, errors.As(err, &nc))
+	testutil.Equal(t, len(f.sess.writes), 0)
 
 	f.run.sess = nil
 	_, err = f.be.Answer(ctx, f.task.ID, "", lumi.Answer{Option: "1"})
@@ -244,7 +249,7 @@ type ghResp = struct {
 	err error
 }
 
-const prJSON = `{"number":7,"url":"https://github.com/o/r/pull/7","title":"T","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"context":"ci/x","state":"PENDING"}]}`
+const prJSON = `{"number":7,"url":"https://github.com/o/r/pull/7","title":"T","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","mergeable":"MERGEABLE","headRefOid":"abc123def","statusCheckRollup":[{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"context":"ci/x","state":"PENDING"}]}`
 
 func TestLumiPRStatus(t *testing.T) {
 	f := newLumiFixture(t)
@@ -389,13 +394,13 @@ func TestLumiPRMergeGuards(t *testing.T) {
 	f := newLumiFixture(t)
 	ctx := context.Background()
 	for want, mutate := range map[string]func(string) string{
-		"failing":   func(s string) string { return s },
-		"draft":     func(s string) string { return strings.Replace(s, `"isDraft":false`, `"isDraft":true`, 1) },
-		"requested": func(s string) string { return strings.Replace(s, `APPROVED`, `CHANGES_REQUESTED`, 1) },
-		"conflicts": func(s string) string { return strings.Replace(s, `MERGEABLE`, `CONFLICTING`, 1) },
+		"failing":     func(s string) string { return s },
+		"draft":       func(s string) string { return strings.Replace(s, `"isDraft":false`, `"isDraft":true`, 1) },
+		"requested":   func(s string) string { return strings.Replace(s, `APPROVED`, `CHANGES_REQUESTED`, 1) },
+		"conflicting": func(s string) string { return strings.Replace(s, `MERGEABLE`, `CONFLICTING`, 1) },
 	} {
 		body := mutate(prJSON)
-		if want == "draft" || want == "requested" || want == "conflicts" {
+		if want == "draft" || want == "requested" || want == "conflicting" {
 			body = strings.Replace(body, `"conclusion":"FAILURE"`, `"conclusion":"SUCCESS"`, 1)
 			body = strings.Replace(body, `{"context":"ci/x","state":"PENDING"}`, `{"context":"ci/x","state":"SUCCESS"}`, 1)
 		}
@@ -426,7 +431,7 @@ func TestLumiPRMergeGuards(t *testing.T) {
 		}
 		_, err = f.be.PRMerge(ctx, f.task.ID, method)
 		testutil.NoError(t, err)
-		testutil.Equal(t, strings.Join(merge, " "), "pr merge 7 "+flag)
+		testutil.Equal(t, strings.Join(merge, " "), "pr merge 7 "+flag+" --match-head-commit abc123def")
 	}
 	lumiGhRun = func(_ context.Context, _ string, args ...string) (string, error) {
 		if args[1] == "merge" {
@@ -455,4 +460,51 @@ func TestLumiBackendConstructorAndHelpers(t *testing.T) {
 	mergeScreen(p, nil)
 	mergeScreen(p, []lumi.Option{{Index: 1, Label: "A"}})
 	testutil.Equal(t, len(p.Options), 1)
+}
+
+func TestLumiPendingParallelCallsUseWorstRisk(t *testing.T) {
+	f := newLumiFixture(t)
+	f.run.needs = []string{f.task.ID}
+	writeTranscript(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"/bin/rm -rf ~/x"}},{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/a"}}]}}`)
+	f.sess.tail = []byte("Do you want to proceed?\n❯ 1. Yes\n  2. No\n")
+	p, err := f.be.Pending(context.Background(), f.task.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, p.Risk, lumi.RiskDestructive)
+	f.sess.writes = nil
+	_, err = f.be.Answer(context.Background(), f.task.ID, p.ID, lumi.Answer{Option: "approve"})
+	var nc *lumi.ErrNeedsConfirm
+	testutil.True(t, errors.As(err, &nc))
+	testutil.Equal(t, len(f.sess.writes), 0)
+}
+
+func TestLumiSendRefusedWhenPromptAppearsAfterSnapshot(t *testing.T) {
+	f := newLumiFixture(t)
+	f.run.needs = []string{f.task.ID}
+	_, err := f.be.Send(context.Background(), f.task.ID, "1", false)
+	testutil.Error(t, err)
+	testutil.Equal(t, len(f.sess.writes), 0)
+	f.run.needs = nil
+	f.sess.tail = []byte("Do you want to proceed?\n❯ 1. Yes\n  2. No\n")
+	_, err = f.be.Send(context.Background(), f.task.ID, "1", true)
+	testutil.Error(t, err)
+}
+
+func TestLumiMergeRequiresPassingReviewedPinnedPR(t *testing.T) {
+	f := newLumiFixture(t)
+	green := strings.Replace(strings.Replace(prJSON, `"conclusion":"FAILURE"`, `"conclusion":"SUCCESS"`, 1), `{"context":"ci/x","state":"PENDING"}`, `{"context":"ci/x","state":"SUCCESS"}`, 1)
+	for want, body := range map[string]string{
+		"not passing":  strings.Replace(green, `,"statusCheckRollup":[`, `,"statusCheckRollup":[],"x":[`, 1),
+		"review":       strings.Replace(green, "APPROVED", "REVIEW_REQUIRED", 1),
+		"mergeability": strings.Replace(green, "MERGEABLE", "UNKNOWN", 1),
+		"pin the head": strings.Replace(green, `"headRefOid":"abc123def",`, "", 1),
+	} {
+		ghStub(t, map[string]ghResp{"pr view": {out: body}})
+		_, err := f.be.PRMerge(context.Background(), f.task.ID, "")
+		testutil.Error(t, err)
+		testutil.Contains(t, err.Error(), want)
+	}
+	expected := strings.Replace(green, `{"context":"ci/x","state":"SUCCESS"}`, `{"context":"ci/x","state":"EXPECTED"}`, 1)
+	ghStub(t, map[string]ghResp{"pr view": {out: expected}})
+	pr, _ := f.be.PRStatus(context.Background(), f.task.ID)
+	testutil.Equal(t, pr.CI, "pending")
 }
