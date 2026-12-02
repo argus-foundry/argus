@@ -906,6 +906,10 @@ const ResidentEnvMarker = "ARGUS_RESIDENT"
 // When sandbox is enabled and available, the command is wrapped with sandbox-exec.
 // The returned cleanup function removes the sandbox config temp file (nil if no sandbox).
 func BuildCmd(task *model.Task, cfg config.Config, resume bool, identity ...ResidentWorkerIdentity) (*exec.Cmd, func(), error) {
+	return buildCmd(task, cfg, resume, nil, identity...)
+}
+
+func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launchPreflight, identity ...ResidentWorkerIdentity) (*exec.Cmd, func(), error) {
 	unattended, err := residentWorkerPreflight(task, cfg, identity...)
 	if err != nil {
 		return nil, nil, err
@@ -1048,9 +1052,19 @@ func BuildCmd(task *model.Task, cfg config.Config, resume bool, identity ...Resi
 	// only when a bound profile actively contributed the model; its fields
 	// drive the ARGUS_PROFILE/ARCHETYPE/MODEL env export.
 	resolvedModel, resolvedProfile := ResolveModel(task, backend, cfg)
+	injectModel := resolvedModel
+	var preloadModel string
+	if fam.LaunchModels != nil {
+		injectModel, preloadModel = fam.LaunchModels(&cmdStr, resolvedModel, resume && task.SessionID != "")
+	} else if hasModelFlag(backend.Command) {
+		injectModel = ""
+	}
+	if preflight != nil {
+		*preflight = launchPreflight{run: fam.Prelaunch, model: preloadModel}
+	}
 	modelFlag := ""
 	opencodeModel := ""
-	if resolvedModel != "" && !hasModelFlag(backend.Command) {
+	if injectModel != "" {
 		switch fam.ModelDelivery {
 		case ModelInlineConfig:
 			// OpenCode drops a `model` that is not `provider/model` during its
@@ -1059,12 +1073,12 @@ func BuildCmd(task *model.Task, cfg config.Config, resume bool, identity ...Resi
 			// delivered — the operator chose it, and a future OpenCode may
 			// accept a form we cannot predict — but a malformed one is never
 			// allowed to fail silently.
-			if !opencodeModelIDPattern.MatchString(resolvedModel) {
-				uxlog.Log("[opencode] task %q: model %q is not a provider/model id; OpenCode ignores it and the session runs on its CLI default", task.ID, resolvedModel)
+			if !opencodeModelIDPattern.MatchString(injectModel) {
+				uxlog.Log("[opencode] task %q: model %q is not a provider/model id; OpenCode ignores it and the session runs on its CLI default", task.ID, injectModel)
 			}
-			opencodeModel = resolvedModel
+			opencodeModel = injectModel
 		case ModelFlag:
-			modelFlag = " --model " + shellQuote(resolvedModel)
+			modelFlag = " --model " + shellQuote(injectModel)
 		}
 	}
 	cmdStr += modelFlag

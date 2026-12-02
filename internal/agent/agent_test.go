@@ -307,7 +307,7 @@ func TestBuildCmd_PermissionMode_SkippedForNonClaude(t *testing.T) {
 		task := &model.Task{Name: "t", Backend: "pi", Prompt: "go", Worktree: t.TempDir()}
 		cmd, _, err := BuildCmd(task, cfg, false)
 		testutil.NoError(t, err)
-		testutil.Equal(t, cmd.Args[2], "pi 'go'")
+		testutil.Equal(t, cmd.Args[2], "pi --model 'anthropic/claude-sonnet-5' 'go'")
 	})
 
 	t.Run("opencode", func(t *testing.T) {
@@ -444,7 +444,7 @@ func TestBuildCmd_RoutingPromptFlag_SkippedForNonClaude(t *testing.T) {
 		task := &model.Task{Name: "t", Backend: "pi", Prompt: "go", Worktree: t.TempDir()}
 		cmd, _, err := BuildCmd(task, cfg, false)
 		testutil.NoError(t, err)
-		testutil.Equal(t, cmd.Args[2], "pi --append-system-prompt '/fake/home/.argus/routing/system-prompt.md' 'go'")
+		testutil.Equal(t, cmd.Args[2], "pi --model 'anthropic/claude-sonnet-5' --append-system-prompt '/fake/home/.argus/routing/system-prompt.md' 'go'")
 	})
 
 	t.Run("opencode", func(t *testing.T) {
@@ -1862,7 +1862,7 @@ func TestBuildCmd_PiNewSession(t *testing.T) {
 	testutil.NoError(t, err)
 
 	// Pi: positional prompt, no --session-id (captured post-exit), no -- separator.
-	expected := "pi 'fix the bug'"
+	expected := "pi --model 'anthropic/claude-sonnet-5' 'fix the bug'"
 	testutil.Equal(t, cmd.Args[2], expected)
 }
 
@@ -2085,7 +2085,7 @@ func TestBuildCmd_ResumeNoSessionIDPi(t *testing.T) {
 	task := &model.Task{Backend: "pi", Worktree: t.TempDir() /* no SessionID */}
 	cmd, _, err := BuildCmd(task, cfg, true)
 	testutil.NoError(t, err)
-	testutil.Equal(t, cmd.Args[2], "pi")
+	testutil.Equal(t, cmd.Args[2], "pi --model 'anthropic/claude-sonnet-5'")
 }
 
 func TestIsClaudeBackend(t *testing.T) {

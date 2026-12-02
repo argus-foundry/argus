@@ -9,34 +9,35 @@ import (
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/ollama"
+	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
-// prelaunchTimeout caps the wall-clock budget for backend-specific
-// prelaunch work. Sized for the worst case (cold ollama daemon + cold
-// qwen3:32b load on disk-cached weights): 30s for `brew services start
-// ollama` to bring the API up + 5min for the first /api/generate to load
-// the model. Overridable via SetPrelaunchTimeoutForTest.
+// Covers a cold Ollama daemon (30s) and model load (5min).
 var prelaunchTimeout = 6 * time.Minute
 
-// ensurePrelaunchFn is the function called by Runner.Start before BuildCmd.
-// Tests override this to inject mock behavior without exercising real
-// brew/network calls.
-var ensurePrelaunchFn = EnsurePrelaunch
-
-// ModelForBackend returns the ollama model that should be preloaded for a
-// given pi-backend command. Today this always returns ollama.DefaultModel
-// (qwen3:32b — the model pi.dev's CLI is configured to use). When pi grows
-// per-instance model selection (e.g. via a `--model` flag in
-// Backend.Command or a new Backend.Model config field), this is the seam
-// to plumb that through.
-func ModelForBackend(_ config.Backend) string {
-	return ollama.DefaultModel
+// Filled by buildCmd from the same selection it uses to construct argv.
+type launchPreflight struct {
+	run   func(context.Context, *model.Task, string) error
+	model string
 }
+
+func runPrelaunch(ctx context.Context, task *model.Task, _ config.Config, preflight launchPreflight) error {
+	if preflight.run == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, prelaunchTimeout)
+	defer cancel()
+	return preflight.run(ctx, task, preflight.model)
+}
+
+var ensurePrelaunchFn = runPrelaunch
 
 // SetPrelaunchForTest overrides the prelaunch function. Returns a restore func.
 func SetPrelaunchForTest(fn func(ctx context.Context, task *model.Task, cfg config.Config) error) func() {
 	old := ensurePrelaunchFn
-	ensurePrelaunchFn = fn
+	ensurePrelaunchFn = func(ctx context.Context, task *model.Task, cfg config.Config, _ launchPreflight) error {
+		return fn(ctx, task, cfg)
+	}
 	return func() { ensurePrelaunchFn = old }
 }
 
@@ -48,40 +49,24 @@ func SetPrelaunchTimeoutForTest(d time.Duration) func() {
 }
 
 // PiStartTimeout is the daemon client's Start RPC budget for Pi tasks. It
-// covers EnsurePrelaunch's ollama readiness check (observed ~11s for an
-// already-installed-but-cold ollama daemon). A genuinely cold model load can
-// still exceed this and surfaces as an RPC timeout to the caller, but the
+// allows time for Ollama prelaunch on local model launches. A genuinely cold
+// model load can still exceed this and surface as an RPC timeout, but the
 // session keeps starting daemon-side regardless.
 const PiStartTimeout = 20 * time.Second
 
-// EnsurePrelaunch runs the resolved backend family's Prelaunch hook (Pi warms
-// its ollama model) and returns nil for families without one.
-//
-// Blocks up to prelaunchTimeout on a cold daemon. Callers should run on a
-// background goroutine if they cannot tolerate the wait.
-func EnsurePrelaunch(ctx context.Context, task *model.Task, cfg config.Config) error {
-	backend, err := ResolveBackend(task, cfg)
-	if err != nil {
-		// Unresolved backend isn't our concern — BuildCmd will surface it.
+func piPrelaunch(ctx context.Context, task *model.Task, model string) error {
+	if model == "" {
+		uxlog.Log("[pi] prelaunch skipped task=%s: no explicit Ollama model", task.ID)
+		slog.Debug("[pi] prelaunch skipped: no explicit Ollama model", "task", task.ID)
 		return nil
 	}
-	fam := FamilyOf(backend.Command)
-	if fam.Prelaunch == nil {
-		return nil
-	}
-	ensureCtx, cancel := context.WithTimeout(ctx, prelaunchTimeout)
-	defer cancel()
-	return fam.Prelaunch(ensureCtx, task, backend)
-}
-
-// piPrelaunch ensures the ollama daemon is running and Pi's model is loaded.
-func piPrelaunch(ctx context.Context, task *model.Task, backend config.Backend) error {
-	model := ModelForBackend(backend)
-	slog.Info("agent.EnsurePrelaunch: pi backend detected, ensuring ollama",
-		"task", task.ID, "model", model)
+	slog.Info("[pi] warming Ollama", "task", task.ID, "model", model)
 	if err := ollama.EnsureRunning(ctx, model); err != nil {
+		uxlog.Log("[pi] Ollama prelaunch failed task=%s model=%q: %v", task.ID, model, err)
+		slog.Warn("[pi] Ollama prelaunch failed", "task", task.ID, "model", model, "err", err)
 		return fmt.Errorf("pi backend requires ollama: %w", err)
 	}
-	slog.Info("agent.EnsurePrelaunch: ollama ready", "task", task.ID)
+	uxlog.Log("[pi] Ollama ready task=%s model=%q", task.ID, model)
+	slog.Info("[pi] Ollama ready", "task", task.ID, "model", model)
 	return nil
 }

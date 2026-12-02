@@ -42,9 +42,8 @@ const piStartTimeout = agent.PiStartTimeout
 
 // startTimeoutFor resolves the RPC timeout Client.Start should use for a
 // task, based on its resolved backend. Falls back to rpcTimeout when the
-// backend can't be resolved from cfg — mirroring agent.EnsurePrelaunch's own
-// fail-open handling, since an unresolved backend isn't this function's
-// concern and will surface from BuildCmd daemon-side either way.
+// backend can't be resolved from cfg. BuildCmd surfaces the resolution error
+// on the session owner.
 func startTimeoutFor(task *model.Task, cfg config.Config) time.Duration {
 	backend, err := agent.ResolveBackend(task, cfg)
 	if err != nil {
