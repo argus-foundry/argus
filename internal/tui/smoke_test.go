@@ -435,6 +435,70 @@ func TestSmoke_ArtifactBrowserOpensFromTasksAndAgent(t *testing.T) {
 	})
 }
 
+func TestSmoke_WorkspaceArtifacts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d := testDB(t)
+	now := time.Now()
+	task := &model.Task{ID: "ws-art", Name: "With artifact", Status: model.StatusComplete, CreatedAt: now}
+	other := &model.Task{ID: "ws-empty", Name: "Without artifact", Status: model.StatusComplete, CreatedAt: now}
+	testutil.NoError(t, d.Add(task))
+	testutil.NoError(t, d.Add(other))
+	report := &model.Artifact{TaskID: task.ID, Filename: "report.txt", Name: "Report", Type: model.ArtifactText, CreatedAt: now}
+	_, err := d.UpsertArtifact(report)
+	testutil.NoError(t, err)
+	dir := agent.ArtifactsDir(task.ID)
+	testutil.NoError(t, os.MkdirAll(dir, 0700))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, report.Filename), []byte("Report body"), 0600))
+
+	app := New(d, agent.NewRunner(nil), false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+	readUI(t, app.tapp, func() { app.onTaskSelect(task, false) })
+	sim.InjectKey(tcell.KeyCtrlZ, 0, 0)
+	waitForCond(t, app.tapp, "artifact-only workspace folder", app.filePanel.OnArtifactRow)
+
+	sim.InjectKey(tcell.KeyRight, 0, tcell.ModAlt) // Cmd+Right: focus Workspace.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)            // Expand the virtual folder.
+	sim.InjectKey(tcell.KeyDown, 0, 0)             // Select the report.
+	waitForCond(t, app.tapp, "selected report", func() bool {
+		art := app.filePanel.SelectedArtifact()
+		return art != nil && art.Filename == report.Filename
+	})
+
+	// Drive the actual tick refresh after the cooldown without sleeping for it.
+	_, err = d.UpsertArtifact(&model.Artifact{TaskID: task.ID, Filename: "new.txt", Name: "New report", CreatedAt: now.Add(time.Minute)})
+	testutil.NoError(t, err)
+	readUI(t, app.tapp, func() {
+		app.workspaceArtifacts.lastRead = now.Add(-workspaceArtifactRefresh)
+	})
+	app.onTick()
+	waitForCond(t, app.tapp, "refreshed manifest with report still selected at its new position", func() bool {
+		art := app.filePanel.SelectedArtifact()
+		return art != nil && art.Filename == report.Filename && app.filePanel.CursorIndex() == 2
+	})
+
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForCond(t, app.tapp, "selected artifact preview", func() bool {
+		b := app.artifactBrowser
+		return b != nil && b.previewName == report.Name
+	})
+	readUI(t, app.tapp, func() { testutil.DeepEqual(t, app.artifactBrowser.preview, []string{"Report body"}) })
+	sim.InjectKey(tcell.KeyEscape, 0, 0) // Close preview.
+	sim.InjectKey(tcell.KeyEscape, 0, 0) // Return to Workspace.
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.filePanel))
+		app.onTaskSelect(other, false)
+		testutil.False(t, app.filePanel.OnArtifactRow())
+	})
+	sim.InjectKey(tcell.KeyCtrlZ, 0, 0)
+	waitForCond(t, app.tapp, "empty task manifest load", func() bool {
+		watch := app.workspaceArtifacts
+		return watch != nil && !watch.lastRead.IsZero() && !watch.reading
+	})
+	readUI(t, app.tapp, func() { testutil.False(t, app.filePanel.OnArtifactRow()) })
+}
+
 // TestSmoke_RunAppCleanupTearsDownLoop verifies runApp's t.Cleanup stops the
 // tview event loop even when the caller never invokes the returned stop(). A
 // leaked, still-running app.Run() loop is the busy-spin vector behind the

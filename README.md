@@ -316,11 +316,13 @@ The plan DAG shows the coordinator-authored worker dependency graph; a coordinat
 
 End-of-life has **two resting states**, and **no DB row is ever hard-deleted** — "done with" always means gone from the rail + worktree gone from disk, with the role / orchestrator / inbox / task all retained and recoverable: **Hide** (`a`, Tier 1) nests a worker / sub-coordinator in its parent coordinator's archive and keeps its session + worktree alive (reversible — un-hide restores it exactly); **Nuke** (`ctrl+d`, Tier 2; or `C` for a coordinator's whole archive) removes the row from the rail entirely, reclaims its worktree + branch, and stops its session, leaving only the DB rows behind. Every nuke is confirm-gated and honors multi-binding isolation (a task bound live under another orchestrator is never touched).
 
-#### File Panel
+#### Workspace Pane
+
+The terminal agent view’s right pane lists changed files and, when present, a **✦ Artifacts** folder for the current task’s registered artifacts.
 
 | Key     | Action                    |
 | ------- | ------------------------- |
-| `Enter` | Open diff                 |
+| `Enter` | Open diff, expand/collapse the Artifacts folder, or open an artifact |
 | `s`     | Toggle split/unified diff |
 | `f`     | Reveal in Finder          |
 | `o`     | Open file (default app)   |

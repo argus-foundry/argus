@@ -27,6 +27,20 @@ func TestArtifactBrowserNavigationAndPreview(t *testing.T) {
 	testutil.True(t, opened)
 }
 
+func TestArtifactBrowserOpenFilename(t *testing.T) {
+	b := NewArtifactBrowser("Task")
+	report := &model.Artifact{Filename: "report.md", Type: model.ArtifactMarkdown}
+	b.SetEntries([]*model.Artifact{{Filename: "new.md", Type: model.ArtifactMarkdown}, report})
+	var previewed *model.Artifact
+	b.OnPreview = func(art *model.Artifact) { previewed = art }
+	b.openFilename("missing.md")
+	testutil.Nil(t, previewed)
+	testutil.Contains(t, b.info, "no longer registered")
+	b.openFilename(report.Filename)
+	testutil.Equal(t, b.selected(), report)
+	testutil.Equal(t, previewed, report)
+}
+
 func TestArtifactBrowserRefreshLeavesPreview(t *testing.T) {
 	b := NewArtifactBrowser("Task")
 	b.SetEntries([]*model.Artifact{{Name: "one", Type: model.ArtifactText}})

@@ -901,7 +901,7 @@ func TestFilePanel_Draw_WithFiles(t *testing.T) {
 	fp.Draw(sim)
 
 	out := readScreen(sim)
-	testutil.Contains(t, out, "Files (2)")
+	testutil.Contains(t, out, "Workspace (2)")
 	testutil.Contains(t, out, "alpha.go")
 	testutil.Contains(t, out, "beta.go")
 }

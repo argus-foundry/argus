@@ -82,6 +82,8 @@ For tcell v2.13.x:
 
 ## Widget painting
 
+- **The agent Workspace artifact folder is a virtual tail, not a Git path.** Keep its selection separate from the Git cursor so a manifest entry with the same filename cannot reach diff or worktree actions. Fence background manifest results by view binding, not just task ID: leaving and returning to the same task can overlap two reads.
+
 - **Every widget that uses `DrawBorderedPanel` inherits an interior blank-fill.** `DrawBorderedPanel` calls `FillArea` on the inner rect with `(' ', StyleDefault)` before drawing the border. Defense-in-depth on top of `tview.Clear()`'s screen-wide blank.
 - **If you add a new widget that does NOT go through `DrawBorderedPanel`, fill its full bounding box yourself in `Draw`.** `StatusBar` and `Header` already do this (they fill their row with a background-styled space).
 - **`lazyScreen` is a passthrough wrapper with no Clear-skip optimization.** A previous revision had `skipClear` (commit `94797775`) — see post-mortem above. **Do not re-add it under any circumstance.** It silently set off the entire 12-commit tearing-fix cycle.

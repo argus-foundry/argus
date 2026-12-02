@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/artifacts"
 	"github.com/argus-foundry/argus/internal/db"
@@ -42,6 +43,52 @@ func (a *App) refreshArtifactCount(taskID string, gen uint64) {
 	}()
 }
 
+const workspaceArtifactRefresh = 3 * time.Second
+
+// The binding object is also the identity fence for late results, including
+// when the user leaves and re-enters the same task before a read completes.
+type workspaceArtifactWatch struct {
+	taskID   string
+	lastRead time.Time
+	reading  bool
+}
+
+// refreshWorkspaceArtifacts is called on the UI goroutine, independently of Git.
+func (a *App) refreshWorkspaceArtifacts() {
+	watch := a.workspaceArtifacts
+	if watch == nil || watch.taskID == "" || a.agentZen {
+		return
+	}
+	if page, _ := a.pages.GetFrontPage(); page != "agent" {
+		return
+	}
+	now := a.nowFn()
+	if watch.reading || (!watch.lastRead.IsZero() && now.Sub(watch.lastRead) < workspaceArtifactRefresh) {
+		return
+	}
+	watch.reading = true
+	watch.lastRead = now
+	taskID := watch.taskID
+	go func() {
+		list, err := a.db.Artifacts(taskID)
+		a.tapp.QueueUpdateDraw(func() { a.applyWorkspaceArtifacts(watch, list, err) })
+	}()
+}
+
+func (a *App) applyWorkspaceArtifacts(watch *workspaceArtifactWatch, list []*model.Artifact, err error) {
+	if a.workspaceArtifacts != watch {
+		uxlog.Log("[artifacts] skip stale workspace list task=%s", watch.taskID)
+		return
+	}
+	watch.reading = false
+	if err != nil {
+		uxlog.Log("[artifacts] workspace list failed task=%s: %v", watch.taskID, err)
+		return
+	}
+	uxlog.Log("[artifacts] workspace list task=%s count=%d", watch.taskID, len(list))
+	a.filePanel.SetArtifacts(list)
+}
+
 func (a *App) openAgentArtifacts() {
 	if a.agentState.TaskID == "" {
 		return
@@ -50,6 +97,10 @@ func (a *App) openAgentArtifacts() {
 }
 
 func (a *App) openArtifacts(task *model.Task) {
+	a.openArtifactsAt(task, "")
+}
+
+func (a *App) openArtifactsAt(task *model.Task, filename string) {
 	if task == nil || task.ID == "" || a.artifactBrowser != nil {
 		return
 	}
@@ -67,10 +118,14 @@ func (a *App) openArtifacts(task *model.Task) {
 	a.pages.SwitchToPage("artifacts")
 	a.tapp.SetFocus(b)
 	uxlog.Log("[artifacts] open task=%s", task.ID)
-	a.loadArtifacts()
+	a.loadArtifactEntries(filename)
 }
 
 func (a *App) loadArtifacts() {
+	a.loadArtifactEntries("")
+}
+
+func (a *App) loadArtifactEntries(filename string) {
 	b, taskID := a.artifactBrowser, a.artifactTaskID
 	if b == nil {
 		return
@@ -92,6 +147,9 @@ func (a *App) loadArtifacts() {
 			}
 			uxlog.Log("[artifacts] list task=%s count=%d", taskID, len(list))
 			b.SetEntries(list)
+			if filename != "" {
+				b.openFilename(filename)
+			}
 			if a.artifactPrevMode == modeTaskList {
 				a.artifactCountGen++
 				a.refreshArtifactCount(taskID, a.artifactCountGen)
