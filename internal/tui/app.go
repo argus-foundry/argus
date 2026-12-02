@@ -264,6 +264,7 @@ type App struct {
 	artifactTempMu      sync.Mutex
 	artifactTransfers   sync.WaitGroup
 	artifactCancel      context.CancelFunc
+	workspaceArtifacts  *workspaceArtifactWatch // UI goroutine; one per agent binding
 
 	// Error modal (created on demand to surface failed actions prominently)
 	errorModal *modal.ErrorModal
@@ -1944,6 +1945,7 @@ func (a *App) onTick() {
 			} else {
 				a.reresolveAgentPane(taskID, runningIDs)
 			}
+			a.refreshWorkspaceArtifacts()
 			// Refresh git status periodically.
 			// lastGitRefresh is only accessed on the tview goroutine.
 			if a.worktreeDir != "" && time.Since(a.lastGitRefresh) > 3*time.Second {
@@ -4925,6 +4927,7 @@ func (a *App) toggleAgentZen() {
 		// Un-zoom keeps terminal focus: there is no prior-focus tracking, and
 		// the user is typically still working in the terminal after a zoom.
 		a.clearAgentZen()
+		a.refreshWorkspaceArtifacts()
 	} else {
 		a.setAgentZen()
 	}
@@ -5221,8 +5224,13 @@ func (a *App) handleFilePanelKey(event *tcell.EventKey) *tcell.EventKey {
 		}
 		return nil
 	case tcell.KeyEnter:
-		// Open diff for selected file
-		a.openFileDiff()
+		if !a.filePanel.ToggleArtifactFolder() {
+			if art := a.filePanel.SelectedArtifact(); art != nil {
+				a.openArtifactsAt(&model.Task{ID: a.agentState.TaskID, Name: a.agentState.TaskName}, art.Filename)
+			} else {
+				a.openFileDiff()
+			}
+		}
 		return nil
 	default:
 		// Resolve for all non-structural keys so ctrl/named overrides work.
@@ -5261,14 +5269,14 @@ func (a *App) handleDiffKey(event *tcell.EventKey) *tcell.EventKey {
 	switch event.Key() {
 	case tcell.KeyUp:
 		// Navigate to previous file's diff.
-		if dir := a.filePanel.CursorUp(); dir != "" {
+		if dir := a.filePanel.DiffCursorUp(); dir != "" {
 			go a.fetchDirChildren(dir)
 		}
 		a.openFileDiff()
 		return nil
 	case tcell.KeyDown:
 		// Navigate to next file's diff.
-		if dir := a.filePanel.CursorDown(); dir != "" {
+		if dir := a.filePanel.DiffCursorDown(); dir != "" {
 			go a.fetchDirChildren(dir)
 		}
 		a.openFileDiff()
@@ -5472,7 +5480,7 @@ var repoOpener = func(dir string) error {
 }
 
 func (a *App) openTerminal() {
-	if a.worktreeDir == "" {
+	if a.worktreeDir == "" || a.filePanel.OnArtifactRow() {
 		return
 	}
 	if err := terminalOpener(a.worktreeDir); err != nil {
@@ -5889,6 +5897,7 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentPane.SetFocused(true)
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
+	a.workspaceArtifacts = nil
 	a.filePanel.SetFocused(false)
 
 	// Hide the tab header in agent view — only the agent header is shown.
@@ -5964,6 +5973,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.lastGitRefresh = time.Time{}
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
+	a.workspaceArtifacts = &workspaceArtifactWatch{taskID: task.ID}
 
 	sess := a.runner.Get(task.ID)
 	if sess != nil {
@@ -5998,6 +6008,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	// to the current panel dimensions on the next Draw.
 	a.agentPane.ForceResyncPTY()
 
+	a.refreshWorkspaceArtifacts()
 	// Kick off initial git status
 	if a.worktreeDir != "" {
 		go a.fetchGitStatus(task.ID, a.worktreeDir, a.worktreeBase)
@@ -9785,6 +9796,7 @@ func (a *App) exitAgentView() {
 		return
 	}
 	uxlog.Log("[tui] exiting agent view")
+	a.workspaceArtifacts = nil
 	a.mu.Lock()
 	a.mode = modeTaskList
 	a.agentFocus = focusTerminal

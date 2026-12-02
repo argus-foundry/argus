@@ -2246,6 +2246,8 @@ func TestDiffModeArrowsNavigateFiles(t *testing.T) {
 	}
 	app.filePanel.SetFiles(files)
 
+	app.filePanel.SetArtifacts([]*model.Artifact{{Name: "Task artifact", Filename: "c.go"}})
+
 	// Enter diff mode (simulate viewing a.go's diff)
 	app.agentPane.EnterDiffMode("+line1\n-line2\n context", "a.go")
 	if !app.agentPane.InDiffMode() {
@@ -2276,6 +2278,42 @@ func TestDiffModeArrowsNavigateFiles(t *testing.T) {
 	if f := app.filePanel.SelectedFile(); f == nil || f.Path != "a.go" {
 		t.Errorf("after Up: selected = %v, want a.go", f)
 	}
+
+	// At the end of the Git list, Down must stay on the last diff rather
+	// than move to the virtual Artifacts folder below it.
+	for range 3 {
+		app.handleGlobalKey(tcell.NewEventKey(tcell.KeyDown, 0, 0))
+	}
+	testutil.DeepEqual(t, app.filePanel.SelectedFile(), &files[2])
+}
+
+func TestWorkspaceArtifactRowsDoNotRunWorktreeActions(t *testing.T) {
+	app := New(testDB(t), agent.NewRunner(nil), false)
+	app.worktreeDir = t.TempDir()
+	app.filePanel.SetFiles([]gitutil.ChangedFile{{Path: "report.txt", Status: "M"}})
+	app.filePanel.SetArtifacts([]*model.Artifact{{Name: "Report", Filename: "report.txt"}})
+	originalSystemOpener, originalTerminalOpener, originalEditorOpener := systemOpener, terminalOpener, editorOpener
+	t.Cleanup(func() {
+		systemOpener, terminalOpener, editorOpener = originalSystemOpener, originalTerminalOpener, originalEditorOpener
+	})
+	opens := 0
+	systemOpener = func(...string) error { opens++; return nil }
+	terminalOpener = func(string) error { opens++; return nil }
+	editorOpener = func(string, string) error { opens++; return nil }
+	pressActions := func() {
+		for _, r := range "foet" {
+			app.handleFilePanelKey(tcell.NewEventKey(tcell.KeyRune, r, 0))
+		}
+	}
+	pressActions()
+	testutil.Equal(t, opens, 4) // all four actions still work on the Git file
+	app.filePanel.CursorDown()
+	pressActions()
+	testutil.Equal(t, opens, 4) // folder cannot invoke any worktree action
+	app.filePanel.ToggleArtifactFolder()
+	app.filePanel.CursorDown()
+	pressActions()
+	testutil.Equal(t, opens, 4) // nor may the same-named artifact
 }
 
 func TestFilePanelMouseFocus(t *testing.T) {

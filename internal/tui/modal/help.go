@@ -72,10 +72,10 @@ var helpLayout = []helpGroup{
 	}},
 	{title: "Agent View", ctx: keymap.CtxAgent, extra: []HelpBinding{
 		{"Cmd+→ (rightmost pane)", "hop to Projects rail; Cmd+← there returns (Appearance option)"},
-		{"ctrl+q / Esc", "back (diff → files → list)"},
+		{"ctrl+q / Esc", "back (diff → workspace → list)"},
 	}},
-	{title: "File Panel", ctx: keymap.CtxFilePnl, extra: []HelpBinding{
-		{"Enter", "open diff"},
+	{title: "Workspace", ctx: keymap.CtxFilePnl, extra: []HelpBinding{
+		{"Enter", "open diff, toggle folder, or open artifact"},
 	}},
 	{title: "Diff View", ctx: keymap.CtxDiff, extra: []HelpBinding{
 		{"q", "exit diff"},
