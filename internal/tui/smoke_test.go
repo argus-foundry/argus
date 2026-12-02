@@ -629,6 +629,10 @@ func TestSmoke_CopyChoiceModal(t *testing.T) {
 			case <-time.After(uiTimeout):
 				t.Fatal("clipboard writer never called")
 			}
+			// Let the clipboard goroutine publish its notice before stopping tview.
+			waitForCond(t, app.tapp, "copy notice", func() bool {
+				return app.header.Notice() != ""
+			})
 		})
 	}
 }
