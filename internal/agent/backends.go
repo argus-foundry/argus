@@ -226,8 +226,11 @@ type Family struct {
 	// widen permissions outside the resident's inline settings.
 	ResidentCommandCheck func(command string) error
 
-	// Prelaunch runs before the fork (Pi's ollama warmup); nil skips.
-	Prelaunch func(ctx context.Context, task *model.Task, backend config.Backend) error
+	// LaunchModels optionally overrides injected model selection and returns the
+	// model to pass to the family's prelaunch hook.
+	LaunchModels func(command, resolved string, resuming bool) (inject, preload string)
+	// Prelaunch runs before the fork; nil skips.
+	Prelaunch func(ctx context.Context, task *model.Task, model string) error
 	// StartTimeout overrides the daemon client's Start RPC budget when
 	// Prelaunch can legitimately take longer than a normal round trip.
 	StartTimeout time.Duration
@@ -821,6 +824,7 @@ var families = []*Family{
 			uxlog.Log("[pi] MCP registration port=%d error=%v", port, err)
 			return err
 		},
+		LaunchModels: piLaunchModels,
 		Prelaunch:    piPrelaunch,
 		StartTimeout: PiStartTimeout,
 		SandboxGrants: []SandboxGrant{

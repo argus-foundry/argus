@@ -315,7 +315,9 @@ const (
 	// so a task, profile or schedule naming any older Codex id no longer
 	// receives a --model flag (tasks fall through to the default; explicit
 	// create and schedule validation reject it).
-	SupervisorSpawnSurface = 63
+	// 64: fresh Pi launches default to Sonnet and only explicitly selected
+	// Ollama models block on local warmup (default-pi-to-sonnet).
+	SupervisorSpawnSurface = 64
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -601,6 +603,8 @@ var SupervisorSpawnPaths = []string{
 	"internal/agent/omp.go",                       // omp MCP plugin + skills overlay materialization, permission flags
 	"internal/agent/cachedir.go",                  // content-addressed ~/.argus/cache materialization omp launches use
 	"internal/agent/prelaunch.go",                 // backend prelaunch (pi/ollama) run before the fork
+	"internal/agent/pi_launch.go",                 // Pi model selection for argv and prelaunch
+	"internal/ollama/ollama.go",                   // local daemon probe/start and model preload
 	"internal/agent/routing_prompt.go",            // --append-system-prompt-file routing injection
 	"internal/agent/sandbox.go",                   // the sandbox-exec wrapper the command is wrapped in
 	"internal/agent/spawnpath.go",                 // ~/.local/bin PATH guarantee BuildCmd applies
@@ -663,8 +667,8 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "28119d16abb83109591a4c11ec56248e954ecf9b5bb6612ee6dc2d85050dcdf3"
-	StreamSurfaceDigest = "7d6fe4e16399abae70093546fd8880ada92218d3fe4a97123ffe68c2679699db"
+	SpawnSurfaceDigest  = "ec593a94b04f32592110c7ad2d9158392e15d813051df501687753a94369d7ad"
+	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

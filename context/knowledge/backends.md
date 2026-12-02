@@ -28,7 +28,7 @@ commands get `customFamily`. To add one, follow `.agents/skills/add-backend/SKIL
 | Session switcher | yes | — | — | — | — | — | — | yes |
 | Bridge mod | `--plugin-dir` | — | — | — | — | — | — | — |
 | Native artifacts | built-in claude.ai artifact tool | `ARGUS_ARTIFACT_ACCOUNT` (`artifact_publish`) | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` |
-| Prelaunch | — | — | ollama warmup (20s Start RPC) | — | — | — | — | — |
+| Prelaunch | — | — | Ollama warmup only for explicit local selection (20s Start RPC) | — | — | — | — | — |
 | Context source | Claude bridge | `ContextReader` rollout | — | — | — | — | — | — |
 | Cost source | Stop hook + bridge mod | daemon rollout sweeper | — (n/a) | — (n/a) | — (n/a) | — (n/a) | — (n/a) | Stop hook |
 
@@ -36,7 +36,7 @@ commands get `customFamily`. To add one, follow `.agents/skills/add-backend/SKIL
 
 Rows map to `Family` fields: Session ID → `PinsSessionID`, Resume → `ResumeFlag`/`ResumeCmd`,
 Capture → `Capture`, Recapture → `RecaptureEveryExit`, Resume availability → `ResumeAvailable`, Account move → `TransferSession`, Prompt → `DefaultPromptFlag`/
-`PromptPositional`, Model → `ModelDelivery`/`KnownModels`, Permission →
+`PromptPositional`, Model → `ModelDelivery`/`LaunchModels`/`KnownModels`, Permission →
 `PermissionFlags`/`PermissionFlagTokens`, Launch flag → `LaunchFlag`, MCP → `MCPFlag`/`InjectGlobal`,
 Skills → `SkillDelivery`, Routing → `RoutingDelivery`, Sandbox grant → `SandboxGrants`/
 `SandboxGrantsLaunchOnly`/`PrecreateSandboxGrants`, Session switcher → `SessionSwitcher`,

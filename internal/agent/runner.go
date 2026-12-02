@@ -145,26 +145,6 @@ func (r *Runner) start(task *model.Task, cfg config.Config, rows, cols uint16, r
 
 	slog.Info("runner.Start", "task", task.ID, "session", task.SessionID, "resume", resume, "pty", fmt.Sprintf("%dx%d", cols, rows), "dir", task.Worktree)
 
-	// Backend-specific prelaunch: pi requires a local ollama daemon + qwen3:32b
-	// warmed before the agent exec. Runs synchronously — Runner.Start is the
-	// single chokepoint shared by both new-task create and resume/restart, so
-	// one hook here covers every launch path. On failure, free the reservation
-	// before returning so a retry can reuse the task ID. The shutdownCtx is
-	// cancelled by StopAll so a daemon SIGTERM unblocks any in-flight prelaunch
-	// instead of waiting out the full 6-minute budget.
-	if err := ensurePrelaunchFn(r.shutdownCtx, task, cfg); err != nil {
-		slog.Error("runner.Start: prelaunch failed", "task", task.ID, "err", err)
-		cleanup()
-		return nil, err
-	}
-	r.mu.Lock()
-	launchesClosed := r.launchesClosed
-	r.mu.Unlock()
-	if launchesClosed {
-		cleanup()
-		return nil, context.Canceled
-	}
-
 	if resume {
 		// A missing transcript can still have detached workers. Reap using
 		// the original ID before recovery replaces it with a fresh one.
@@ -176,9 +156,31 @@ func (r *Runner) start(task *model.Task, cfg config.Config, rows, cols uint16, r
 		return nil, err
 	}
 
-	cmd, sandboxCleanup, err := BuildCmd(task, cfg, resume, r.residentWorker)
+	var preflight launchPreflight
+	cmd, sandboxCleanup, err := buildCmd(task, cfg, resume, &preflight, r.residentWorker)
 	if err != nil {
 		slog.Error("runner.Start: BuildCmd failed", "task", task.ID, "err", err)
+		cleanup()
+		return nil, err
+	}
+	// Run prelaunch against the exact selection used by buildCmd. Re-resolving
+	// here could warm a different model if a profile changed during startup.
+	err = ensurePrelaunchFn(r.shutdownCtx, task, cfg, preflight)
+	if err == nil {
+		r.mu.Lock()
+		launchesClosed := r.launchesClosed
+		r.mu.Unlock()
+		if launchesClosed {
+			err = context.Canceled
+		} else {
+			err = r.shutdownCtx.Err()
+		}
+	}
+	if err != nil {
+		slog.Error("runner.Start: prelaunch aborted", "task", task.ID, "err", err)
+		if sandboxCleanup != nil {
+			sandboxCleanup()
+		}
 		cleanup()
 		return nil, err
 	}

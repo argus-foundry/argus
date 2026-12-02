@@ -34,7 +34,7 @@ func TestBuildCmd_PiPromptArguments(t *testing.T) {
 			probe.Dir, probe.Env = cmd.Dir, cmd.Env
 			out, err := probe.Output()
 			testutil.NoError(t, err)
-			testutil.Equal(t, string(out), tc.want+"\x00")
+			testutil.DeepEqual(t, strings.Split(string(out), "\x00"), []string{"--model", "anthropic/claude-sonnet-5", tc.want, ""})
 			testutil.Equal(t, task.Prompt, tc.prompt)
 			testutil.Equal(t, strings.Contains(logs(), "[pi] prefixed newline to dash-leading positional prompt"), strings.HasPrefix(tc.prompt, "-"))
 		})
@@ -46,10 +46,10 @@ func TestBuildCmd_DashPromptDeliveryIsolation(t *testing.T) {
 		name, backend, flag, want string
 		resume                    bool
 	}{
-		{"explicit_flag", "pi", "--prompt", "pi --prompt '---title: example'", false},
+		{"explicit_flag", "pi", "--prompt", "pi --model 'anthropic/claude-sonnet-5' --prompt '---title: example'", false},
 		{"other_family", "bare", "", "my-agent -- '---title: example'", false},
 		{"resume", "pi", "", "pi --session 'session-123'", true},
-		{"empty", "pi", "", "pi", false},
+		{"empty", "pi", "", "pi --model 'anthropic/claude-sonnet-5'", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())

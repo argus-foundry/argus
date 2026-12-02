@@ -1299,8 +1299,10 @@ Argus adds `--auto` when launching OpenCode, including resumed sessions and stor
 |-----|------|---------|-------------|
 | `command` | string | — | Executable plus base flags for the agent CLI (e.g. `claude`, `codex --dangerously-bypass-approvals-and-sandbox`). Permission flags come from `defaults.permission_mode` and are **not** baked in here. |
 | `prompt_flag` | string | `""` | Flag used to pass the initial prompt to the backend (empty = positional/piped). |
-| `model` | string | `""` | Default model for this backend. Claude, Codex, Pi, Antigravity, and Cursor receive it as `--model <value>`; OpenCode receives it through the child-only `OPENCODE_CONFIG_CONTENT` `model` key because its v2 full TUI rejects the top-level flag. Empty = the CLI's own default. A per-task model overrides it. |
+| `model` | string | `""` | Default model for this backend. Claude, Codex, Pi, Antigravity, and Cursor receive it as `--model <value>`; OpenCode receives it through the child-only `OPENCODE_CONFIG_CONTENT` `model` key because its v2 full TUI rejects the top-level flag. Empty = the CLI's own default, except for fresh Pi launches (see below). A per-task model overrides it. |
 | `models` | array | `[]` | Option list for the new-task model selector for this backend. Empty = built-in list (claude → `opus`/`sonnet`/`haiku`/`fable`, codex → its current model lineup — churns per Codex release, see `agent.KnownModels`, others including opencode, antigravity, and cursor → none, so `custom…` only). A `custom…` entry always lets you type a model not in the list. |
+
+**Pi model selection:** Fresh Pi tasks with no explicit model or provider use `anthropic/claude-sonnet-5` (authenticate Anthropic in Pi). A resumed conversation without a configured model override keeps Pi’s saved model. For local inference, configure the `ollama` provider in Pi and use a qualified model such as `ollama/qwen3:8b` in the task or backend `model`. Only explicit Ollama selections trigger Argus’s local warmup; a fresh command using `pi --provider ollama` with no model defaults to `qwen3:32b`. For other explicit providers, supply a model or use a `provider/model` identifier.
 
 #### `[agents]`
 
