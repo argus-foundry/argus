@@ -152,9 +152,8 @@ func TestHelpModal_Draw(t *testing.T) {
 	// `>` account move (add-account-move) on both the task list and
 	// the Hera rail — the rescue path for an agent stuck on a usage cap.
 	testutil.Equal(t, strings.Count(body, "move to another account (resumes there)"), 2)
-	// Task-list `c` opens the copy menu (name / prompt) — fail the build if the
-	// binding text is silently reverted (keybinding-help contract).
-	testutil.Contains(t, body, "copy name / prompt")
+	// The task-list copy menu should advertise its clipboard choices.
+	testutil.Contains(t, body, "copy name / prompt / ID / directory")
 	// Hera rail Ctrl+Z fullscreen binding (closes the suspend footgun) must be
 	// discoverable — fail the build if it's ever silently dropped.
 	testutil.Contains(t, body, "fullscreen pane")

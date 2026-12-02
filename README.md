@@ -188,7 +188,7 @@ below. The `?` overlay always shows your active bindings.
 | `s` / `S` | Advance / revert status                                         |
 | `a`       | Toggle archive                                                  |
 | `P`       | Toggle pin (★ section pinned to the top of the task list)       |
-| `c`       | Open copy menu (copy task name or prompt to clipboard)          |
+| `c`       | Copy task name, prompt, ID, or worktree directory              |
 | `r`       | Rename task (display name only; branch/worktree stay locked)    |
 | `H`       | Toggle visibility of Hera-managed tasks (workers + coordinators; visible inline by default, each with a hera-role indicator — press `H` to hide) |
 | `F`       | Keep all Tasks projects open / return to only the focused project (both Tasks layouts; remembered locally across restarts; rebind with `tasklist.expand_all`) |
