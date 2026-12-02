@@ -85,6 +85,7 @@ var helpLayout = []helpGroup{
 	{title: "Settings", ctx: keymap.CtxSettings, extra: []HelpBinding{
 		{"h / l", "focus rail / pane"},
 		{"Enter / ◀ / ▶", "toggle / cycle settings"},
+		{"← / → (model edit)", "move model caret"},
 		{"Cmd+← / Cmd+→", "left ⇄ right pane; from left → Projects"},
 	}},
 	{title: "Coordinator board", ctx: keymap.CtxHeraBoard, extra: []HelpBinding{

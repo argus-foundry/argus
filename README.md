@@ -350,6 +350,7 @@ The **Bridge** section provides **Enabled**, **Message delivery**, **Hera band**
 | `d`                   | Delete project / set default backend / delete schedule / remove backend tier / delete account (press twice) or reset the default / a project's account |
 | `a`                   | Edit project's AppleEvents allowlist (on a project row)  |
 | `m`                   | Edit backend's default model (on a backend row)          |
+| `←` / `→`             | Move the caret while editing the default model           |
 | `p`                   | Cycle probe kind (on a Backend Tiers row)                |
 | `A`                   | Cycle account (on a Backend Tiers row)                   |
 | `K` / `J`             | Move backend tier up / down (on a Backend Tiers row)     |
