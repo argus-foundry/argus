@@ -17,6 +17,7 @@ type GitPanel struct {
 	branchLines []string
 	loaded      bool
 	focused     bool
+	PRLabel     string
 
 	// OnBranchChange fires when Draw() will paint a different rendering
 	// branch than the previous frame: the !loaded "Loading..." placeholder
@@ -45,6 +46,12 @@ func NewGitPanel() *GitPanel {
 // SetFocused updates focus state.
 func (gp *GitPanel) SetFocused(f bool) {
 	gp.focused = f
+}
+
+func (gp *GitPanel) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	return gp.WrapMouseHandler(func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+		return false, nil
+	})
 }
 
 // SetStatus updates the git status content.
@@ -113,7 +120,11 @@ func (gp *GitPanel) Draw(screen tcell.Screen) {
 		borderStyle = theme.StyleFocusedBorder
 	}
 
-	inner := widget.DrawBorderedPanel(screen, x, y, width, height, " Git Status ", borderStyle)
+	title := " Git Status "
+	if gp.PRLabel != "" {
+		title = " Git Status · PR " + gp.PRLabel + " "
+	}
+	inner := widget.DrawBorderedPanel(screen, x, y, width, height, title, borderStyle)
 	if inner.W <= 0 || inner.H <= 0 {
 		return
 	}

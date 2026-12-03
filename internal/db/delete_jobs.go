@@ -119,7 +119,8 @@ func (d *DB) TaskHoldsLiveHeraCoordinatorBinding(taskID string) (bool, error) {
 	var n int
 	err := d.conn.QueryRow(
 		`SELECT COUNT(*) FROM hera_bindings b JOIN hera_roles r ON r.id = b.role_id
-		 WHERE b.argus_task_id=? AND b.ended_at IS NULL AND r.kind=?`,
+		 JOIN hera_orchestrators o ON o.id=r.orchestrator_id
+		 WHERE b.argus_task_id=? AND b.ended_at IS NULL AND r.kind=? AND o.solo_task_id IS NULL`,
 		taskID, string(HeraKindCoordinator)).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("task holds live coordinator binding: %w", err)

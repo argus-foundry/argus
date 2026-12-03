@@ -63,3 +63,21 @@ A solo task board SHALL follow its owner's archive, restore, and deletion. Archi
 
 - **WHEN** the agent recovers an active task with an existing solo board
 - **THEN** board recovery includes open item IDs and subjects without marking anything read and gives task-specific guidance
+
+### Requirement: Shared terminal board presentation
+
+The TUI SHALL render task and coordinator boards through the same terminal component. An expanded coordinator board SHALL share the right rail below coordinator details. An open board SHALL remain beside the coordinator terminal in focus mode when the expanded and focus display preference is enabled and the terminal has room. The component SHALL use cell-rendered rounded borders, gradient chips, and an animated border and tinted ring for the selected card. Context meters SHALL use gradient cells where context data is available. Pill caps SHALL have a plain-cell fallback. The closed-rail status chip SHALL show the board attention count. New task board actions SHALL be discoverable without assigning default shortcuts. Existing coordinator controls and Decide response handling SHALL remain available.
+
+#### Scenario: Open either board in the TUI
+
+- **WHEN** Aaron opens a task or coordinator board in the expanded layout
+- **THEN** the same board component appears below the corresponding details in the right rail, with colors and borders rendered in terminal cells
+
+### Requirement: Task board todo approval
+
+The shared terminal board and Decide SHALL expose Start it on eligible task-owned todos using the durable board todo start contract. The terminal task board SHALL honor the existing Hera board Start it binding while focused. Approval SHALL notify the owning task agent, preserve the todo as open with its started timestamp, and allow the owner to close the todo as done or dropped.
+
+#### Scenario: Start task-owned work
+
+- **WHEN** Aaron starts an eligible todo from the task's terminal board or Decide
+- **THEN** the same todo displays as Started and the owning task agent receives the durable notice

@@ -93,6 +93,10 @@ func (s *Server) handleFYIActions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results, err := s.db.FYIHeraBoardItems(role, p.Actions)
+	if errors.Is(err, db.ErrHeraBoardNotFound) {
+		writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
+		return
+	}
 	if err != nil {
 		uxlog.Log("[decide] FYI batch failed role=%d", role)
 		writeErr(w, 500, "FYI actions unavailable", nil)

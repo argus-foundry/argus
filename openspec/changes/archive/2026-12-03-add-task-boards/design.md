@@ -6,7 +6,7 @@ The board tables key ownership by coordinator role. Decide builds its navigation
 
 - Give standalone tasks a durable board with the same Decide controls, counts, and delivery as coordinator boards.
 - Keep task boards out of the TUI, web, and macOS Hera team surfaces and preserve existing team privileges and transitions.
-- Give the TUI task view a board preview and a direct path to the full Decide page. Web uses `/decide`. **Follow-up: macOS task-board panel parity.** Task-to-task answer forwarding is outside this change.
+- Give the local TUI task view a board preview and a direct path to the full Decide page. Web uses `/decide`. **Follow-ups: macOS task-board panel parity and remote TUI task-board panel parity.** Task-to-task answer forwarding is outside this change.
 
 ## Decisions
 
@@ -35,6 +35,8 @@ When the board is open in the expanded TUI task view, widen the existing right c
 Add a saved TUI display preference with three values: On demand, Expanded view, and Expanded and focus views. Default to Expanded view. The preference sets the initial visibility for tasks with a board. A discoverable, rebindable toggle overrides it for the current task across layout changes for the rest of the TUI session. An explicit open can show an empty board before the first post. A post arriving while a rail is closed updates the count without opening the rail, resizing the PTY, or stealing focus.
 
 The status bar shows the current task's attention count whenever positive, including when the board is hidden. The board previews open items by kind, and a rebindable Decide action opens the task's board or the selected item. The board uses the shared Decide attention rules. When the window is too narrow for the expanded rail and a usable terminal, keep the attention count and Decide action available and restore the requested rail when space returns. The board and Git/Files focus targets follow the visible layout. Hiding a focused board returns focus to the terminal.
+
+Share the terminal board component with Hera coordinator boards. In expanded layouts, the coordinator details occupy the upper part of the right column and the board goes below. The terminal mockup is the visual target. Draw rounded panel borders, gradient chips, a rotating selected-card border with a tinted cell ring, and a gradient context meter where context is available. Use Nerd Font pill caps with plain-cell caps as fallback. The closed-rail attention chip reads `◆ board N`. Expose task board actions without assigning the proposed default shortcuts. Responses continue through Decide.
 
 ### Keep Decide access and delivery on the existing paths
 

@@ -238,7 +238,8 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+k`              | Open the command palette (see the Task List table above — same global action) |
 | `ctrl+g`              | Jump directly to the next role needing input or coordinator with an unread board — no popup, no typing (see the Task List table above — same global action) |
 | `ctrl+b`              | Restore the rail's pre-interruption fold/selection snapshot at any time (see the Task List table above — same global action) |
-| `ctrl+z`              | Toggle the git + file side panes (default layout set by Settings → Appearance → "Default agent view") |
+| `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
+| Command palette       | Toggle the task board or open it in Decide. Optional bindings are `agent.task_board` and `agent.task_decide`. |
 | `ctrl+l`              | Open link picker (fuzzy search all session URLs)                          |
 | `ctrl+t`              | Browse the current task's registered artifacts (intercepted before PTY input) |
 | `ctrl+r`              | Switch Claude session (searchable picker of this task's conversations; resumes the chosen one). Claude backends only |
@@ -298,7 +299,7 @@ When a **worker** is selected the details region shows its live agent terminal. 
 | `PgUp` / `PgDn` | Scroll expanded text |
 | `r` | Compose a coordinator reply without submitting; on a resident approval item, review the expanded exact call and confirm **Approve once** (the agent then has 60 minutes to run it); a decided or lapsed item shows its state instead |
 | `x` | Clear the selected item: dismiss an **FYI** or **decision**, mark an **action** or **unstarted todo** **Done** at the revision on screen (no note; stale revisions report a conflict), or confirm **Deny** on a resident approval call. Decisions and completed work leave durable coordinator notices. Web Decide also offers **Dropped** for unstarted todos. Rebind with `[keybindings.hera_board] dismiss` |
-| `s` | **Start it** on an open todo. Records Aaron’s approval and notifies its coordinator. The todo shows as Started until the coordinator marks it done or dropped. Rebind with `[keybindings.hera_board] start`. |
+| `s` | **Start it** on an open todo in a focused task or coordinator board. Records Aaron's approval and notifies the owning agent. The todo shows as Started until the owner marks it done or dropped. Rebind with `[keybindings.hera_board] start`. |
 | `d` | Defer / restore any selected board item at the displayed revision. Deferred items stay unread when updated but do not ring attention. Rebind with `[keybindings.hera_board] defer` |
 | `D` | Show / hide deferred items (hidden by default); the board header shows the deferred count. Rebind with `[keybindings.hera_board] show_deferred` |
 | `c` | Copy the selected action's exact command / human step to the clipboard; nothing is executed. Rebind with `[keybindings.hera_board] copy` |
@@ -1433,6 +1434,7 @@ Registered repos, keyed by name. The DB projects table is the primary source; en
 | `spinner_style` | string | `"progress"` | Spinner animation: `progress`, `dots`, `braille`, or `classic`. |
 | `default_agent_zoom` | bool | `true` | Resting agent-view layout: `true` opens single-pane/zoomed (side panels collapsed); `false` opens the 1:3:1 three-pane layout. `Ctrl+Z` toggles at runtime. |
 | `tasks_rail` | bool | `false` | Keep a 34-column Tasks rail beside the selected agent; Appearance → Persistent task rail applies live. |
+| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board. |
 | `cross_tab_arrows` | bool | `false` | Opt-in. One continuous `Cmd+Left`/`Cmd+Right` chain: Resident rail ⇄ resident conversation ⇄ worker pane (when shown) ⇄ Tasks list / agent view (unzoomed or zoomed) ⇄ Projects rail ⇄ coordinator pane ⇄ agent pane ⇄ Settings left pane ⇄ Settings right pane. Entering from the left lands on the leftmost pane, from the right on the rightmost. Never fires while a modal, filter / inline edit has focus, or while a Projects or resident pane is fullscreen. |
 | `theme` | string | `"default"` | ⚠️ Color theme name. Only `default` exists today and nothing reads this yet — reserved for a future theming layer. |
 | `show_elapsed` | bool | `true` | ⚠️ Reserved — show elapsed time on task rows. Not yet consumed. |

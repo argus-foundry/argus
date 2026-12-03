@@ -8,7 +8,7 @@ const decision={id:11,role_id:1,kind:'decision',updated_at:'r1',subject:'Choose 
 const fyi={id:22,role_id:2,kind:'fyi',updated_at:'r2',subject:'Preview ready',body:'**Ready** to review. <img src=x>',structured:null};
 const rows=[{role_id:1,parent_role_id:null,orchestrator:'Parent',coordinator:'coord',decisions:1,fyis:0},{role_id:2,parent_role_id:1,orchestrator:'Child',coordinator:'coord',decisions:0,fyis:1},{role_id:3,parent_role_id:null,orchestrator:'Empty',coordinator:'coord',decisions:0,fyis:0}];
 
-async function rail(page:Page,{failFYI=false,hidden=false,omitResult=false}={}){
+async function rail(page:Page,{failFYI=false,hidden=false,omitResult=false,solo=false}={}){
  const sends:any[]=[];let calls=0;
  await page.addInitScript(()=>{window.close=()=>{(globalThis as any).attemptedClose=true;};});
  await page.route('**/*',async route=>{
@@ -16,7 +16,7 @@ async function rail(page:Page,{failFYI=false,hidden=false,omitResult=false}={}){
   if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
   if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'rail-session',initial_role_id:1}});
   expect(route.request().headers().authorization).toBe('Bearer rail-session');
-  if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:rows}});
+  if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:solo?[...rows,{role_id:4,owner_kind:'task',task_name:'Solo rollout',decisions:0,fyis:0}]:rows}});
   if(path.endsWith('/decide-items'))return route.fulfill({json:{items:path.includes('/1/')?[decision]:path.includes('/2/')?[fyi]:[],coordinator:'coord',orchestrator:'team'}});
   const body=route.request().postDataJSON();sends.push({path,body});
   if(path.endsWith('/answers'))return route.fulfill({json:{results:body.answers.map((a:any)=>({item_id:a.item_id,outcome:'resolved'}))}});
@@ -29,6 +29,40 @@ async function rail(page:Page,{failFYI=false,hidden=false,omitResult=false}={}){
  });
  return sends;
 }
+
+test('task boards have their own group in desktop and phone navigation',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await rail(page,{solo:true});await page.goto(origin+'/decide#t=launch');
+ await expect(page.locator('#desktop-nav').getByRole('heading',{name:'Tasks'})).toBeVisible();
+ await page.locator('#desktop-nav').getByRole('button',{name:/Solo rollout/}).click();
+ await expect(page.locator('#main h1')).toHaveText('Solo rollout');
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('#drawer-trigger').click();
+ await expect(page.locator('#phone-nav').getByRole('heading',{name:'Tasks'})).toBeVisible();
+});
+
+test('promotion moves a selected task board and preserves its queued draft',async({page})=>{
+ let promoted=false;
+ await page.setViewportSize({width:1280,height:800});
+ await page.route('**/*',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'rail-session',initial_role_id:1}});
+  const owner=promoted?{orchestrator:'New team',coordinator:'coord'}:{owner_kind:'task',task_name:'Solo rollout'};
+  if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:[{role_id:1,decisions:1,fyis:0,...owner}]}});
+  if(path.endsWith('/decide-items'))return route.fulfill({json:{items:[decision],...owner}});
+  throw Error('Unexpected '+path);
+ });
+ await page.goto(origin+'/decide#t=launch');
+ await expect(page.locator('#main h1')).toHaveText('Solo rollout');
+ await page.locator('#decision-11 input[value=a]').click();
+ promoted=true;
+ await page.reload();
+ await expect(page.locator('#main h1')).toHaveText('New team');
+ await expect(page.locator('#decision-11')).toContainText('Path A');
+ await expect(page.locator('#decision-11').getByRole('button',{name:'Undo'})).toBeVisible();
+ await expect(page.locator('#desktop-nav').getByRole('heading',{name:'Tasks'})).toHaveCount(0);
+});
 
 test('rail traversal includes nested and empty rows; typing retains native arrow behavior',async({page})=>{
  await rail(page);await page.goto(origin+'/decide#t=launch');
@@ -119,7 +153,7 @@ test('installed-phone-style app opens Decide in place with the device token only
  expect(await page.locator('#main-app > .tabs').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
  const pages=page.context().pages().length;
  await page.locator('#decide-entry-button').click();
- await expect(page.locator('#main h1')).toHaveText('No visible coordinators');
+ await expect(page.locator('#main h1')).toHaveText('No visible boards');
  expect(page.context().pages()).toHaveLength(pages);
  expect(urls.join(' ')).not.toContain('device-secret');
  expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('device-secret');

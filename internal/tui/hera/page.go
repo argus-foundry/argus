@@ -209,6 +209,8 @@ type HeraPage struct {
 	boardOrchID        int64
 	boardTabs          map[int64]int
 	showBoard          bool
+	BoardIcons         bool
+	BoardInFocus       bool
 	boardAuto          bool
 	boardHeight        int
 	OnBoardDecide      func(roleID, focusItemID int64)
@@ -1138,6 +1140,10 @@ func (p *HeraPage) Draw(screen tcell.Screen) {
 	if rw > 0 {
 		coordW = rw / 2
 		agentW = rw - coordW
+		if p.detailsMode && p.showBoard && rw >= 70 {
+			agentW = min(max(agentW, 44), rw-28)
+			coordW = rw - agentW
+		}
 	}
 	// Reconcile focus-machine present flags from the NORMAL split geometry —
 	// independent of fullscreen — so Tab traversal can still walk to the hidden
@@ -1197,12 +1203,19 @@ func (p *HeraPage) Draw(screen tcell.Screen) {
 	if p.focus.Fullscreen() && rw > 0 && p.focus.State() != FocusRail {
 		switch p.focus.State() {
 		case FocusCoord:
-			p.coordX, p.coordW = rx, rw
-			p.agentX, p.agentW = rx+rw, 0
+			boardW := 0
+			if p.detailsMode && p.showBoard && p.BoardInFocus && rw >= 76 {
+				boardW = min(60, max(38, rw*2/5))
+			}
+			p.coordX, p.coordW = rx, rw-boardW
+			p.agentX, p.agentW = rx+p.coordW, boardW
 			p.coordPane.SetFocused(true)
-			p.coordPane.SetRect(rx, y, rw, h)
-			p.maybeKickPaneRerender(p.coordKickBound(), &p.coordKickedFor, rw, &p.coordKickPending, p.coordPane.ScrollOffset() > 0)
+			p.coordPane.SetRect(rx, y, p.coordW, h)
+			p.maybeKickPaneRerender(p.coordKickBound(), &p.coordKickedFor, p.coordW, &p.coordKickPending, p.coordPane.ScrollOffset() > 0)
 			p.coordPane.Draw(screen)
+			if boardW > 0 {
+				p.drawBoardRegion(screen, p.agentX, y, boardW, h, false)
+			}
 		case FocusAgent:
 			p.agentX, p.agentW = rx, rw
 			p.coordX, p.coordW = rx, 0
@@ -1273,9 +1286,8 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 	planH := h - rosterH
 	if planH >= 2 {
 		if p.showBoard {
-			p.boardHeight = planH
 			p.plan.SetRect(0, 0, 0, 0)
-			p.board.draw(screen, p.agentX, y+rosterH, w, planH, p.boardTitle(), p.focus.State() == FocusAgent, p.keys())
+			p.drawBoardRegion(screen, p.agentX, y+rosterH, w, planH, p.focus.State() == FocusAgent)
 			return
 		}
 		p.plan.SetTitle(p.boardTitle())
@@ -1289,6 +1301,18 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 		// which gates on InRect; an empty rect makes that gate reject everything.
 		p.plan.SetRect(0, 0, 0, 0)
 	}
+}
+
+func (p *HeraPage) drawBoardRegion(screen tcell.Screen, x, y, w, h int, focused bool) {
+	p.boardHeight = h
+	p.board.aurora, p.board.icons = true, p.BoardIcons
+	p.board.contextPct = 0
+	if o := p.rail.model.OrchByID(p.boardOrchID); o != nil {
+		if role := o.CoordRole(); role != nil {
+			p.board.contextPct = role.ContextPercent
+		}
+	}
+	p.board.draw(screen, x, y, w, h, p.boardTitle(), focused, p.keys())
 }
 
 // drawRemoteBanner renders the remote-mode degradation message over the whole

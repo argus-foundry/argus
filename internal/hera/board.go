@@ -42,20 +42,43 @@ func BoardSummary(store any, role *db.HeraRole) string {
 	if role.Kind != db.HeraKindCoordinator {
 		return ""
 	}
+	return boardSummary(store, role.ID, false)
+}
+
+// TaskBoardSummary recovers the board without importing team orientation or
+// marking any board items or replies read.
+func TaskBoardSummary(store interface {
+	BoardReader
+	HeraTaskBoard(string) (*db.HeraBinding, error)
+}, taskID string) string {
+	binding, err := store.HeraTaskBoard(taskID)
+	if err != nil {
+		return ""
+	}
+	return boardSummary(store, binding.RoleID, true)
+}
+
+func boardSummary(store any, roleID int64, solo bool) string {
 	r, ok := store.(BoardReader)
 	if !ok {
 		return ""
 	}
-	items, err := r.ListHeraBoardItems(role.ID, false)
+	items, err := r.ListHeraBoardItems(roleID, false)
 	if err != nil {
-		uxlog.Log("[board] recovery read failed role=%d: %v", role.ID, err)
+		uxlog.Log("[board] recovery read failed role=%d: %v", roleID, err)
 		return "\nBoard unavailable; call hera_board_list to recover open items.\n" + boardAnnotationRecovery
 	}
 	var b strings.Builder
 	b.WriteString("\nHuman board: put decisions and attention here; keep items current and resolve when settled.\n")
 	b.WriteString(boardAnnotationRecovery)
-	b.WriteString("Use decision for choices, fyi for information, action for Aaron-only steps (explicit blocking true now or false for later), and board todo for future team work. Action/todo triggers are explicit text with trigger_pending; verify and update readiness yourself. Pending items and all board todos stay quiet. Action command is copyable data, never executed. Resolve action done; board todo done/dropped. Board todo is separate from Things 3 todo_* tools. Open actions/todos prevent normal sub-coordinator archive.\n")
-	b.WriteString("On ‘Aaron said start todo #N’, check the todo and existing work, dispatch the approved work, then resolve it done or dropped when settled. Started todos remain open until resolved.\n")
+	if solo {
+		b.WriteString("Use decision for choices, fyi for information, action for Aaron-only steps (explicit blocking true now or false for later), and board todo for future work. Verify action/todo triggers and update trigger_pending yourself. Pending items and all board todos stay quiet. Action command is copyable data, never executed. Resolve actions as done and board todos as done or dropped.\n")
+		b.WriteString("Use scope=task with hera_board_list and hera_inbox to select this task's board and read Aaron's replies. Archiving the task closes remaining items.\n")
+		b.WriteString("On ‘Aaron said start todo #N’, check the todo and existing work, then carry out the approved work and resolve the item as done or dropped when settled.\n")
+	} else {
+		b.WriteString("Use decision for choices, fyi for information, action for Aaron-only steps (explicit blocking true now or false for later), and board todo for future team work. Action/todo triggers are explicit text with trigger_pending; verify and update readiness yourself. Pending items and all board todos stay quiet. Action command is copyable data, never executed. Resolve action done; board todo done/dropped. Board todo is separate from Things 3 todo_* tools. Open actions/todos prevent normal sub-coordinator archive.\n")
+		b.WriteString("On ‘Aaron said start todo #N’, check the todo and existing work, dispatch the approved work, then resolve it done or dropped when settled. Started todos remain open until resolved.\n")
+	}
 	for _, i := range items {
 		fmt.Fprintf(&b, "- #%d [%s] %s\n", i.ID, i.Kind, i.Subject)
 		if i.StartedAt != nil {
