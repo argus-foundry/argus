@@ -101,7 +101,7 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 		return result, err
 	}
 	result.roleID, result.eligible = binding.RoleID, true
-	result.items, err = d.ListHeraBoardItems(binding.RoleID, false)
+	result.items, err = d.ListHeraBoardItemsForTUI(binding.RoleID)
 	return result, err
 }
 
@@ -167,7 +167,10 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 		left, file, proportion = 0, 0, 0
 	}
 	if open {
-		width, proportion, board = min(60, max(38, w*2/5)), 0, 5
+		width, proportion, board = min(60, max(38, w/2)), 0, 5
+		if a.agentZen {
+			width = min(48, width)
+		}
 		if gitMoved && a.attentionBar.DesiredHeight() == 0 && a.residentBox.DesiredHeight() == 0 {
 			left = 0
 		}
@@ -177,6 +180,7 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 	b.right.ResizeItem(a.filePanel, 0, file)
 	b.right.ResizeItem(b.panel, 0, board)
 	b.panel.Icons = b.icons
+	a.gitPanel.PRIcons = b.icons
 	b.panel.ContextPercent = 0
 	if context := a.bridgeStates[b.owner.taskID].Context; context != nil && context.Percent != nil {
 		b.panel.ContextPercent = int(*context.Percent)

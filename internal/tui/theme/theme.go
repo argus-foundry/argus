@@ -14,31 +14,52 @@ const RailCaret = '›'
 // Color constants for the 256-color palette theme.
 
 var (
-	// Board badges match the Decide page's dark palette.
-	ColorBoardDecision = tcell.NewRGBColor(147, 165, 255)
-	ColorBoardFYI      = tcell.NewRGBColor(103, 232, 249)
-	ColorBoardAction   = tcell.NewRGBColor(240, 168, 104)
-	ColorBoardTodo     = tcell.NewRGBColor(154, 165, 184)
-	ColorBoardBadgeInk = tcell.NewRGBColor(16, 20, 27)
-	ColorTitle         = tcell.Color87                    // cyan — titles, focused borders
-	ColorStatusBG      = tcell.Color235                   // dark gray — status bar background
-	ColorStatusFG      = tcell.Color245                   // medium gray — status bar text
-	ColorSelected      = tcell.Color212                   // pink — selected/cursor row
-	ColorNormal        = tcell.Color252                   // light gray — default text
-	ColorDimmed        = tcell.Color240                   // dim gray — secondary text
-	ColorPending       = tcell.Color245                   // gray — pending status
-	ColorInProgress    = tcell.Color214                   // orange — in-progress status
-	ColorInReview      = tcell.Color81                    // blue — in-review status
-	ColorComplete      = tcell.Color78                    // green — complete status
-	ColorProject       = tcell.Color87                    // cyan — project names
-	ColorElapsed       = tcell.Color243                   // gray — elapsed times
-	ColorBorder        = tcell.Color238                   // dark gray — unfocused borders
-	ColorError         = tcell.Color203                   // red — errors
-	ColorKeyHint       = tcell.Color87                    // cyan — keybinding hints
-	ColorKeyLabel      = tcell.Color240                   // dim — keybinding labels
-	ColorHighlight     = tcell.Color236                   // slightly lighter dark gray — cursor/selection highlight
-	ColorFilter        = tcell.Color201                   // magenta — active filter query
-	ColorNeedsInput    = tcell.NewRGBColor(250, 163, 120) // #faa378 light orange — agent blocked on user prompt
+	ColorBoardBG         = tcell.NewHexColor(0x0b0b10)
+	ColorBoardText       = tcell.NewHexColor(0xd8d8e0)
+	ColorBoardMuted      = tcell.NewHexColor(0x7c7c8a)
+	ColorBoardFaint      = tcell.NewHexColor(0x3a3a46)
+	ColorBoardLine       = tcell.NewHexColor(0x2b2b35)
+	ColorBoardCyan       = tcell.NewHexColor(0x3fd6e0)
+	ColorBoardGreen      = tcell.NewHexColor(0x4ade80)
+	ColorBoardWhite      = tcell.NewHexColor(0xffffff)
+	ColorBoardRing       = tcell.NewHexColor(0x16122a)
+	ColorBoardRing256    = tcell.Color17
+	ColorBoardTab        = tcell.NewHexColor(0x2a2a3a)
+	ColorBoardKey        = tcell.NewHexColor(0x262633)
+	ColorBoardRecRow     = tcell.NewHexColor(0x10202c)
+	ColorBoardRecRow256  = tcell.Color235
+	ColorBoardReason     = tcell.NewHexColor(0x9ddcff)
+	ColorBoardBadgeInk   = tcell.NewHexColor(0x08061a)
+	ColorBoardOutcome    = tcell.NewHexColor(0x2b2445)
+	ColorBoardOutcomeInk = tcell.NewHexColor(0xddd6fe)
+	ColorBoardPR         = tcell.NewHexColor(0x14532d)
+	ColorBoardPRInk      = tcell.NewHexColor(0xbbf7d0)
+
+	boardViolet     = tcell.NewHexColor(0xa78bfa)
+	boardIndigo     = tcell.NewHexColor(0x818cf8)
+	boardCyan       = tcell.NewHexColor(0x22d3ee)
+	BoardAurora     = [...]tcell.Color{boardViolet, boardIndigo, boardCyan}
+	BoardCycle      = [...]tcell.Color{boardViolet, boardIndigo, boardCyan, ColorBoardReason, boardViolet}
+	BoardPastel     = [...]tcell.Color{ColorBoardReason, tcell.NewHexColor(0xa5b4fc), tcell.NewHexColor(0xc4b5fd)}
+	ColorTitle      = tcell.Color87                    // cyan — titles, focused borders
+	ColorStatusBG   = tcell.Color235                   // dark gray — status bar background
+	ColorStatusFG   = tcell.Color245                   // medium gray — status bar text
+	ColorSelected   = tcell.Color212                   // pink — selected/cursor row
+	ColorNormal     = tcell.Color252                   // light gray — default text
+	ColorDimmed     = tcell.Color240                   // dim gray — secondary text
+	ColorPending    = tcell.Color245                   // gray — pending status
+	ColorInProgress = tcell.Color214                   // orange — in-progress status
+	ColorInReview   = tcell.Color81                    // blue — in-review status
+	ColorComplete   = tcell.Color78                    // green — complete status
+	ColorProject    = tcell.Color87                    // cyan — project names
+	ColorElapsed    = tcell.Color243                   // gray — elapsed times
+	ColorBorder     = tcell.Color238                   // dark gray — unfocused borders
+	ColorError      = tcell.Color203                   // red — errors
+	ColorKeyHint    = tcell.Color87                    // cyan — keybinding hints
+	ColorKeyLabel   = tcell.Color240                   // dim — keybinding labels
+	ColorHighlight  = tcell.Color236                   // slightly lighter dark gray — cursor/selection highlight
+	ColorFilter     = tcell.Color201                   // magenta — active filter query
+	ColorNeedsInput = tcell.NewRGBColor(250, 163, 120) // #faa378 light orange — agent blocked on user prompt
 
 	// Worker/freelance context-pressure indicator colors (add-worker-context-
 	// indicator). A three-stage temperature ramp distinct from ColorNeedsInput

@@ -27,7 +27,8 @@ type lazyScreen struct {
 	// Focused=true is observed in PollEvent. The App wires this to call
 	// screen.Sync() directly — repair-screen-damage per tcell's intended
 	// use of Sync (see gdamore/tcell issue #647).
-	onFocusGained func()
+	onFocusGained  func()
+	onFocusChanged func(bool)
 	// onShow runs on the UI goroutine after tcell has flushed the frame.
 	onShow func()
 }
@@ -41,8 +42,13 @@ func (l *lazyScreen) Show() {
 
 func (l *lazyScreen) PollEvent() tcell.Event {
 	ev := l.Screen.PollEvent()
-	if fev, ok := ev.(*tcell.EventFocus); ok && fev.Focused && l.onFocusGained != nil {
-		l.onFocusGained()
+	if fev, ok := ev.(*tcell.EventFocus); ok {
+		if fev.Focused && l.onFocusGained != nil {
+			l.onFocusGained()
+		}
+		if l.onFocusChanged != nil {
+			l.onFocusChanged(fev.Focused)
+		}
 	}
 	return ev
 }

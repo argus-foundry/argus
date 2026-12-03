@@ -84,80 +84,63 @@ func (p *HeraPage) changeBoardTab(tab int) {
 	uxlog.Log("[board] tab orch=%d kind=%s count=%d", p.boardOrchID, boardTabKinds[tab], len(p.board.items))
 }
 
-// Tab labels and separators occupy one cell per rune, even at width 1.
+// Draw a window of whole tabs around the selection. A very narrow viewport
+// gets the selected label alone, with no clipped pill or orphaned cap.
 func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 	counts := b.counts()
 	labels := boardTabLabels
-	length := func() int {
-		n := 3 * (len(labels) - 1)
-		for i, label := range labels {
-			n += len(label) + len(fmt.Sprintf(" %d", counts[i]))
-			if i == b.tab || counts[i] > 0 {
-				n += 2 // selected outer padding or count-box padding
-			}
-		}
-		return n
+	selected := widget.Pill{Icons: b.icons, Padded: true, Ink: theme.ColorBoardWhite, Under: theme.ColorBoardBG, Fill: theme.ColorBoardTab}
+	badge := widget.Pill{Icons: b.icons, Ink: theme.ColorBoardBadgeInk, Under: theme.ColorBoardBG, Ramp: widget.Aurora}
+	var numbers [5]string
+	for i, count := range counts {
+		numbers[i] = fmt.Sprint(count)
 	}
-	if length() > width {
-		labels = [5]string{"D", "F", "A", "T", "All"}
-	}
-	colors := [5]tcell.Color{theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardDecision}
-	type cell struct {
-		r     rune
-		style tcell.Style
-	}
-	var cells []cell
-	var starts, ends [5]int
-	appendText := func(text string, style tcell.Style) {
-		for _, r := range text {
-			cells = append(cells, cell{r, style})
-		}
-	}
-	for i, label := range labels {
-		if i > 0 {
-			appendText(" · ", theme.StyleDimmed)
-		}
-		starts[i] = len(cells)
-		badge := theme.StyleNormal.Foreground(theme.ColorBoardBadgeInk).Background(colors[i]).Bold(true)
+	tabWidth := func(i int) int {
+		labelWidth := len(labels[i]) + 1
 		if i == b.tab {
-			appendText(fmt.Sprintf(" %s %d ", label, counts[i]), badge)
-		} else {
-			appendText(label+" ", theme.StyleNormal)
-			if counts[i] == 0 {
-				appendText("0", theme.StyleDimmed)
-			} else {
-				appendText(fmt.Sprintf(" %d ", counts[i]), badge)
-			}
+			labelWidth = selected.Width(labels[i])
 		}
-		ends[i] = len(cells)
-		if b.aurora {
-			for n := starts[i]; n < ends[i]; n++ {
-				if cells[n].style == badge {
-					cells[n].style = badge.Background(widget.Aurora(n - starts[i]))
-				}
-			}
-			if b.icons && i == b.tab {
-				cells[starts[i]] = cell{'\ue0b6', theme.StyleNormal.Foreground(widget.Aurora(0))}
-				cells[ends[i]-1] = cell{'\ue0b4', theme.StyleNormal.Foreground(widget.Aurora(ends[i] - starts[i] - 1))}
-			}
+		if counts[i] > 0 {
+			return labelWidth + badge.Width(numbers[i])
 		}
+		return labelWidth + 1
 	}
-	// Keep whole neighboring tabs so the window has no orphan separators.
+	total := 4
+	for i := range labels {
+		total += tabWidth(i)
+	}
+	if width <= 44 || total > width {
+		labels = [5]string{"Dec", "FYI", "Act", "Todo", "All"}
+	}
+	used := tabWidth(b.tab)
+	if used > width {
+		widget.DrawText(screen, x, y, width, labels[b.tab], boardStyle.Foreground(theme.ColorBoardWhite).Bold(true))
+		return
+	}
 	first, last := b.tab, b.tab
-	for first > 0 && ends[last]-starts[first-1] <= width {
+	for first > 0 && used+1+tabWidth(first-1) <= width {
 		first--
+		used += 1 + tabWidth(first)
 	}
-	for last < len(labels)-1 && ends[last+1]-starts[first] <= width {
+	for last < len(labels)-1 && used+1+tabWidth(last+1) <= width {
 		last++
+		used += 1 + tabWidth(last)
 	}
-	start, end := starts[first], ends[last]
-	// When even the abbreviated selection cannot fit, show its label first
-	// rather than spending the only visible cell on the leading padding.
-	if end-start > width {
-		start++
-	}
-	for n := start; n < end && n-start < width; n++ {
-		screen.SetContent(x+n-start, y, cells[n].r, nil, cells[n].style)
+	for i := first; i <= last; i++ {
+		col := x
+		if i == b.tab {
+			selected.Draw(screen, col, y, labels[i])
+			col += selected.Width(labels[i])
+		} else {
+			widget.DrawText(screen, col, y, len(labels[i]), labels[i], boardStyle.Foreground(theme.ColorBoardMuted))
+			col += len(labels[i]) + 1
+		}
+		if counts[i] > 0 {
+			badge.Draw(screen, col, y, numbers[i])
+		} else {
+			widget.DrawText(screen, col, y, 1, "0", boardStyle.Foreground(theme.ColorBoardFaint))
+		}
+		x += tabWidth(i) + 1
 	}
 }
 
