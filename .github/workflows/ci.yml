@@ -158,7 +158,8 @@ jobs:
 
   decide-browser:
     name: Decide browser (${{ matrix.suite }})
-    runs-on: ubuntu-latest
+    # Keep the runner image compatible with the Playwright version in the lockfile.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
