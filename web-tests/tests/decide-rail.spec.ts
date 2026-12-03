@@ -16,8 +16,8 @@ async function rail(page:Page,{failFYI=false,hidden=false,omitResult=false,solo=
   if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
   if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'rail-session',initial_role_id:1}});
   expect(route.request().headers().authorization).toBe('Bearer rail-session');
-  if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:solo?[...rows,{role_id:4,owner_kind:'task',task_name:'Solo rollout',decisions:0,fyis:0}]:rows}});
-  if(path.endsWith('/decide-items'))return route.fulfill({json:{items:path.includes('/1/')?[decision]:path.includes('/2/')?[fyi]:[],coordinator:'coord',orchestrator:'team'}});
+  if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:solo?[...rows,{role_id:4,owner_kind:'task',task_name:'Solo rollout',decisions:1,fyis:0}]:rows}});
+  if(path.endsWith('/decide-items'))return route.fulfill({json:{items:path.includes('/1/')?[decision]:path.includes('/2/')?[fyi]:path.includes('/4/')?[{...decision,id:44,role_id:4}]:[],coordinator:'coord',orchestrator:'team'}});
   const body=route.request().postDataJSON();sends.push({path,body});
   if(path.endsWith('/answers'))return route.fulfill({json:{results:body.answers.map((a:any)=>({item_id:a.item_id,outcome:'resolved'}))}});
   if(path.endsWith('/fyi-actions')){
@@ -64,20 +64,63 @@ test('promotion moves a selected task board and preserves its queued draft',asyn
  await expect(page.locator('#desktop-nav').getByRole('heading',{name:'Tasks'})).toHaveCount(0);
 });
 
-test('rail traversal includes nested and empty rows; typing retains native arrow behavior',async({page})=>{
+test('rail traversal skips empty rows; typing retains native arrow behavior',async({page})=>{
  await rail(page);await page.goto(origin+'/decide#t=launch');
  await expect(page.locator('#decision-11')).toBeVisible();
  await page.keyboard.press('Control+ArrowDown');
  await expect(page.locator('#main h1')).toHaveText('Child');
- // A chosen tab survives coordinator movement, including an empty board.
+ // A chosen tab survives coordinator movement.
  await expect(page.getByRole('tab',{name:'Decisions, 0 open'})).toHaveAttribute('aria-selected','true');
  await page.keyboard.press('Control+ArrowRight');await expect(page.locator('#decision-22')).toBeVisible();
  await page.locator('#note-22').focus();await page.keyboard.press('Control+ArrowDown');
  await expect(page.locator('#main h1')).toHaveText('Child');
  await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');
+ await expect(page.locator('#main h1')).toHaveText('Child');
+ await expect(page.locator('#desktop-nav [data-role="3"]')).toHaveCount(0);
+});
+
+test('an explicitly linked empty board stays in the rail until navigation leaves it',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await rail(page);await page.goto(origin+'/decide?role=3#t=launch');
  await expect(page.locator('#main')).toContainText('Nothing open for Empty');
- await page.keyboard.press('Control+ArrowDown');await expect(page.locator('#main h1')).toHaveText('Empty');
- await expect(page.locator('#desktop-nav .empty')).toHaveCount(1);
+ const empty=page.locator('#desktop-nav button[data-role="3"]');
+ await expect(empty).toHaveAttribute('aria-current','true');
+ await page.keyboard.press('Control+ArrowUp');
+ await expect(page.locator('#main h1')).toHaveText('Child');
+ await expect(empty).toHaveCount(0);
+});
+
+test('refresh updates Tasks and keeps an empty parent as context for a populated child',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await page.clock.install();
+ let refreshed=false;
+ await rail(page,{solo:true});
+ await page.route('**/decision-navigation',route=>route.fulfill({json:{roles:[
+   {...rows[0],decisions:0},
+   {...rows[1],fyis:refreshed?0:1},
+   rows[2],
+   {role_id:4,owner_kind:'task',task_name:'Solo rollout',decisions:refreshed?1:0,fyis:0},
+   {role_id:5,orchestrator:'Parked board',coordinator:'coord',deferred:1},
+ ]}}));
+ await page.route('**/decide-items?*',route=>{
+   const path=new URL(route.request().url()).pathname;
+   return route.fulfill({json:{items:path.includes('/2/')&&!refreshed?[fyi]:path.includes('/4/')&&refreshed?[{...decision,id:44,role_id:4}]:path.includes('/5/')?[{...decision,id:55,role_id:5,deferred_at:'2026-12-02T00:00:00Z'}]:[]}});
+ });
+ await page.goto(origin+'/decide?role=2#t=launch');
+ const nav=page.locator('#desktop-nav');
+ await expect(nav.getByRole('heading',{name:'Parent'})).toBeVisible();
+ await expect(nav.getByRole('button',{name:/Parent/})).toHaveCount(0);
+ await expect(nav.getByRole('button',{name:/Parked board/})).toBeVisible();
+ await expect(nav.getByRole('heading',{name:'Tasks'})).toHaveCount(0);
+ await expect(nav.locator('button[data-role="2"]')).toHaveAttribute('aria-current','true');
+ refreshed=true;await page.clock.fastForward(20000);
+ await expect(page.locator('#updates')).toBeVisible();
+ await page.locator('#refresh').click();
+ await expect(nav.locator('button[data-role="2"]')).toHaveAttribute('aria-current','true');
+ await expect(nav.getByRole('heading',{name:'Tasks'})).toBeVisible();
+ await nav.getByRole('button',{name:/Solo rollout/}).click();
+ await expect(nav.locator('[data-role="2"]')).toHaveCount(0);
+ await expect(nav.getByRole('heading',{name:'Parent'})).toHaveCount(0);
 });
 
 test('phone drawer traps focus, restores trigger and preserves queued decisions across tabs',async({page})=>{
@@ -311,7 +354,7 @@ test('closed feedback explains why it was not saved while open sibling is accept
  await rail(page);
  await page.route('**/roles/2/board/decide-items*',route=>route.fulfill({json:{items:[fyi,{...fyi,id:23}]}}));
  await page.route('**/roles/2/board/fyi-actions',route=>{const {actions}=route.request().postDataJSON();return route.fulfill({json:{results:actions.map((a:any)=>({action_id:a.action_id,item_id:a.item_id,outcome:a.item_id===22?'invalid':'commented',...(a.item_id===22?{item:{...fyi,resolved:true}}:{})}))}});});
- await page.goto(origin+'/decide?role=2#t=launch');await expect(page.locator('#decision-11')).toBeVisible();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
+ await page.goto(origin+'/decide?role=2#t=launch');await expect(page.locator('#decision-22')).toBeVisible();
  for(const id of [22,23]){await page.locator('#note-'+id).fill('Keep feedback '+id);await page.locator('#decision-'+id).getByRole('button',{name:'Comment',exact:true}).click();}
  await page.locator('#submit').click();await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
  await expect(page.locator('summary')).toContainText('1 unsent note');await page.locator('summary').click();

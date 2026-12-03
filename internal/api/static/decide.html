@@ -86,7 +86,8 @@ body.panel-open .page-layout { grid-template-columns: 232px minmax(0, 1fr) 300px
 .rail-heading { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 8px; font: 600 11px/1.4 var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 
 .rail-row { position: relative; width: 100%; min-height: 34px; display: flex; align-items: center; gap: 8px; margin: 1px 0; padding: 6px 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-2); font: 500 13px/1.3 var(--body); text-align: left; cursor: pointer; }
-.rail-row:hover { background: var(--hover); color: var(--ink); }
+.rail-row:not(.rail-context):hover { background: var(--hover); color: var(--ink); }
+.rail-row.rail-context { cursor: default; color: var(--muted); font-weight: 600; }
 .rail-row[aria-current="true"] { background: rgba(255,255,255,.07); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 30px -10px var(--accent); font-weight: 600; }
 .rail-row[aria-current="true"]::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--grad); box-shadow: 0 0 12px var(--accent); }
 .rail-row.empty { color: var(--faint); }
@@ -468,7 +469,7 @@ globalThis.BoardDecisions = (() => {
   'use strict';
   const ticket=new URLSearchParams(location.hash.slice(1)).get('t');
   if(location.hash)history.replaceState(null,'',location.pathname+location.search);
-  const query=new URLSearchParams(location.search),focus=Number(query.get('focus'));
+  const query=new URLSearchParams(location.search),focus=Number(query.get('focus')),requestedRole=Number(query.get('role'));
   const $=id=>document.getElementById(id),L=globalThis.BoardDecisions;
   const storage={read(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}},save(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{if(!finished)$('summary').textContent='Draft storage unavailable. Copy responses before leaving.';}}};
   const sessionKey='board-decision-session',draftKey='board-responses';
@@ -647,6 +648,8 @@ globalThis.BoardDecisions = (() => {
     $('queued-description').textContent=invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
   }
   const total=row=>(row.decisions||0)+(row.fyis||0)+(row.actions||0)+(row.todos||0);
+  const firstBoard=()=>rows.find(row=>total(row)>0)||rows.find(row=>row.deferred>0);
+  const selectableRows=()=>rows.filter(row=>row.role_id===selected||total(row)>0||row.deferred>0);
   // Retry and attention states stay visible even when they still carry a draft.
   const foldable=r=>!r.recovery&&!r.closed&&!r.unavailable&&!r.draft.sent&&!attention(r)&&L.valid(r.item,r.draft);
   const settles=r=>foldable(r)&&(r.item.kind==='decision'?!!r.draft.choice:!['comment','start'].includes(r.draft.action));
@@ -673,14 +676,27 @@ globalThis.BoardDecisions = (() => {
     }
   }
   function drawNav(){
+    const boards=selectableRows(),selectable=new Set(boards.map(row=>row.role_id)),retained=new Set(selectable);
+    for(const row of boards){
+      for(let parent=rowFor(row.parent_role_id);parent&&!retained.has(parent.role_id);parent=rowFor(parent.parent_role_id)){
+        retained.add(parent.role_id);
+      }
+    }
+    const visible=rows.filter(row=>retained.has(row.role_id));
     for(const id of ['desktop-nav','phone-nav']){
       const nav=$(id);nav.replaceChildren();
       let taskHeading=false;
-      for(const row of rows){
+      for(const row of visible){
         if(row.owner_kind==='task'&&!taskHeading){nav.append(el('h3','rail-heading','Tasks'));taskHeading=true;}
+        let depth=0,parent=row.parent_role_id,seen=new Set();while(parent&&!seen.has(parent)){seen.add(parent);depth++;parent=rowFor(parent)?.parent_role_id;}
+        if(!selectable.has(row.role_id)){
+          const header=el('h3','rail-row rail-context');header.append(el('span','row-name',boardName(row)));
+          header.style.paddingLeft=`${10+depth*16}px`;header.dataset.role=row.role_id;
+          nav.append(header);
+          continue;
+        }
         const counts=L.TABS.map(kind=>[kind,countOf(row,kind)]),n=counts.some(([,count])=>count>0);
         const b=button('',()=>{visit(row.role_id);if($('drawer').open)closeDrawer();},`rail-row${!n?' empty':''}`);
-        let depth=0,parent=row.parent_role_id,seen=new Set();while(parent&&!seen.has(parent)){seen.add(parent);depth++;parent=rowFor(parent)?.parent_role_id;}
         const summary=counts.map(([kind,count])=>`${count} ${kind==='fyi'?'FYIs':TAB_LABEL[kind].toLowerCase()}`).join(', ');
         b.style.paddingLeft=`${10+depth*16}px`;b.dataset.role=row.role_id;b.setAttribute('aria-current',String(selected===row.role_id));b.setAttribute('aria-label',`${labelFor(row.role_id)}, ${summary}`);
         if(depth)b.append(el('span','row-branch','↳'));
@@ -854,7 +870,7 @@ globalThis.BoardDecisions = (() => {
       if(!r.draft.sent)r.item=current.item;r.closed=false;
     }
     for(const [k,b]of latest){if(!records[k])records[k]={role:b.role,coordinator:b.coordinator,orchestrator:b.orchestrator,owner_kind:b.owner_kind,task_name:b.task_name,item:b.item,draft:draft()};}
-    if(!rowFor(selected))selected=rows.find(total)?.role_id||rows[0]?.role_id||0;
+    if(!rowFor(selected))selected=firstBoard()?.role_id||0;
     persist();pending=null;$('updates').hidden=true;render();
   }
   async function deferItem(r){
@@ -1012,7 +1028,7 @@ globalThis.BoardDecisions = (() => {
     if(mod&&e.key==='Enter'){if(e.target.closest?.('.annotation-composer'))return;e.preventDefault();const b=$(e.shiftKey?'submit-close':'submit');if(!b.disabled)b.click();return;}
     if(e.key==='Escape'&&L.editable(e.target)&&e.target.closest('#main')){e.preventDefault();e.target.blur();refold();activeCard()?.focus({preventScroll:true});applyKb();return;}
     if(busy||composer||getSelection()?.toString())return;
-    const nav=L.navigate(e,rows,selected,tab,hasOpen);
+    const nav=L.navigate(e,selectableRows(),selected,tab,hasOpen);
     if(nav){
       e.preventDefault();
       browse(nav.role,nav.tab);$('main').focus({preventScroll:true});return;
@@ -1054,6 +1070,7 @@ globalThis.BoardDecisions = (() => {
     else{let savedSession;try{savedSession=JSON.parse(sessionStorage.getItem(sessionKey));}catch{}session=savedSession?.session||'';selected=Number(savedSession?.initial_role_id)||0;}
     if(!session){expire();render();return;}
     const epoch=generation,next=await snapshot();if(finished||epoch!==generation)return;
+    if(next.rows.some(row=>row.role_id===requestedRole))selected=requestedRole;
     reconcile(next);const initial=Object.values(records).find(r=>r.role===selected&&r.item.id===focus&&!r.closed);
     const counts=rowFor(selected);tab=(counts&&countOf(counts,'decision')?'decision':'')||initial?.item.kind||(counts&&L.TABS.find(k=>countOf(counts,k)))||'decision';render();
     if(initial&&initial.item.kind===tab){const n=document.getElementById(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}
