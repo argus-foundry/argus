@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -116,13 +117,17 @@ func decisionSessionRoute(method, path string) bool {
 }
 
 func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
+	includeFinished := r.URL.Query().Get("include_finished_tasks") == "true"
 	role, ok := s.decisionRole(w, r)
 	if !ok {
+		if includeFinished {
+			uxlog.Log("[board] Decide finished task read skipped: scope denied")
+		}
 		return
 	}
-	items, err := s.db.ListHeraBoardDecideItems(role, r.URL.Query().Get("include_finished_tasks") == "true")
+	items, err := s.db.ListHeraBoardDecideItems(role, includeFinished)
 	if err != nil {
-		uxlog.Log("[decide] mixed read failed role=%d", role)
+		uxlog.Log("[board] Decide read failed role=%d include_finished=%t", role, includeFinished)
 		writeErr(w, 500, "board unavailable", nil)
 		return
 	}
@@ -137,7 +142,7 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decisions, fyis, actions, todos, tasks := 0, 0, 0, 0, 0
-	deferred := 0
+	deferred, finished, stale, unavailable := 0, 0, 0, 0
 	visible := items[:0]
 	for _, item := range items {
 		if !item.Resolved && item.DeferredAt != nil {
@@ -151,6 +156,7 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 	items = visible
 	for _, item := range items {
 		if item.Resolved {
+			finished++
 			continue
 		}
 		switch item.Kind {
@@ -164,9 +170,30 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 			todos++
 		case db.HeraBoardKindTask:
 			tasks++
+			evidence := item.Task.Evidence
+			if evidence.PRURL != "" {
+				if !evidence.PRAvailable {
+					unavailable++
+				} else if !evidence.Fresh && evidence.PRState != "merged" {
+					stale++
+				}
+			}
 		}
 	}
-	uxlog.Log("[board] Decide read role=%d decisions=%d fyis=%d tasks=%d rows=%d", role, decisions, fyis, tasks, len(items))
+	// Preserve the existing response item order and use the shared task order.
+	slices.SortStableFunc(items, func(a, b *db.HeraBoardItem) int {
+		switch {
+		case a.Kind == db.HeraBoardKindTask && b.Kind == db.HeraBoardKindTask:
+			return db.CompareHeraBoardTasks(a, b)
+		case a.Kind == db.HeraBoardKindTask:
+			return 1
+		case b.Kind == db.HeraBoardKindTask:
+			return -1
+		default:
+			return 0
+		}
+	})
+	uxlog.Log("[board] Decide read role=%d decisions=%d fyis=%d tasks=%d rows=%d include_finished=%t finished=%d stale_pr=%d unavailable_pr=%d", role, decisions, fyis, tasks, len(items), includeFinished, finished, stale, unavailable)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "deferred_count": deferred, "items": items})
 }

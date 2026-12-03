@@ -109,3 +109,32 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 	testutil.Nil(t, items[1].DeferredAt)
 	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 0)
 }
+
+func TestDecideTaskOrder(t *testing.T) {
+	s, d, c, _, normal := boardRESTFixture(t)
+	post := func(state string) int64 {
+		t.Helper()
+		item, err := d.PostHeraBoardItemWithMetadata(c.ID, db.HeraBoardKindTask, state, "Context", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{State: &state}})
+		testutil.NoError(t, err)
+		return item.ID
+	}
+	deferred := post(db.HeraBoardTaskDeferred)
+	firstReady := post(db.HeraBoardTaskReadyToRelease)
+	progress := post(db.HeraBoardTaskInProgress)
+	secondReady := post(db.HeraBoardTaskReadyToRelease)
+	done := post(db.HeraBoardTaskPending)
+	dropped := post(db.HeraBoardTaskPending)
+	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, done, "done", "Released"))
+	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, dropped, "dropped", "Moved to story #12"))
+	session, _, err := s.decisions.mint(c.ID, true)
+	testutil.NoError(t, err)
+	res := decideCall(t, s, "GET", fmt.Sprintf("/api/hera/roles/%d/board/decide-items?include_finished_tasks=true", c.ID), "", session)
+	testutil.Equal(t, res.Code, 200)
+	var response struct{ Items []*db.HeraBoardItem }
+	testutil.NoError(t, json.Unmarshal(res.Body.Bytes(), &response))
+	ids := make([]int64, 0, len(response.Items))
+	for _, item := range response.Items {
+		ids = append(ids, item.ID)
+	}
+	testutil.DeepEqual(t, ids, []int64{normal.ID, firstReady, secondReady, progress, deferred, dropped, done})
+}

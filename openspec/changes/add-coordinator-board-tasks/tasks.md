@@ -16,8 +16,9 @@
 
 - [x] 3.1 Add task fields, counts and evidence events to existing scoped reads. Support opt-in finished Tasks on the Decide read. Test rail visibility, quiet counts, outcomes and notes, mutation rejection and unchanged authored revisions on evidence refresh.
 - [ ] 3.2 Replace All with Tasks in the TUI strip, show state, no-CI override and evidence, and route jumps to the target item tab. Add the rebindable Show finished action with hint, Help, palette and README Reference updates. Exercise the event loop for history toggling, task inspection, narrow rendering and attention jumps from Tasks.
-- [ ] 3.3 Add read-only Tasks to the SPA board/Decide page with task launch focus, no-CI evidence, an accessible Show finished toggle, existing refresh and narrow layouts. Test history outcomes and notes, draft preservation and exclusion from the submission queue, and bump the service worker version.
+- [x] 3.3 Add read-only Tasks to the SPA board/Decide page with task launch focus, no-CI evidence, an accessible Show finished toggle, existing refresh and narrow layouts. Test history outcomes and notes, draft preservation and exclusion from the submission queue, and bump the service worker version.
 - [ ] 3.4 Add `[board]` diagnostics for task operations and refresh results, including skipped/stale work without task body or blocker text. Document the quiet-attention and stale-evidence invariants in the relevant gotcha file.
+  - [x] Web slice: log scoped Decide reads and history refusals, and document draft isolation and stale evidence rendering.
 
 ## 4. Verification and archive
 
