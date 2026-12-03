@@ -100,6 +100,42 @@ test('tab shortcuts wrap over populated kinds and skip zero open counts', async 
   expect(errors).toEqual([]);
 });
 
+test('start keeps the todo open and retries a lost response after reload', async ({ page }) => {
+  const items = [{ ...todo, trigger_pending: true, trigger: 'after release' }];
+  const requests: unknown[] = [];
+  await openBoard(page, items);
+  const started = { ...items[0], started_at: '2026-12-02T00:00:00Z', updated_at: 'started-revision' };
+  await page.route('**/fyi-actions', route => {
+    const [action] = route.request().postDataJSON().actions;
+    requests.push(action);
+    if (requests.length === 1) {
+      items[0] = started;
+      return route.abort();
+    }
+    return route.fulfill({ json: { results: [{ item_id: todo.id, action_id: action.action_id, outcome: 'started', item: started }] } });
+  });
+
+  await tab(page, 'Todos, 1 open').click();
+  const card = page.locator('#decision-41');
+  await card.getByRole('button', { name: 'Start it', exact: true }).click();
+  await expect(card.locator('.fold-answer')).toHaveText('Start it');
+  await expect(tab(page, 'Todos, 1 open')).toBeVisible();
+  expect(requests).toEqual([]);
+
+  await page.locator('#submit').click();
+  await expect(page.locator('.submit-note')).toContainText('0 sent · 1 needs another look');
+  await page.reload();
+  await expect(activeTab(page)).toHaveAccessibleName('Todos, 1 open, needs another look');
+  await expect(card.getByRole('button', { name: 'Start it', exact: true })).toBeDisabled();
+  await page.locator('#submit').click();
+  await expect(card.locator('.state')).toHaveText('Started');
+  await expect(tab(page, 'Todos, 1 open')).toBeVisible();
+  await expect(card.locator('.fyi-actions')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ action: 'start', expected_updated_at: todo.updated_at });
+  expect(requests[1]).toEqual(requests[0]);
+});
+
 test('comment keeps counts open and complete closing responses reduce them', async ({ page }) => {
   await openBoard(page, [decision, fyi, action, todo]);
   await tab(page, 'FYIs, 1 open').click();

@@ -189,6 +189,19 @@ test('completion kinds batch separately per role and post to fyi-actions with ma
  assert.equal(logic.accepted('action',sent,null),false);
 });
 
+test('start queues only for an unstarted todo and accepts a matching start receipt',()=>{
+ const todo={kind:'todo'};
+ const draft={action:'start',note:''};
+ const sent={item_id:4,action_id:'a1',action:'start'};
+ const result={item_id:4,action_id:'a1',outcome:'started',item:{started_at:'today'}};
+ assert.equal(logic.valid(todo,draft),true);
+ assert.equal(logic.valid({kind:'action'},draft),false);
+ assert.equal(logic.valid({...todo,started_at:'today'},draft),false);
+ assert.equal(logic.valid({...todo,started_at:'today'},{...draft,action:'done'}),false);
+ assert.equal(logic.accepted('todo',sent,result),true);
+ assert.equal(logic.accepted('todo',sent,{...result,outcome:'resolved'}),false);
+});
+
 test('shared priority order puts blocking first and pending items and todos last, ascending id inside bands',()=>{
  const items=[
   {id:1,kind:'todo'},{id:2,kind:'decision'},{id:3,kind:'action',blocking:false,trigger_pending:true},

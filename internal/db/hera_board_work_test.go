@@ -193,6 +193,78 @@ func TestBoardWorkTerminalOutcomeAndReceipts(t *testing.T) {
 	testutil.Equal(t, len(messages), 1)
 }
 
+func TestBoardTodoStart(t *testing.T) {
+	for _, outcome := range []string{"done", "dropped"} {
+		t.Run(outcome, func(t *testing.T) {
+			d := heraTestDB(t)
+			c := mkRole(t, d, mkOrch(t, d, "work").ID, "coord", HeraKindCoordinator)
+			todo, err := d.PostHeraBoardItemWithMetadata(c.ID, "todo", "team work", "body", HeraBoardMetadataPatch{Trigger: boardText("after release")})
+			testutil.NoError(t, err)
+			sink := sinkFor(t)
+			start := HeraBoardFYIAction{ActionID: "start", ItemID: todo.ID, ExpectedUpdatedAt: todo.UpdatedAt, Action: "start", Note: "Please begin"}
+			apply := func(a HeraBoardFYIAction) HeraBoardFYIResult {
+				t.Helper()
+				results, e := d.FYIHeraBoardItems(c.ID, []HeraBoardFYIAction{a})
+				testutil.NoError(t, e)
+				return results[0]
+			}
+			stale := start
+			stale.ExpectedUpdatedAt = todo.UpdatedAt.Add(-time.Second)
+			testutil.Equal(t, apply(stale).Outcome, "conflict")
+			testutil.ErrorIs(t, d.ResolveHeraBoardWorkItem(c.ID, todo.ID, "start", ""), ErrHeraBoardInvalid)
+			_, err = d.conn.Exec(`CREATE TRIGGER reject_start_notice BEFORE INSERT ON hera_messages BEGIN SELECT RAISE(ABORT, 'test'); END`)
+			testutil.NoError(t, err)
+			_, err = d.FYIHeraBoardItems(c.ID, []HeraBoardFYIAction{start})
+			testutil.Error(t, err)
+			_, err = d.HeraBoardFYIReceipt(c.ID, start.ActionID)
+			testutil.ErrorIs(t, err, ErrHeraBoardNotFound)
+			_, err = d.conn.Exec(`DROP TRIGGER reject_start_notice`)
+			testutil.NoError(t, err)
+			result := apply(start)
+			testutil.Equal(t, result.Outcome, "started")
+			items, err := d.ListHeraBoardItems(c.ID, false)
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(items), 1)
+			testutil.DeepEqual(t, items[0], result.Item)
+			testutil.NotNil(t, items[0].StartedAt)
+			testutil.False(t, items[0].AttentionUnread())
+			testutil.True(t, items[0].TriggerPending)
+			testutil.True(t, items[0].UpdatedAt.After(todo.UpdatedAt))
+			events := sink.board()
+			testutil.Equal(t, len(events), 1)
+			if len(events) > 0 {
+				testutil.Contains(t, string(events[0].Payload), `"operation":"updated"`)
+			}
+
+			again := start
+			again.ActionID = "different"
+			testutil.Equal(t, apply(again).Outcome, "conflict")
+			again.ExpectedUpdatedAt = items[0].UpdatedAt
+			testutil.Equal(t, apply(again).Outcome, "invalid")
+			again.Action = outcome
+			testutil.Equal(t, apply(again).Outcome, "invalid")
+			_, err = d.UpdateHeraBoardItem(c.ID, todo.ID, "fyi", todo.Subject, todo.Body)
+			testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
+			messages, err := d.HeraInbox(c.ID)
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(messages), 1)
+			testutil.Equal(t, messages[0].Tldr, fmt.Sprintf("Aaron said start todo #%d", todo.ID))
+			testutil.Contains(t, messages[0].Body, "Please begin")
+
+			testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, todo.ID, outcome, ""))
+			testutil.DeepEqual(t, apply(start), result)
+			items, err = d.ListHeraBoardItems(c.ID, true)
+			testutil.NoError(t, err)
+			testutil.Equal(t, items[0].ResolutionChoice, outcome)
+			testutil.DeepEqual(t, items[0].StartedAt, result.Item.StartedAt)
+			testutil.True(t, items[0].Resolved)
+			messages, err = d.HeraInbox(c.ID)
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(messages), 2)
+		})
+	}
+}
+
 func TestBoardWorkValidationLimitsAndClearing(t *testing.T) {
 	d := heraTestDB(t)
 	c := mkRole(t, d, mkOrch(t, d, "work").ID, "coord", HeraKindCoordinator)

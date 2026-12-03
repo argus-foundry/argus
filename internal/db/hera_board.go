@@ -38,6 +38,7 @@ type HeraBoardItem struct {
 	UpdatedAt        time.Time           `json:"updated_at"`
 	Read             bool                `json:"read"`
 	DeferredAt       *time.Time          `json:"deferred_at"`
+	StartedAt        *time.Time          `json:"started_at,omitempty"`
 	Resolved         bool                `json:"resolved"`
 	ResolvedBy       string              `json:"resolved_by"`
 	ResolutionNote   string              `json:"resolution_note"`
@@ -48,7 +49,7 @@ type HeraBoardItem struct {
 	ApprovalState string `json:"approval_state,omitempty"`
 }
 
-const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at`
+const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at, started_at`
 
 func validBoardContent(kind, subject, body string) bool {
 	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && strings.TrimSpace(subject) != "" && len(subject) <= 240 && !strings.ContainsFunc(subject, unicode.IsControl) && len(body) <= 64*1024
@@ -57,8 +58,8 @@ func validBoardContent(kind, subject, body string) bool {
 func scanBoard(s rowScanner) (*HeraBoardItem, error) {
 	var i HeraBoardItem
 	var created, updated, structured string
-	var deferred sql.NullString
-	err := s.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved, &i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger, &i.TriggerPending, &i.Command, &deferred)
+	var deferred, started sql.NullString
+	err := s.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved, &i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger, &i.TriggerPending, &i.Command, &deferred, &started)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrHeraBoardNotFound
 	}
@@ -73,6 +74,10 @@ func scanBoard(s rowScanner) (*HeraBoardItem, error) {
 	if deferred.Valid {
 		t := parseTime(deferred.String)
 		i.DeferredAt = &t
+	}
+	if started.Valid {
+		t := parseTime(started.String)
+		i.StartedAt = &t
 	}
 	i.CreatedAt = parseTime(created)
 	i.UpdatedAt = parseTime(updated)
@@ -177,6 +182,9 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 	}
 	next := before.Structured
 	if kind != before.Kind {
+		if before.StartedAt != nil {
+			return nil, false, ErrHeraBoardInvalid
+		}
 		next = nil
 	}
 	if len(structure) > 0 {

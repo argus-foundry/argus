@@ -101,10 +101,17 @@ func boardWorkOutcome(kind, outcome string) bool {
 	return kind == "action" && outcome == "done" || kind == "todo" && (outcome == "done" || outcome == "dropped")
 }
 
+func boardHumanWorkAction(kind, action string) bool {
+	return boardWorkOutcome(kind, action) || kind == "todo" && action == "start"
+}
+
 func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, note string) error {
 	tldr := fmt.Sprintf("Aaron (board) %s %s #%d", outcome, i.Kind, i.ID)
 	if i.ResolvedBy == "agent" {
 		tldr = fmt.Sprintf("Coordinator %s board %s #%d", outcome, i.Kind, i.ID)
+	}
+	if outcome == "start" {
+		tldr = fmt.Sprintf("Aaron said start todo #%d", i.ID)
 	}
 	body := tldr + ": " + i.Subject
 	if note != "" {

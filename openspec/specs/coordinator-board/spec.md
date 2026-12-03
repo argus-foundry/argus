@@ -407,7 +407,7 @@ The board SHALL order unresolved blocking actions first, existing decisions/FYIs
 
 ### Requirement: Durable action and board todo completion
 
-An action SHALL resolve as `done` with optional note. A board todo SHALL resolve as `done` or `dropped` with optional note. Resolution SHALL store outcome in resolution_choice, resolver and note, atomically enqueue a durable coordinator notice and publish an event only after commit. Human operations SHALL require expected revision, use idempotent action receipts and reject incompatible outcomes/kinds. Agent resolution SHALL default to done for these kinds and accept an explicit dropped outcome only for board todos. Read/acknowledgment SHALL NOT complete either kind, and no UI SHALL execute commands. Existing decision/FYI resolution and notice semantics SHALL remain unchanged.
+An action SHALL resolve as `done` with optional note. A board todo SHALL resolve as `done` or `dropped` with optional note. Before start either Aaron or its coordinator can resolve it. After start its coordinator owns final resolution. Resolution SHALL store outcome in resolution_choice, resolver and note, atomically enqueue a durable coordinator notice and publish an event only after commit. Human operations SHALL require expected revision, use idempotent action receipts and reject incompatible outcomes/kinds. Agent resolution SHALL default to done for these kinds and accept an explicit dropped outcome only for board todos. Read/acknowledgment SHALL NOT complete either kind, and no UI SHALL execute commands. Existing decision/FYI resolution and notice semantics SHALL remain unchanged.
 
 #### Scenario: Human completion survives delivery loss
 
@@ -426,7 +426,7 @@ An action SHALL resolve as `done` with optional note. A board todo SHALL resolve
 
 ### Requirement: Action and board todo controls
 
-The TUI and SPA board SHALL label all four kinds and show action blocking state, trigger/readiness and exact copyable step. The TUI SHALL provide a rebindable universal clear action (hera_board.dismiss, default x): dismiss FYIs and decisions, resolve actions and board todos as done, and retain the resident approval review-and-deny flow. No separate hera_board.done action SHALL exist. The default d binding SHALL defer or restore the selected item and D SHALL show or hide deferred entries. Dropping a board todo SHALL remain available on the web Decide page. A copy action SHALL copy the exact command/step. Optional completion notes SHALL be available in the browser completion UI. Keymap help and Reference documentation SHALL describe the new controls. Coordinator orientation, board tools and builtin Hera/remind-me guidance SHALL distinguish human steps, future team work, choices and FYIs, including explicit trigger updates and the Things naming distinction. New operations SHALL log success, failure and skipped/stale work without command contents.
+The TUI and SPA board SHALL label all four kinds and show action blocking state, trigger/readiness and exact copyable step. The TUI SHALL provide a rebindable universal clear action (hera_board.dismiss, default x): dismiss FYIs and decisions, resolve actions and board todos as done, and retain the resident approval review-and-deny flow. No separate hera_board.done action SHALL exist. The default d binding SHALL defer or restore the selected item and D SHALL show or hide deferred entries. The focused TUI board SHALL expose a rebindable Start it action (default s) on unstarted todos and indicate the started state. Dropping an unstarted board todo SHALL remain available on the web Decide page. A copy action SHALL copy the exact command/step. Optional completion notes SHALL be available in the browser completion UI. Keymap help and Reference documentation SHALL describe the new controls. Coordinator orientation, board tools and builtin Hera/remind-me guidance SHALL distinguish human steps, future team work, choices and FYIs, including explicit trigger updates and the Things naming distinction. New operations SHALL log success, failure and skipped/stale work without command contents.
 
 #### Scenario: One-key done
 
@@ -507,3 +507,22 @@ Deferring an item in Decide SHALL clear its queued answer or action while preser
 
 - **WHEN** Aaron queues Done or an answer and then defers that item in Decide
 - **THEN** the item stays open and leaves the response queue while its written feedback is retained
+
+### Requirement: Durable board todo start
+
+Aaron SHALL be able to start an open, unstarted todo via the human board action batch using `action: "start"` and an optional note. The action SHALL record `started_at`, advance `updated_at`, and atomically store a `started` action receipt and a durable notice to the owning coordinator through the board completion feedback path. It SHALL publish the normal board update after commit. The todo SHALL remain open, quiet and listable with its started timestamp until resolved. Existing deferral and trigger metadata SHALL be preserved. Coordinators SHALL be able to identify started work in board recovery and SHALL finalize it as done or dropped. A started todo's kind SHALL remain todo.
+
+#### Scenario: Approve work
+
+- **WHEN** Aaron starts a todo at the current revision
+- **THEN** the board displays it as Started and the owning coordinator's inbox contains “Aaron said start todo #N”
+
+#### Scenario: Retry and close
+
+- **WHEN** the identical start action is retried after the coordinator marks it done or dropped
+- **THEN** its original receipt is returned without a second start notice or reopening the item
+
+#### Scenario: Reject invalid or stale start
+
+- **WHEN** the action targets a non-todo, a stale revision, or a todo already started or resolved
+- **THEN** it cannot create a new approval or notice

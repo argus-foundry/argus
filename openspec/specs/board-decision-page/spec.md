@@ -469,7 +469,7 @@ Annotations SHALL persist in the same guarded localStorage response records as n
 
 ### Requirement: Action and board todo parity in Decide
 
-The SPA board, shared Decide rail and standalone /decide page SHALL expose Actions and Todos alongside Decisions and FYIs, with per-kind counts and all-kind launch focus. Pending items and board todos SHALL remain accessible without contributing to human-attention badges. The common priority order SHALL apply within each filtered view. New cards SHALL show trigger/readiness, action blocking state and an exact copy control for command/step text. Action controls SHALL offer Done; board todo controls SHALL offer Done and Dropped; optional note SHALL never be required. The page SHALL NOT execute stored steps. The existing decision/FYI shortcuts SHALL retain their behavior; every tab SHALL be accessible by visible controls, normal keyboard focus and adjacent-tab phone swipes.
+The SPA board, shared Decide rail and standalone /decide page SHALL expose Actions and Todos alongside Decisions and FYIs, with per-kind counts and all-kind launch focus. Pending items and board todos SHALL remain accessible without contributing to human-attention badges. The common priority order SHALL apply within each filtered view. New cards SHALL show trigger/readiness, action blocking state and an exact copy control for command/step text. Action controls SHALL offer Done; unstarted board todo controls SHALL offer Done, Dropped and Start it; optional note SHALL never be required. The page SHALL NOT execute stored steps. The existing decision/FYI shortcuts SHALL retain their behavior; every tab SHALL be accessible by visible controls, normal keyboard focus and adjacent-tab phone swipes.
 
 #### Scenario: Open action from the TUI
 
@@ -483,7 +483,7 @@ The SPA board, shared Decide rail and standalone /decide page SHALL expose Actio
 
 ### Requirement: Receipt-safe completion through the shared queue
 
-Done/Dropped actions SHALL use the existing global response queue, review/copy summary, guarded draft persistence, per-item revision checks, role-batched submissions and durable receipts. Failed or uncertain submissions SHALL retain drafts and retry the identical action ID and frozen payload. Accepted completions SHALL clear only confirmed drafts and count toward Submit & close completion. A stale revision SHALL preserve notes while requiring explicit reconfirmation. Existing decision answers, FYI comments/dismissal and annotation behavior SHALL remain unchanged; annotation creation for the new kinds is outside this change.
+Done, Dropped and Start it actions SHALL use the existing global response queue, review/copy summary, guarded draft persistence, per-item revision checks, role-batched submissions and durable receipts. Failed or uncertain submissions SHALL retain drafts and retry the identical action ID and frozen payload. Accepted actions SHALL clear only confirmed drafts and count toward Submit & close completion. A started todo SHALL stay visible as Started with its open count until coordinator resolution. A stale revision SHALL preserve notes while requiring explicit reconfirmation. Existing decision answers, FYI comments/dismissal and annotation behavior SHALL remain unchanged; annotation creation for the new kinds is outside this change.
 
 #### Scenario: Mixed round
 
@@ -499,6 +499,11 @@ Done/Dropped actions SHALL use the existing global response queue, review/copy s
 
 - **WHEN** the coordinator changes an action's step after Aaron queues Done
 - **THEN** submission reports conflict, preserves the optional note and requires confirmation of the new revision
+
+#### Scenario: Start a todo
+
+- **WHEN** Aaron queues Start it on a todo and submits
+- **THEN** the confirmed draft clears and the todo stays visible as Started without another response control
 
 ### Requirement: Accurate partial response feedback
 

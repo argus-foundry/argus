@@ -432,6 +432,8 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 - **Human decision dismissal and its inbox notice commit together.** The system notice uses the coordinator as both stored sender and recipient, bypassing agent self-send/rate caps; it remains readable through `hera_inbox` even across a recycle or without a live binding.
 - **Self-addressed Hera mail is reserved for board notices and labelled `Aaron (board)` through the shared sender helper.** The atomic pending row is an outbox entry drained by the existing daemon/in-process notify tick through Hera Service and the normal notifier, so bridge plugin-framed delivery and PTY fallback both work; unbound notices wait, and read/enqueued notices are excluded. Never insert a dismissal notice without this delivery path or render its stored coordinator sender directly.
 
+- **Todo approval advances the response revision and commits with its receipt and coordinator notice.** Check the receipt before live state so retries after coordinator resolution return the original approval without another wake. Started todos stay open for archive checks and quiet for human attention.
+
 - **Read acknowledgment matches the expanded revision's `updated_at`.** A material edit racing the asynchronous callback stays unread; board toggling also yields to active rail-filter typing.
 
 - **Board attention must use the same setting-gated qualification in both rail scans, the global jump count gate and excursion identity tracking.** Add coordinator role IDs, never unread counts, to the excursion baseline; propagate unread-board reveal through the canonical parent path without turning it into a shared-model needs-input signal.
