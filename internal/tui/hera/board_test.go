@@ -63,20 +63,29 @@ func TestBoardDecideKey(t *testing.T) {
 
 func TestStructuredBoardBody(t *testing.T) {
 	i := &db.HeraBoardItem{Body: "Situation", Structured: &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "retry", Label: "Retry 漢字", Upside: "Recover", Downside: "Cost"}, {ID: "wait", Label: "Wait"}}, Recommended: "retry", Reason: "Faster"}}
-	body := boardItemBody(i)
-	testutil.Contains(t, body, "Retry 漢字")
-	testutil.Contains(t, body, "(recommended)")
-	testutil.Contains(t, body, "Upside: Recover")
-	testutil.Contains(t, body, "Recommendation:")
 	for _, width := range []int{18, 40, 100} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			lines := boardBodyLines(body, width)
-			testutil.Equal(t, len(lines) > 5, true)
+			lines := newBoardView().bodyLines(i, width)
+			var rows []string
 			for _, line := range lines {
 				testutil.Equal(t, tview.TaggedStringWidth(line.text) <= width, true)
+				rows = append(rows, line.text)
+				for _, chip := range line.chips {
+					rows = append(rows, chip.label)
+				}
 			}
+			text := strings.Join(rows, "\n")
+			testutil.Contains(t, text, "Retry 漢字")
+			testutil.Contains(t, text, "Recommended")
+			testutil.Contains(t, text, "Upside: Recover")
+			testutil.Contains(t, text, "Faster")
 		})
 	}
+	i.Structured.Recommended = ""
+	lines := newBoardView().bodyLines(i, 40)
+	last := lines[len(lines)-1]
+	testutil.Contains(t, last.text, "Faster")
+	testutil.True(t, last.italic)
 }
 
 func TestBoardDecideNoSelectionAndRemote(t *testing.T) {
@@ -343,7 +352,7 @@ func TestBoardRenderingScrollAndBold(t *testing.T) {
 	b.draw(sim, 0, 0, 60, 10, " Board ", true, keymap.DefaultKeymap())
 	sim.Show()
 	testutil.Contains(t, simScreenText(sim), "Header")
-	_, style, _ := sim.Get(2, 2)
+	_, style, _ := sim.Get(4, 5)
 	_, _, attrs := style.Decompose()
 	testutil.Equal(t, attrs&tcell.AttrBold != 0, true)
 	b.expandedID = 1
@@ -397,7 +406,7 @@ func TestBoardScrollClamp(t *testing.T) {
 	}{
 		{"above top", -3, 8, 0, false},
 		{"within body", 3, 8, 3, false},
-		{"below bottom", 100, 8, 17, false},
+		{"below bottom", 100, 8, 21, false},
 		{"all content fits", 100, 30, 0, false},
 		{"empty after refresh", 100, 8, 0, true},
 		{"no content viewport", 100, 3, 0, false},
@@ -457,7 +466,7 @@ func TestBoardMouseThenSelection(t *testing.T) {
 	testutil.Equal(t, p.board.expandedID, int64(1))
 	p.handleBoardKey(tcell.NewEventKey(tcell.KeyUp, 0, 0), nil)
 	_, rows = drawBoardRows(t, p.board, 60, 10)
-	testutil.Contains(t, rows[0], "First")
+	testutil.Contains(t, strings.Join(rows, "\n"), "First")
 	testutil.Equal(t, p.board.offset, 0)
 }
 
@@ -524,7 +533,7 @@ func TestBoardHintRendering(t *testing.T) {
 				r, style, _ := sim.Get(x, tc.height-1)
 				row.WriteString(r)
 				if x-3 < len([]rune(tc.want)) {
-					testutil.Equal(t, style, theme.StyleDimmed)
+					testutil.Equal(t, style, boardStyle.Foreground(theme.ColorBoardMuted))
 				}
 			}
 			want := tc.want
@@ -627,7 +636,8 @@ func TestBoardAccordion(t *testing.T) {
 	p.handleBoardKey(enter, nil)
 	testutil.Equal(t, p.board.expandedID, int64(2))
 	assertBodies(false, true)
-	testutil.Contains(t, simScreenText(sim), "#2 Second")
+	testutil.Contains(t, simScreenText(sim), "#2")
+	testutil.Contains(t, simScreenText(sim), "Second")
 	testutil.DeepEqual(t, read, []int64{1, 2})
 	p.handleBoardKey(enter, nil)
 	testutil.Equal(t, p.board.expandedID, int64(0))

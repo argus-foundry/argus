@@ -144,8 +144,8 @@ func (p *HeraPage) takeSnapshot() *rebuildSnapshot {
 func (p *HeraPage) buildFromSnapshot(s *rebuildSnapshot) rebuildResult {
 	start := time.Now()
 	reader := s.reader
-	if reader != nil && s.tasksKnown {
-		reader = &tasksReader{HeraReader: reader, tasks: s.tasks}
+	if reader != nil {
+		reader = &tasksReader{HeraReader: reader, tasks: s.tasks, tasksKnown: s.tasksKnown}
 	}
 	m, err := heramodel.BuildModel(reader, s.gate.needsInput, s.gate.sessionIdle, s.gate.sessionRunning, s.gate.sustainedActive)
 	if err != nil {

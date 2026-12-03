@@ -38,7 +38,7 @@ func (b *TaskBoard) Selected() *db.HeraBoardItem { return b.view.selected() }
 
 func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
-	b.view.aurora, b.view.icons = true, b.Icons
+	b.view.icons = b.Icons
 	b.view.contextPct = b.ContextPercent
 	b.view.startKey = ""
 	if b.Keys != nil && b.OnStart != nil {
@@ -48,6 +48,10 @@ func (b *TaskBoard) Draw(screen tcell.Screen) {
 	}
 	b.view.draw(screen, x, y, width, height, " Board ", b.Focused, nil)
 }
+
+func (b *TaskBoard) CanAnimate() bool { return len(b.view.edges) > 0 }
+
+func (b *TaskBoard) Animate(screen tcell.Screen) bool { return b.view.animateBorder(screen) }
 
 func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 	v := b.view

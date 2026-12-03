@@ -942,12 +942,23 @@ func (p *HeraPage) SetTasks(tasks []*model.Task) {
 // type-assertion against the original, unwrapped reader.
 type tasksReader struct {
 	heramodel.HeraReader
-	tasks []*model.Task
+	tasks      []*model.Task
+	tasksKnown bool
 }
 
-func (r *tasksReader) Tasks() ([]*model.Task, error) { return r.tasks, nil }
+func (r *tasksReader) Tasks() ([]*model.Task, error) {
+	if r.tasksKnown {
+		return r.tasks, nil
+	}
+	return r.HeraReader.Tasks()
+}
 
 func (r *tasksReader) ListHeraBoardItems(id int64, resolved bool) ([]*db.HeraBoardItem, error) {
+	if br, ok := r.HeraReader.(interface {
+		ListHeraBoardItemsForTUI(int64) ([]*db.HeraBoardItem, error)
+	}); ok && !resolved {
+		return br.ListHeraBoardItemsForTUI(id)
+	}
 	if br, ok := r.HeraReader.(interface {
 		ListHeraBoardItems(int64, bool) ([]*db.HeraBoardItem, error)
 	}); ok {
@@ -1114,6 +1125,7 @@ func (p *HeraPage) InvalidateChangeGate() {
 func (p *HeraPage) Draw(screen tcell.Screen) {
 	// Only a board painted in this frame may receive mouse events.
 	p.board.rect = widget.InnerRect{}
+	p.board.edges = p.board.edges[:0]
 	p.DrawForSubclass(screen, p)
 	x, y, w, h := p.GetInnerRect()
 	if w <= 0 || h <= 0 {
@@ -1205,7 +1217,7 @@ func (p *HeraPage) Draw(screen tcell.Screen) {
 		case FocusCoord:
 			boardW := 0
 			if p.detailsMode && p.showBoard && p.BoardInFocus && rw >= 76 {
-				boardW = min(60, max(38, rw*2/5))
+				boardW = min(48, max(38, rw/2))
 			}
 			p.coordX, p.coordW = rx, rw-boardW
 			p.agentX, p.agentW = rx+p.coordW, boardW
@@ -1305,7 +1317,7 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 
 func (p *HeraPage) drawBoardRegion(screen tcell.Screen, x, y, w, h int, focused bool) {
 	p.boardHeight = h
-	p.board.aurora, p.board.icons = true, p.BoardIcons
+	p.board.icons = p.BoardIcons
 	p.board.contextPct = 0
 	if o := p.rail.model.OrchByID(p.boardOrchID); o != nil {
 		if role := o.CoordRole(); role != nil {
@@ -1314,6 +1326,10 @@ func (p *HeraPage) drawBoardRegion(screen tcell.Screen, x, y, w, h int, focused 
 	}
 	p.board.draw(screen, x, y, w, h, p.boardTitle(), focused, p.keys())
 }
+
+func (p *HeraPage) BoardCanAnimate() bool { return len(p.board.edges) > 0 }
+
+func (p *HeraPage) AnimateBoard(screen tcell.Screen) bool { return p.board.animateBorder(screen) }
 
 // drawRemoteBanner renders the remote-mode degradation message over the whole
 // page area.

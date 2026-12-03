@@ -376,6 +376,7 @@ type App struct {
 	agentFocus     agentFocus
 	agentZen       bool // single-pane (zoom) mode: side panels collapsed to 0 width
 	taskBoard      taskBoardState
+	boardAnimation boardAnimation
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
 	// Cmd+Left from the Hera rail can restore it. Main goroutine only; cleared
@@ -1324,6 +1325,9 @@ func (a *App) afterDraw(screen tcell.Screen) {
 	}
 	a.reconcilePluginViewSize()
 	a.publishInitialPTYLayout(screen)
+	if a.repaint != nil {
+		a.boardAnimation.setVisible(a.boardVisible(), a.repaint.wakeBoard)
+	}
 	if a.typing != nil || a.repaint != nil {
 		frames := terminalFrames(a.agentPane, a.heraPage.CoordPane(), a.heraPage.AgentPane())
 		if a.typing != nil {

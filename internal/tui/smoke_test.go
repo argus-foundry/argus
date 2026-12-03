@@ -108,7 +108,7 @@ func TestSmoke_HeraBoardWheelScrollTallItem(t *testing.T) {
 	for _, focus := range []hera.Focus{hera.FocusRail, hera.FocusCoord, hera.FocusAgent} {
 		t.Run(fmt.Sprint(focus), func(t *testing.T) {
 			app.QueueUpdateDraw(func() { p.Machine().SetRegion(focus) })
-			wheel(tcell.WheelDown, 1, boardY)
+			wheel(tcell.WheelDown, 2, boardY)
 			after := readText()
 			testutil.Equal(t, strings.Contains(after, "body-line-000"), false)
 			testutil.Contains(t, after, "body-line-003")

@@ -94,3 +94,12 @@ func (r *ResidentReader) ListHeraBoardItems(roleID int64, resolved bool) ([]*db.
 	}
 	return nil, nil
 }
+
+func (r *ResidentReader) ListHeraBoardItemsForTUI(roleID int64) ([]*db.HeraBoardItem, error) {
+	if br, ok := r.HeraReader.(interface {
+		ListHeraBoardItemsForTUI(int64) ([]*db.HeraBoardItem, error)
+	}); ok {
+		return br.ListHeraBoardItemsForTUI(roleID)
+	}
+	return r.ListHeraBoardItems(roleID, false)
+}

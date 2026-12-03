@@ -51,16 +51,16 @@ func TestBoardRenderKindsAndMetadata(t *testing.T) {
 	items := kindItems()
 	heramodel.SortBoardItems(items)
 	b := &boardView{items: items, expandedID: 3}
-	_, rows := drawBoardRows(t, b, 80, 24)
+	_, rows := drawBoardRows(t, b, 80, 42)
 	text := strings.Join(rows, "\n")
-	testutil.Contains(t, text, "[action BLOCKING] #3")
-	testutil.Contains(t, text, "[action later] #4")
-	testutil.Contains(t, text, "[todo] #2")
+	testutil.Contains(t, text, "Action BLOCKING #3")
+	testutil.Contains(t, text, "Action later #4")
+	testutil.Contains(t, text, "Todo #2")
 	testutil.Contains(t, text, "Step:")
 	// Command is literal: repeated spaces and ** survive.
 	testutil.Contains(t, text, "make  migrate **now**")
 	b.expandedID = 4
-	_, rows = drawBoardRows(t, b, 80, 24)
+	_, rows = drawBoardRows(t, b, 80, 42)
 	testutil.Contains(t, strings.Join(rows, "\n"), "Trigger (later): after 1.42 ships")
 }
 
@@ -69,7 +69,7 @@ func TestBoardRenderStartedTodo(t *testing.T) {
 	todo := &db.HeraBoardItem{ID: 2, Kind: "todo", StartedAt: &now, Trigger: "after release", TriggerPending: true}
 	b := &boardView{items: []*db.HeraBoardItem{todo}, expandedID: todo.ID}
 	_, rows := drawBoardRows(t, b, 80, 12)
-	testutil.Contains(t, strings.Join(rows, "\n"), "[todo started] #2")
+	testutil.Contains(t, strings.Join(rows, "\n"), "Todo started #2")
 	testutil.Contains(t, strings.Join(rows, "\n"), "Trigger: after release")
 }
 

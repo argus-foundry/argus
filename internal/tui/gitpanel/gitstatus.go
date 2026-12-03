@@ -18,6 +18,7 @@ type GitPanel struct {
 	loaded      bool
 	focused     bool
 	PRLabel     string
+	PRIcons     bool
 
 	// OnBranchChange fires when Draw() will paint a different rendering
 	// branch than the previous frame: the !loaded "Loading..." placeholder
@@ -120,13 +121,16 @@ func (gp *GitPanel) Draw(screen tcell.Screen) {
 		borderStyle = theme.StyleFocusedBorder
 	}
 
-	title := " Git Status "
-	if gp.PRLabel != "" {
-		title = " Git Status · PR " + gp.PRLabel + " "
-	}
-	inner := widget.DrawBorderedPanel(screen, x, y, width, height, title, borderStyle)
+	inner := widget.DrawBorderedPanel(screen, x, y, width, height, " Git Status ", borderStyle)
 	if inner.W <= 0 || inner.H <= 0 {
 		return
+	}
+	if gp.PRLabel != "" {
+		label := "PR " + gp.PRLabel
+		chip := widget.Pill{Icons: gp.PRIcons, Padded: true, Ink: theme.ColorBoardPRInk, Fill: theme.ColorBoardPR}
+		if chip.Width(label)+len(" Git Status ") < inner.W {
+			chip.Draw(screen, x+width-2-chip.Width(label), y, label)
+		}
 	}
 
 	if !gp.loaded {

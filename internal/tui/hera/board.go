@@ -3,7 +3,6 @@ package hera
 import (
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -29,11 +28,12 @@ type boardView struct {
 	offset       int
 	expandedID   int64
 	followCursor bool
-	aurora       bool
 	icons        bool
 	contextPct   int
 	startKey     string // task view's configured Start it binding
 	rect         widget.InnerRect
+	edges        []boardEdge
+	phase        int
 }
 
 func newBoardView() *boardView { return &boardView{tab: 4} }
@@ -129,11 +129,7 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 		// The model already sorts; sorting again keeps injected/remote models
 		// in the shared order (blocking, ordinary, quiet) at no cost.
 		heramodel.SortBoardItems(c.BoardItems)
-		for _, item := range c.BoardItems {
-			if !item.Resolved {
-				p.board.allItems = append(p.board.allItems, item)
-			}
-		}
+		p.board.allItems = append(p.board.allItems, c.BoardItems...)
 	}
 	if p.boardTabs == nil {
 		p.boardTabs = make(map[int64]int)
@@ -229,8 +225,13 @@ type boardLine struct {
 	bold, selected bool
 	boldRunes      []bool
 	// tone colors a header: "blocking" stands out, "quiet" dims deferred work.
-	tone string
-	card boardCardLine
+	tone                        string
+	card                        boardCardLine
+	active                      bool
+	ink                         tcell.Color
+	italic, strike, recommended bool
+	unreadMark                  bool
+	chips                       []boardLineChip
 }
 
 type boardCardLine uint8
@@ -346,22 +347,31 @@ func (l boardLine) draw(screen tcell.Screen, x, y, width int, focused bool) {
 		if col+w > width {
 			break
 		}
-		base := theme.StyleNormal
+		base := boardStyle
 		switch l.tone {
 		case boardToneBlocking:
 			base = theme.StyleNeedsInput
 		case boardToneQuiet:
 			base = theme.StyleDimmed
 		}
-		style := base.Bold(l.bold || (index < len(l.boldRunes) && l.boldRunes[index])).Reverse(l.selected && focused && l.card == 0)
-		if l.card == cardBody {
-			style = style.Background(tcell.NewHexColor(0x232039))
+		if l.ink != tcell.ColorDefault {
+			base = base.Foreground(l.ink)
+		}
+		style := base.Italic(l.italic).StrikeThrough(l.strike).Bold(l.bold || (index < len(l.boldRunes) && l.boldRunes[index])).Reverse(l.selected && focused && l.card == 0)
+		if l.unreadMark && runes[0] == '●' {
+			style = style.Foreground(theme.ColorBoardGreen)
+		}
+		if l.recommended {
+			style = style.Background(boardRecommendationBG(screen))
 		}
 		if w > 0 {
 			screen.SetContent(x+col, y, runes[0], runes[1:], style)
 		}
 		col += w
 		index += len(runes)
+	}
+	for _, chip := range l.chips {
+		chip.pill.Draw(screen, x+chip.column, y, chip.label)
 	}
 }
 
@@ -396,11 +406,20 @@ func approvalBodyLines(body string, width int) []boardLine {
 
 func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focused bool, keys *keymap.Keymap) {
 	b.rect = widget.InnerRect{X: x, Y: y, W: w, H: h}
-	border := theme.StyleBorder
-	if focused {
-		border = theme.StyleFocusedBorder
+	b.edges = b.edges[:0]
+	if w < 3 || h < 3 {
+		b.offset = 0
+		return
 	}
-	inner := widget.DrawBorderedPanel(screen, x, y, w, h, title, border)
+	widget.FillArea(screen, x, y, w, h, ' ', boardStyle)
+	border := boardStyle.Foreground(theme.ColorBoardCyan)
+	widget.DrawBorder(screen, x, y, w, h, border)
+	titleStyle := border.Bold(true)
+	if focused {
+		titleStyle = titleStyle.Foreground(theme.ColorBoardWhite)
+	}
+	widget.DrawText(screen, x+2, y, w-3, title, titleStyle)
+	inner := widget.InnerRect{X: x + 1, Y: y + 1, W: w - 2, H: h - 2}
 	if inner.W <= 0 || inner.H <= 0 {
 		b.offset = 0
 		return
@@ -427,147 +446,131 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		}
 	}
 	hint := runewidth.Truncate(hintText, inner.W, "")
-	tview.Print(screen, tview.Escape(hint), inner.X, inner.Y+inner.H-1, inner.W, tview.AlignLeft, theme.ColorDimmed)
+	widget.DrawText(screen, inner.X, inner.Y+inner.H-1, inner.W, hint, boardStyle.Foreground(theme.ColorBoardMuted))
 	inner.H--
 	if inner.H == 0 {
 		b.offset = 0
 		return
+	}
+	if inner.W >= 34 {
+		inner.X++
+		inner.W -= 2
 	}
 	b.drawTabs(screen, inner.X, inner.Y, inner.W)
 	inner.Y++
 	inner.H--
-	if b.aurora && b.contextPct > 0 && inner.W >= 24 && inner.H >= 3 {
-		widget.DrawText(screen, inner.X, inner.Y, 8, "Context ", theme.StyleDimmed)
-		for col := range 10 {
-			r, color := '▱', theme.ColorDimmed
-			if col*10 < b.contextPct {
-				r, color = '▰', widget.Aurora(col*2)
-			}
-			screen.SetContent(inner.X+8+col, inner.Y, r, nil, theme.StyleNormal.Foreground(color))
-		}
-		widget.DrawText(screen, inner.X+19, inner.Y, inner.W-19, fmt.Sprintf("%d%%", b.contextPct), theme.StyleDimmed)
+	if b.contextPct > 0 && inner.W >= 24 && inner.H >= 5 {
+		drawBoardContext(screen, inner.X, inner.Y, inner.W, b.contextPct)
 		inner.Y++
 		inner.H--
 	}
-	if inner.H == 0 {
+	if inner.H <= 0 {
 		b.offset = 0
 		return
 	}
+
+	cards := inner.W >= 32 && inner.H >= 4
 	var lines []boardLine
 	selectedStart := 0
-	for n, i := range b.items {
-		selected := n == b.cursor
-		if selected {
-			selectedStart = len(lines)
-		}
-		card := b.aurora && selected && inner.W >= 16 && inner.H >= 3
-		width := inner.W
-		if card {
-			width -= 2
-			lines = append(lines, boardLine{card: cardTop})
-		}
-		marker := "▸"
-		if b.expandedID == i.ID {
-			marker = "▾"
-		}
-		unread := ""
-		if !i.Read {
-			unread = " •"
-			if width == 1 {
-				unread = "•"
-			}
-		}
-		prefix := boardText(fmt.Sprintf("%s [%s] #%d ", marker, boardKindLabel(i), i.ID))
-		subject := boardText(i.Subject)
-		tone := boardTone(i)
-		if b.expandedID == i.ID {
-			// Leave room for a wide subject rune even in very narrow panels.
-			prefix = runewidth.Truncate(prefix, max(0, width-runewidth.StringWidth(unread)-2), "")
-			indent := strings.Repeat(" ", runewidth.StringWidth(prefix))
-			markerOnly := unread != "" && width-runewidth.StringWidth(unread) < 2
-			wrapWidth := max(1, width-len(indent)-runewidth.StringWidth(unread))
-			if markerOnly {
-				lines = append(lines, boardLine{text: unread, bold: true, selected: selected, tone: tone})
-				wrapWidth = width
-			}
-			for n, wrapped := range widget.WrapPreservingLines(subject, wrapWidth) {
-				header := indent + wrapped
-				if n == 0 && !markerOnly {
-					header = prefix + wrapped + unread
-				}
-				lines = append(lines, boardLine{text: header, bold: true, selected: selected && n == 0 && !markerOnly, tone: tone})
-			}
-			if i.ResidentApproval {
-				lines = append(lines, approvalBodyLines(i.Body, width)...)
-			} else {
-				lines = append(lines, boardBodyLines(boardItemBody(i), width)...)
-				lines = append(lines, boardMetaLines(i, width)...)
-			}
-		} else {
-			header := runewidth.Truncate(prefix+subject, max(0, width-runewidth.StringWidth(unread)), "…") + unread
-			if width <= runewidth.StringWidth(unread) {
-				header = unread
-			}
-			lines = append(lines, boardLine{text: header, bold: true, selected: selected, tone: tone})
-		}
-		if card {
-			for j := selectedStart + 1; j < len(lines); j++ {
-				lines[j].card = cardBody
-			}
-			lines = append(lines, boardLine{card: cardBottom})
-		}
+	if len(b.items) == 0 {
+		lines = append(lines, boardLine{text: "No open board items", ink: theme.ColorBoardMuted})
 	}
-	if len(lines) == 0 {
-		b.offset = 0
-		widget.DrawText(screen, inner.X, inner.Y, inner.W, "No open board items", theme.StyleDimmed)
-		return
+	for n, item := range b.items {
+		selected := n == b.cursor
+		start := len(lines)
+		if selected {
+			selectedStart = start
+		}
+		if !cards {
+			lines = append(lines, b.compactLines(item, inner.W, selected)...)
+			continue
+		}
+		lines = append(lines, boardLine{}, boardLine{card: cardTop, active: selected})
+		for _, line := range b.cardLines(item, inner.W-4) {
+			line.card, line.active = cardBody, selected
+			lines = append(lines, line)
+		}
+		lines = append(lines, boardLine{card: cardBottom, active: selected})
+	}
+	if cards {
+		for _, item := range b.sourceItems() {
+			if item.Resolved && (b.tab == 4 || boardTabKinds[b.tab] == item.Kind) {
+				line := b.resolvedLine(item, inner.W-4)
+				line.card = cardBody
+				lines = append(lines, boardLine{}, boardLine{card: cardTop}, line, boardLine{card: cardBottom})
+			}
+		}
 	}
 	if b.followCursor {
 		if selectedStart < b.offset {
 			b.offset = selectedStart
 		}
-		if selectedStart >= b.offset+inner.H {
-			b.offset = selectedStart - inner.H + 1
+		// Keep enough room below a newly selected card's top to read its title.
+		lead := 0
+		if cards {
+			lead = min(3, inner.H-1)
+		}
+		if selectedStart+lead >= b.offset+inner.H {
+			b.offset = selectedStart + lead - inner.H + 1
 		}
 		b.followCursor = false
 	}
 	b.offset = max(0, min(b.offset, max(0, len(lines)-inner.H)))
-	phase := int(time.Now().UnixMilli() / 160 % 30)
-	for n := b.offset; n < len(lines) && n-b.offset < inner.H; n++ {
-		row := inner.Y + n - b.offset
-		if lines[n].card != 0 {
-			lines[n].drawCard(screen, inner.X, row, inner.W, phase+n, focused)
-		} else {
-			lines[n].draw(screen, inner.X, row, inner.W, focused)
+	b.drawRows(screen, inner, lines, focused)
+}
+
+func (b *boardView) compactLines(i *db.HeraBoardItem, width int, selected bool) []boardLine {
+	var lines []boardLine
+	expanded := b.expandedID == i.ID
+	marker := "▸"
+	if expanded {
+		marker = "▾"
+	}
+	unread := ""
+	if !i.Read {
+		unread = " •"
+		if width == 1 {
+			unread = "•"
 		}
 	}
+	prefix := boardText(fmt.Sprintf("%s [%s] #%d ", marker, boardKindLabel(i), i.ID))
+	subject := boardText(i.Subject)
+	tone := boardTone(i)
+	if expanded {
+		// Leave room for a wide subject rune even in very narrow panels.
+		prefix = runewidth.Truncate(prefix, max(0, width-runewidth.StringWidth(unread)-2), "")
+		indent := strings.Repeat(" ", runewidth.StringWidth(prefix))
+		markerOnly := unread != "" && width-runewidth.StringWidth(unread) < 2
+		wrapWidth := max(1, width-len(indent)-runewidth.StringWidth(unread))
+		if markerOnly {
+			lines = append(lines, boardLine{text: unread, bold: true, selected: selected, tone: tone})
+			wrapWidth = width
+		}
+		for n, wrapped := range widget.WrapPreservingLines(subject, wrapWidth) {
+			header := indent + wrapped
+			if n == 0 && !markerOnly {
+				header = prefix + wrapped + unread
+			}
+			lines = append(lines, boardLine{text: header, bold: true, selected: selected && n == 0 && !markerOnly, tone: tone})
+		}
+		if i.ResidentApproval {
+			lines = append(lines, approvalBodyLines(i.Body, width)...)
+		} else {
+			lines = append(lines, b.bodyLines(i, width)...)
+			lines = append(lines, boardMetaLines(i, width)...)
+		}
+	} else {
+		header := runewidth.Truncate(prefix+subject, max(0, width-runewidth.StringWidth(unread)), "…") + unread
+		if width <= runewidth.StringWidth(unread) {
+			header = unread
+		}
+		lines = append(lines, boardLine{text: header, bold: true, selected: selected, tone: tone})
+	}
+	return lines
 }
 
 func todoCanStart(item *db.HeraBoardItem) bool {
 	return item != nil && item.Kind == "todo" && !item.Resolved && item.StartedAt == nil
-}
-
-func (l boardLine) drawCard(screen tcell.Screen, x, y, width, phase int, focused bool) {
-	left, fill, right := '│', ' ', '│'
-	switch l.card {
-	case cardTop:
-		left, fill, right = '╭', '─', '╮'
-	case cardBottom:
-		left, fill, right = '╰', '─', '╯'
-	}
-	for col := range width {
-		r := fill
-		switch col {
-		case 0:
-			r = left
-		case width - 1:
-			r = right
-		}
-		screen.SetContent(x+col, y, r, nil, theme.StyleNormal.Foreground(widget.Aurora(phase+col)).Background(tcell.NewHexColor(0x232039)))
-	}
-	if l.card == cardBody {
-		l.draw(screen, x+1, y, width-2, focused)
-	}
 }
 
 func (b *boardView) scroll(delta int) {
@@ -749,30 +752,6 @@ func (p *HeraPage) replyToBoard(i *db.HeraBoardItem) {
 	p.coordPane.ResetScroll()
 	p.focus.SetRegion(FocusCoord)
 	uxlog.Log("[board] reply composed role=%d item=%d", i.RoleID, i.ID)
-}
-
-func boardItemBody(i *db.HeraBoardItem) string {
-	if i.Structured == nil {
-		return i.Body
-	}
-	var b strings.Builder
-	b.WriteString(i.Body)
-	b.WriteString("\n\n**Options**\n\n")
-	for _, o := range i.Structured.Options {
-		fmt.Fprintf(&b, "- **%s**", o.Label)
-		if o.ID == i.Structured.Recommended {
-			b.WriteString(" (recommended)")
-		}
-		b.WriteString("\n")
-		if o.Summary != "" {
-			fmt.Fprintf(&b, "  - %s\n", o.Summary)
-		}
-		fmt.Fprintf(&b, "  - Upside: %s\n  - Downside: %s\n", o.Upside, o.Downside)
-	}
-	if i.Structured.Reason != "" {
-		fmt.Fprintf(&b, "\n**Recommendation:** %s", i.Structured.Reason)
-	}
-	return b.String()
 }
 
 const (
