@@ -68,6 +68,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "show / hide deferred items")
 	testutil.Contains(t, body, "previous board kind tab")
 	testutil.Contains(t, body, "next board kind tab")
+	testutil.Contains(t, body, "show / hide finished tasks (Tasks tab)")
 	testutil.Contains(t, body, "Task List")
 	testutil.Contains(t, body, "toggle all Tasks projects open")
 	testutil.Contains(t, body, "select tasks; skip headers and focus-fold projects")

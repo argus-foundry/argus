@@ -109,3 +109,42 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 	testutil.Nil(t, items[1].DeferredAt)
 	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 0)
 }
+
+func TestBoardDecisionLinkFocusesFinishedTask(t *testing.T) {
+	s, d, c, other, _ := boardRESTFixture(t)
+	state := db.HeraBoardTaskPending
+	post := func(role int64, subject string) *db.HeraBoardItem {
+		t.Helper()
+		item, err := d.PostHeraBoardItemWithMetadata(role, db.HeraBoardKindTask, subject, "Context", db.HeraBoardMetadataPatch{
+			Task: &db.HeraBoardTaskPatch{State: &state},
+		})
+		testutil.NoError(t, err)
+		testutil.NoError(t, d.ResolveHeraBoardWorkItem(role, item.ID, "done", "Shipped"))
+		return item
+	}
+	finished := post(c.ID, "Finished here")
+	otherTask := post(other.ID, "Finished on a different board")
+	fyi, err := d.PostHeraBoardItem(c.ID, "fyi", "Old notice", "Body")
+	testutil.NoError(t, err)
+	testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, fyi.ID, "agent", "Settled"))
+	path := fmt.Sprintf("/api/hera/roles/%d/board/decision-link", c.ID)
+	for _, tc := range []struct {
+		name string
+		id   int64
+		code int
+	}{
+		{"finished task", finished.ID, 200},
+		{"resolved FYI", fyi.ID, 400},
+		{"finished task on another board", otherTask.ID, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := decideCall(t, s, "POST", path, fmt.Sprintf(`{"focus_item_id":%d}`, tc.id), "test-token")
+			testutil.Equal(t, res.Code, tc.code)
+			if tc.code == 200 {
+				var link struct{ Path string }
+				testutil.NoError(t, json.Unmarshal(res.Body.Bytes(), &link))
+				testutil.Equal(t, link.Path, fmt.Sprintf("/decide?role=%d&focus=%d", c.ID, finished.ID))
+			}
+		})
+	}
+}

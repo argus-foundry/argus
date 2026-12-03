@@ -1311,7 +1311,7 @@ func BuildModel(r HeraReader, needsInput map[string]bool, sessionIdle map[string
 								rv.BoardJump++
 							}
 						}
-						uxlog.Log("[board] snapshot role=%d open=%d unread=%d", role.ID, len(items), rv.BoardUnread)
+						uxlog.Log("[board] snapshot role=%d rows=%d unread=%d", role.ID, len(items), rv.BoardUnread)
 					}
 				}
 			}

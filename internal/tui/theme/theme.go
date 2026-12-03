@@ -19,6 +19,7 @@ var (
 	ColorBoardFYI      = tcell.NewRGBColor(103, 232, 249)
 	ColorBoardAction   = tcell.NewRGBColor(240, 168, 104)
 	ColorBoardTodo     = tcell.NewRGBColor(154, 165, 184)
+	ColorBoardTask     = tcell.NewRGBColor(173, 220, 130)
 	ColorBoardBadgeInk = tcell.NewRGBColor(16, 20, 27)
 	ColorTitle         = tcell.Color87                    // cyan — titles, focused borders
 	ColorStatusBG      = tcell.Color235                   // dark gray — status bar background

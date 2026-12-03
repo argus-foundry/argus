@@ -2,6 +2,7 @@ package hera
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/tui/theme"
@@ -9,8 +10,10 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-var boardTabKinds = [5]string{"decision", "fyi", "action", "todo", "all"}
-var boardTabLabels = [5]string{"Decisions", "FYIs", "Actions", "Todos", "All"}
+var boardTabKinds = [...]string{"decision", "fyi", "action", "todo", db.HeraBoardKindTask}
+var boardTabLabels = [...]string{"Decisions", "FYIs", "Actions", "Todos", "Tasks"}
+
+const boardTasksTab = len(boardTabKinds) - 1
 
 func (b *boardView) sourceItems() []*db.HeraBoardItem {
 	if b.allItems != nil {
@@ -25,12 +28,8 @@ func (b *boardView) counts() [5]int {
 		if item.Resolved || (!b.showDeferred && item.DeferredAt != nil) {
 			continue
 		}
-		for n, kind := range boardTabKinds[:4] {
-			if item.Kind == kind {
-				counts[n]++
-				counts[4]++
-				break
-			}
+		if tab := slices.Index(boardTabKinds[:], item.Kind); tab >= 0 {
+			counts[tab]++
 		}
 	}
 	return counts
@@ -39,21 +38,27 @@ func (b *boardView) counts() [5]int {
 func (b *boardView) filter(selected int64) {
 	b.items = nil
 	b.cursor = 0
-	expanded := false
+	tasks := b.tab == boardTasksTab
 	for _, item := range b.allItems {
-		if item.Resolved || (!b.showDeferred && item.DeferredAt != nil) {
+		if item.Kind != boardTabKinds[b.tab] || (!b.showDeferred && item.DeferredAt != nil) {
 			continue
 		}
-		if b.tab != 4 && item.Kind != boardTabKinds[b.tab] {
+		if item.Resolved && !(tasks && b.showFinished) {
 			continue
 		}
+		b.items = append(b.items, item)
+	}
+	if tasks {
+		slices.SortFunc(b.items, db.CompareHeraBoardTasks)
+	}
+	expanded := false
+	for n, item := range b.items {
 		if item.ID == selected {
-			b.cursor = len(b.items)
+			b.cursor = n
 		}
 		if item.ID == b.expandedID {
 			expanded = true
 		}
-		b.items = append(b.items, item)
 	}
 	if !expanded {
 		b.expandedID = 0
@@ -61,7 +66,7 @@ func (b *boardView) filter(selected int64) {
 }
 
 func (p *HeraPage) changeBoardTab(tab int) {
-	tab = max(0, min(4, tab))
+	tab = max(0, min(len(boardTabKinds)-1, tab))
 	if tab == p.board.tab {
 		return
 	}
@@ -83,6 +88,19 @@ func (p *HeraPage) changeBoardTab(tab int) {
 	uxlog.Log("[board] tab orch=%d kind=%s count=%d", p.boardOrchID, boardTabKinds[tab], len(p.board.items))
 }
 
+func (p *HeraPage) selectBoardItem(item *db.HeraBoardItem) {
+	if tab := slices.Index(boardTabKinds[:], item.Kind); tab >= 0 {
+		p.changeBoardTab(tab)
+	}
+	for n, candidate := range p.board.items {
+		if candidate.ID == item.ID {
+			p.board.cursor = n
+			p.board.followCursor = true
+			return
+		}
+	}
+}
+
 // Tab labels and separators occupy one cell per rune, even at width 1.
 func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 	counts := b.counts()
@@ -98,9 +116,9 @@ func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 		return n
 	}
 	if length() > width {
-		labels = [5]string{"D", "F", "A", "T", "All"}
+		labels = [5]string{"D", "F", "A", "T", "Tk"}
 	}
-	colors := [5]tcell.Color{theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardDecision}
+	colors := [5]tcell.Color{theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardTask}
 	type cell struct {
 		r     rune
 		style tcell.Style
