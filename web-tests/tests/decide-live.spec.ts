@@ -95,13 +95,70 @@ async function openRail(page: Page) {
   return page.locator('#phone-nav');
 }
 
+test.describe('phone touch', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test.skip(({ isMobile, hasTouch }) => !isMobile || !hasTouch);
+
+  test('options at the bottom of the board accept taps and hand off to the next card', async ({ page }) => {
+    const live = await openLiveBoard(page);
+    try {
+      const first = page.locator('#decision-11');
+      const second = page.locator('#decision-12');
+      const unlocked = page.locator('body:not([data-answering])');
+      const queue = page.locator('#queue');
+
+      for (const card of [first, second]) {
+        await expect(queue).toBeInViewport({ ratio: 1 });
+        const option = card.locator('.opt-label').getByText('Proceed', { exact: true });
+        await option.evaluate(label => label.scrollIntoView({ block: 'end', behavior: 'instant' }));
+        // Send the tap at this scroll position. Playwright normally retries
+        // around sticky elements, which would hide an intercepted finger tap.
+        await option.tap({ force: true });
+        await expect(card.locator('.fold-answer')).toHaveText('Proceed');
+        if (card === first) {
+          await expect(second).toBeFocused();
+          await expect(second.locator('.next-tag')).toHaveText('Next question · 2 of 2');
+        }
+        await expect(unlocked).toBeAttached();
+      }
+      await expect(page.locator('#tally')).toContainText('2 queued');
+      await expect(queue).toBeInViewport({ ratio: 1 });
+      if (process.env.DECIDE_SCREENSHOTS) {
+        await page.screenshot({ path: resolve(process.env.DECIDE_SCREENSHOTS, test.info().project.name + '-two-answers.png'), animations: 'disabled' });
+      }
+    } finally { live.close(); }
+  });
+
+  test('the waiting card, both arrows, and progress dots accept taps', async ({ page }) => {
+    const live = await openLiveBoard(page);
+    try {
+      const first = page.locator('#decision-11');
+      const second = page.locator('#decision-12');
+      const heading = second.getByRole('heading');
+      await expect(second).toHaveClass(/waiting/);
+      await heading.evaluate(title => title.scrollIntoView({ block: 'end', behavior: 'instant' }));
+      await heading.tap({ force: true });
+      await expect(second).toBeFocused();
+
+      await page.getByRole('button', { name: 'Previous item', exact: true }).tap();
+      await expect(first).toBeFocused();
+      await page.getByRole('button', { name: 'Next item', exact: true }).tap();
+      await expect(second).toBeFocused();
+      await page.getByRole('button', { name: 'Question 1 of 2, open', exact: true }).tap();
+      await expect(first).toBeFocused();
+      await page.getByRole('button', { name: 'Question 2 of 2, open', exact: true }).tap();
+      await expect(second).toBeFocused();
+    } finally { live.close(); }
+  });
+});
+
 test('an answer hands focus off and K, the arrows and dots navigate to receipts', async ({ page }, testInfo) => {
-  const phone = testInfo.project.name === 'phone';
+  const phone = testInfo.project.use.isMobile;
   if (phone) await page.setViewportSize({ width: 390, height: 844 });
   const phoneLayout = () => page.evaluate(() => ({
     toolbarTop: document.querySelector('#main .toolbar')!.getBoundingClientRect().top,
     progressBottom: document.querySelector('#decide-progress')!.getBoundingClientRect().bottom,
-    scroll: window.scrollY,
+    scroll: document.querySelector('#board-scroll')!.scrollTop,
     answering: document.body.hasAttribute('data-answering'),
   }));
   const firstItem = {
@@ -133,7 +190,8 @@ test('an answer hands focus off and K, the arrows and dots navigate to receipts'
     const unlocked = page.locator('body:not([data-answering])');
     await expect(progress).toHaveText('Question 1 of 2');
     await expect(next).toHaveClass(/waiting/);
-    await first.getByRole('radio', { name: 'Roll out in stages' }).click();
+    if (phone) await first.getByText('Roll out in stages', { exact: true }).tap();
+    else await first.getByRole('radio', { name: 'Roll out in stages' }).click();
     await expect(next).toBeFocused();
     await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
     await expect(progress).toHaveText('Question 2 of 2');
@@ -249,7 +307,7 @@ test('live arrivals append and update counts while selection, scroll, focus and 
     await note.fill('Keep typing here');
     // The selected card and the textarea selection are independent of the tab.
     await note.evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(5, 11));
-    const scroll = await page.evaluate(() => window.scrollY);
+    const scroll = await page.locator('#board-scroll').evaluate(node => node.scrollTop || window.scrollY);
     live.boards.get(1)!.push(decision(10, 'Arrives without jumping the active card'));
     live.boards.get(3)!.push(decision(31, 'First item for Docs'));
     live.boards.set(2, []);
@@ -262,7 +320,7 @@ test('live arrivals append and update counts while selection, scroll, focus and 
     await expect(note).toBeFocused();
     await expect(note).toHaveValue('Keep typing here');
     expect(await note.evaluate((input: HTMLTextAreaElement) => [input.selectionStart, input.selectionEnd])).toEqual([5, 11]);
-    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    expect(await page.locator('#board-scroll').evaluate(node => node.scrollTop || window.scrollY)).toBe(scroll);
     await expect(page.locator('#decision-11 .fold-answer')).toContainText('Proceed');
     await expect(page.locator('#tally')).toContainText('1 queued');
     await expect(page.getByRole('tab', { name: 'Decisions, 2 open' })).toHaveAttribute('aria-selected', 'true');
