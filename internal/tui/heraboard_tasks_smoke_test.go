@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,54 @@ import (
 	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/gdamore/tcell/v2"
 )
+
+func TestSmoke_BoardTaskEvidenceRefreshesFromAnotherConnection(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "board.sqlite")
+	reader, err := db.Open(path)
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, reader.Close()) })
+	writer, err := db.Open(path)
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, writer.Close()) })
+	oid := seedHeraOrch(t, writer, "evidence")
+	coord := seedHeraBoundRole(t, writer, oid, "coord", db.HeraKindCoordinator, "tc")
+	const pr = "https://github.com/owner/repo/pull/13"
+	item, err := writer.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Ship the pilot", "Pilot scope", db.HeraBoardMetadataPatch{
+		Task: &db.HeraBoardTaskPatch{State: new(db.HeraBoardTaskReadyToRelease), PRURL: db.HeraBoardTaskField[string]{Set: true, Value: new(pr)}},
+	})
+	testutil.NoError(t, err)
+	app := New(reader, agent.NewRunner(nil), false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+	sim.SetSize(180, 52)
+	readUI(t, app.tapp, func() {
+		app.enableAsyncHeraRefresh()
+		app.switchTab(widget.TabHera)
+		testutil.True(t, app.heraPage.SelectOrch(oid))
+		app.heraPage.Machine().SetRegion(hera.FocusAgent)
+	})
+	sim.InjectKey(tcell.KeyRune, 'p', 0)
+	syncUI(t, app.tapp)
+	snapshot := func() string {
+		var contents string
+		readUI(t, app.tapp, func() { contents = screenText(sim, 180, 52) })
+		return contents
+	}
+	testutil.Contains(t, snapshot(), "[In progress]")
+	changed, err := writer.UpdateHeraBoardTaskEvidence(item, db.HeraBoardTaskObservation{PR: &db.HeraBoardTaskPRObservation{
+		URL: pr, State: "open", HeadSHA: "board-live-head", CIState: "passing", ObservedAt: time.Now(), Available: true,
+	}})
+	testutil.NoError(t, err)
+	testutil.True(t, changed)
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(snapshot(), "[Ready to release]") && time.Now().Before(deadline) {
+		readUI(t, app.tapp, app.heraPage.ScheduleRefresh)
+		time.Sleep(10 * time.Millisecond)
+	}
+	testutil.Contains(t, snapshot(), "[Ready to release]")
+	testutil.Contains(t, snapshot(), "CI passing")
+}
 
 func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

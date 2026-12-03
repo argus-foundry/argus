@@ -260,17 +260,27 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 }
 
 func (d *DB) ListHeraBoardItems(roleID int64, includeResolved bool) ([]*HeraBoardItem, error) {
-	return d.listHeraBoard(`role_id=? AND (? OR resolved=0)`, roleID, includeResolved)
+	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND (? OR resolved=0) ORDER BY CASE WHEN resolved=0 AND kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, roleID, includeResolved)
 }
 
 func (d *DB) ListHeraBoardDecideItems(roleID int64, includeFinishedTasks bool) ([]*HeraBoardItem, error) {
-	return d.listHeraBoard(`role_id=? AND (resolved=0 OR (? AND kind='task'))`, roleID, includeFinishedTasks)
+	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND (resolved=0 OR (? AND kind='task')) ORDER BY CASE WHEN resolved=0 AND kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, roleID, includeFinishedTasks)
 }
 
-func (d *DB) listHeraBoard(where string, args ...any) ([]*HeraBoardItem, error) {
+// ListHeraBoardItemsForTUI includes a bounded history alongside the open board.
+func (d *DB) ListHeraBoardItemsForTUI(roleID int64) ([]*HeraBoardItem, error) {
+	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items
+		WHERE role_id=? AND (resolved=0 OR kind='task' OR id IN (
+			SELECT id FROM hera_board_items WHERE role_id=? AND resolved=1 AND kind<>'task'
+			ORDER BY updated_at DESC,id DESC LIMIT 8
+		))
+		ORDER BY resolved, CASE WHEN kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, roleID, roleID)
+}
+
+func (d *DB) listHeraBoardItems(query string, args ...any) ([]*HeraBoardItem, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	rows, err := d.conn.Query(`SELECT `+boardColumns+` FROM hera_board_items WHERE `+where+` ORDER BY CASE WHEN resolved=0 AND kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, args...)
+	rows, err := d.conn.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

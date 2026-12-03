@@ -211,12 +211,13 @@ test('shared priority order puts blocking first and pending items and todos last
  assert.equal(items[0].id,1,'order must not mutate its input');
 });
 
-test('tabs expose all four kinds and swipes move to the adjacent tab without wrapping',()=>{
- assert.deepEqual(Array.from(logic.TABS),['decision','fyi','action','todo']);
+test('tabs expose all five kinds and swipes move to the adjacent tab without wrapping',()=>{
+ assert.deepEqual(Array.from(logic.TABS),['decision','fyi','action','todo','task']);
  assert.equal(logic.adjacent('decision',-70),'fyi');
  assert.equal(logic.adjacent('fyi',-70),'action');
  assert.equal(logic.adjacent('action',-70),'todo');
- assert.equal(logic.adjacent('todo',-70),'todo');
+ assert.equal(logic.adjacent('todo',-70),'task');
+ assert.equal(logic.adjacent('task',-70),'task');
  assert.equal(logic.adjacent('todo',70),'action');
  assert.equal(logic.adjacent('decision',70),'decision');
 });

@@ -20,7 +20,9 @@ type TaskBoard struct {
 }
 
 func NewTaskBoard() *TaskBoard {
-	return &TaskBoard{Box: tview.NewBox(), view: newBoardView()}
+	b := &TaskBoard{Box: tview.NewBox()}
+	b.Reset()
+	return b
 }
 
 func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
@@ -32,13 +34,13 @@ func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
 	b.view.filter(selected)
 }
 
-func (b *TaskBoard) Reset() { b.view = newBoardView() }
+func (b *TaskBoard) Reset() { b.view = &boardView{standalone: true, tab: boardTasksTab} }
 
 func (b *TaskBoard) Selected() *db.HeraBoardItem { return b.view.selected() }
 
 func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
-	b.view.aurora, b.view.icons = true, b.Icons
+	b.view.icons = b.Icons
 	b.view.contextPct = b.ContextPercent
 	b.view.startKey = ""
 	if b.Keys != nil && b.OnStart != nil {
@@ -48,6 +50,10 @@ func (b *TaskBoard) Draw(screen tcell.Screen) {
 	}
 	b.view.draw(screen, x, y, width, height, " Board ", b.Focused, nil)
 }
+
+func (b *TaskBoard) CanAnimate() bool { return len(b.view.edges) > 0 }
+
+func (b *TaskBoard) Animate(screen tcell.Screen) bool { return b.view.animateBorder(screen) }
 
 func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 	v := b.view

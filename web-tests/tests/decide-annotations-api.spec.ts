@@ -1,6 +1,29 @@
 import {test,expect} from '@playwright/test';
 const headers={Authorization:'Bearer test-token'};
 
+test('a committed PR observation reaches the open Tasks tab', async ({ page, request }) => {
+ const control='http://127.0.0.1:'+(Number(process.env.ARGUS_DECIDE_TEST_PORT||17749)+10);
+ expect((await request.post(control+'/test/reset')).ok()).toBe(true);
+ const nav=await (await request.get('/api/hera/board/decision-navigation',{headers})).json();
+ const role=nav.roles[0].role_id,base='/api/hera/roles/'+role+'/board';
+ const board=await (await request.get(base+'/decide-items',{headers})).json();
+ const item=board.items.find((entry: {kind: string})=>entry.kind==='task');
+ const link=await (await request.post(base+'/decision-link',{headers,data:{focus_item_id:item.id}})).json();
+ await page.goto(link.path+'#t='+link.ticket);
+ const card=page.locator('#decision-'+item.id);
+ await expect(card.locator('summary')).toContainText('In progress');
+ await expect(card.locator('summary')).toContainText('PR evidence unavailable');
+ const update=await request.post(control+'/test/board-task-evidence',{data:{role_id:role,item_id:item.id}});
+ expect(update.status()).toBe(204);
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await expect(card.locator('summary')).toContainText('Ready to release');
+ await expect(card.locator('summary')).toContainText('CI passing');
+ await expect(card.locator('.task-detail')).toContainText('live-head');
+ const current=await (await request.get(base+'/decide-items',{headers})).json();
+ expect(current.items.find((entry: {id: number})=>entry.id===item.id).updated_at).toBe(item.updated_at);
+});
+
 test('real mixed submit accepts unchanged FYIs across two coordinators and retries changed FYIs',async({page,request})=>{
  const control='http://127.0.0.1:'+(Number(process.env.ARGUS_DECIDE_TEST_PORT||17749)+10);
  expect((await request.post(control+'/test/reset')).ok()).toBe(true);

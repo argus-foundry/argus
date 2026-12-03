@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -191,9 +192,9 @@ func scanBoardTask(raw, evidence string, now time.Time, resolved bool) (*HeraBoa
 // ListOpenHeraBoardTasks returns producer snapshots. Commit each refresh
 // against the snapshot it started from using UpdateHeraBoardTaskEvidence.
 func (d *DB) ListOpenHeraBoardTasks() ([]*HeraBoardItem, error) {
-	return d.listHeraBoard(`kind='task' AND resolved=0 AND EXISTS(SELECT 1 FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
+	return d.listHeraBoardItems(`SELECT ` + boardColumns + ` FROM hera_board_items WHERE kind='task' AND resolved=0 AND EXISTS(SELECT 1 FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
 		WHERE r.id=hera_board_items.role_id AND r.archived_at IS NULL AND r.nuked_at IS NULL
-		AND o.archived_at IS NULL AND o.nuked_at IS NULL)`)
+		AND o.archived_at IS NULL AND o.nuked_at IS NULL) ORDER BY id`)
 }
 
 // ReadHeraBoardTaskWork observes a work link through its stable role row.
@@ -209,7 +210,7 @@ func (d *DB) ReadHeraBoardTaskWork(ownerID int64, link HeraBoardTaskWorkLink) (H
 		COALESCE(s.status,'') FROM hera_roles owner JOIN hera_roles target ON target.orchestrator_id=owner.orchestrator_id
 		LEFT JOIN hera_role_status s ON s.role_id=target.id WHERE owner.id=? AND target.id=?`, ownerID, link.ID).
 		Scan(&archived, &cancelled, &bound, &sample.RoleStatus)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		sample.WorkAvailability = "missing"
 		return sample, nil
 	}
@@ -249,7 +250,7 @@ func (d *DB) UpdateHeraBoardTaskEvidence(expected *HeraBoardItem, sample HeraBoa
 	skip := "unchanged"
 	err := d.WithTx(func(tx *sql.Tx) error {
 		i, err := scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=? AND kind='task' AND resolved=0`, expected.RoleID, expected.ID))
-		if err == ErrHeraBoardNotFound {
+		if errors.Is(err, ErrHeraBoardNotFound) {
 			skip = "task closed or removed"
 			return nil
 		}

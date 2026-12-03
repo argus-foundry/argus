@@ -53,10 +53,10 @@ test('rail counts and legend align with a reserved attention slot',async({page})
  const child=nav.locator('button[data-role="2"]');
  const task=nav.locator('button[data-role="4"]');
  const legend=nav.locator('.rail-legend .seg');
- await expect(legend).toHaveText(['D','F','A','T']);
- await expect(parent.locator('.row-counts .seg')).toHaveText(['1','0','0','0']);
- await expect(child.locator('.row-counts .seg')).toHaveText(['0','1','123','0']);
- await expect(task.locator('.row-counts .seg')).toHaveText(['0','0','0','1']);
+ await expect(legend).toHaveText(['D','F','A','T','Tk']);
+ await expect(parent.locator('.row-counts .seg')).toHaveText(['1','0','0','0','0']);
+ await expect(child.locator('.row-counts .seg')).toHaveText(['0','1','123','0','0']);
+ await expect(task.locator('.row-counts .seg')).toHaveText(['0','0','0','1','0']);
  await expect(nav.locator('[data-role="3"]')).toHaveCount(0);
  await expect(parent.locator('.seg.fyi')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
  await expect(parent.locator('.seg.fyi')).toHaveCSS('opacity','0.7');
@@ -72,7 +72,7 @@ test('rail counts and legend align with a reserved attention slot',async({page})
  await expect(slot).toBeVisible();
  expect(await slot.evaluate(dot=>({x:dot.getBoundingClientRect().x,width:dot.getBoundingClientRect().width}))).toEqual(reserved);
  await expect(child.locator('.queued-dot')).toBeHidden();
- await expect(parent.locator('.row-counts .seg')).toHaveText(['0','0','0','0']);
+ await expect(parent.locator('.row-counts .seg')).toHaveText(['0','0','0','0','0']);
  const columns=await legend.evaluateAll(cells=>cells.map(cell=>cell.getBoundingClientRect().x));
  expect(reserved.x+reserved.width).toBeLessThan(columns[0]);
  for(const row of [parent,child,task]){
@@ -146,7 +146,7 @@ test('an explicitly linked empty board stays in the rail until navigation leaves
  await expect(page.locator('#main')).toContainText('Nothing open for Empty');
  const empty=page.locator('#desktop-nav button[data-role="3"]');
  await expect(empty).toHaveAttribute('aria-current','true');
- await expect(empty.locator('.row-counts .seg')).toHaveText(['0','0','0','0']);
+ await expect(empty.locator('.row-counts .seg')).toHaveText(['0','0','0','0','0']);
  await page.keyboard.press('Control+ArrowUp');
  await expect(page.locator('#main h1')).toHaveText('Child');
  await expect(empty).toHaveCount(0);

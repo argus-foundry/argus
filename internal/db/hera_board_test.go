@@ -8,6 +8,32 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
+func TestHeraBoardItemsForTUIKeepsRecentRoleHistory(t *testing.T) {
+	d := heraTestDB(t)
+	o := mkOrch(t, d, "history")
+	c := mkRole(t, d, o.ID, "coord", HeraKindCoordinator)
+	other := mkRole(t, d, o.ID, "other", HeraKindCoordinator)
+	open, err := d.PostHeraBoardItem(c.ID, "fyi", "Still open", "")
+	testutil.NoError(t, err)
+	var closed []int64
+	for range 10 {
+		item, err := d.PostHeraBoardItem(c.ID, "fyi", "Dismissed", "")
+		testutil.NoError(t, err)
+		testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, item.ID, "human", ""))
+		closed = append(closed, item.ID)
+	}
+	item, err := d.PostHeraBoardItem(other.ID, "fyi", "Another role", "")
+	testutil.NoError(t, err)
+	testutil.NoError(t, d.ResolveHeraBoardItem(other.ID, item.ID, "human", ""))
+	items, err := d.ListHeraBoardItemsForTUI(c.ID)
+	testutil.NoError(t, err)
+	var got []int64
+	for _, item := range items {
+		got = append(got, item.ID)
+	}
+	testutil.DeepEqual(t, got, append([]int64{open.ID}, closed[2:]...))
+}
+
 func TestHeraBoardLifecycle(t *testing.T) {
 	d := heraTestDB(t)
 	o := mkOrch(t, d, "board")

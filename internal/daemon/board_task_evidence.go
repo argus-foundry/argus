@@ -57,7 +57,8 @@ func (d *Daemon) pollBoardTaskEvidence(ctx context.Context) {
 		if task.PRURL == "" && r.sample.DerivedPRURL != "" {
 			tracked = r.sample.DerivedPRURL
 		}
-		if !prPaused && tracked != "" && !(strings.EqualFold(tracked, old.PRURL) && old.PRAvailable && old.PRState == "merged") {
+		alreadyMerged := strings.EqualFold(tracked, old.PRURL) && old.PRAvailable && old.PRState == "merged"
+		if !prPaused && tracked != "" && !alreadyMerged {
 			r.prURL = tracked
 			urls[strings.ToLower(tracked)] = struct{}{}
 		}

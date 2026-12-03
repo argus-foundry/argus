@@ -48,7 +48,7 @@ async function setup(page: Page, { focus = '', holdHistory = Promise.resolve() }
     expect(route.request().headers().authorization).toBe('Bearer board-session');
     if (url.pathname.endsWith('/decision-navigation')) return route.fulfill({ json: { roles: [
       { role_id: 1, orchestrator: 'Pilot', coordinator: 'coord', decisions: 1, fyis: 0, tasks: tasks.length },
-      { role_id: 2, orchestrator: 'Other board', coordinator: 'coord', decisions: 0, fyis: 0, tasks: 0 },
+      { role_id: 2, orchestrator: 'Other board', coordinator: 'coord', decisions: 0, fyis: 1, tasks: 0 },
     ] } });
     if (url.pathname.endsWith('/decide-items')) {
       const role = Number(url.pathname.split('/')[4]);
@@ -94,7 +94,8 @@ test('task launch takes focus on a mixed board and preserves the queued human dr
   expect(historyRoles).toEqual([]);
 
   await decisionTab.click();
-  await page.locator('input[value="pilot"]').check();
+  await page.locator('.opt').filter({ hasText: 'Pilot' }).click();
+  await page.locator('#decision-11.collapsed').click();
   await page.locator('#note-11').fill('Start with two stores.');
   await page.reload();
   await expect(tasksTab).toHaveAttribute('aria-selected', 'true');
@@ -104,6 +105,7 @@ test('task launch takes focus on a mixed board and preserves the queued human dr
   await expect(page.locator('#main .receipt')).toContainText('Start with two stores.');
   await page.getByRole('button', { name: 'Keep reviewing boards' }).click();
   await decisionTab.click();
+  await page.locator('#decision-11.collapsed').click();
   await expect(page.locator('#note-11')).toHaveValue('Start with two stores.');
   await tasksTab.focus();
   await page.keyboard.press('Enter');
@@ -119,7 +121,7 @@ test('evidence refresh and scoped finished history remain readable at phone widt
   await page.setViewportSize({ width: 390, height: 844 });
   const { historyRoles, setTasks, setFinished } = await setup(page);
   await expect(page.getByRole('tab', { name: 'Decisions, 1 open' })).toHaveAttribute('aria-selected', 'true');
-  await page.locator('input[value="pilot"]').check();
+  await page.locator('.opt').filter({ hasText: 'Pilot' }).click();
   await page.getByRole('tab', { name: 'Todos, 0 open' }).click();
   await page.locator('#main h1').evaluate(heading => {
     // Deliver a horizontal gesture through the phone tab listeners.
@@ -196,4 +198,20 @@ test('a late history result stays within its coordinator scope', async ({ page }
   await late;
   await expect(page.locator('#task-history')).toHaveText('No finished tasks.');
   expect(historyRoles).toEqual([1, 2]);
+});
+
+test('a finished launch selects and expands the requested task', async ({ page }) => {
+  const { historyRoles } = await setup(page, { focus: '&focus=31' });
+  const summary = page.locator('#decision-31 summary');
+  const toggle = page.getByRole('button', { name: 'Show finished' });
+  await expect(page.getByRole('tab', { name: 'Tasks, 4 open' })).toHaveAttribute('aria-selected', 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(summary).toBeFocused();
+  await expect(page.getByText('Resolution note · Parent owns story #12.')).toBeVisible();
+  expect(historyRoles).toEqual([1]);
+  await toggle.click();
+  await expect(summary).toHaveCount(0);
+  await toggle.click();
+  await expect(page.locator('#decision-31')).not.toHaveAttribute('open', '');
+  await expect(summary).not.toHaveAttribute('aria-current', 'true');
 });
