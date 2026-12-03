@@ -226,7 +226,7 @@ section.decision.collapsed::after { display: none; }
 section.decision.waiting { opacity: .5; transform: scale(.985); filter: saturate(.55); cursor: pointer; }
 section.decision.waiting:hover { opacity: .72; }
 .answer-ripple { position: absolute; width: 24px; height: 24px; margin: -12px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(196,181,253,.55), rgba(34,211,238,.18) 60%, transparent 70%); }
-.opt.locking-in { overflow: hidden; }
+.locking-in { position: relative; overflow: hidden; }
 .fold-flight { position: absolute; z-index: 19; pointer-events: none; background: #281e50; }
 .next-tag { position: absolute; top: -11px; left: 18px; z-index: 2; padding: 3px 10px; border-radius: 999px; background: var(--grad); color: #0b0716; font: 700 11px/1.3 var(--body); box-shadow: 0 0 22px -2px rgba(129,140,248,.9); pointer-events: none; }
 .handoff-ring { position: absolute; inset: -1px; border: 2px solid var(--accent-ink); border-radius: inherit; pointer-events: none; }
@@ -974,7 +974,8 @@ globalThis.BoardDecisions = (() => {
       const actions=el('div','fyi-actions');
       for(const [index,action] of responses.entries()){
         const number=String(index+1);
-        const b=button(ACTION_LABEL[action],()=>{
+        const label=el('span','',ACTION_LABEL[action]);
+        const b=button('',()=>{
           clearNotice();r.attention=false;r.status='';
           const toggledOff=d.action===action;
           d.action=toggledOff?'':action;
@@ -984,12 +985,16 @@ globalThis.BoardDecisions = (() => {
             if(i.kind==='fyi')d.implicit=true;
           }
           if(d.action==='dismiss'&&anns(r).length)d.action='comment_and_dismiss';
-          persist();if(foldable(r))settle(r);else render();
+          persist();
+          if(foldable(r)){
+            if(settles(r))b.setAttribute('aria-pressed','true');
+            settle(r,b,label);
+          }else render();
         });
         b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));
         b.setAttribute('aria-keyshortcuts',number);
         b.dataset.response=action;b.dataset.choice=number;b.dataset.keys=number;b.dataset.tip=boardWorkTip(r.role,action);
-        const chip=el('span','kbd',number);chip.setAttribute('aria-hidden','true');b.append(chip);
+        const chip=el('span','kbd',number);chip.setAttribute('aria-hidden','true');b.append(label,chip);
         actions.append(b);
       }
       responseHelp.textContent=responseHint();card.append(actions,responseHelp);
@@ -1422,7 +1427,10 @@ globalThis.BoardDecisions = (() => {
     // Invert the measured layout and animate back to the receipt's natural height.
     card.style.overflow='hidden';
     card.animate([{height:height+'px'},{height:finalHeight+'px'}],{duration:440,easing:motionEase}).onfinish=()=>card.style.removeProperty('overflow');
-    for(const child of card.children)child.animate([{opacity:0},{opacity:1}],{duration:200,delay:90,fill:'backwards'});
+    for(const child of card.children){
+      if(child===pill&&source)continue;
+      child.animate([{opacity:0},{opacity:1}],{duration:200,delay:90,fill:'backwards'});
+    }
     check.animate([{transform:'scale(.3)'},{transform:'scale(1)'}],{duration:380,delay:120,easing:springEase,fill:'backwards'});
     check.querySelector('path').animate([{strokeDasharray:1,strokeDashoffset:1},{strokeDasharray:1,strokeDashoffset:0}],{duration:270,delay:200,fill:'both'});
     if(source){
@@ -1450,7 +1458,7 @@ globalThis.BoardDecisions = (() => {
     const k=key(r.role,r.item.id),original=cards().find(c=>c.dataset.key===k);
     if(answering||!original)return;
     clearArrival();activateCard(k,false);
-    if(r.item.kind!=='decision'){
+    if(!settles(r)){
       expandedKey='';kbKey=nextUnanswered(k)?.dataset.key||k;
       render();activeCard()?.focus({preventScroll:true});applyKb();
       return;
@@ -1530,7 +1538,8 @@ globalThis.BoardDecisions = (() => {
     card.focus({preventScroll:true});
     if(at===next){applyKb();return;}
     const direction=(forward??next>at)?'Next':'Previous';
-    arrival={key,label:`${direction} ${positionLabel().toLowerCase()} · ${next+1} of ${list.length}`,until:performance.now()+2800};
+    const kind=tab==='fyi'?positionLabel():positionLabel().toLowerCase();
+    arrival={key,label:`${direction} ${kind} · ${next+1} of ${list.length}`,until:performance.now()+2800};
     const top=card.getBoundingClientRect().top-offset;
     const toolbar=$('main').querySelector('.toolbar');
     const stickyHeight=toolbar&&getComputedStyle(toolbar).position==='sticky'?toolbar.offsetHeight:0;
@@ -1553,7 +1562,7 @@ globalThis.BoardDecisions = (() => {
   }
   let pointerFocus=false;
   document.addEventListener('click',e=>{
-    const control=e.target.closest?.('.opt');
+    const control=e.target.closest?.('.opt, .fyi-actions button');
     if(!e.detail||!control)return;
     const point={control,x:e.clientX,y:e.clientY};answerPoint=point;
     setTimeout(()=>{if(answerPoint===point)answerPoint=null;},0);

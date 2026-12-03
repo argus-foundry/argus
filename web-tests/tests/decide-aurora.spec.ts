@@ -60,6 +60,7 @@ for (const { item, tabName, buttons } of [
     await page.keyboard.press(key);
     if (tabName === 'FYIs' && key !== '2') await expect(button).toHaveAttribute('aria-pressed', 'true');
     else await expect(card.locator('.fold-answer')).toHaveText(name);
+    await expect(page.locator('body:not([data-answering])')).toBeAttached();
     await page.keyboard.press(key);
     await expect(button).toHaveAttribute('aria-pressed', 'false');
   }
@@ -138,6 +139,7 @@ test('tab shortcuts wrap over populated kinds and skip zero open counts', async 
   await expect(activeTab(page)).toHaveAccessibleName('Todos, 1 open');
   await page.getByRole('button', { name: 'Dropped', exact: true }).click();
   await expect(tab(page, 'Todos, 0 open')).toBeVisible();
+  await expect(page.locator('#submit')).toBeEnabled();
   await page.keyboard.press('Meta+ArrowLeft');
   await expect(activeTab(page)).toHaveAccessibleName('Actions, 1 open');
   await page.keyboard.press('Control+ArrowRight');
@@ -196,12 +198,14 @@ test('comment keeps counts open and complete closing responses reduce them', asy
   await card.getByRole('button', { name: 'Undo' }).click();
   await card.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await expect(tab(page, 'FYIs, 0 open')).toBeVisible();
+  await expect(page.locator('#submit')).toBeEnabled();
   await card.getByRole('button', { name: 'Undo' }).click();
   await card.locator('textarea').fill('Thanks');
   await expect(tab(page, 'FYIs, 1 open')).toBeVisible();
   await tab(page, 'Actions, 1 open').click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(tab(page, 'Actions, 0 open')).toBeVisible();
+  await expect(page.locator('#submit')).toBeEnabled();
   await tab(page, 'Decisions, 1 open').click();
   await page.keyboard.press('Shift+R');
   await expect(tab(page, 'Decisions, 0 open')).toBeVisible();

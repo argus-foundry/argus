@@ -378,6 +378,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Keep Decide's measured card nodes stable through the answer transition.** Persist the response at lock-in, then defer live painting and fragment relaunch until the receipt and focus hand-off finish. Restore the arrival tag by record key if a live revision replaces the focused card.
 
+- **Use the same closure check for Decide counts and completion motion.** A queued comment or todo start can fold for review while its item remains open, so only a queued closure runs the timed hand-off.
+
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 
 - **Theia must compare the snapshot PID before appending cached scrollback.** The remote TUI retains a retired pane handle during replacement and swaps it to a fresh ring after verifying the new PID.
