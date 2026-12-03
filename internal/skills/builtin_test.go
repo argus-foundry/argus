@@ -18,6 +18,7 @@ func TestBuiltinItems_IncludesAllExpectedSkills(t *testing.T) {
 	}
 	testutil.DeepEqual(t, names, []string{
 		"argus-archive",
+		"argus-artifact",
 		"argus-complete",
 		"argus-handoff",
 		"argus-recycle",
@@ -186,6 +187,7 @@ func TestMaterializeBuiltinSkillsInto_WritesEmbeddedSet(t *testing.T) {
 	}
 	testutil.DeepEqual(t, names, []string{
 		"argus-archive",
+		"argus-artifact",
 		"argus-complete",
 		"argus-handoff",
 		"argus-recycle",
@@ -203,6 +205,21 @@ func TestMaterializeBuiltinSkillsInto_WritesEmbeddedSet(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(skillsDir, "hera", skillManifestFile)); err != nil {
 		t.Fatalf("expected hera/SKILL.md to exist: %v", err)
 	}
+}
+
+func TestArgusArtifactSkill_Discovery(t *testing.T) {
+	t.Parallel()
+	const name = "argus-artifact"
+	root := t.TempDir()
+	dir, err := materializeBuiltinSkillsInto(BuiltinSkillsDir(root), true)
+	testutil.NoError(t, err)
+
+	path := filepath.Join(dir, name, skillManifestFile)
+	testutil.Equal(t, readFrontmatterField(path, "name"), name)
+	description := readFrontmatterField(path, "description")
+	testutil.Contains(t, description, "write an Argus artifact")
+	testutil.Contains(t, description, "open or reveal")
+	testutil.Contains(t, description, "explicitly")
 }
 
 func TestMaterializeBuiltinSkillsInto_WritesOwnershipMarker(t *testing.T) {

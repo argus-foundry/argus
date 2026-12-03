@@ -323,7 +323,9 @@ const (
 	// the follow-up task's backend (allow-argus-handoff-specify-backend).
 	// 67: materialized Hera skills guide coordinators to track team work as
 	// board Tasks and reserve board Todos for Aaron-owned stories.
-	SupervisorSpawnSurface = 67
+	// 68: new sessions receive the argus-artifact builtin and routing guidance
+	// for saving HTML to the current task (add-argus-artifact-skill).
+	SupervisorSpawnSurface = 68
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -621,6 +623,7 @@ var SupervisorSpawnPaths = []string{
 	"internal/skills/skills.go",                   // --add-dir skill provisioning
 	"internal/routing/builtin/argus-artifacts.md", // artifact publishing guidance injected at spawn
 	"internal/skills/builtin/argus-handoff/SKILL.md",
+	"internal/skills/builtin/argus-artifact/SKILL.md",
 }
 
 // SupervisorStreamPaths declares every source file whose content the supervisor
@@ -674,7 +677,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "b54bb1191d842227cc43bb04ee52e96446431ae91f574efaf6625f157aae8546"
+	SpawnSurfaceDigest  = "8923c39c8540a6a399a1776ead8025f65c11609255da7430824f0db8bf42bdce"
 	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
 )
 

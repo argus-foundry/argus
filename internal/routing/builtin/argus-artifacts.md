@@ -2,6 +2,10 @@
 tags: [argus]
 audience: [shared]
 ---
+## Argus task artifacts (argus sandboxes)
+
+In an Argus task, use the `argus-artifact` skill for requests like "write an Argus artifact" or to open or reveal a registered artifact. Save to the current task with `artifact_register` by default. Use the publishing flow only when the user explicitly asks to publish or update a Claude.ai artifact.
+
 ## Claude.ai artifact publishing (argus sandboxes)
 
 If `ARGUS_ARTIFACT_ACCOUNT` is unset, ignore this section.
