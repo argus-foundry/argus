@@ -30,7 +30,11 @@ Reuse the existing backend, role, name, and worktree admission checks. A rejecte
 
 ### Place the board in the task view
 
-In the TUI's expanded task view, put Files and Board tabs in the existing right column. Git stays on the left. Default to Files, and update the Board attention count without changing the selected tab or stealing input focus. The Board tab previews the current task's open items by kind and lets the user open Decide on that board or a selected item. An unposted board can show an empty state without creating storage. In full-screen focus mode, collapse the entire side column and show a compact current-task attention count in the status bar when positive. A discoverable, rebindable Decide action opens the current task's board from either layout. The TUI uses the same read model and attention rules as Decide.
+When the board is open in the expanded TUI task view, widen the existing right column and stack the board below the task's Git and GitHub area. Reuse the existing Git status, file explorer, and available PR information in the upper section. Preserve file browsing and diff access. Give the board most of the column height. When the board is open in full-screen focus mode, show just the board on the right beside the terminal. The persistent left task navigation remains governed by its existing independent setting.
+
+Add a saved TUI display preference with three values: On demand, Expanded view, and Expanded and focus views. Default to Expanded view. The preference sets the initial visibility for tasks with a board. A discoverable, rebindable toggle overrides it for the current task across layout changes for the rest of the TUI session. An explicit open can show an empty board before the first post. A post arriving while a rail is closed updates the count without opening the rail, resizing the PTY, or stealing focus.
+
+The status bar shows the current task's attention count whenever positive, including when the board is hidden. The board previews open items by kind, and a rebindable Decide action opens the task's board or the selected item. The board uses the shared Decide attention rules. When the window is too narrow for the expanded rail and a usable terminal, keep the attention count and Decide action available and restore the requested rail when space returns. The board and Git/Files focus targets follow the visible layout. Hiding a focused board returns focus to the terminal.
 
 ### Keep Decide access and delivery on the existing paths
 
@@ -58,4 +62,4 @@ Add the nullable owner column and its unique index through the normal startup sc
 
 ## Open questions
 
-Approval covers the proposed Files and Board tabs with a compact focus-mode count. The other defaults are first-post creation, dropping remaining work on task archive, and carrying the same board into Hera when the owner becomes a coordinator.
+Approval covers the proposed default of showing an existing board in expanded view, with an opt-in to keep it visible in focus mode or show it on demand. The existing Git status and Files controls occupy the upper Git and GitHub section while the expanded board is open. The other defaults are first-post creation, dropping remaining work on task archive, and carrying the same board into Hera when the owner becomes a coordinator.

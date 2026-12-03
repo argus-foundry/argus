@@ -15,8 +15,8 @@
 
 ## 4. TUI task view
 
-- [ ] 4.1 Add failing SimulationScreen tests for Files and Board navigation, attention refresh without a focus change, zoom, switching tasks, and launching Decide with the current board or selected item.
-- [ ] 4.2 Add the task Board tab and focus-mode count. Wire and document the Decide action, keymap, and help.
+- [ ] 4.1 Add failing SimulationScreen tests for the widened Git/Files and Board split, persisted display preference, manual toggle, attention refresh, focus mode, persistent left navigation, narrow windows, switching tasks, and launching Decide on a board or item.
+- [ ] 4.2 Add the split right rail, settings, attention count, and toggle. Wire and document the board actions, keymap, and help.
 
 ## 5. Verification and handoff
 
