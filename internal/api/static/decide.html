@@ -364,7 +364,8 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 }
 @media (max-width: 600px) {
   body:has(.decide-progress:not([hidden])) { --bar-h: 88px; }
-  .bar:has(.decide-progress:not([hidden])) { background: rgba(9,9,16,.84); }
+  .bar:has(.decide-progress:not([hidden])) { background: #0c0b16; }
+  body:has(.decide-progress:not([hidden])) .toolbar { position: sticky; top: calc(var(--bar-h) + env(safe-area-inset-top, 0px)); }
   .bar-in:has(.decide-progress:not([hidden])) { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: 46px 1fr; gap: 0 10px; }
   .bar-in .tally { justify-self: start; }
   .bar-tools { grid-column: 3; grid-row: 1; }

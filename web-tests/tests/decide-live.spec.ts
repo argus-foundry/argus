@@ -96,6 +96,14 @@ async function openRail(page: Page) {
 }
 
 test('an answer hands focus off and K, the arrows and dots navigate to receipts', async ({ page }, testInfo) => {
+  const phone = testInfo.project.name === 'phone';
+  if (phone) await page.setViewportSize({ width: 390, height: 844 });
+  const phoneLayout = () => page.evaluate(() => ({
+    toolbarTop: document.querySelector('#main .toolbar')!.getBoundingClientRect().top,
+    progressBottom: document.querySelector('#decide-progress')!.getBoundingClientRect().bottom,
+    scroll: window.scrollY,
+    answering: document.body.hasAttribute('data-answering'),
+  }));
   const firstItem = {
     ...decision(11, 'Choose a release strategy for the desktop workspace'),
     body: 'The release is ready. We can ship it in stages or make it available to everyone at once.',
@@ -129,6 +137,12 @@ test('an answer hands focus off and K, the arrows and dots navigate to receipts'
     await expect(next).toBeFocused();
     await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
     await expect(progress).toHaveText('Question 2 of 2');
+    if (phone) {
+      const during = await phoneLayout();
+      expect(during.answering).toBe(true);
+      expect(during.scroll).toBeGreaterThan(0);
+      expect(during.toolbarTop).toBeGreaterThanOrEqual(during.progressBottom);
+    }
     if (process.env.DECIDE_SCREENSHOTS) {
       const prefix = resolve(process.env.DECIDE_SCREENSHOTS, testInfo.project.name);
       await next.evaluate(card => {
@@ -150,6 +164,11 @@ test('an answer hands focus off and K, the arrows and dots navigate to receipts'
     }
 
     await expect(unlocked).toBeAttached();
+    if (phone) {
+      const settled = await phoneLayout();
+      expect(settled.scroll).toBeGreaterThan(0);
+      expect(settled.toolbarTop).toBeGreaterThanOrEqual(settled.progressBottom);
+    }
     await page.keyboard.press('k');
     await expect(first).toBeFocused();
     await expect(first.locator('.fold-answer')).toHaveText('Roll out in stages');

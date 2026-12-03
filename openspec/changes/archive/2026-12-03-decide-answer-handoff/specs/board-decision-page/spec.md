@@ -39,3 +39,8 @@ When the user selects a complete decision answer, Decide SHALL mark the chosen o
 
 - **WHEN** a user answers with reduced motion enabled
 - **THEN** the cards fade without movement and the tag, counter and dots are visible
+
+#### Scenario: Phone toolbar stays below progress
+
+- **WHEN** a user scrolls or advances to the next item at phone width
+- **THEN** the board toolbar remains below the full sticky header, including its progress row
