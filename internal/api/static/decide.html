@@ -478,9 +478,16 @@ globalThis.BoardDecisions = (() => {
 <script>
 (async () => {
   'use strict';
-  const ticket=new URLSearchParams(location.hash.slice(1)).get('t');
-  if(location.hash)history.replaceState(null,'',location.pathname+location.search);
-  const query=new URLSearchParams(location.search),focus=Number(query.get('focus')),requestedRole=Number(query.get('role'));
+  function readLaunch(initial=false){
+    const fragment=new URLSearchParams(location.hash.slice(1));
+    const ticket=fragment.get('t');
+    if(!initial&&(!fragment.has('launch')||!ticket))return null;
+    const query=new URLSearchParams(fragment.has('launch')?fragment.get('launch'):location.search);
+    const path=location.pathname+(query.size?'?'+query.toString():'');
+    if(location.hash)history.replaceState(null,'',path);
+    return {ticket,query,path};
+  }
+  const initialLaunch=readLaunch(true);
   const $=id=>document.getElementById(id),L=globalThis.BoardDecisions;
   const storage={read(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}},save(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{if(!finished)$('summary').textContent='Draft storage unavailable. Copy responses before leaving.';}}};
   const sessionKey='board-decision-session',draftKey='board-responses';
@@ -489,6 +496,7 @@ globalThis.BoardDecisions = (() => {
   let session='',rows=[],records={},selected=0,tab='decision',screen='browse',pending=null,busy=false,expired=false,finished=false,generation=0,polling=false,acceptedSnapshot='';
   const acceptedCounts={answers:0,comments:0,dismissals:0,completions:0,starts:0};
   let submitNotice=null;
+  let pendingLaunch=null;
   function clearNotice(){submitNotice=null;document.querySelector('.submit-note')?.remove();}
   const key=(role,id)=>`${role}:${id}`,base=role=>`/api/hera/roles/${role}/board`;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
@@ -644,11 +652,12 @@ globalThis.BoardDecisions = (() => {
   function persist(){storage.save(draftKey,records);storage.save('board-response-counts',acceptedCounts);}
   function message(text){if(!finished&&!expired)$('status').textContent=text;}
   function returnLink(){const a=el('a','btn','Return to Argus');a.href='/';return a;}
-  function expire(){if(finished)return;expired=true;$('status').textContent=query.has('role')?'This session expired. Press o in Argus to reopen. Drafts are kept.':'This session expired. Return to Argus to relaunch. Drafts are kept.';if(!$('status').querySelector('a'))$('status').append(' ',returnLink());update();}
+  function expire(){if(finished)return;expired=true;$('status').textContent=new URLSearchParams(location.search).has('role')?'This session expired. Press o in Argus to reopen. Drafts are kept.':'This session expired. Return to Argus to relaunch. Drafts are kept.';if(!$('status').querySelector('a'))$('status').append(' ',returnLink());update();}
   async function api(path,method='GET',body){
+    const epoch=generation;
     const response=await fetch(path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...(session?{Authorization:`Bearer ${session}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});
     let data;try{data=await response.json();}catch{data={};}
-    if(response.status===401){expire();throw Object.assign(Error('Session expired'),{definitive:true});}
+    if(response.status===401){if(epoch===generation)expire();throw Object.assign(Error('Session expired'),{definitive:true});}
     if(!response.ok)throw Object.assign(Error(data.error||'Could not reach the board. Try again.'),{definitive:response.status>=400&&response.status<500,unavailable:response.status===403});
     return data;
   }
@@ -928,7 +937,7 @@ globalThis.BoardDecisions = (() => {
     }
     renderRecovery(main);updateBoardCounts();update();paintHighlights();renderPanel();applyKb(false);
   }
-  function reconcile(next){
+  function reconcile(next,paint=true){
     rows=next.rows;acceptedSnapshot=JSON.stringify(next);
     const latest=new Map(next.boards.flatMap(b=>b.items.map(item=>[key(b.role,item.id),{...b,item}])));
     for(const r of Object.values(records)){
@@ -944,16 +953,17 @@ globalThis.BoardDecisions = (() => {
     }
     for(const [k,b]of latest){if(!records[k])records[k]={role:b.role,coordinator:b.coordinator,orchestrator:b.orchestrator,owner_kind:b.owner_kind,task_name:b.task_name,item:b.item,draft:draft()};}
     if(!rowFor(selected))selected=firstBoard()?.role_id||0;
-    persist();pending=null;$('updates').hidden=true;render();
+    persist();pending=null;$('updates').hidden=true;if(paint)render();
   }
   async function deferItem(r){
     if(busy||r.draft.sent)return;busy=true;render();
     try{const response=await api(base(r.role)+'/'+r.item.id+'/defer','PUT',{deferred:!r.item.deferred_at,expected_updated_at:r.item.updated_at});r.item=response.item;if(r.item.deferred_at){r.draft.choice='';r.draft.action='';}persist();reconcile(await snapshot());}
     catch(e){r.status=e.status===409?'Item changed. Review this version and try again.':'Could not update deferral. Refresh and try again.';r.attention=true;$('summary').textContent=r.status;}
-    finally{busy=false;render();}
+    finally{busy=false;render();applyPendingLaunch();}
   }
   async function snapshot(){
-    const nav=await api('/api/hera/board/decision-navigation');const unavailable=[];
+    const epoch=generation,nav=await api('/api/hera/board/decision-navigation');const unavailable=[];
+    if(epoch!==generation)throw Error('Board request superseded');
     const boards=await Promise.all(nav.roles.map(async row=>{try{return {...await api(base(row.role_id)+'/decide-items?include_deferred=true'),role:row.role_id};}catch(e){if(e.unavailable){unavailable.push(row.role_id);return {role:row.role_id,items:[]};}throw e;}}));
     return {rows:nav.roles,boards,unavailable};
   }
@@ -1003,13 +1013,13 @@ globalThis.BoardDecisions = (() => {
       }
       persist();
     }
-    if(!failed&&closeAfter){busy=false;sent();return;}
+    if(!failed&&closeAfter&&!pendingLaunch){busy=false;sent();return;}
     screen='browse';selected=roundRole;tab=roundTab;
     let refreshError='';
     try{const next=await snapshot();reconcile(next);}catch(e){refreshError='Board refresh failed: '+e.message;}
     busy=false;
     submitNotice={role:roundRole,tab:roundTab,sent:roundConfirmed,failed:failureCount};
-    message(refreshError);render();window.scrollTo(0,0);
+    message(refreshError);render();window.scrollTo(0,0);applyPendingLaunch();
   }
   function closeDrawer(){$('drawer').close();$('drawer-trigger').focus();}
   $('drawer-trigger').onclick=()=>{$('drawer').showModal();};$('drawer-close').onclick=closeDrawer;$('drawer').addEventListener('cancel',e=>{e.preventDefault();closeDrawer();});
@@ -1145,18 +1155,52 @@ globalThis.BoardDecisions = (() => {
   document.addEventListener('focusin',e=>{const n=e.target.closest?.('[data-tip]');n&&e.target.matches(':focus-visible')?showTip(n):hideTip();});
   for(const ev of ['pointerdown','keydown','wheel','focusout'])document.addEventListener(ev,hideTip,true);
   const timer=setInterval(poll,20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
-  try{
-    const savedCounts=storage.read('board-response-counts');if(savedCounts)for(const k of Object.keys(acceptedCounts))acceptedCounts[k]=Number.isSafeInteger(savedCounts[k])&&savedCounts[k]>0?savedCounts[k]:0;
-    const saved=storage.read(draftKey);if(saved&&typeof saved==='object')records=Object.fromEntries(Object.entries(saved).filter(([,r])=>r?.item&&r?.draft&&typeof r.draft.note==='string'));
-    if(ticket){try{sessionStorage.removeItem(sessionKey);}catch{};const exchange=await api('/api/hera/board/decision-session','POST',{ticket});session=exchange.session;selected=Number(exchange.initial_role_id)||0;try{sessionStorage.setItem(sessionKey,JSON.stringify({session,initial_role_id:selected}));}catch{message('Session storage unavailable. Keep this page open.');}}
-    else{let savedSession;try{savedSession=JSON.parse(sessionStorage.getItem(sessionKey));}catch{}session=savedSession?.session||'';selected=Number(savedSession?.initial_role_id)||0;}
-    if(!session){expire();render();return;}
-    const epoch=generation,next=await snapshot();if(finished||epoch!==generation)return;
-    if(next.rows.some(row=>row.role_id===requestedRole))selected=requestedRole;
-    reconcile(next);const initial=Object.values(records).find(r=>r.role===selected&&r.item.id===focus&&!r.closed);
-    const counts=rowFor(selected);tab=(counts&&countOf(counts,'decision')?'decision':'')||initial?.item.kind||(counts&&L.TABS.find(k=>countOf(counts,k)))||'decision';render();
-    if(initial&&initial.item.kind===tab){const n=document.getElementById(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}
-  }catch(e){if(!finished){message(e.message);render();}}
+  async function launchDecide({ticket,query},initial=false){
+    const previousRole=selected,wasExpired=expired;
+    busy=true;generation++;update();
+    try{
+      let savedSession;
+      if(ticket){
+        session='';expired=false;message('');
+        try{sessionStorage.removeItem(sessionKey);}catch{}
+        const exchange=await api('/api/hera/board/decision-session','POST',{ticket});
+        savedSession={session:exchange.session,initial_role_id:Number(exchange.initial_role_id)||0};
+        try{sessionStorage.setItem(sessionKey,JSON.stringify(savedSession));}catch{message('Session storage unavailable. Keep this page open.');}
+      }else{try{savedSession=JSON.parse(sessionStorage.getItem(sessionKey));}catch{}}
+      session=savedSession?.session||'';
+      if(!session){expire();render();return;}
+      const next=await snapshot(),requestedRole=Number(query.get('role')),focus=Number(query.get('focus'));
+      busy=false;
+      selected=next.rows.some(row=>row.role_id===requestedRole)?requestedRole:Number(savedSession.initial_role_id)||0;
+      const changed=acceptedSnapshot!==JSON.stringify(next);
+      if(changed)reconcile(next,false);
+      const focusItem=records[key(selected,focus)];
+      if(initial||selected!==previousRole||(focusItem&&!focusItem.closed)){
+        screen='browse';kbKey='';expandedKey='';
+        const counts=rowFor(selected),focused=focusItem&&!focusItem.closed&&!focusItem.unavailable;
+        tab=(counts&&countOf(counts,'decision')?'decision':'')||(focused&&focusItem.item.kind)||(counts&&L.TABS.find(kind=>countOf(counts,kind)))||'decision';
+        render();
+        if(focused&&focusItem.item.kind===tab){const n=$(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}
+      }else if(changed||wasExpired)render();
+    }catch(e){busy=false;if(!initial&&!session)expire();message(e.message);if(initial||expired)render();}
+    finally{busy=false;update();applyPendingLaunch();}
+  }
+  function applyPendingLaunch(){
+    if(busy||!pendingLaunch)return;
+    const launch=pendingLaunch;pendingLaunch=null;
+    if(finished){
+      history.replaceState(null,'',launch.path+'#'+new URLSearchParams({t:launch.ticket}));
+      location.reload();return;
+    }
+    void launchDecide(launch);
+  }
+  const savedCounts=storage.read('board-response-counts');if(savedCounts)for(const k of Object.keys(acceptedCounts))acceptedCounts[k]=Number.isSafeInteger(savedCounts[k])&&savedCounts[k]>0?savedCounts[k]:0;
+  const saved=storage.read(draftKey);if(saved&&typeof saved==='object')records=Object.fromEntries(Object.entries(saved).filter(([,r])=>r?.item&&r?.draft&&typeof r.draft.note==='string'));
+  window.addEventListener('hashchange',()=>{
+    const launch=readLaunch();if(!launch)return;
+    pendingLaunch=launch;applyPendingLaunch();
+  });
+  await launchDecide(initialLaunch,true);
 })();
 
 </script></body></html>

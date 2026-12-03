@@ -24,9 +24,9 @@ func TestOpenBoardDecisions(t *testing.T) {
 			testutil.NoError(t, d.SetConfigValue("api.enabled", fmt.Sprint(tc.enabled)))
 			app := New(d, agent.NewRunner(nil), false)
 			var opened string
-			old := browserOpener
-			browserOpener = func(url string) error { opened = url; return nil }
-			t.Cleanup(func() { browserOpener = old })
+			old := decideOpener
+			decideOpener = func(url string) error { opened = url; return nil }
+			t.Cleanup(func() { decideOpener = old })
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				testutil.Equal(t, r.URL.Path, "/api/hera/roles/7/board/decision-link")
 				testutil.Equal(t, r.Header.Get("Authorization"), "Bearer fake")
