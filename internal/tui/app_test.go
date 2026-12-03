@@ -5259,6 +5259,7 @@ func TestApp_PTYSyncLoopGenSupersedesStaleLoop(t *testing.T) {
 	const taskID = "redraw-loop-task"
 	app.mode = modeAgent
 	app.agentState.TaskID = taskID
+	app.afterDraw(&recordingScreen{w: 80, h: 24})
 
 	// Simulate the first startAgentPTYSyncLoop call's generation bump.
 	app.mu.Lock()
