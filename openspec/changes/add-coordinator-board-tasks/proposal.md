@@ -6,6 +6,8 @@ Hera coordinators need a durable view of the work they manage so they can resume
 
 - Add a coordinator-owned `task` board item and a Tasks tab in the TUI and web board, including Decide. Replace the TUI's All tab with Tasks in the existing strip.
 - Show the coordinator's judgment alongside live worker, plan and PR/CI evidence. Give every blocked task a named reason and a short explanation.
+- Let the coordinator explicitly approve release readiness for a tracked PR with verified absent checks. Show that override on the task.
+- Add a Show finished toggle in both Tasks tabs for Done and Dropped outcomes and their notes.
 - Keep Tasks quiet even when a task is blocked on Aaron. Use a separate Action or Decision when Aaron needs an attention cue.
 - Redefine Todos as Aaron-owned follow-ups, including choices he can revisit later. Carry team work in Tasks and update coordinator guidance and recovery context.
 

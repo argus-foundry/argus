@@ -25,7 +25,7 @@ A coordinator SHALL resolve a completed Task as Done, or an abandoned/transferre
 
 A Task SHALL support one optional same-orchestrator role or plan-node link and one optional canonical GitHub PR URL, independently. The tracked PR SHALL be the explicit URL when supplied, otherwise the PR recorded for the linked worker or materialized node when available. The last discovered URL SHALL survive temporary unavailability or archive of the same work link. Reads SHALL report the stored coordinator state and the effective state alongside available worker, plan, PR and current-head check evidence and availability. Planned node identity SHALL survive materialization. Missing or archived links SHALL remain identifiable and expose available status. Automatic refresh SHALL preserve the item ID, authored state, blocker and authored revision. Evidence SHALL be scoped to the current link, and obsolete observations SHALL NOT replace newer evidence.
 
-An open Task's effective state SHALL equal its authored state except when a tracked PR fails the Ready to release evidence rule. An open tracked PR SHALL qualify only when it is non-draft with current-head checks passing, the most recent lookup succeeded and the observation is at most five minutes old. Confirmed merge evidence for the current tracked PR SHALL also qualify. Failure SHALL take priority over pending when classifying checks and absence of checks SHALL be distinct from passing. When the rule suppresses readiness, effective state SHALL be In progress and the read SHALL explain the limiting evidence with the authored state still visible. A Task with a tracked PR SHALL resolve Done only after that PR is confirmed merged. An open, closed-unmerged or unverified PR SHALL cause the attempt to fail with its reason and preserve the previous authored state. Worker status and PR state SHALL never close the story automatically.
+An open Task's effective state SHALL equal its authored state except when a tracked PR fails the Ready to release evidence rule. An open tracked PR SHALL qualify only when it is non-draft, the most recent lookup succeeded, the observation is at most five minutes old, and current-head checks pass or the no-CI override applies. Confirmed merge evidence for the current tracked PR SHALL also qualify. Failure SHALL take priority over pending when classifying checks and absence of checks SHALL be distinct from passing. When the rule suppresses readiness, effective state SHALL be In progress and the read SHALL explain the limiting evidence with the authored state still visible. A Task with a tracked PR SHALL resolve Done only after that PR is confirmed merged. An open, closed-unmerged or unverified PR SHALL cause the attempt to fail with its reason and preserve the previous authored state. Worker status and PR state SHALL never close the story automatically.
 
 #### Scenario: A planned node gains a pull request
 
@@ -54,6 +54,33 @@ An open Task's effective state SHALL equal its authored state except when a trac
 - **WHEN** a tracked open PR's passing observation becomes stale or refresh fails
 - **THEN** the read exposes the stale evidence and Ready to release ceases to be the effective state
 
+### Requirement: Coordinator override for a pull request without checks
+
+The coordinator SHALL be able to write `task.allow_no_ci=true` through the board MCP tools as an explicit confirmation that the tracked PR intentionally has no CI. The write SHALL require a resulting authored state of Ready to release and a fresh, successful observation of an open non-draft PR with current-head checks class `none`. The system SHALL reject invalid writes atomically. It SHALL persist the flag and bind the grant to the verified PR identity and head SHA. The grant SHALL apply only while the same PR/head meets the original observation criteria. Pending, failing, unknown or stale checks evidence, a draft or a closed PR SHALL never qualify through the grant.
+
+Explicit false, an authored departure from Ready to release, an authored change to either link, or resolution SHALL clear the grant unless the same write establishes a valid replacement. A refresh showing a different tracked PR or head SHALL make the grant inactive without changing the authored revision. The read projection SHALL distinguish an authored grant from an active grant. Both TUI and web SHALL label an active grant `No CI override` in the compact row and expanded evidence. Expanded evidence SHALL also explain an inactive stored grant.
+
+#### Scenario: Authorize an open PR without checks
+
+- **WHEN** a coordinator marks a Task Ready to release with `allow_no_ci=true` and fresh evidence shows an open non-draft PR with no checks
+- **THEN** the grant is stored against that PR/head and both clients show Ready to release with No CI override
+
+#### Scenario: Reject unsuitable override evidence
+
+- **WHEN** a coordinator sets `allow_no_ci=true` without an authored Ready to release state or tracked PR, or with pending, failing, unknown or stale evidence, passing checks, a draft or a closed PR
+- **THEN** the write is rejected without changing the task
+
+#### Scenario: Existing override becomes inactive
+
+- **WHEN** the next observation shows a different head with no checks or the existing head's checks become pending
+- **THEN** the task shows In progress with an inactive override and its authored revision is preserved
+- **AND** a fresh eligible head requires its own explicit override
+
+#### Scenario: Clear a stored override
+
+- **WHEN** the coordinator sets the flag false or moves the task to Deferred
+- **THEN** the grant is cleared and a later Ready to release update without a new override requires ordinary PR evidence
+
 ### Requirement: Quiet task views
 
 A Task SHALL never contribute to unread or attention counts, mailbox badges, automatic board landing, resident board auto-show or needs-input jumps, regardless of state, links or edits. Task rows SHALL support inspection without changing read or response state. Human mutation routes and local board handlers SHALL refuse task acknowledge, defer, clear, answer, annotation and completion. The Tasks tab SHALL show open items in effective-state order Ready to release, In progress, Blocked, Pending, Deferred and then ascending ID. The compact row SHALL show subject, effective state, blocker category and detail for blocked tasks and a short PR/CI signal when linked. Expanded rows SHALL show the complete blocker detail, body, links, evidence and any authored/effective disagreement. Human defer controls SHALL leave coordinator-deferred Tasks visible.
@@ -68,6 +95,21 @@ A Task SHALL never contribute to unread or attention counts, mailbox badges, aut
 
 - **WHEN** Aaron expands or attempts to defer or clear a Task from a client
 - **THEN** expansion is read-only and the mutation does not change the authored task or trigger a notice
+
+### Requirement: Finished work in the Tasks tab
+
+The TUI and web Tasks tabs SHALL provide a Show finished toggle, initially off in a fresh session or page. The toggle SHALL append the current coordinator's Done and Dropped tasks after open work in a Finished section ordered by descending resolution timestamp then ascending ID. Finished rows SHALL show the outcome in the compact view and the outcome and any resolution note in the expanded view. The toggle SHALL preserve the open Tasks count, human attention and pending response state. Hiding finished work SHALL clear selection and expansion of hidden rows and move the cursor to an open item if one exists. Finished rows SHALL remain read-only.
+
+#### Scenario: Inspect completed and dropped work
+
+- **WHEN** Aaron enables Show finished on a board with open, Done and Dropped tasks
+- **THEN** finished outcomes appear below open work and an expanded Dropped row shows the coordinator's note
+- **AND** the count and attention signals stay the same
+
+#### Scenario: Hide a selected finished row
+
+- **WHEN** Aaron has expanded a finished task and turns Show finished off
+- **THEN** its row and expansion disappear and selection returns to open work if any exists
 
 ### Requirement: Open task context survives coordinator recovery
 
@@ -180,7 +222,7 @@ Orientation and builtin Hera guidance SHALL direct coordinators to maintain Task
 
 ### Requirement: Focus-aware board hint row
 
-The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused boards SHALL show `⌘→ open board · p plan`; focused boards SHALL show `←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back` with default bindings. Rebindable labels SHALL come from the active keymap; structural focus, Enter and back labels SHALL reflect the actual fixed keys. In Tasks, the hint SHALL omit clear, defer and deferred-visibility controls and continue to show the tab, movement, expansion and browser controls. Items SHALL scroll above the hint. Narrow panes SHALL clip the hint to available cells without wrapping, overflow or item overlap.
+The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused boards SHALL show `⌘→ open board · p plan`; focused boards SHALL show `←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back` with default bindings. Rebindable labels SHALL come from the active keymap; structural focus, Enter and back labels SHALL reflect the actual fixed keys. In Tasks, the hint SHALL omit clear, defer and deferred-visibility controls, include the Show finished binding, and continue to show the tab, movement, expansion and browser controls. Items SHALL scroll above the hint. Narrow panes SHALL clip the hint to available cells without wrapping, overflow or item overlap.
 
 #### Scenario: Unfocused and empty board
 
@@ -204,7 +246,7 @@ The TUI SHALL reserve the bottom interior row of every visible board for a singl
 
 ### Requirement: Single expanded board item
 
-The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read for human-facing kinds. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains in the open board; when it is resolved or removed, nothing SHALL remain expanded.
+The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read for human-facing kinds. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains visible. When it leaves the visible list, nothing SHALL remain expanded.
 
 #### Scenario: Expand a different item
 
@@ -228,7 +270,7 @@ The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expa
 
 #### Scenario: Expanded item disappears
 
-- **WHEN** the expanded item is resolved or removed during refresh
+- **WHEN** the expanded item leaves the visible list during refresh
 - **THEN** no item is expanded, including if that id later returns
 
 ### Requirement: Human-directed board capture

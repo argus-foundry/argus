@@ -2,12 +2,18 @@
 
 ### Requirement: Board task read fields and scope
 
-Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a `task` object for Tasks. The object SHALL include `state`, `effective_state`, `state_detail` when they differ, optional `blocker` with kind and detail, optional `work_link` with kind and ID, optional authored `pr_url` and `evidence` with link availability, role/node statuses and tracked PR URL, source, state, draft flag, head SHA, CI classification, observation timestamp and freshness where applicable. Other kinds SHALL omit `task`. Role-scoped history SHALL honor `include_resolved=true` under existing credentials. Decide sessions SHALL retain existing exact route and rail-role scope. Human board mutation routes SHALL reject Task targets under all credential classes.
+Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a `task` object for Tasks. The object SHALL include `state`, `effective_state`, `state_detail` when they differ, optional `blocker` with kind and detail, optional `work_link` with kind and ID, optional authored `pr_url`, `allow_no_ci` and `evidence` with link availability, role/node statuses and tracked PR URL, source, state, draft flag, head SHA, CI classification, observation timestamp, freshness and `no_ci_override_active` where applicable. Other kinds SHALL omit `task`. Role-scoped history SHALL honor `include_resolved=true` under existing credentials. Decide sessions SHALL retain existing exact route and rail-role scope. On `GET /api/hera/roles/{role_id}/board/decide-items`, `include_finished_tasks=true` SHALL include the authorized role's resolved Tasks with their outcomes and notes. Default reads SHALL exclude them. Opting in SHALL leave open counts unchanged and SHALL NOT include historical rows from other kinds. Human board mutation routes SHALL reject Task targets under all credential classes.
 
 #### Scenario: Read Tasks without broadening a session
 
 - **WHEN** a rail-board session reads Decide items for a rail-visible coordinator with an open Task
-- **THEN** it receives its task state and evidence and cannot retrieve an out-of-scope coordinator's Tasks, access resolved history or mutate task state
+- **THEN** it receives its task state and evidence under that coordinator's scope, with mutation and the general resolved-history route denied
+
+#### Scenario: Opt in to finished tasks
+
+- **WHEN** a rail-board session requests `include_finished_tasks=true` for a visible coordinator with open and resolved items of several kinds
+- **THEN** the result includes the ordinary open rows and only resolved Tasks, with outcome and note, and leaves open counts unchanged
+- **AND** a request with the same flag for an out-of-scope coordinator returns 403
 
 #### Scenario: Evidence refresh preserves the authored revision
 

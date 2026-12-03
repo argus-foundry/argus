@@ -2,13 +2,19 @@
 
 ### Requirement: Read-only Tasks in Decide
 
-Decide SHALL honor an explicit Task launch focus with the owning coordinator, Tasks tab and item selected. Normal attention launches SHALL keep their human-facing focus policy. Tasks cards SHALL expose the canonical task state, blocker details and linked evidence, including unavailable status, on desktop and phone. Task inspection and tab switching SHALL preserve pending drafts and queued responses for other items. The page SHALL exclude Tasks from the human response queue, completion controls, annotations and defer controls.
+Decide SHALL honor an explicit Task launch focus with the owning coordinator, Tasks tab and item selected. Normal attention launches SHALL keep their human-facing focus policy. Tasks cards SHALL expose the canonical task state, blocker details and linked evidence, including unavailable status, on desktop and phone. Task inspection and tab switching SHALL preserve pending drafts and queued responses for other items. The page SHALL exclude Tasks from the human response queue, completion controls, annotations and defer controls. The Tasks tab SHALL offer a focusable Show finished toggle with an accessible pressed state and use its opt-in scoped Decide item read to retrieve finished Tasks.
 
 #### Scenario: Open a Task from the TUI with a draft present
 
 - **WHEN** Aaron follows a Task-focused board launch and the same coordinator has an open decision and an existing Decide draft
 - **THEN** the page selects the Task on its owner's board, shows its state and blocker or link details as applicable, and preserves the draft
 - **AND** the Task offers no response action and contributes nothing to the queue
+
+#### Scenario: Finished history on a phone
+
+- **WHEN** Aaron enables Show finished on a phone with a queued response for another tab
+- **THEN** Done and Dropped rows appear with readable outcomes and expandable notes
+- **AND** disabling Show finished hides them and leaves the queued response intact
 
 ## MODIFIED Requirements
 

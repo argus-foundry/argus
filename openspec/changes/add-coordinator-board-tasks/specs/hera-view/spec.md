@@ -1,3 +1,15 @@
+## ADDED Requirements
+
+### Requirement: Show finished tasks keybinding
+
+The focused TUI Tasks tab SHALL offer the rebindable `hera_board.show_finished` action, default `F`, to toggle Done and Dropped rows. The active binding SHALL appear in the Tasks hint and Help. The command palette SHALL expose the action in the Tasks context, and the README Reference SHALL document the default binding. The action SHALL apply only while Tasks is selected.
+
+#### Scenario: Toggle from the current keymap
+
+- **WHEN** Aaron rebinds Show finished and invokes it on the Tasks tab
+- **THEN** the effective key toggles task history, and the hint, Help and palette reflect the active binding
+- **AND** the action leaves human-facing tabs and their selection alone
+
 ## MODIFIED Requirements
 
 ### Requirement: Coordinator board kind tabs
@@ -56,7 +68,7 @@ The TUI coordinator board SHALL show a single-row Decisions, FYIs, Actions, Todo
 
 ### Requirement: Single expanded board item
 
-The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read for human-facing kinds. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains in the open board; when it is resolved or removed, nothing SHALL remain expanded.
+The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read for human-facing kinds. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains visible. When it leaves the visible list, nothing SHALL remain expanded.
 
 #### Scenario: Expand a different item
 
@@ -80,5 +92,5 @@ The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expa
 
 #### Scenario: Expanded item disappears
 
-- **WHEN** the expanded item is resolved or removed during refresh
+- **WHEN** the expanded item leaves the visible list during refresh
 - **THEN** no item is expanded, including if that id later returns
