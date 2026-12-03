@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/argus-foundry/argus/internal/db"
@@ -20,7 +21,7 @@ type boardMetadataStore interface {
 	ResolveHeraBoardWorkItem(int64, int64, string, string) error
 }
 
-const boardKindGuidance = " Use decision for a choice, fyi for information, action for a step only Aaron can perform (explicit blocking true when stuck now, false for later), and todo for future team work Aaron need not act on. Board todo is unrelated to Things 3 todo_* tools. For action/todo use trigger text and trigger_pending; a supplied trigger defaults pending on post. Coordinators verify triggers and explicitly set trigger_pending=false; pending items and all board todos stay visible but do not ring human attention. Actions support an exact copyable command/step as data, never executed. Blocking actions sort first. Human deferred_at hides an item and suppresses attention; updates preserve it. Only Aaron can defer or restore it. Resolve action as done and board todo as done or dropped with optional note; omitted outcome defaults done. Metadata omitted on update is preserved; incompatible metadata clears on kind change."
+const boardKindGuidance = " Use decision for a choice Aaron needs to make now, fyi for information, action for a step only Aaron can perform (blocking true when stuck now, false for later), todo for an Aaron-owned follow-up or choice to revisit, and task for team-owned work at any stage. Tasks stay quiet even when blocked on Aaron. Post a separate action or decision when he needs to act. Board todos are separate from Things 3 todo_* tools. Actions and todos accept trigger text and trigger_pending. A supplied trigger defaults pending on post; coordinators verify the condition and explicitly set trigger_pending=false. Aaron can defer or restore a decision, FYI, action or todo. Resolve actions as done and todos or tasks as done or dropped. A dropped Task requires a nonblank note. Omitted outcome defaults to done."
 
 // boardBodyGuidance tells coordinators how to author a board body; the TUI
 // renders newlines, bullets, nested bullets, numbered items and **bold**.
@@ -40,21 +41,41 @@ func boardToolDefs() []Tool {
 		case "resolve":
 			required = append(required, "id")
 		}
-		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Coordinator-only human attention board: " + verb + " items owned by your coordinator role. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits mark unread. update replaces kind, subject and body; list defaults to open items and supports an optional kind filter. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance, InputSchema: map[string]interface{}{
+		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Coordinator board: " + verb + " items owned by your coordinator role. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it and resolve when settled. Tasks track team-owned work quietly. Material edits to human attention items mark them unread. Update supplies kind, subject and body. List defaults to open items and supports a kind filter and include_resolved. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance, InputSchema: map[string]interface{}{
 			"type": "object", "required": required, "properties": map[string]interface{}{
 				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "id": map[string]string{"type": "integer"},
 				"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},
 				"recommended": map[string]string{"type": "string"}, "reason": map[string]string{"type": "string"},
-				"kind": map[string]interface{}{"type": "string", "enum": []string{"decision", "fyi", "action", "todo"}}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
+				"kind": map[string]interface{}{"type": "string", "enum": []string{"decision", "fyi", "action", "todo", "task"}}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
 				"blocking":        map[string]any{"type": "boolean", "description": "Action only; required on action posts. True blocks work now; false is for later."},
 				"trigger":         map[string]any{"type": "string", "maxLength": 1024, "description": "Action/todo condition; optional, empty clears. Limit 1024 UTF-8 bytes."},
 				"trigger_pending": map[string]any{"type": "boolean", "description": "Action/todo explicit readiness gate; true requires trigger and cannot be blocking."},
 				"command":         map[string]any{"type": "string", "maxLength": 16384, "description": "Action-only exact copyable command or human step; never executed. Limit 16 KiB UTF-8."},
-				"outcome":         map[string]any{"type": "string", "enum": []string{"done", "dropped"}, "description": "Resolve only; action done, board todo done/dropped. Default done."},
+				"outcome":         map[string]any{"type": "string", "enum": []string{"done", "dropped"}, "description": "Resolve only. Defaults to done. Task Done requires a confirmed merge if a PR is tracked. Task Dropped requires a nonblank note."},
+				"task":            boardTaskSchema(),
 			},
 		}})
 	}
 	return out
+}
+
+func boardTaskSchema() map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false,
+		"description": "Task post and update only. State is required on post. Omitted fields on update are retained, except the blocker clears on leaving blocked. Set either link to null to clear it.",
+		"properties": map[string]any{
+			"state": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "blocked", "ready_to_release", "deferred"}},
+			"blocker": map[string]any{"type": []string{"object", "null"}, "additionalProperties": false, "required": []string{"kind", "detail"}, "properties": map[string]any{
+				"kind":   map[string]any{"type": "string", "enum": []string{"aaron", "external", "waiting_turn", "stuck"}},
+				"detail": map[string]any{"type": "string", "description": "Nonblank single line, at most 240 UTF-8 bytes."},
+			}},
+			"work_link": map[string]any{"type": []string{"object", "null"}, "additionalProperties": false, "required": []string{"kind", "id"}, "properties": map[string]any{
+				"kind": map[string]any{"type": "string", "enum": []string{"role", "plan_node"}},
+				"id":   map[string]string{"type": "integer"},
+			}},
+			"pr_url":      map[string]any{"type": []string{"string", "null"}, "description": "Canonical GitHub pull request URL. Takes precedence over a work link's PR."},
+			"allow_no_ci": map[string]any{"type": "boolean", "description": "Explicit override on a ready_to_release task with fresh evidence of an open non-draft PR and no checks on its current head."},
+		},
+	}
 }
 
 func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string) *Response {
@@ -67,6 +88,17 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	}
 	if p.Cwd == "" {
 		return toolError(id, "cwd is required")
+	}
+	var task *db.HeraBoardTaskPatch
+	if p.Task != nil {
+		if p.Kind != db.HeraBoardKindTask || (verb != "post" && verb != "update") || p.Options != nil || p.Recommended != nil || p.Reason != nil {
+			return toolError(id, "task fields are only valid for task posts and updates")
+		}
+		decoder := json.NewDecoder(bytes.NewReader(p.Task))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&task); err != nil || task == nil {
+			return toolError(id, "invalid task fields")
+		}
 	}
 	caller, err := s.resolveCallerRole(p.Cwd, p.Orchestrator)
 	if err != nil {
@@ -120,8 +152,8 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		structure = append(structure, v)
 	}
 	var result any
-	patch := db.HeraBoardMetadataPatch{Blocking: p.Blocking, Trigger: p.Trigger, TriggerPending: p.TriggerPending, Command: p.Command}
-	metadata := p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil || p.Kind == "action" || p.Kind == "todo"
+	patch := db.HeraBoardMetadataPatch{Blocking: p.Blocking, Trigger: p.Trigger, TriggerPending: p.TriggerPending, Command: p.Command, Task: task}
+	metadata := p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil || task != nil || p.Kind == "action" || p.Kind == "todo"
 	workStore, workOK := s.heraStore.(boardMetadataStore)
 	if metadata && (verb == "post" || verb == "update") && !workOK {
 		return toolError(id, "board metadata store unavailable")
@@ -150,7 +182,7 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		}
 		result = "resolved"
 	case "list":
-		if p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" {
+		if p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" && p.Kind != db.HeraBoardKindTask {
 			return toolError(id, "invalid board kind")
 		}
 		var items []*db.HeraBoardItem
@@ -179,6 +211,7 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 }
 
 type boardToolParams struct {
+	Task            json.RawMessage       `json:"task"`
 	Cwd             string                `json:"cwd"`
 	Orchestrator    string                `json:"orchestrator"`
 	ID              int64                 `json:"id"`

@@ -552,13 +552,13 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 				p.board.expandedID = 0
 			} else {
 				p.board.expandedID = i.ID
-				if p.OnBoardRead != nil {
+				if i.Kind != db.HeraBoardKindTask && p.OnBoardRead != nil {
 					p.OnBoardRead(i.RoleID, i.ID, i.UpdatedAt)
 				}
 			}
 			uxlog.Log("[board] expansion orch=%d item=%d expanded=%v", p.boardOrchID, i.ID, p.board.expandedID == i.ID)
 		case act == keymap.ActBoardDefer:
-			if !i.Resolved && p.OnBoardDefer != nil {
+			if i.Kind != db.HeraBoardKindTask && !i.Resolved && p.OnBoardDefer != nil {
 				p.OnBoardDefer(i, i.DeferredAt == nil)
 			}
 		case act == keymap.ActBoardReply:
@@ -569,6 +569,8 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 			}
 		case act == keymap.ActBoardDismiss:
 			switch {
+			case i.Kind == db.HeraBoardKindTask:
+				uxlog.Log("[board] clear skipped task item=%d", i.ID)
 			case i.ResidentApproval:
 				p.decideBoardApproval(i, false)
 			case i.Kind == "todo" || i.Kind == "action":

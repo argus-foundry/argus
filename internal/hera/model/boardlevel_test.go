@@ -20,6 +20,7 @@ func TestBoardItemLevel(t *testing.T) {
 		{"decision", db.HeraBoardItem{Kind: "decision"}, BoardLevelWarn, true},
 		{"fyi", db.HeraBoardItem{Kind: "fyi"}, BoardLevelInfo, true},
 		{"todo", db.HeraBoardItem{Kind: "todo"}, BoardLevelNone, false},
+		{"task blocked on Aaron", db.HeraBoardItem{Kind: db.HeraBoardKindTask, Task: &db.HeraBoardTask{State: db.HeraBoardTaskBlocked, Blocker: &db.HeraBoardTaskBlocker{Kind: "aaron", Detail: "Approve release"}}}, BoardLevelNone, false},
 		{"pending blocking action", db.HeraBoardItem{Kind: "action", Blocking: true, TriggerPending: true}, BoardLevelNone, false},
 		{"read decision", db.HeraBoardItem{Kind: "decision", Read: true}, BoardLevelNone, false},
 		{"resolved blocking action", db.HeraBoardItem{Kind: "action", Blocking: true, Resolved: true}, BoardLevelNone, false},

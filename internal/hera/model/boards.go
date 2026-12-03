@@ -13,6 +13,7 @@ type BoardCoordinator struct {
 	FYIs         int    `json:"fyis"`
 	Actions      int    `json:"actions"`
 	Todos        int    `json:"todos"`
+	Tasks        int    `json:"tasks"`
 	ReadyActions int    `json:"ready_actions"`
 	Deferred     int    `json:"deferred"`
 }

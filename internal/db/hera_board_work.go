@@ -13,10 +13,11 @@ import (
 // HeraBoardMetadataPatch distinguishes omitted fields from explicit clearing.
 // These board todos are unrelated to the Things 3 todo backend.
 type HeraBoardMetadataPatch struct {
-	Blocking       *bool   `json:"blocking,omitempty"`
-	Trigger        *string `json:"trigger,omitempty"`
-	TriggerPending *bool   `json:"trigger_pending,omitempty"`
-	Command        *string `json:"command,omitempty"`
+	Task           *HeraBoardTaskPatch `json:"task,omitempty"`
+	Blocking       *bool               `json:"blocking,omitempty"`
+	Trigger        *string             `json:"trigger,omitempty"`
+	TriggerPending *bool               `json:"trigger_pending,omitempty"`
+	Command        *string             `json:"command,omitempty"`
 }
 
 type boardWorkMetadata struct {
@@ -37,7 +38,12 @@ func nextBoardRevision(previous time.Time) time.Time {
 // AttentionUnread is the shared human attention predicate. Team work remains
 // visible on its board but never rings Aaron's mailbox.
 func (i *HeraBoardItem) AttentionUnread() bool {
-	return i.DeferredAt == nil && !i.Resolved && !i.Read && !i.TriggerPending && i.Kind != "todo"
+	return !i.Resolved && !i.Read && !i.QuietForAttention()
+}
+
+// QuietForAttention excludes quiet board work from all human-attention paths.
+func (i *HeraBoardItem) QuietForAttention() bool {
+	return i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
 }
 
 func boardMetadata(kind string, before *HeraBoardItem, p HeraBoardMetadataPatch) (boardWorkMetadata, error) {
@@ -124,6 +130,10 @@ func (d *DB) ResolveHeraBoardWorkItem(roleID, id int64, outcome, note string) er
 	err := d.WithTx(func(tx *sql.Tx) error {
 		i, err := scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=?`, roleID, id))
 		if err != nil {
+			return err
+		}
+		if i.Kind == HeraBoardKindTask {
+			changed, err = resolveBoardTask(tx, i, outcome, note)
 			return err
 		}
 		if !boardWorkOutcome(i.Kind, outcome) {

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -26,6 +27,7 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 		rows[n].FYIs = counts[rows[n].RoleID].FYIs
 		rows[n].Actions = counts[rows[n].RoleID].Actions
 		rows[n].Todos = counts[rows[n].RoleID].Todos
+		rows[n].Tasks = counts[rows[n].RoleID].Tasks
 		rows[n].ReadyActions = counts[rows[n].RoleID].ReadyActions
 	}
 	return rows, nil
@@ -76,18 +78,19 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "boards unavailable", nil)
 		return
 	}
-	decisions, fyis, actions, todos := 0, 0, 0, 0
+	decisions, fyis, actions, todos, tasks := 0, 0, 0, 0, 0
 	readyActions := 0
 	for _, row := range rows {
 		decisions += row.Decisions
 		fyis += row.FYIs
 		actions += row.Actions
 		todos += row.Todos
+		tasks += row.Tasks
 		readyActions += row.ReadyActions
 	}
 	uxlog.Log("[decide] counts roles=%d decisions=%d fyis=%d", len(rows), decisions, fyis)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
+	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
 }
 
 // decisionSessionRoute is deliberately an exact method/path allowlist. Internal
@@ -117,7 +120,7 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := s.db.ListHeraBoardItems(role, false)
+	items, err := s.db.ListHeraBoardDecideItems(role, r.URL.Query().Get("include_finished_tasks") == "true")
 	if err != nil {
 		uxlog.Log("[decide] mixed read failed role=%d", role)
 		writeErr(w, 500, "board unavailable", nil)
@@ -133,11 +136,11 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "board unavailable", nil)
 		return
 	}
-	decisions, fyis, actions, todos := 0, 0, 0, 0
+	decisions, fyis, actions, todos, tasks := 0, 0, 0, 0, 0
 	deferred := 0
 	visible := items[:0]
 	for _, item := range items {
-		if item.DeferredAt != nil {
+		if !item.Resolved && item.DeferredAt != nil {
 			deferred++
 			if r.URL.Query().Get("include_deferred") != "true" {
 				continue
@@ -147,6 +150,9 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 	}
 	items = visible
 	for _, item := range items {
+		if item.Resolved {
+			continue
+		}
 		switch item.Kind {
 		case "decision":
 			decisions++
@@ -156,9 +162,11 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 			actions++
 		case "todo":
 			todos++
+		case db.HeraBoardKindTask:
+			tasks++
 		}
 	}
-	uxlog.Log("[decide] mixed read role=%d decisions=%d fyis=%d", role, decisions, fyis)
+	uxlog.Log("[board] Decide read role=%d decisions=%d fyis=%d tasks=%d rows=%d", role, decisions, fyis, tasks, len(items))
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "deferred_count": deferred, "items": items})
+	writeJSON(w, 200, map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "deferred_count": deferred, "items": items})
 }
