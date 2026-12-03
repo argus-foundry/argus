@@ -134,7 +134,7 @@ func (a *App) completeHeraBoardItem(d *db.DB, item *db.HeraBoardItem, outcome st
 			a.statusbar.SetInfo(fmt.Sprintf("#%d marked %s", item.ID, outcome))
 			a.heraPage.Refresh()
 		case result == "started":
-			a.statusbar.SetInfo(fmt.Sprintf("#%d started · coordinator notified", item.ID))
+			a.statusbar.SetInfo(fmt.Sprintf("#%d started · agent notified", item.ID))
 			a.heraPage.Refresh()
 		case result == "conflict":
 			a.statusbar.SetError(fmt.Sprintf("#%d changed; review it and try again", item.ID))

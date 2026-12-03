@@ -231,6 +231,8 @@ type cachedCell struct {
 // No activeInputBG or findInputRow — the native surface shows upstream
 // PTY output without Argus-injected highlights.
 type TerminalPane struct {
+	// AllowPaste lets a containing view suppress input while another panel owns focus.
+	AllowPaste func() bool
 	// OnUserInput, when set before the UI loop starts, is called on the UI
 	// goroutine when the pane forwards a bracketed paste or a mouse click to a
 	// live session (neither passes through the app's key capture). Wheel
@@ -1872,6 +1874,9 @@ func (tp *TerminalPane) forwardClickRelease(event *tcell.EventMouse) bool {
 // to the PTY in a single call instead of character-by-character.
 func (tp *TerminalPane) PasteHandler() func(pastedText string, setFocus func(p tview.Primitive)) {
 	return tp.WrapPasteHandler(func(pastedText string, setFocus func(p tview.Primitive)) {
+		if tp.AllowPaste != nil && !tp.AllowPaste() {
+			return
+		}
 		tp.mu.Lock()
 		sess := tp.session
 		tp.mu.Unlock()

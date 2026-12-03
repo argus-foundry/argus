@@ -207,6 +207,7 @@ var heraToolDefs = []Tool{
 				"cwd":             map[string]interface{}{"type": "string", "description": "Caller's worktree path (use $PWD)"},
 				"orchestrator":    map[string]interface{}{"type": "string", "description": "(required when the caller's argus task holds 2+ live bindings; optional when it holds exactly one) The orchestrator whose binding identifies the calling role."},
 				"timeout_seconds": map[string]interface{}{"type": "integer", "description": "Block server-side up to this many seconds for unread mail. Default 0 (return immediately). Max 120."},
+				"scope":           boardScopeSchema(),
 			},
 			"required": []string{"cwd"},
 		},
@@ -219,6 +220,7 @@ var heraToolDefs = []Tool{
 			"properties": map[string]interface{}{
 				"cwd":          map[string]interface{}{"type": "string", "description": "Caller's worktree path (use $PWD)"},
 				"message_ids":  map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "integer"}, "description": "Inbox message ids returned by hera_inbox"},
+				"scope":        boardScopeSchema(),
 				"orchestrator": map[string]interface{}{"type": "string", "description": "(required when the caller's argus task holds 2+ live bindings; optional when it holds exactly one) The orchestrator whose binding identifies the calling role."},
 			},
 			"required": []string{"cwd", "message_ids"},
@@ -505,6 +507,8 @@ func (s *Server) heraEnabled() bool {
 // binding+role. orchestratorName disambiguates when the task holds multiple
 // live bindings. On ErrHeraAmbiguous the returned error lists the caller's
 // orchestrator options.
+var errHeraUnbound = errors.New("this argus task is not bound to any hera role; call hera_join with orchestrator+role_name+kind to attach, or hera_new_orchestrator to create one")
+
 func (s *Server) resolveCallerRole(cwd, orchestratorName string) (*callerRoleResult, error) {
 	task, err := s.resolveTask("", cwd)
 	if err != nil {
@@ -535,7 +539,7 @@ func (s *Server) resolveCallerRole(cwd, orchestratorName string) (*callerRoleRes
 
 	binding, err := s.liveBindingForTask(task)
 	if errors.Is(err, db.ErrHeraNotFound) {
-		return nil, fmt.Errorf("this argus task is not bound to any hera role; call hera_join with orchestrator+role_name+kind to attach, or hera_new_orchestrator to create one")
+		return nil, errHeraUnbound
 	}
 	if errors.Is(err, db.ErrHeraAmbiguous) {
 		return nil, s.buildHeraAmbiguousError(task.ID)
@@ -716,6 +720,22 @@ func (s *Server) toolHeraNewOrchestrator(id interface{}, args json.RawMessage) *
 			name))
 	}
 
+	rolePrompt := p.Prompt
+	if rolePrompt == "" {
+		rolePrompt = task.Prompt
+	}
+	if promoter, ok := s.heraStore.(interface {
+		PromoteHeraTaskBoard(string, string, string, string, string) (*db.HeraOrchestrator, *db.HeraRole, *db.HeraBinding, error)
+	}); ok {
+		orch, role, binding, err := promoter.PromoteHeraTaskBoard(task.ID, p.Name, p.BaseBranch, p.CoordinatorRoleName, rolePrompt)
+		if err == nil {
+			return s.finishHeraCoordinator(id, task, orch, role, binding)
+		}
+		if !errors.Is(err, db.ErrHeraNotFound) {
+			return toolError(id, fmt.Sprintf("promote task board: %v", err))
+		}
+	}
+
 	// Create (or fetch existing) orchestrator — CreateHeraOrchestrator is idempotent.
 	orch, err := s.heraStore.CreateHeraOrchestrator(p.Name, p.BaseBranch)
 	if err != nil {
@@ -751,11 +771,6 @@ func (s *Server) toolHeraNewOrchestrator(id interface{}, args json.RawMessage) *
 	// An omitted prompt keeps the caller's own task prompt as the role mission,
 	// so a later recycle seed's "Original prompt" section is not blank
 	// (keep-coordinator-orientation-on-recycle D5).
-	rolePrompt := p.Prompt
-	if rolePrompt == "" {
-		rolePrompt = task.Prompt
-	}
-
 	role, binding, err := s.heraStore.CreateHeraRoleWithBinding(db.CreateHeraRoleInput{
 		OrchestratorID: orch.ID,
 		Name:           p.CoordinatorRoleName,
@@ -769,7 +784,10 @@ func (s *Server) toolHeraNewOrchestrator(id interface{}, args json.RawMessage) *
 	if err != nil {
 		return toolError(id, fmt.Sprintf("create coordinator role: %v", err))
 	}
+	return s.finishHeraCoordinator(id, task, orch, role, binding)
+}
 
+func (s *Server) finishHeraCoordinator(id any, task *model.Task, orch *db.HeraOrchestrator, role *db.HeraRole, binding *db.HeraBinding) *Response {
 	// Mirror to task_meta best-effort — failure must never undo local state.
 	if metaErr := s.heraStore.SetMeta(task.ID, db.HeraMetaNamespace, db.HeraMetaKeyRole, string(db.HeraKindCoordinator)); metaErr != nil {
 		slog.Warn("[hera] meta mirror failed", "tool", "hera_new_orchestrator", "task_id", task.ID, "err", metaErr)
@@ -1503,6 +1521,7 @@ func (s *Server) toolHeraInbox(id interface{}, args json.RawMessage) *Response {
 	var p struct {
 		Cwd            string `json:"cwd"`
 		Orchestrator   string `json:"orchestrator"`
+		Scope          string `json:"scope"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
 	}
 	json.Unmarshal(args, &p) //nolint:errcheck
@@ -1517,7 +1536,7 @@ func (s *Server) toolHeraInbox(id interface{}, args json.RawMessage) *Response {
 		return toolError(id, fmt.Sprintf("timeout_seconds exceeds %d-second cap", maxHeraInboxTimeoutSeconds))
 	}
 
-	caller, err := s.resolveCallerRole(p.Cwd, p.Orchestrator)
+	caller, err := s.resolveBoardInbox(p.Cwd, p.Orchestrator, p.Scope)
 	if err != nil {
 		return toolError(id, err.Error())
 	}
@@ -1588,6 +1607,7 @@ func (s *Server) toolHeraMarkRead(id interface{}, args json.RawMessage) *Respons
 		Cwd          string  `json:"cwd"`
 		MessageIDs   []int64 `json:"message_ids"`
 		Orchestrator string  `json:"orchestrator"`
+		Scope        string  `json:"scope"`
 	}
 	json.Unmarshal(args, &p) //nolint:errcheck
 
@@ -1598,7 +1618,7 @@ func (s *Server) toolHeraMarkRead(id interface{}, args json.RawMessage) *Respons
 		return toolError(id, "message_ids is required (non-empty list)")
 	}
 
-	caller, err := s.resolveCallerRole(p.Cwd, p.Orchestrator)
+	caller, err := s.resolveBoardInbox(p.Cwd, p.Orchestrator, p.Scope)
 	if err != nil {
 		return toolError(id, err.Error())
 	}

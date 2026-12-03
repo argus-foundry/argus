@@ -137,6 +137,9 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 	results := make([]HeraBoardFYIResult, 0, len(actions))
 	var resolved, started []int64
 	err := d.WithTx(func(tx *sql.Tx) error {
+		if err := guardArchivedTaskBoard(tx, roleID); err != nil {
+			return err
+		}
 		var comments []*HeraBoardFYIActionReceipt
 		for _, a := range actions {
 			a.ExpectedUpdatedAt = a.ExpectedUpdatedAt.UTC()

@@ -94,6 +94,17 @@ func (d *DB) PostHeraBoardItem(roleID int64, kind, subject, body string, structu
 }
 
 func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return insertHeraBoardItem(d.conn, roleID, kind, subject, body, patch, structure...)
+}
+
+type boardInserter interface {
+	execer
+	rowQuerier
+}
+
+func insertHeraBoardItem(q boardInserter, roleID int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
 	if !validBoardContent(kind, subject, body) {
 		return nil, ErrHeraBoardInvalid
 	}
@@ -105,10 +116,8 @@ func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch H
 	if err != nil {
 		return nil, err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	now := formatTime(time.Now())
-	res, err := d.conn.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,structured,created_at,updated_at,blocking,trigger,trigger_pending,command)
+	res, err := q.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,structured,created_at,updated_at,blocking,trigger,trigger_pending,command)
  SELECT id,?,?,?,?,?,?,?,?,?,? FROM hera_roles WHERE id=? AND kind='coordinator' AND archived_at IS NULL`, kind, subject, body, raw, now, now, m.Blocking, m.Trigger, m.TriggerPending, m.Command, roleID)
 	if err != nil {
 		return nil, err
@@ -125,7 +134,7 @@ func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch H
 		return nil, err
 	}
 	uxlog.Log("[board] posted role=%d item=%d kind=%s", roleID, id, kind)
-	return scanBoard(d.conn.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE id=?`, id))
+	return scanBoard(q.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE id=?`, id))
 }
 
 // PostOrRefreshHeraBoardItem is for repeating system notices: when the role

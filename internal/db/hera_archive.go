@@ -300,6 +300,7 @@ func archiveChildOrchs(tx *sql.Tx, role *HeraRole, taskID string) ([]int64, erro
 		UNION
 		SELECT b.orchestrator_id FROM hera_bindings b JOIN hera_roles r ON r.id=b.role_id
 		 WHERE b.argus_task_id=? AND r.kind='coordinator' AND b.orchestrator_id<>?
+		   AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=b.orchestrator_id AND solo.solo_task_id IS NOT NULL)
 		   AND (b.ended_at IS NULL OR b.end_reason=?)`, role.ID, taskID, role.OrchestratorID, HeraEndReasonAccepted)
 	if err != nil {
 		return nil, archiveRefuse("orchestrator links unreadable (%v)", err)
@@ -350,7 +351,8 @@ func archiveUnitKidChecks(tx *sql.Tx, kids []int64, forced bool) error {
 
 func archiveUnitBindingCheck(tx *sql.Tx, roleID int64, taskID string, bridged map[int64]bool) error {
 	rows, err := tx.Query(`SELECT b.role_id, b.orchestrator_id, r.kind FROM hera_bindings b JOIN hera_roles r ON r.id=b.role_id
-		WHERE b.argus_task_id=? AND b.ended_at IS NULL`, taskID)
+		WHERE b.argus_task_id=? AND b.ended_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=b.orchestrator_id AND solo.solo_task_id IS NOT NULL)`, taskID)
 	if err != nil {
 		return archiveRefuse("task bindings unreadable (%v)", err)
 	}

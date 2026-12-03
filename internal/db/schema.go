@@ -604,8 +604,10 @@ func (d *DB) createHeraTables() error {
 	d.conn.Exec(`ALTER TABLE hera_bindings ADD COLUMN tokens_output INTEGER NOT NULL DEFAULT 0`)         //nolint:errcheck
 	d.conn.Exec(`ALTER TABLE hera_bindings ADD COLUMN cost_usd_accrued REAL NOT NULL DEFAULT 0`)         //nolint:errcheck
 	// Empty records use the legacy binding-end reason until they are settled.
-	d.conn.Exec(`ALTER TABLE hera_bindings ADD COLUMN nuke_reclaim TEXT NOT NULL DEFAULT ''`)           //nolint:errcheck
-	d.conn.Exec(`ALTER TABLE hera_bindings ADD COLUMN resident_reclaim_lease TEXT NOT NULL DEFAULT ''`) //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_bindings ADD COLUMN nuke_reclaim TEXT NOT NULL DEFAULT ''`)                         //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_bindings ADD COLUMN resident_reclaim_lease TEXT NOT NULL DEFAULT ''`)               //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_orchestrators ADD COLUMN solo_task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE`) //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_roles ADD COLUMN promoted_task_board INTEGER NOT NULL DEFAULT 0`)                   //nolint:errcheck
 
 	ddl := `
 		CREATE TABLE IF NOT EXISTS hera_orchestrators (
@@ -631,17 +633,20 @@ func (d *DB) createHeraTables() error {
 			-- active/backlog/blocked/done, default active. Wholly separate from
 			-- pinned_at/archived_at and from any role's hera_role_status; see
 			-- db.HeraKanbanStatus. No CHECK constraint (see the ALTER comment above).
-			kanban_status TEXT NOT NULL DEFAULT 'active'
+			kanban_status TEXT NOT NULL DEFAULT 'active',
+			solo_task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE
 		);
 		-- Partial unique on name scoped to active rows: an archived orchestrator
 		-- may coexist with a fresh active row of the same name (Hera migration 0003).
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_hera_orch_active_name ON hera_orchestrators(name) WHERE archived_at IS NULL;
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_hera_orch_solo_task ON hera_orchestrators(solo_task_id) WHERE solo_task_id IS NOT NULL;
 		CREATE INDEX IF NOT EXISTS idx_hera_orch_archived ON hera_orchestrators(archived_at);
 		CREATE INDEX IF NOT EXISTS idx_hera_orch_pinned   ON hera_orchestrators(pinned_at);
 		CREATE INDEX IF NOT EXISTS idx_hera_orch_nuked    ON hera_orchestrators(nuked_at);
 
 		CREATE TABLE IF NOT EXISTS hera_roles (
 			id              INTEGER PRIMARY KEY,
+			promoted_task_board INTEGER NOT NULL DEFAULT 0,
 			orchestrator_id INTEGER NOT NULL REFERENCES hera_orchestrators(id) ON DELETE CASCADE,
 			name            TEXT NOT NULL,
 			kind            TEXT NOT NULL CHECK (kind IN ('coordinator','worker','freelance')),

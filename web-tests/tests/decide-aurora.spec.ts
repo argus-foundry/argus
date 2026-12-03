@@ -19,7 +19,7 @@ const fyi = { id: 21, kind: 'fyi', updated_at: 'revision', subject: 'The release
 const action = { id: 31, kind: 'action', updated_at: 'revision', subject: 'Verify the upgrade path', body: 'Run the smoke suite.', command: 'make test' };
 const todo = { id: 41, kind: 'todo', updated_at: 'revision', subject: 'Revisit the rollout checklist', body: 'Update the checklist after the pilot.' };
 
-async function openBoard(page: Page, items = [decision, { ...decision, id: 12, subject: 'Set the pilot window' }, fyi, action, todo]) {
+async function openBoard(page: Page, items = [decision, { ...decision, id: 12, subject: 'Set the pilot window' }, fyi, action, todo], owner: 'coordinator' | 'task' = 'coordinator') {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -29,8 +29,8 @@ async function openBoard(page: Page, items = [decision, { ...decision, id: 12, s
     if (path === '/decide') return route.fulfill({ contentType: 'text/html', body: shell });
     if (path.endsWith('/decision-session')) return route.fulfill({ json: { session: 'fixture', initial_role_id: 1 } });
     if (path.endsWith('/decision-navigation')) return route.fulfill({ json: { roles: [
-      { role_id: 1, orchestrator: 'Workspace release', coordinator: 'Release coordinator', decisions: count('decision'), fyis: count('fyi'), actions: count('action'), todos: count('todo') },
-      { role_id: 2, parent_role_id: 1, orchestrator: 'Desktop QA', coordinator: 'QA coordinator', decisions: 0, fyis: 0 },
+      { role_id: 1, ...(owner === 'task' ? { owner_kind: 'task', task_name: 'Workspace release' } : { orchestrator: 'Workspace release', coordinator: 'Release coordinator' }), decisions: count('decision'), fyis: count('fyi'), actions: count('action'), todos: count('todo') },
+      ...(owner === 'task' ? [] : [{ role_id: 2, parent_role_id: 1, orchestrator: 'Desktop QA', coordinator: 'QA coordinator', decisions: 0, fyis: 0 }]),
     ] } });
     if (path.endsWith('/decide-items')) return route.fulfill({ json: { items: path.includes('/roles/1/') ? items : [] } });
     throw new Error('Unexpected fixture request ' + path);
@@ -100,10 +100,11 @@ test('tab shortcuts wrap over populated kinds and skip zero open counts', async 
   expect(errors).toEqual([]);
 });
 
-test('start keeps the todo open and retries a lost response after reload', async ({ page }) => {
+for (const owner of ['coordinator', 'task'] as const) test(`start keeps the ${owner} todo open and retries a lost response after reload`, async ({ page }) => {
   const items = [{ ...todo, trigger_pending: true, trigger: 'after release' }];
   const requests: unknown[] = [];
-  await openBoard(page, items);
+  await openBoard(page, items, owner);
+  if (owner === 'task') await expect(page.locator('#desktop-nav [data-role="1"]')).toHaveAttribute('aria-label', /Workspace release,/);
   const started = { ...items[0], started_at: '2026-12-02T00:00:00Z', updated_at: 'started-revision' };
   await page.route('**/fyi-actions', route => {
     const [action] = route.request().postDataJSON().actions;
@@ -117,6 +118,7 @@ test('start keeps the todo open and retries a lost response after reload', async
 
   await tab(page, 'Todos, 1 open').click();
   const card = page.locator('#decision-41');
+  if (owner === 'task') await expect(card.getByRole('button', { name: 'Start it', exact: true })).toHaveAttribute('data-tip', /task agent/);
   await card.getByRole('button', { name: 'Start it', exact: true }).click();
   await expect(card.locator('.fold-answer')).toHaveText('Start it');
   await expect(tab(page, 'Todos, 1 open')).toBeVisible();

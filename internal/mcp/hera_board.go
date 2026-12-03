@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -12,6 +14,57 @@ type boardStore interface {
 	UpdateHeraBoardItem(int64, int64, string, string, string, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
 	ResolveHeraBoardItem(int64, int64, string, string) error
 	ListHeraBoardItems(int64, bool) ([]*db.HeraBoardItem, error)
+}
+
+type taskBoardStore interface {
+	HeraTaskBoard(string) (*db.HeraBinding, error)
+	HeraTaskBoardInbox(string) (*db.HeraBinding, error)
+	PostHeraTaskBoardItem(string, string, string, string, db.HeraBoardMetadataPatch, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
+}
+
+func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox bool) (*callerRoleResult, error) {
+	if scope != "" && (scope != "task" || orchestrator != "") {
+		return nil, fmt.Errorf("scope must be task and cannot be combined with orchestrator")
+	}
+	if scope == "" {
+		caller, err := s.resolveCallerRole(cwd, orchestrator)
+		if !errors.Is(err, errHeraUnbound) || orchestrator != "" {
+			return caller, err
+		}
+	}
+	store, ok := s.heraStore.(taskBoardStore)
+	if !ok {
+		return nil, errHeraUnbound
+	}
+	task, err := s.resolveTask("", cwd)
+	if err != nil {
+		return nil, err
+	}
+	binding, err := store.HeraTaskBoard(task.ID)
+	if inbox && scope == "task" {
+		binding, err = store.HeraTaskBoardInbox(task.ID)
+	}
+	if errors.Is(err, db.ErrHeraNotFound) {
+		if inbox {
+			return nil, errHeraUnbound
+		}
+		if scope == "task" || task.Archived || task.Kind != "" {
+			return nil, db.ErrHeraBoardNotFound
+		}
+		return &callerRoleResult{task: task}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	role, err := s.heraStore.HeraRole(binding.RoleID)
+	if err != nil {
+		return nil, err
+	}
+	return &callerRoleResult{task: task, role: role, binding: binding}, nil
+}
+
+func (s *Server) resolveBoardInbox(cwd, orchestrator, scope string) (*callerRoleResult, error) {
+	return s.resolveBoardCaller(cwd, orchestrator, scope, true)
 }
 
 type boardMetadataStore interface {
@@ -40,9 +93,9 @@ func boardToolDefs() []Tool {
 		case "resolve":
 			required = append(required, "id")
 		}
-		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Coordinator-only human attention board: " + verb + " items owned by your coordinator role. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits mark unread. update replaces kind, subject and body; list defaults to open items and supports an optional kind filter. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance, InputSchema: map[string]interface{}{
+		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Human attention board: " + verb + " items owned by your task or coordinator role. A standalone task creates its board on the first successful post. Use scope=task to select a task board separately from a team. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits mark unread. update replaces kind, subject and body; list defaults to open items and supports an optional kind filter. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance, InputSchema: map[string]interface{}{
 			"type": "object", "required": required, "properties": map[string]interface{}{
-				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "id": map[string]string{"type": "integer"},
+				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "scope": boardScopeSchema(), "id": map[string]string{"type": "integer"},
 				"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},
 				"recommended": map[string]string{"type": "string"}, "reason": map[string]string{"type": "string"},
 				"kind": map[string]interface{}{"type": "string", "enum": []string{"decision", "fyi", "action", "todo"}}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
@@ -57,6 +110,10 @@ func boardToolDefs() []Tool {
 	return out
 }
 
+func boardScopeSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []string{"task"}, "description": "Select the current task's own board or board inbox. Omit orchestrator when using this option."}
+}
+
 func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string) *Response {
 	if !s.heraEnabled() {
 		return toolError(id, "hera not configured")
@@ -68,11 +125,11 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	if p.Cwd == "" {
 		return toolError(id, "cwd is required")
 	}
-	caller, err := s.resolveCallerRole(p.Cwd, p.Orchestrator)
+	caller, err := s.resolveBoardCaller(p.Cwd, p.Orchestrator, p.Scope, false)
 	if err != nil {
 		return toolError(id, err.Error())
 	}
-	if caller.role.Kind != db.HeraKindCoordinator {
+	if caller.role != nil && caller.role.Kind != db.HeraKindCoordinator {
 		// The builtin hera-remind-me skill matches this exact text to detect a
 		// worker/freelance caller and relay via hera_send; reword both together.
 		return toolError(id, "board tools require a coordinator binding; report to your coordinator")
@@ -80,6 +137,15 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	store, ok := s.heraStore.(boardStore)
 	if !ok {
 		return toolError(id, "board store unavailable")
+	}
+	if verb == "list" && p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" {
+		return toolError(id, "invalid board kind")
+	}
+	if caller.role == nil && verb != "post" {
+		if verb == "list" {
+			return toolResult(id, "[]")
+		}
+		return toolError(id, db.ErrHeraBoardNotFound.Error())
 	}
 	var structure []*db.HeraBoardStructure
 	if p.Options != nil {
@@ -97,6 +163,9 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		}
 		structure = append(structure, v)
 	} else if p.Recommended != nil || p.Reason != nil {
+		if caller.role == nil {
+			return toolError(id, "recommendation requires options")
+		}
 		items, e := store.ListHeraBoardItems(caller.role.ID, false)
 		if e != nil {
 			return toolError(id, "board unavailable")
@@ -126,12 +195,22 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	if metadata && (verb == "post" || verb == "update") && !workOK {
 		return toolError(id, "board metadata store unavailable")
 	}
+	var roleID int64
+	if caller.role != nil {
+		roleID = caller.role.ID
+	}
 	switch verb {
 	case "post":
-		if metadata {
-			result, err = workStore.PostHeraBoardItemWithMetadata(caller.role.ID, p.Kind, p.Subject, p.Body, patch, structure...)
+		if caller.role == nil {
+			var item *db.HeraBoardItem
+			item, err = s.heraStore.(taskBoardStore).PostHeraTaskBoardItem(caller.task.ID, p.Kind, p.Subject, p.Body, patch, structure...)
+			if err == nil {
+				roleID, result = item.RoleID, item
+			}
+		} else if metadata {
+			result, err = workStore.PostHeraBoardItemWithMetadata(roleID, p.Kind, p.Subject, p.Body, patch, structure...)
 		} else {
-			result, err = store.PostHeraBoardItem(caller.role.ID, p.Kind, p.Subject, p.Body, structure...)
+			result, err = store.PostHeraBoardItem(roleID, p.Kind, p.Subject, p.Body, structure...)
 		}
 	case "update":
 		if metadata {
@@ -150,9 +229,6 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		}
 		result = "resolved"
 	case "list":
-		if p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" {
-			return toolError(id, "invalid board kind")
-		}
 		var items []*db.HeraBoardItem
 		items, err = store.ListHeraBoardItems(caller.role.ID, p.IncludeResolved)
 		if p.Kind != "" {
@@ -167,10 +243,10 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		result = items
 	}
 	if err != nil {
-		uxlog.Log("[board] MCP %s failed role=%d: %v", verb, caller.role.ID, err)
+		uxlog.Log("[board] MCP %s failed role=%d: %v", verb, roleID, err)
 		return toolError(id, err.Error())
 	}
-	uxlog.Log("[board] MCP %s succeeded role=%d", verb, caller.role.ID)
+	uxlog.Log("[board] MCP %s succeeded role=%d", verb, roleID)
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return toolError(id, err.Error())
@@ -181,6 +257,7 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 type boardToolParams struct {
 	Cwd             string                `json:"cwd"`
 	Orchestrator    string                `json:"orchestrator"`
+	Scope           string                `json:"scope"`
 	ID              int64                 `json:"id"`
 	Kind            string                `json:"kind"`
 	Subject         string                `json:"subject"`

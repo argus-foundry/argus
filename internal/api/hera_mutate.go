@@ -79,8 +79,23 @@ func (s *Server) heraKindHandler(orch bool, fn func(w http.ResponseWriter, r *ht
 		if !ok {
 			return
 		}
-		fn(w, r, heraTarget{orch: orch, id: id})
+		if s.heraTeamTarget(w, id, orch) {
+			fn(w, r, heraTarget{orch: orch, id: id})
+		}
 	}
+}
+
+func (s *Server) heraTeamTarget(w http.ResponseWriter, id int64, orch bool) bool {
+	solo, err := s.db.IsHeraTaskBoardTarget(id, orch)
+	if err != nil {
+		heraErr(w, "team target lookup", err)
+		return false
+	}
+	if solo {
+		writeErr(w, http.StatusNotFound, "team target not found", nil)
+		return false
+	}
+	return true
 }
 
 func (s *Server) handleHeraArchive(archive bool) func(http.ResponseWriter, *http.Request, heraTarget) {
@@ -176,7 +191,7 @@ func (s *Server) handleHeraRename(w http.ResponseWriter, r *http.Request, t hera
 
 func (s *Server) handleHeraRoleStatus(w http.ResponseWriter, r *http.Request) {
 	id, ok := heraPathID(w, r)
-	if !ok {
+	if !ok || !s.heraTeamTarget(w, id, false) {
 		return
 	}
 	var body struct {

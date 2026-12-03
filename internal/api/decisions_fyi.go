@@ -46,13 +46,13 @@ func (s *Server) handleAggregateDecisionLink(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var role int64
-	if len(rows) > 0 {
-		role = rows[0].RoleID
-	}
 	for _, row := range rows {
 		if row.Decisions+row.FYIs+row.Actions+row.Todos > 0 {
 			role = row.RoleID
 			break
+		}
+		if role == 0 && row.Deferred > 0 {
+			role = row.RoleID
 		}
 	}
 	ticket, expires, err := s.decisions.mint(role, false)
@@ -93,6 +93,10 @@ func (s *Server) handleFYIActions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results, err := s.db.FYIHeraBoardItems(role, p.Actions)
+	if errors.Is(err, db.ErrHeraBoardNotFound) {
+		writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
+		return
+	}
 	if err != nil {
 		uxlog.Log("[decide] FYI batch failed role=%d", role)
 		writeErr(w, 500, "FYI actions unavailable", nil)

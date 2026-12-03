@@ -71,6 +71,8 @@ const (
 	ActAgentArtifacts Action = "agent.artifacts"
 	ActAgentSession   Action = "agent.session"
 	ActAgentOpenPR    Action = "agent.open_pr"
+	ActAgentTaskBoard Action = "agent.task_board"
+	ActAgentDecide    Action = "agent.task_decide"
 	ActAgentZoom      Action = "agent.zoom"
 	ActAgentCopy      Action = "agent.copy"
 	// ActAgentRerender (resize-without-restart) runs the size-drift kick on
@@ -169,6 +171,10 @@ const (
 	ActBoardTabNext      Action = "hera_board.tab_next"
 )
 
+func optionalAgentBoardAction(ctx Context, act Action) bool {
+	return ctx == CtxAgent && (act == ActAgentTaskBoard || act == ActAgentDecide)
+}
+
 // defaultSpecs is THE source of truth for argus's built-in bindings, mirroring
 // the historical hardcoded literals. config.Keybindings carries overrides only.
 var defaultSpecs = map[Context]map[Action]string{
@@ -246,8 +252,10 @@ var actionLabels = map[Action]string{
 	ActAgentLinks: "link picker", ActAgentSession: "switch Claude session",
 	ActAgentArtifacts: "view task artifacts",
 	ActAgentOpenPR:    "open PR", ActAgentZoom: "toggle single-pane (zoom)", ActAgentCopy: "copy staged text",
-	ActAgentRerender: "re-render (twice to force)",
-	ActAgentPaneLeft: "focus pane left", ActAgentPaneRight: "focus pane right",
+	ActAgentTaskBoard: "toggle task board",
+	ActAgentDecide:    "open task board in Decide",
+	ActAgentRerender:  "re-render (twice to force)",
+	ActAgentPaneLeft:  "focus pane left", ActAgentPaneRight: "focus pane right",
 	ActAgentTaskPrev: "previous task", ActAgentTaskNext: "next task",
 	ActAgentScrollUp: "scroll up", ActAgentScrollDown: "scroll down",
 	ActAgentScrollPgUp: "scroll page up", ActAgentScrollPgDn: "scroll page down", ActAgentScrollEnd: "scroll to bottom",

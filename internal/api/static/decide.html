@@ -86,7 +86,8 @@ body.panel-open .page-layout { grid-template-columns: 232px minmax(0, 1fr) 300px
 .rail-heading { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 8px; font: 600 11px/1.4 var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 
 .rail-row { position: relative; width: 100%; min-height: 34px; display: flex; align-items: center; gap: 8px; margin: 1px 0; padding: 6px 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-2); font: 500 13px/1.3 var(--body); text-align: left; cursor: pointer; }
-.rail-row:hover { background: var(--hover); color: var(--ink); }
+.rail-row:not(.rail-context):hover { background: var(--hover); color: var(--ink); }
+.rail-row.rail-context { cursor: default; color: var(--muted); font-weight: 600; }
 .rail-row[aria-current="true"] { background: rgba(255,255,255,.07); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 30px -10px var(--accent); font-weight: 600; }
 .rail-row[aria-current="true"]::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--grad); box-shadow: 0 0 12px var(--accent); }
 .rail-row.empty { color: var(--faint); }
@@ -468,7 +469,7 @@ globalThis.BoardDecisions = (() => {
   'use strict';
   const ticket=new URLSearchParams(location.hash.slice(1)).get('t');
   if(location.hash)history.replaceState(null,'',location.pathname+location.search);
-  const query=new URLSearchParams(location.search),focus=Number(query.get('focus'));
+  const query=new URLSearchParams(location.search),focus=Number(query.get('focus')),requestedRole=Number(query.get('role'));
   const $=id=>document.getElementById(id),L=globalThis.BoardDecisions;
   const storage={read(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}},save(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{if(!finished)$('summary').textContent='Draft storage unavailable. Copy responses before leaving.';}}};
   const sessionKey='board-decision-session',draftKey='board-responses';
@@ -501,7 +502,10 @@ globalThis.BoardDecisions = (() => {
     }
   }
   const rowFor=role=>rows.find(r=>r.role_id===role);
-  const labelFor=role=>{const r=rowFor(role)||Object.values(records).find(r=>r.role===role);return r?`${r.orchestrator} / ${r.coordinator}`:`Coordinator ${role}`;};
+  const boardName=row=>row?.owner_kind==='task'?row.task_name:row?.orchestrator;
+  const boardAgent=role=>rowFor(role)?.owner_kind==='task'?'task agent':'coordinator';
+  const boardWorkTip=(role,action)=>TIPS[action]?.replace('coordinator',boardAgent(role));
+  const labelFor=role=>{const r=rowFor(role)||Object.values(records).find(r=>r.role===role);return r?.owner_kind==='task'?r.task_name:r?`${r.orchestrator} / ${r.coordinator}`:`Board ${role}`;};
   const draft=()=>({choice:'',action:'',note:'',annotations:[]});
   const anns=r=>Array.isArray(r.draft.annotations)?r.draft.annotations:[];
   const toolbar=$('selection-toolbar'),sheet=$('annotation-sheet');
@@ -641,9 +645,11 @@ globalThis.BoardDecisions = (() => {
     $('submit-close').disabled=$('submit').disabled;
     $('submit').querySelector('.label').textContent=busy?'Sending…':'Submit';
     $('submit-close').querySelector('.label').textContent=busy?'Sending…':'Submit & close';
-    $('queued-description').textContent=invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'coordinator':'coordinators'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
+    $('queued-description').textContent=invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
   }
   const total=row=>(row.decisions||0)+(row.fyis||0)+(row.actions||0)+(row.todos||0);
+  const firstBoard=()=>rows.find(row=>total(row)>0)||rows.find(row=>row.deferred>0);
+  const selectableRows=()=>rows.filter(row=>row.role_id===selected||total(row)>0||row.deferred>0);
   // Retry and attention states stay visible even when they still carry a draft.
   const foldable=r=>!r.recovery&&!r.closed&&!r.unavailable&&!r.draft.sent&&!attention(r)&&L.valid(r.item,r.draft);
   const settles=r=>foldable(r)&&(r.item.kind==='decision'?!!r.draft.choice:!['comment','start'].includes(r.draft.action));
@@ -670,23 +676,38 @@ globalThis.BoardDecisions = (() => {
     }
   }
   function drawNav(){
+    const boards=selectableRows(),selectable=new Set(boards.map(row=>row.role_id)),retained=new Set(selectable);
+    for(const row of boards){
+      for(let parent=rowFor(row.parent_role_id);parent&&!retained.has(parent.role_id);parent=rowFor(parent.parent_role_id)){
+        retained.add(parent.role_id);
+      }
+    }
+    const visible=rows.filter(row=>retained.has(row.role_id));
     for(const id of ['desktop-nav','phone-nav']){
       const nav=$(id);nav.replaceChildren();
-      for(const row of rows){
+      let taskHeading=false;
+      for(const row of visible){
+        if(row.owner_kind==='task'&&!taskHeading){nav.append(el('h3','rail-heading','Tasks'));taskHeading=true;}
+        let depth=0,parent=row.parent_role_id,seen=new Set();while(parent&&!seen.has(parent)){seen.add(parent);depth++;parent=rowFor(parent)?.parent_role_id;}
+        if(!selectable.has(row.role_id)){
+          const header=el('h3','rail-row rail-context');header.append(el('span','row-name',boardName(row)));
+          header.style.paddingLeft=`${10+depth*16}px`;header.dataset.role=row.role_id;
+          nav.append(header);
+          continue;
+        }
         const counts=L.TABS.map(kind=>[kind,countOf(row,kind)]),n=counts.some(([,count])=>count>0);
         const b=button('',()=>{visit(row.role_id);if($('drawer').open)closeDrawer();},`rail-row${!n?' empty':''}`);
-        let depth=0,parent=row.parent_role_id,seen=new Set();while(parent&&!seen.has(parent)){seen.add(parent);depth++;parent=rowFor(parent)?.parent_role_id;}
         const summary=counts.map(([kind,count])=>`${count} ${kind==='fyi'?'FYIs':TAB_LABEL[kind].toLowerCase()}`).join(', ');
-        b.style.paddingLeft=`${10+depth*16}px`;b.dataset.role=row.role_id;b.setAttribute('aria-current',String(selected===row.role_id));b.setAttribute('aria-label',`${row.orchestrator} / ${row.coordinator}, ${summary}`);
+        b.style.paddingLeft=`${10+depth*16}px`;b.dataset.role=row.role_id;b.setAttribute('aria-current',String(selected===row.role_id));b.setAttribute('aria-label',`${labelFor(row.role_id)}, ${summary}`);
         if(depth)b.append(el('span','row-branch','↳'));
-        b.append(el('span','row-name',row.orchestrator));
-        b.dataset.tip=`${row.coordinator} · ${summary}`;
+        b.append(el('span','row-name',boardName(row)));
+        b.dataset.tip=`${row.owner_kind==='task'?row.task_name:row.coordinator} · ${summary}`;
         if(n){const badges=el('span','row-counts');for(const [kind,count] of counts)if(count)badges.append(badge(kind,count));b.append(badges);}
         if(queued().some(r=>r.role===row.role_id)||Object.values(records).some(r=>r.role===row.role_id&&attention(r))){const dot=el('span','queued-dot');dot.setAttribute('aria-label','Queued response or needs another look');b.append(dot);}
         nav.append(b);
       }
     }
-    $('drawer-trigger').textContent=`${rowFor(selected)?.orchestrator||'Coordinators'} ▾`;
+    $('drawer-trigger').textContent=`${boardName(rowFor(selected))||'Boards'} ▾`;
   }
   function browse(role,kind){
     if(busy)return;
@@ -759,7 +780,7 @@ globalThis.BoardDecisions = (() => {
         const ob=el('div','opt-body'),head=el('div','opt-head');head.append(o.id==='other'?el('span','opt-label',o.label):selectable(r,`options.${o.id}.label`,fmt('span','opt-label',o.label)));ob.append(head);
         if(o.summary)ob.append(selectable(r,`options.${o.id}.summary`,fmt('div','',o.summary)));for(const [k,v]of [['Upside',o.upside],['Downside',o.downside]])if(v){const trade=el('div','trade');trade.append(el('span',k==='Upside'?'k up':'k down',k),selectable(r,`options.${o.id}.${k.toLowerCase()}`,fmt('span','',v)));ob.append(trade);}
 
-        if(o.id===i.structured.recommended&&i.structured.reason){const why=el('div','why');why.append(el('span','','Why the coordinator recommends it: '),selectable(r,'reason',fmt('span','',i.structured.reason)));ob.append(why);}
+        if(o.id===i.structured.recommended&&i.structured.reason){const why=el('div','why');why.append(el('span','',`Why the ${boardAgent(r.role)} recommends it: `),selectable(r,'reason',fmt('span','',i.structured.reason)));ob.append(why);}
         const k=el('span','kbd opt-key',String(n+1));k.setAttribute('aria-hidden','true');k.dataset.tip=`Press ${n+1} to pick this option`;
         const side=el('span','opt-side');if(o.id===i.structured.recommended)side.append(el('span','pill rec-pill','Recommended'));side.append(k);label.append(input,ob,side);options.append(label);
       }
@@ -771,16 +792,16 @@ globalThis.BoardDecisions = (() => {
     if(done){
       const actions=el('div','fyi-actions');
       for(const action of (i.kind==='todo'?['done','dropped','start']:['done'])){
-        const b=button(ACTION_LABEL[action],()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?'':action;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=TIPS[action];actions.append(b);
+        const b=button(ACTION_LABEL[action],()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?'':action;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=boardWorkTip(r.role,action);actions.append(b);
       }
-      card.append(actions,el('p','subtle',TIPS[d.action]||'Nothing is run or sent until you choose and submit.'));
+      card.append(actions,el('p','subtle',boardWorkTip(r.role,d.action)||'Nothing is run or sent until you choose and submit.'));
     }
     if(i.kind==='fyi'){
       const actions=el('div','fyi-actions');
       for(const [action,name]of [['comment','Comment'],['dismiss','Dismiss'],['comment_and_dismiss','Comment and dismiss']]){
         const b=button(name,()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?'':action;if(d.action==='dismiss'&&anns(r).length)d.action='comment_and_dismiss';delete d.implicit;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=TIPS[action];actions.append(b);
       }
-      card.append(actions,el('p','subtle',d.action==='dismiss'?'Dismiss silently. No coordinator message.':d.action==='comment'?'Send feedback. This FYI stays open.':d.action==='comment_and_dismiss'?'Send feedback and dismiss this FYI.':'Typing alone does not queue feedback. Choose an action.'));
+      card.append(actions,el('p','subtle',d.action==='dismiss'?'Dismiss silently. No message is sent.':d.action==='comment'?'Send feedback. This FYI stays open.':d.action==='comment_and_dismiss'?'Send feedback and dismiss this FYI.':'Typing alone does not queue feedback. Choose an action.'));
     }
     if(d.stale){const recovery=el('section','annotation-card');recovery.append(el('strong','','Stale draft — review before sending'),el('p','',d.stale.note||''));for(const a of d.stale.annotations||[])recovery.append(el('blockquote','',a.quote),el('p','',a.comment));recovery.append(button('Remove stale draft',()=>{delete d.stale;persist();render();}),button('Copy stale draft',async()=>{const text=JSON.stringify(d.stale,null,2);try{await navigator.clipboard.writeText(text);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}}));card.append(recovery);}
     if(d.sent&&!attention(r))card.append(el('p','hint','Result unconfirmed. Retry this exact response before editing it.'));
@@ -811,9 +832,9 @@ globalThis.BoardDecisions = (() => {
     if(screen==='review')renderReview(main);
     else {
       const row=rowFor(selected),lede=el('section','lede');main.append(lede);
-      if(!row){lede.append(el('h1','','No visible coordinators'),el('p','intro','Return to Argus or refresh when a coordinator is available.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
+      if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Return to Argus or refresh when a board is available.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
       else {
-        lede.append(el('p','eyebrow',row.coordinator),el('h1','',row.orchestrator),el('p','subtle','Pick responses to queue. Anything you leave alone stays open.'));
+        lede.append(el('p','eyebrow',row.owner_kind==='task'?'Task':row.coordinator),el('h1','',boardName(row)),el('p','subtle','Pick responses to queue. Anything you leave alone stays open.'));
         const stat=el('div','hero-stat');stat.setAttribute('role','status');lede.append(stat);
         const byItem=new Map(Object.values(records).filter(r=>r.role===selected&&!r.closed&&!r.unavailable&&(showDeferred||!r.item.deferred_at)&&r.item.kind===tab).map(r=>[r.item,r])),visible=L.order([...byItem.keys()]).map(item=>byItem.get(item));
         const bar=el('div','toolbar'),tabs=el('div','tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Board items');
@@ -828,7 +849,7 @@ globalThis.BoardDecisions = (() => {
         if(tab==='decision'&&visible.some(r=>r.item.structured?.recommended&&!r.draft.choice)){const b=button('Take the recommendations',()=>{clearNotice();for(const r of visible)if(!r.draft.choice&&r.item.structured?.recommended&&!r.draft.sent){r.draft.choice=r.item.structured.recommended;r.attention=false;r.status='';}persist();render();});b.disabled=busy;b.dataset.tip='Queue the coordinator’s recommended option on every unanswered decision here';b.dataset.keys='⇧ R';b.dataset.act='take-all';bar.append(b);}
         main.append(bar);
         if(submitNotice&&submitNotice.role===selected&&submitNotice.tab===tab){const note=el('section',`submit-note${visible.length?' compact':''}`);note.setAttribute('role','status');note.append(el(visible.length?'strong':'h2','',submitNotice.failed?(submitNotice.sent?'Responses sent to Argus':'Responses need another look'):'Answers sent to Argus'),el('p','subtle',submitNotice.failed?`${submitNotice.sent} sent · ${submitNotice.failed} needs another look`:'Your responses have been sent.'));main.append(note);}
-        if(!visible.length&&!submitNotice){const empty=el('section','decision empty-state');empty.append(el('h2','',total(row)?`No open ${TAB_LABEL[tab].toLowerCase()}`:`Nothing open for ${row.orchestrator}`),el('p','subtle',total(row)?'Try another tab, or show deferred items.':'This coordinator has nothing waiting on you.'));main.append(empty);}
+        if(!visible.length&&!submitNotice){const empty=el('section','decision empty-state');empty.append(el('h2','',total(row)?`No open ${TAB_LABEL[tab].toLowerCase()}`:`Nothing open for ${boardName(row)}`),el('p','subtle',total(row)?'Try another tab, or show deferred items.':'This board has nothing waiting on you.'));main.append(empty);}
         for(const r of visible)renderCard(main,r);
       }
     }
@@ -848,8 +869,8 @@ globalThis.BoardDecisions = (() => {
       if(r.item.updated_at!==current.item.updated_at&&!r.draft.sent){r.draft={...draft(),note:r.draft.note,...(anns(r).length?{stale:{revision:r.item.updated_at,note:r.draft.note,annotations:anns(r)}}:r.draft.stale?{stale:r.draft.stale}:{})};r.attention=true;r.status='Item changed. Your note is kept; choose your response again.';}
       if(!r.draft.sent)r.item=current.item;r.closed=false;
     }
-    for(const [k,b]of latest){if(!records[k])records[k]={role:b.role,coordinator:b.coordinator,orchestrator:b.orchestrator,item:b.item,draft:draft()};}
-    if(!rowFor(selected))selected=rows.find(total)?.role_id||rows[0]?.role_id||0;
+    for(const [k,b]of latest){if(!records[k])records[k]={role:b.role,coordinator:b.coordinator,orchestrator:b.orchestrator,owner_kind:b.owner_kind,task_name:b.task_name,item:b.item,draft:draft()};}
+    if(!rowFor(selected))selected=firstBoard()?.role_id||0;
     persist();pending=null;$('updates').hidden=true;render();
   }
   async function deferItem(r){
@@ -1007,7 +1028,7 @@ globalThis.BoardDecisions = (() => {
     if(mod&&e.key==='Enter'){if(e.target.closest?.('.annotation-composer'))return;e.preventDefault();const b=$(e.shiftKey?'submit-close':'submit');if(!b.disabled)b.click();return;}
     if(e.key==='Escape'&&L.editable(e.target)&&e.target.closest('#main')){e.preventDefault();e.target.blur();refold();activeCard()?.focus({preventScroll:true});applyKb();return;}
     if(busy||composer||getSelection()?.toString())return;
-    const nav=L.navigate(e,rows,selected,tab,hasOpen);
+    const nav=L.navigate(e,selectableRows(),selected,tab,hasOpen);
     if(nav){
       e.preventDefault();
       browse(nav.role,nav.tab);$('main').focus({preventScroll:true});return;
@@ -1049,6 +1070,7 @@ globalThis.BoardDecisions = (() => {
     else{let savedSession;try{savedSession=JSON.parse(sessionStorage.getItem(sessionKey));}catch{}session=savedSession?.session||'';selected=Number(savedSession?.initial_role_id)||0;}
     if(!session){expire();render();return;}
     const epoch=generation,next=await snapshot();if(finished||epoch!==generation)return;
+    if(next.rows.some(row=>row.role_id===requestedRole))selected=requestedRole;
     reconcile(next);const initial=Object.values(records).find(r=>r.role===selected&&r.item.id===focus&&!r.closed);
     const counts=rowFor(selected);tab=(counts&&countOf(counts,'decision')?'decision':'')||initial?.item.kind||(counts&&L.TABS.find(k=>countOf(counts,k)))||'decision';render();
     if(initial&&initial.item.kind===tab){const n=document.getElementById(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}

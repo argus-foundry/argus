@@ -119,6 +119,9 @@ func (d *DB) answerHeraBoardItems(roleID int64, answers []HeraBoardAnswer) ([]He
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if err := guardArchivedTaskBoard(tx, roleID); err != nil {
+		return nil, err
+	}
 	answers = append([]HeraBoardAnswer(nil), answers...)
 	sort.SliceStable(answers, func(i, j int) bool { return answers[i].ItemID < answers[j].ItemID })
 	results := make([]HeraBoardAnswerResult, 0, len(answers))

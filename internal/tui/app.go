@@ -102,6 +102,7 @@ type agentFocus int
 const (
 	focusTerminal agentFocus = iota
 	focusFiles
+	focusBoard
 )
 
 // App is the top-level tview application shell.
@@ -374,6 +375,7 @@ type App struct {
 	mode           viewMode
 	agentFocus     agentFocus
 	agentZen       bool // single-pane (zoom) mode: side panels collapsed to 0 width
+	taskBoard      taskBoardState
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
 	// Cmd+Left from the Hera rail can restore it. Main goroutine only; cleared
@@ -1080,10 +1082,12 @@ func (a *App) buildUI() {
 		a.agentLeftCol.ResizeItem(a.residentBox, a.residentBox.DesiredHeight(), 0)
 		a.forceRedraw("resident box height changed")
 	}
+	a.initTaskBoard()
 	a.agentPanels = tview.NewFlex().SetDirection(tview.FlexColumn).
 		AddItem(a.agentLeftCol, 0, 1, false).
 		AddItem(a.agentPane, 0, 3, false).
-		AddItem(a.filePanel, 0, 1, false)
+		AddItem(a.taskBoard.right, 0, 1, false)
+	a.agentPanels.SetDrawFunc(a.applyTaskBoardLayout)
 	// Apply the configured default agent-view layout at setup so the resting
 	// agentZen flag + panel proportions match the configured default before the
 	// first agent-view entry re-asserts them — otherwise the struct's zero-value
@@ -1118,7 +1122,10 @@ func (a *App) buildUI() {
 	}
 	a.heraPage.SetResidentBox(a.residentBox)
 	a.heraPage.SetBoardAuto(a.db.Config().UI.CoordinatorBoard)
+	a.heraPage.BoardIcons = a.db.Config().UI.ShowIcons
+	a.heraPage.BoardInFocus = taskBoardDisplayIndex(a.taskBoard.display) == 2
 	a.heraPage.Keys = a.activeKeymap
+	a.statusbar.BoardIndicator = a.boardAttentionChip
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
 			go a.mutateHeraBoard(d, roleID, itemID, updatedAt, false)
@@ -1137,6 +1144,8 @@ func (a *App) buildUI() {
 		a.heraPage.OnBoardComplete = func(item *db.HeraBoardItem, outcome string) {
 			go a.completeHeraBoardItem(d, item, outcome)
 		}
+		a.taskBoard.panel.Keys = a.activeKeymap
+		a.taskBoard.panel.OnStart = func(item *db.HeraBoardItem) { a.heraPage.OnBoardComplete(item, "start") }
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand
 		a.heraPage.OnApprovalDecision = func(item *db.HeraBoardItem, approve bool) { a.confirmResidentApproval(d, item, approve) }
@@ -1830,7 +1839,15 @@ func (a *App) onTick() {
 	// fields are protected by a.mu and don't touch tview widgets.
 	a.mu.Lock()
 	checkDaemon := a.daemonConnected && a.daemonClient != nil
+	boardTaskID := ""
+	if a.mode == modeAgent || a.tasksRailViewing {
+		boardTaskID = a.agentState.TaskID
+	}
 	a.mu.Unlock()
+	board, boardErr := a.readTaskBoard(boardTaskID)
+	if boardErr != nil {
+		uxlog.Log("[board] task snapshot failed task=%s: %v", boardTaskID, boardErr)
+	}
 
 	// All UI state modifications must run on the tview main goroutine.
 	// TaskListView (rows, cursor, expanded), preview panels, and agent pane
@@ -1891,6 +1908,9 @@ func (a *App) onTick() {
 		// QueueUpdateDraw closure), matching the keymap cache's threading.
 		a.refreshKeymap()
 		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
+		if boardErr == nil && taskID == boardTaskID {
+			a.applyTaskBoard(board)
+		}
 		a.refreshResidentTab()
 		a.pollResidentState()
 		a.pollResidentUnread()
@@ -4864,6 +4884,9 @@ func (a *App) handleCrossTabArrow(event *tcell.EventKey) bool {
 func (a *App) updateFocusIndicators() {
 	a.agentPane.SetFocused(a.agentFocus == focusTerminal)
 	a.filePanel.SetFocused(a.agentFocus == focusFiles)
+	if a.taskBoard.panel != nil {
+		a.taskBoard.panel.Focused = a.agentFocus == focusBoard
+	}
 }
 
 // clearAgentZen turns single-pane (zoom) mode off and restores the 1:3:1 agent
@@ -4875,7 +4898,7 @@ func (a *App) updateFocusIndicators() {
 func (a *App) clearAgentZen() {
 	a.agentZen = false
 	a.agentPanels.ResizeItem(a.agentLeftCol, 0, 1)
-	a.agentPanels.ResizeItem(a.filePanel, 0, 1)
+	a.agentPanels.ResizeItem(a.taskBoard.right, 0, 1)
 }
 
 // setAgentZen turns single-pane (zoom) mode on: the left column (attention bar
@@ -4894,8 +4917,8 @@ func (a *App) clearAgentZen() {
 func (a *App) setAgentZen() {
 	a.agentZen = true
 	a.agentPanels.ResizeItem(a.agentLeftCol, 0, 0)
-	a.agentPanels.ResizeItem(a.filePanel, 0, 0)
-	if a.agentFocus != focusTerminal {
+	a.agentPanels.ResizeItem(a.taskBoard.right, 0, 0)
+	if a.agentFocus == focusFiles {
 		a.agentFocus = focusTerminal
 		a.updateFocusIndicators()
 	}
@@ -4909,7 +4932,9 @@ func (a *App) setAgentZen() {
 // configured default before/after each agent-view session. Ctrl+Z still toggles
 // at runtime regardless of the default. Main goroutine only.
 func (a *App) applyDefaultAgentZen() {
-	if a.db.Config().UI.DefaultAgentZoom {
+	cfg := a.db.Config().UI
+	a.taskBoard.display, a.taskBoard.icons = cfg.TaskBoardDisplay, cfg.ShowIcons
+	if cfg.DefaultAgentZoom {
 		a.setAgentZen()
 	} else {
 		a.clearAgentZen()
@@ -4939,13 +4964,30 @@ func (a *App) toggleAgentZen() {
 // rightmost visible pane (files unzoomed, the lone terminal when zoomed)
 // instead hops to the Hera tab. Not while the diff view owns the keyboard.
 func (a *App) agentPaneRight() {
+	if a.taskBoard.open && (a.agentFocus == focusFiles || (a.agentZen && a.agentFocus == focusTerminal)) {
+		a.focusTaskBoard()
+		return
+	}
 	if a.crossTabArrows && !a.agentPane.InDiffMode() &&
-		(a.agentZen || a.agentFocus == focusFiles) {
+		(a.agentZen || a.agentFocus >= focusFiles) {
 		a.hopAgentViewToHera()
 		return
 	}
 	if !a.agentZen && a.agentFocus < focusFiles {
 		a.agentFocus++
+		a.updateFocusIndicators()
+	}
+}
+
+func (a *App) agentPaneLeft() {
+	if a.agentFocus == focusBoard {
+		next := focusFiles
+		if a.agentZen {
+			next = focusTerminal
+		}
+		a.leaveTaskBoardFocus(next)
+	} else if !a.agentZen && a.agentFocus == focusFiles {
+		a.agentFocus = focusTerminal
 		a.updateFocusIndicators()
 	}
 }
@@ -5005,6 +5047,10 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			a.updateFocusIndicators()
 			return nil
 		}
+		if a.agentFocus == focusBoard {
+			a.leaveTaskBoardFocus(focusTerminal)
+			return nil
+		}
 		if a.agentFocus == focusFiles {
 			a.agentFocus = focusTerminal
 			a.updateFocusIndicators()
@@ -5047,6 +5093,12 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 		case keymap.ActAgentOpenPR: // Open PR for the worktree's branch via gh
 			a.openPR()
 			return nil
+		case keymap.ActAgentTaskBoard:
+			a.toggleTaskBoard()
+			return nil
+		case keymap.ActAgentDecide:
+			a.openTaskBoardDecide()
+			return nil
 		case keymap.ActAgentZoom:
 			// Toggle single-pane (zoom) view: collapse/restore side panels.
 			// Intercepted here so it never reaches the PTY — otherwise Claude
@@ -5071,10 +5123,7 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			// Zoomed view is single-pane — the side panels are collapsed to zero
 			// width, so a pane switch would move focus to an invisible panel and
 			// silently swallow keys. Consume the key without changing panes.
-			if !a.agentZen && a.agentFocus > focusTerminal {
-				a.agentFocus--
-				a.updateFocusIndicators()
-			}
+			a.agentPaneLeft()
 			return nil
 		case keymap.ActAgentPaneRight:
 			a.agentPaneRight()
@@ -5101,6 +5150,10 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 	// Diff mode keys
 	if a.agentPane.InDiffMode() {
 		return a.handleDiffKey(event)
+	}
+	if a.agentFocus == focusBoard {
+		a.taskBoard.panel.HandleKey(event)
+		return nil
 	}
 
 	// File panel navigation
@@ -5880,6 +5933,7 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentFocus = focusTerminal
 	a.agentState.Reset(task.ID, task.Name)
 	a.mu.Unlock()
+	a.resetTaskBoard("")
 
 	if a.focusTracker != nil && task.ID != "" {
 		a.focusTracker.SetFocused(task.ID, true)
@@ -5944,6 +5998,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.agentFocus = focusTerminal
 	a.agentState.Reset(task.ID, task.Name)
 	a.mu.Unlock()
+	a.resetTaskBoard(initialTaskBoardID(task))
 	if a.focusTracker != nil {
 		// Clear focus on the prior task when navigating task-to-task inside
 		// agent view (navigateAgentTask), so a task we just left isn't
@@ -6103,6 +6158,9 @@ func (a *App) refreshAutoRerender() {
 // settings it keeps live.
 func (a *App) refreshTickConfig() {
 	cfg := a.db.Config()
+	a.taskBoard.display, a.taskBoard.icons = cfg.UI.TaskBoardDisplay, cfg.UI.ShowIcons
+	a.heraPage.BoardIcons = cfg.UI.ShowIcons
+	a.heraPage.BoardInFocus = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay) == 2
 	a.applyAutoRerender(cfg)
 	a.applyConfigWarning(cfg.ConfigFileError)
 }
