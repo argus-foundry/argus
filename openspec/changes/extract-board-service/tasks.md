@@ -1,23 +1,23 @@
-## 1. P0 — service core, REST and MCP
+## 1. P0 — Delphi core, REST and MCP
 
-- [ ] 1.1 Confirm repository, stack and initial deployment. In the service repo, define the versioned contract and conformance fixtures drawn from Argus's existing board and Decide specs.
+- [ ] 1.1 Confirm the `delphi` repository owner and visibility, stack, and initial deployment. Define Delphi's versioned contract and conformance fixtures drawn from Argus's existing board and Decide specs.
 - [ ] 1.2 Implement persisted board ownership, manual overrides, scoped credentials, and versioned type definitions with purpose descriptions discoverable through REST and MCP. Exercise cross-board denial and an installation with seven types.
 - [ ] 1.3 Implement revision-checked item operations, response batches, receipts, transactional notices and cursor-based replay. Cover stale responses, idempotency, restart and retention gaps.
 - [ ] 1.4 Implement agent MCP access and the generic hosted human board with scoped tickets, type-driven fields and inline response controls. Test browser auth boundaries, safe rendering and default plus custom types.
-- [ ] 1.5 Verify independent hosted deployment. Publish a versioned contract, operator setup and health-check instructions.
+- [ ] 1.5 Verify independent hosted deployment of the `delphi` binary. Document the versioned contract, operator setup and health checks.
 
 ## 2. P1 — Claude Code plugin and mod
 
 - [ ] 2.1 Build and install a fake-data Claude mod prototype for review of the counts band, inline pane and answer controls, including narrow terminals.
-- [ ] 2.2 Connect the approved mod to the hosted service and package MCP configuration, skills and board commands. Verify fresh install and hosted connectivity.
+- [ ] 2.2 Connect the approved mod to hosted Delphi and package MCP configuration, skills, and board commands in the `delphi` plugin. Verify fresh install and hosted connectivity.
 - [ ] 2.3 Implement idle wake and polling with safe composer gating, backoff, boot fencing and durable inbox catch-up. Exercise hot reload, busy/typed-input states and reconnect.
-- [ ] 2.4 Release through a marketplace and validate the approved Thanx distribution path and behavior with managed plugins.
+- [ ] 2.4 Validate the marketplace and approved Thanx distribution paths, including behavior with managed plugins. Prepare the plugin release.
 
 ## 3. P2 — standalone trials and release
 
 - [ ] 3.1 Package and document MCP pull for manually launched Codex and other agents through the bundled skill and supported host hooks. Verify turn-end and on-demand checks and document the next-pull behavior.
 - [ ] 3.2 Trial the standalone hosted browser, REST, generic MCP, Claude plugin/mod and manual Codex paths. Compare ownership modes and manual overrides. Choose the default installation and credential setup from the trial.
-- [ ] 3.3 Release the standalone product and review its trial results before starting the Argus integration plan.
+- [ ] 3.3 Check for trademark and naming collisions before any public release. Release standalone Delphi and the plugin, and review trial results before starting the Argus integration plan.
 
 ## 4. P3 — Argus integration and cutover planning
 

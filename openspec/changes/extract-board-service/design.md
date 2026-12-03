@@ -4,6 +4,8 @@ Hera stores coordinator and standalone task boards in Argus SQLite. MCP resolves
 
 Argus also uses board state in archive checks and FYI forwarding, computes Task evidence from local work links and PR state, and coordinates resident approval items with permission grants. Those dependencies determine the integration boundary. [Archive](../../../internal/db/hera_archive.go), [Task evidence](../../../internal/daemon/board_task_evidence.go), [resident approvals](../../../internal/db/resident_approval.go).
 
+The standalone product is Delphi. The name follows Argus, Hera, and Iris and refers to agents consulting a human for decisions. The binary and Claude Code plugin are named `delphi`, and the working repository name is `delphi`. The API uses board, item, and response terminology.
+
 ## Goals and non-goals
 
 - Let any agent post durable work and receive human feedback through a separately deployable service. Make REST, MCP and a hosted browser board available independently of Claude Code.
@@ -21,7 +23,7 @@ flowchart LR
     Agent[Generic agent] -->|MCP| Service
     Claude[Claude Code plugin and mod] -->|MCP and HTTP polling| Service
     Codex[Manually launched Codex] -->|Skills and MCP pull| Service
-    subgraph Board[Standalone board service]
+    subgraph Board[Delphi]
         Service[REST API, MCP and hosted UI]
         Service --> Store[(Boards, revisions, receipts and events)]
     end
@@ -31,7 +33,7 @@ flowchart LR
     Argus -->|Hera inbox, PTY and bridge| ArgusAgent
 ```
 
-Run the service as a long-lived process alongside Argus on loopback or on a reachable HTTPS host. It owns its own database and release lifecycle. Argus production uses HTTP in both deployments. In-process interfaces and test doubles are useful inside Argus for tests. A second embedded board engine would create competing stores and an extra cutover path. The daemon is the sole Argus board client and reads the endpoint and scoped integration credential from operator config.
+Run Delphi as a long-lived process alongside Argus on loopback or on a reachable HTTPS host. It owns its own database and release lifecycle. Argus production uses HTTP in both deployments. In-process interfaces and test doubles are useful inside Argus for tests. A second embedded board engine would create competing stores and an extra cutover path. The daemon is the sole Argus board client and reads the Delphi endpoint and scoped integration credential from operator config.
 
 ### API and access
 
@@ -134,7 +136,9 @@ Use the same fence for solo archive, restore and hard deletion. Hide access at l
 
 ### Distribution
 
-Release the service and deployment instructions from its own repository and publish a versioned Claude Code plugin through a marketplace. Include MCP configuration, skills, the board-specific mod, and setup for endpoint and credentials. Pin compatible service/plugin versions and verify the mod runtime version separately. Thanx installations require approved plugin sources such as `thanx-ai/*`. Distribute through an approved source or wait for approval, and test the wake path with the managed plugin active. Direct REST and MCP connectivity remain available where separately allowed by the installation's policy. [Claude Code managed settings](https://code.claude.com/docs/en/settings).
+Release the `delphi` binary and deployment instructions from the Delphi repository and publish the versioned `delphi` Claude Code plugin through a marketplace. Include MCP configuration, skills, the board-specific mod, and setup for endpoint and credentials. Pin compatible service/plugin versions and verify the mod runtime version separately. Thanx installations require approved plugin sources such as `thanx-ai/*`. Distribute through an approved source or wait for approval, and test the wake path with the managed plugin active. Direct REST and MCP connectivity remain available where separately allowed by the installation's policy. [Claude Code managed settings](https://code.claude.com/docs/en/settings).
+
+Before any public release, check trademark and naming collisions with Embarcadero's Delphi IDE and other Delphi products.
 
 ## Risks and trade-offs
 
@@ -155,6 +159,6 @@ Complete and use the standalone product first. Exercise the hosted browser and R
 
 ## Open questions
 
-- **Product and repository.** What are the product name, repository name and repository owner/location? Is the service public or private, and where should the approved Thanx plugin be published?
-- **Language and stack.** Use the lightest fit on Aaron's stack spectrum. The working recommendation is the Iris-style Go daemon pattern with SQLite and a small hosted web UI for a single installation. The web spectrum points to Next.js with shared Postgres for distributed use and Rails plus Next.js for production deployments serving other users. Is this a daemon with a single-installation UI in the first release, or does it need shared or production hosting from day one? Confirm whether the usual Node.js/TypeScript MCP convention warrants a distinct MCP entry point.
+- **Repository and distribution (decision #1283).** Who should own the `delphi` repository, should it be public or private, and where should the approved Thanx plugin be published?
+- **Language and stack (decision #1282).** Use the lightest fit on Aaron's stack spectrum. The working recommendation is the Iris-style Go daemon pattern with SQLite and a small hosted web UI for a single installation. The web spectrum points to Next.js with shared Postgres for distributed use and Rails plus Next.js for production deployments serving other users. Is this a daemon with a single-installation UI in the first release, or does it need shared or production hosting from day one? Confirm whether the usual Node.js/TypeScript MCP convention warrants a distinct MCP entry point.
 - **Standalone trial.** Which deployment and credential setup, ownership default and manual override setting work best after trying the standalone modes? Use trial results to settle the default install path before Argus integration.
