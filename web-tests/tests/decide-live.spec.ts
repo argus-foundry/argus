@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
+import { decideAssets } from './decide-stream-fixture';
 
 const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
 
@@ -13,9 +14,9 @@ function decision(id: number, subject: string) {
   };
 }
 
-async function openLiveBoard(page: Page) {
+async function openLiveBoard(page: Page, items = [decision(11, 'First decision'), decision(12, 'Second decision')]) {
   const boards = new Map([
-    [1, [decision(11, 'First decision'), decision(12, 'Second decision')]],
+    [1, items],
     [2, [decision(21, 'Other board decision')]],
     [3, []],
   ]);
@@ -27,6 +28,8 @@ async function openLiveBoard(page: Page) {
     const path = new URL(req.url!, 'http://localhost').pathname;
     const json = (body: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (path === '/decide') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(shell);
+    const asset = decideAssets.get(path);
+    if (asset) return res.writeHead(200, { 'Content-Type': asset.contentType }).end(readFileSync(asset.path));
     if (path.endsWith('/decision-session')) return json({ session: 'live-fixture', initial_role_id: 1 });
     if (req.headers.authorization !== 'Bearer live-fixture') return res.writeHead(401).end();
     if (path.endsWith('/decision-events')) {
@@ -92,10 +95,137 @@ async function openRail(page: Page) {
   return page.locator('#phone-nav');
 }
 
+test('an answer hands focus off and K, the arrows and dots navigate to receipts', async ({ page }, testInfo) => {
+  const firstItem = {
+    ...decision(11, 'Choose a release strategy for the desktop workspace'),
+    body: 'The release is ready. We can ship it in stages or make it available to everyone at once.',
+    structured: {
+      options: [
+        { id: 'yes', label: 'Roll out in stages', summary: 'Start with the internal team.', upside: 'Catch regressions early', downside: 'Takes another day' },
+        { id: 'wait', label: 'Release to everyone', summary: 'Publish the new version immediately.' },
+      ],
+      recommended: 'yes', reason: 'A short pilot gives us a chance to verify the upgrade path.',
+    },
+  };
+  const live = await openLiveBoard(page, [firstItem, {
+    ...firstItem, id: 12, subject: 'How long should the pilot run?',
+    body: 'The pilot starts with the internal team. We need enough time for people to try the upgrade and report issues.',
+    structured: {
+      options: [
+        { id: 'yes', label: 'Three business days', summary: 'Collect feedback through Wednesday.', upside: 'Time to try the upgrade', downside: 'Public release moves to Thursday' },
+        { id: 'wait', label: 'One business day', summary: 'Check in with the testers tomorrow.' },
+      ],
+      recommended: 'yes', reason: 'The extra time gives testers two opportunities to try the update.',
+    },
+  }]);
+  try {
+    const first = page.locator('#decision-11');
+    const next = page.locator('#decision-12');
+    const progress = page.locator('#decide-position');
+    const unlocked = page.locator('body:not([data-answering])');
+    await expect(progress).toHaveText('Question 1 of 2');
+    await expect(next).toHaveClass(/waiting/);
+    await first.getByRole('radio', { name: 'Roll out in stages' }).click();
+    await expect(next).toBeFocused();
+    await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
+    await expect(progress).toHaveText('Question 2 of 2');
+    if (process.env.DECIDE_SCREENSHOTS) {
+      const prefix = resolve(process.env.DECIDE_SCREENSHOTS, testInfo.project.name);
+      await next.evaluate(card => {
+        for (const animation of card.getAnimations({ subtree: true })) {
+          if (animation.id !== 'decide-arrival') continue;
+          animation.currentTime = 260;
+          animation.pause();
+        }
+      });
+      await page.screenshot({ path: prefix + '-mid-transition.png' });
+      await next.evaluate(card => {
+        for (const animation of card.getAnimations({ subtree: true })) {
+          if (animation.id === 'decide-arrival') animation.play();
+        }
+      });
+      await expect(unlocked).toBeAttached();
+      if (testInfo.project.name === 'desktop') await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: prefix + '-handoff.png', animations: 'disabled' });
+    }
+
+    await expect(unlocked).toBeAttached();
+    await page.keyboard.press('k');
+    await expect(first).toBeFocused();
+    await expect(first.locator('.fold-answer')).toHaveText('Roll out in stages');
+    await expect(first.locator('.next-tag')).toHaveText('Previous question · 1 of 2');
+    await page.getByRole('button', { name: 'Next item', exact: true }).click();
+    await expect(next).toBeFocused();
+    await page.getByRole('button', { name: 'Question 1 of 2, done', exact: true }).click();
+    await expect(first).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(first.getByRole('radio', { name: 'Roll out in stages' })).toBeChecked();
+    await next.getByRole('heading').click();
+    await expect(next).toBeFocused();
+    await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
+  } finally { live.close(); }
+});
+
+test('reduced motion keeps the cue and starts no transform animations', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const live = await openLiveBoard(page);
+  try {
+    const next = page.locator('#decision-12');
+    await expect(next).toHaveCSS('transform', 'none');
+    await page.evaluate(() => {
+      const original = Element.prototype.animate;
+      const animations: Keyframe[][] = [];
+      (window as any).decideAnimations = animations;
+      Element.prototype.animate = function (frames, options) {
+        if (Array.isArray(frames)) animations.push(frames);
+        return original.call(this, frames, options);
+      };
+    });
+    await page.keyboard.press('1');
+    await expect(next).toBeFocused();
+    await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
+    const frames = await page.evaluate(() => (window as any).decideAnimations.flat());
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.every((frame: object) => Object.keys(frame).every(key => key === 'opacity'))).toBe(true);
+  } finally { live.close(); }
+});
+
+test('the transition absorbs a double click and keeps focus across a live revision', async ({ page }) => {
+  const live = await openLiveBoard(page);
+  try {
+    const first = page.locator('#decision-11');
+    const next = page.locator('#decision-12');
+    // The fold replaces the card nodes before moving focus to the incoming one.
+    await page.evaluate(() => {
+      const tryAnswer = (event: FocusEvent) => {
+        const card = event.target as HTMLElement;
+        if (card.id !== 'decision-12' || !document.body.hasAttribute('data-answering')) return;
+        document.removeEventListener('focusin', tryAnswer);
+        (window as any).secondAnswerAttempted = true;
+        card.querySelector<HTMLInputElement>('input[value="yes"]')!.click();
+      };
+      document.addEventListener('focusin', tryAnswer);
+    });
+    await first.getByRole('radio', { name: 'Proceed' }).dblclick();
+    await expect(page.locator('body')).toHaveAttribute('data-answering', '');
+    const item = live.boards.get(1)![1];
+    live.boards.get(1)![1] = { ...item, updated_at: 'live', subject: 'Second decision updated live' };
+    live.signal();
+    await expect(next.getByRole('heading')).toHaveText('Second decision updated live');
+    expect(await page.evaluate(() => (window as any).secondAnswerAttempted)).toBe(true);
+    await expect(next).toBeFocused();
+    await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
+    await expect(page.locator('.decision.collapsed')).toHaveCount(1);
+    await expect(next.getByRole('radio', { name: 'Proceed' })).not.toBeChecked();
+    await expect(page.locator('#tally')).toContainText('1 queued');
+  } finally { live.close(); }
+});
+
 test('live arrivals append and update counts while selection, scroll, focus and queued work survive', async ({ page }) => {
   const live = await openLiveBoard(page);
   try {
     await page.locator('#decision-11 input[value="yes"]').click();
+    await expect(page.locator('body')).not.toHaveAttribute('data-answering', '');
     const note = page.locator('#note-12');
     await note.fill('Keep typing here');
     // The selected card and the textarea selection are independent of the tab.
@@ -128,6 +258,7 @@ test('externally resolved card stays in place with copyable feedback until switc
   const live = await openLiveBoard(page);
   try {
     await page.locator('#decision-12 input[value="yes"]').click();
+    await expect(page.locator('body')).not.toHaveAttribute('data-answering', '');
     await page.locator('#decision-12 .fold-subject').click();
     await page.locator('#note-12').fill('Notes I still need');
     live.boards.set(1, [live.boards.get(1)![0]]);
@@ -156,6 +287,7 @@ test('live authored edits update untouched cards and guard written and queued wo
     live.signal();
     await expect(page.locator('#decision-13')).toBeVisible();
     await page.locator('#decision-11 input[value="yes"]').click();
+    await expect(page.locator('body')).not.toHaveAttribute('data-answering', '');
     const note = page.locator('#note-12');
     await note.fill('Preserve this draft');
     live.boards.set(1, live.boards.get(1)!.map((item, n) => ({

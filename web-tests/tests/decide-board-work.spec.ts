@@ -1,9 +1,6 @@
 import {expect,Page} from '@playwright/test';
-import { test } from './decide-stream-fixture';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import { test, serveDecideShell } from './decide-stream-fixture';
 
-const shell=readFileSync(resolve(__dirname,'../../internal/api/static/decide.html'),'utf8');
 const command='echo  "keep **literal**"\nOpen the Settings panel';
 
 interface WorkItem {
@@ -30,7 +27,7 @@ async function setupWork(page:Page,ownerKind:'coordinator'|'task'='coordinator')
  await page.addInitScript(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:async(value:string)=>{(globalThis as any).copiedStep=value;}}});window.close=()=>{};});
  await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path==='/decide')return serveDecideShell(route);
   if(path.endsWith('decision-session'))return route.fulfill({json:{session:'test-session',initial_role_id:1}});
   if(path.endsWith('decision-navigation'))return route.fulfill({json:{roles:[{role_id:1,...owner,decisions:0,fyis:0,actions:items.filter(i=>i.kind==='action').length,todos:items.filter(i=>i.kind==='todo').length}]}});
   if(path.endsWith('decide-items'))return route.fulfill({json:{...owner,items}});

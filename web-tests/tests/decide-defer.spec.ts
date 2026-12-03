@@ -1,16 +1,13 @@
 import {expect} from '@playwright/test';
-import { test } from './decide-stream-fixture';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import { test, serveDecideShell } from './decide-stream-fixture';
 
-const shell=readFileSync(resolve(__dirname,'../../internal/api/static/decide.html'),'utf8');
 
 test('any kind can be deferred, shown unread and restored without submitting a queued response',async({page})=>{
  const stamp='2026-11-27T00:00:00Z',writes:any[]=[];
  let items=['decision','fyi','action','todo'].map((kind,n)=>({id:n+1,role_id:1,kind,subject:`Item ${kind}`,body:'Review later',read:false,blocking:kind==='action',updated_at:stamp,deferred_at:null as string|null}));
  await page.route('**/*',async route=>{
   const request=route.request(),path=new URL(request.url()).pathname;
-  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path==='/decide')return serveDecideShell(route);
   if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'test',initial_role_id:1}});
   if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:[{role_id:1,orchestrator:'Test',coordinator:'coord',...Object.fromEntries(['decisions','fyis','actions','todos'].map((key,n)=>[key,items.filter(i=>i.kind===['decision','fyi','action','todo'][n]&&!i.deferred_at).length]))}]}});
   if(path.endsWith('/decide-items'))return route.fulfill({json:{items}});

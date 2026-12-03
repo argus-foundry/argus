@@ -1,9 +1,6 @@
 import { expect, type Page } from '@playwright/test';
-import { test } from './decide-stream-fixture';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { test, serveDecideShell } from './decide-stream-fixture';
 
-const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
 const decision = {
   id: 11, kind: 'decision', updated_at: 'revision',
   subject: 'Choose a release strategy for the desktop workspace',
@@ -27,7 +24,7 @@ async function openBoard(page: Page, items = [decision, { ...decision, id: 12, s
   const count = (kind: string) => items.filter(item => item.kind === kind).length;
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/decide') return route.fulfill({ contentType: 'text/html', body: shell });
+    if (path === '/decide') return serveDecideShell(route);
     if (path.endsWith('/decision-session')) return route.fulfill({ json: { session: 'fixture', initial_role_id: 1 } });
     if (path.endsWith('/decision-navigation')) return route.fulfill({ json: { roles: [
       { role_id: 1, ...(owner === 'task' ? { owner_kind: 'task', task_name: 'Workspace release' } : { orchestrator: 'Workspace release', coordinator: 'Release coordinator' }), decisions: count('decision'), fyis: count('fyi'), actions: count('action'), todos: count('todo') },
@@ -52,6 +49,7 @@ for (const { item, tabName, buttons } of [
   await openBoard(page, [item]);
   await tab(page, `${tabName}, 1 open`).click();
   const card = page.locator(`#decision-${item.id}`);
+  await expect(page.locator('#decide-position')).toHaveText(`${tabName.slice(0, -1)} 1 of 1`);
   await page.keyboard.press('j');
   for (const [index, name] of buttons.entries()) {
     const key = String(index + 1);
@@ -95,7 +93,6 @@ test('number keys fold a complete answer, movement refolds it and X restores cou
   const first = page.locator('#decision-11');
   const second = page.locator('#decision-12');
   expect(await page.locator('.tabs').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-  await page.keyboard.press('j');
   await expect(first).toHaveClass(/kb-active/);
   const pill = first.getByText('Recommended', { exact: true });
   const label = first.getByText('Roll out in stages', { exact: true });
@@ -108,6 +105,7 @@ test('number keys fold a complete answer, movement refolds it and X restores cou
   expect((await first.locator('.fold-subject').boundingBox())!.width).toBeGreaterThan(110);
   await expect(first.locator('.fold-answer')).toHaveText('Roll out in stages');
   await expect(second).toHaveClass(/kb-active/);
+  await expect(page.locator('body')).not.toHaveAttribute('data-answering', '');
   await expect(tab(page, 'Decisions, 1 open')).toBeVisible();
   await expect(page.locator('.hero-stat')).toHaveText('4items left1queued');
   await expect(page.locator('#desktop-nav [data-role="1"]')).toHaveAttribute('aria-label', /1 decisions/);

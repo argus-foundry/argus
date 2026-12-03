@@ -374,6 +374,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Decide SSE delivers invalidations without board data.** Subscribe before the opening signal and recheck scoped reads on every snapshot. Fence live reads around local writes, keep frozen submissions intact, and reconnect with the new session when a relaunch reuses the tab.
 
+- **Keep Decide's measured card nodes stable through the answer transition.** Persist the response at lock-in, then defer live painting and fragment relaunch until the receipt and focus hand-off finish. Restore the arrival tag by record key if a live revision replaces the focused card.
+
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 
 - **Theia must compare the snapshot PID before appending cached scrollback.** The remote TUI retains a retired pane handle during replacement and swaps it to a fresh ring after verifying the new PID.

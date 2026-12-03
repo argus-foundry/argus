@@ -1,9 +1,6 @@
 import {expect} from '@playwright/test';
-import {test, signalBoardChange} from './decide-stream-fixture';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {test, serveDecideShell, signalBoardChange} from './decide-stream-fixture';
 
-const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
 const origin = 'http://decide.test';
 
 test('native relaunch renews the session and selects a board without reloading or losing notes', async ({page}) => {
@@ -14,7 +11,7 @@ test('native relaunch renews the session and selects a board without reloading o
     const path = new URL(route.request().url()).pathname;
     if (path === '/decide') {
       documentLoads++;
-      return route.fulfill({contentType: 'text/html', body: shell});
+      return serveDecideShell(route);
     }
     if (path.endsWith('/decision-session')) {
       const {ticket} = route.request().postDataJSON();
