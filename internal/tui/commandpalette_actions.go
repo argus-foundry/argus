@@ -369,6 +369,7 @@ func (a *App) paletteApplicableActions() []paletteRow {
 	case a.mode == modeTaskList && a.header.ActiveTab() == widget.TabHera && a.heraPage != nil && !a.heraPage.IsRemote():
 		rows := a.heraLiteralRows()
 		rows = append(rows, rowsForContext(km, keymap.CtxHeraRail, a.heraRailActionRegistry())...)
+		rows = append(rows, rowsForContext(km, keymap.CtxHeraBoard, a.heraBoardActionRegistry())...)
 		return append(rowsForContext(km, keymap.CtxGlobal, a.globalActionRegistry()), rows...)
 	case a.mode == modeTaskList && a.header.ActiveTab() == widget.TabSettings:
 		rows := rowsForContext(km, keymap.CtxSettings, a.settingsActionRegistry())

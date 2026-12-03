@@ -215,7 +215,7 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeDecisionJSON(w, r, &p, 2048) {
 		return
 	}
-	items, err := s.db.ListHeraBoardItems(role, false)
+	items, err := s.db.ListHeraBoardDecideItems(role, p.Focus != 0)
 	if err != nil {
 		writeErr(w, 500, "decisions unavailable", nil)
 		return
@@ -229,7 +229,7 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			writeErr(w, 400, "focus is not an open board item", nil)
+			writeErr(w, 400, "focus is not an open board item or finished task", nil)
 			return
 		}
 		path += fmt.Sprintf("&focus=%d", p.Focus)

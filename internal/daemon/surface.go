@@ -321,7 +321,9 @@ const (
 	// and coordinator follow-through (add-board-todo-start).
 	// 66: new sessions receive argus-handoff instructions for choosing
 	// the follow-up task's backend (allow-argus-handoff-specify-backend).
-	SupervisorSpawnSurface = 66
+	// 67: materialized Hera skills guide coordinators to track team work as
+	// board Tasks and reserve board Todos for Aaron-owned stories.
+	SupervisorSpawnSurface = 67
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -672,7 +674,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "ebebfd01400d180584e0ee8eacb4afccffca7497583bbd19736b03ed1adb1fbd"
+	SpawnSurfaceDigest  = "b54bb1191d842227cc43bb04ee52e96446431ae91f574efaf6625f157aae8546"
 	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
 )
 

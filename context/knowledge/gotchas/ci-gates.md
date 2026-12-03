@@ -6,6 +6,8 @@
 
 - **Git fixture commits must isolate `HOME`, including host-side Iris runs.** Use `t.Setenv("HOME", t.TempDir())` so operator Git signing and hooks cannot invoke the real 1Password agent; the self-update and install-signed fixtures otherwise fail with `agent returned an error`. `script/iris-check` defaults package concurrency to `-p=3` on the shared host and preserves explicit `GOFLAGS`.
 
+- **An Argus agent-key launch also injects Git configuration through the environment.** For an isolated test run, clear `GIT_CONFIG_COUNT` and its indexed `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` entries alongside `GIT_CONFIG_GLOBAL=/dev/null`. Clearing the count alone prevents Git from reading the entries, while tests that inspect a child process's full environment still encounter the leftover values.
+
 - **Serve tests must put short reaper intervals on their own daemon instance.** Mutating a package-wide interval races a previous daemon's late-starting background goroutine, even after that daemon's Serve returned; the production default remains constant.
 
 - **`fmt-check`** — run `make fmt` first; goimports rewrites the tree. An unformatted file is the most common CI miss.

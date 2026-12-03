@@ -3,6 +3,7 @@ package hera
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -21,6 +22,8 @@ import (
 
 type boardView struct {
 	showDeferred bool
+	showFinished bool
+	prFreshUntil time.Time
 	allItems     []*db.HeraBoardItem
 	tab          int
 	items        []*db.HeraBoardItem
@@ -31,13 +34,15 @@ type boardView struct {
 	icons        bool
 	contextPct   int
 	startKey     string // task view's configured Start it binding
+	finishedKey  string // task view's configured Show finished binding
+	deferredKey  string // task view's configured Show deferred binding
 	decideKey    string // task view's configured Decide binding
 	rect         widget.InnerRect
 	edges        []boardEdge
 	phase        int
 }
 
-func newBoardView() *boardView { return &boardView{tab: 4} }
+func newBoardView() *boardView { return &boardView{} }
 
 func (p *HeraPage) SetBoardAuto(enabled bool) {
 	p.boardAuto = enabled
@@ -56,11 +61,29 @@ func (p *HeraPage) BoardActions() []keymap.Action {
 		return []keymap.Action{keymap.ActBoardToggle}
 	case FocusAgent:
 		if p.showBoard {
-			return keymap.ContextOrder(keymap.CtxHeraBoard)
+			var actions []keymap.Action
+			for _, act := range keymap.ContextOrder(keymap.CtxHeraBoard) {
+				if p.board.actionAvailable(act) {
+					actions = append(actions, act)
+				}
+			}
+			return actions
 		}
 		return []keymap.Action{keymap.ActBoardToggle}
 	default:
 		return nil
+	}
+}
+
+func (b *boardView) actionAvailable(act keymap.Action) bool {
+	tasks := b.isTasksTab()
+	switch act {
+	case keymap.ActBoardDismiss, keymap.ActBoardDefer, keymap.ActBoardShowDeferred, keymap.ActBoardCopy:
+		return !tasks
+	case keymap.ActBoardShowFinished:
+		return tasks
+	default:
+		return true
 	}
 }
 
@@ -88,14 +111,18 @@ func (r *Rail) coordMarker(orchID int64) rune {
 
 func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 	if o == nil {
+		finished := p.board.showFinished
 		p.boardOrchID = 0
 		p.showBoard = false
 		p.board = newBoardView()
+		p.board.showFinished = finished
 		return
 	}
 	c := o.CoordRole()
 	if p.boardOrchID != o.ID {
+		finished := p.board.showFinished
 		p.board = newBoardView()
+		p.board.showFinished = finished
 		p.showBoard = p.boardAuto && c != nil && c.BoardUnread > 0
 		p.boardOrchID = o.ID
 		uxlog.Log("[board] selection orch=%d board=%v", o.ID, p.showBoard)
@@ -106,6 +133,7 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 	}
 	// Only newly unread versions trigger auto-show. A manual switch to the
 	// plan must survive ordinary refreshes of the same open reminders.
+	var arrival *db.HeraBoardItem
 	if p.residentMode && p.boardAuto && !p.showBoard && c != nil {
 		for _, item := range c.BoardItems {
 			if !heramodel.BoardAttention(item) {
@@ -120,17 +148,41 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 			}
 			if !known {
 				p.showBoard = true
+				arrival = item
 				uxlog.Log("[board] unread arrival orch=%d item=%d resident=%v", o.ID, item.ID, p.residentMode)
 				break
 			}
 		}
 	}
 	p.board.allItems = []*db.HeraBoardItem{}
+	p.board.prFreshUntil = time.Time{}
 	if c != nil {
 		// The model already sorts; sorting again keeps injected/remote models
 		// in the shared order (blocking, ordinary, quiet) at no cost.
-		heramodel.SortBoardItems(c.BoardItems)
 		p.board.allItems = append(p.board.allItems, c.BoardItems...)
+		heramodel.SortBoardItems(p.board.allItems)
+		var openTasks, finishedTasks, stalePRs int
+		for _, item := range c.BoardItems {
+			if item.Task == nil {
+				continue
+			}
+			if item.Resolved {
+				finishedTasks++
+				continue
+			}
+			openTasks++
+			evidence := item.Task.Evidence
+			if evidence.PRURL != "" && !evidence.Fresh && (!evidence.PRAvailable || evidence.PRState != "merged") {
+				stalePRs++
+			}
+			if evidence.Fresh && evidence.ObservedAt != nil {
+				expiry := evidence.ObservedAt.Add(db.HeraBoardTaskPRFreshness)
+				if p.board.prFreshUntil.IsZero() || expiry.Before(p.board.prFreshUntil) {
+					p.board.prFreshUntil = expiry
+				}
+			}
+		}
+		uxlog.Log("[board] task snapshot role=%d open=%d finished=%d stale_or_unavailable_pr=%d", c.RoleID, openTasks, finishedTasks, stalePRs)
 	}
 	if p.boardTabs == nil {
 		p.boardTabs = make(map[int64]int)
@@ -138,18 +190,17 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 	if tab, ok := p.boardTabs[o.ID]; ok {
 		p.board.tab = tab
 	} else {
-		p.board.tab = 4
-		counts := p.board.counts()
-		for n, count := range counts[:4] {
-			if count > 0 {
-				p.board.tab = n
-				break
-			}
+		tab, hasItems := p.board.firstOpenTab()
+		p.board.tab = tab
+		if hasItems {
+			p.boardTabs[o.ID] = tab
 		}
-		p.boardTabs[o.ID] = p.board.tab
 	}
 	expandedID := p.board.expandedID
 	p.board.filter(selected)
+	if arrival != nil {
+		p.selectBoardItem(arrival)
+	}
 	if expandedID != 0 && p.board.expandedID == 0 {
 		uxlog.Log("[board] expansion cleared orch=%d item=%d: no longer visible", o.ID, expandedID)
 	}
@@ -201,7 +252,7 @@ func (p *HeraPage) ClosedBoardAttention() int {
 	return n
 }
 
-func boardHint(keys *keymap.Keymap, focused bool) string {
+func (b *boardView) hint(keys *keymap.Keymap, focused bool) string {
 	label := func(act keymap.Action) string {
 		binding, _ := keys.BindingFor(keymap.CtxHeraBoard, act)
 		if binding.String() == "left" {
@@ -215,10 +266,19 @@ func boardHint(keys *keymap.Keymap, focused bool) string {
 	if !focused {
 		return "⌘→ open board · " + label(keymap.ActBoardToggle) + " plan"
 	}
-	return label(keymap.ActBoardTabPrev) + "/" + label(keymap.ActBoardTabNext) + " tabs · " + fmt.Sprintf("%s/%s move · ⏎ expand · %s reply · %s clear · %s copy · %s defer · %s deferred · %s decide · %s plan · ctrl+q back",
-		label(keymap.ActBoardDown), label(keymap.ActBoardUp), label(keymap.ActBoardReply),
+	start := fmt.Sprintf("%s/%s tabs · %s/%s move · ⏎ expand · %s reply",
+		label(keymap.ActBoardTabPrev), label(keymap.ActBoardTabNext), label(keymap.ActBoardDown), label(keymap.ActBoardUp), label(keymap.ActBoardReply))
+	end := fmt.Sprintf(" · %s decide · %s plan · ctrl+q back", label(keymap.ActBoardDecide), label(keymap.ActBoardToggle))
+	if b.isTasksTab() {
+		verb := "show finished"
+		if b.showFinished {
+			verb = "hide finished"
+		}
+		return start + " · " + label(keymap.ActBoardShowFinished) + " " + verb + end
+	}
+	return start + fmt.Sprintf(" · %s clear · %s copy · %s defer · %s deferred",
 		label(keymap.ActBoardDismiss), label(keymap.ActBoardCopy),
-		label(keymap.ActBoardDefer), label(keymap.ActBoardShowDeferred), label(keymap.ActBoardDecide), label(keymap.ActBoardToggle))
+		label(keymap.ActBoardDefer), label(keymap.ActBoardShowDeferred)) + end
 }
 
 type boardLine struct {
@@ -432,10 +492,18 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	}
 	startKey := b.startKey
 	if keys != nil {
-		hintText = boardHint(keys, focused)
+		hintText = b.hint(keys, focused)
 		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok {
 			startKey = binding.String()
 		}
+	} else if focused && b.finishedKey != "" && b.isTasksTab() {
+		verb := "show finished"
+		if b.showFinished {
+			verb = "hide finished"
+		}
+		hintText = b.finishedKey + " " + verb + " · " + hintText
+	} else if focused && b.deferredKey != "" && !b.isTasksTab() {
+		hintText = b.deferredKey + " deferred · " + hintText
 	}
 	if focused && startKey != "" && todoCanStart(b.selected()) {
 		hintText = startKey + " Start it · " + hintText
@@ -477,13 +545,39 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	var lines []boardLine
 	selectedStart := 0
 	if len(b.items) == 0 {
-		lines = append(lines, boardLine{text: "No open board items", ink: theme.ColorBoardMuted})
+		message := "No open board items"
+		if b.isTasksTab() {
+			message = "No open tasks"
+			if b.showFinished {
+				message = "No tasks"
+			}
+		}
+		lines = append(lines, boardLine{text: message, ink: theme.ColorBoardMuted})
 	}
+	group := ""
 	for n, item := range b.items {
 		selected := n == b.cursor
+		if item.Task != nil {
+			if next := taskGroup(item); next != group {
+				group = next
+				lines = append(lines, boardLine{text: group, bold: true, ink: theme.ColorBoardMuted})
+				if selected && b.followCursor && b.offset >= len(lines) {
+					b.offset = len(lines) - 1
+				}
+			}
+		}
 		start := len(lines)
 		if selected {
 			selectedStart = start
+		}
+		if item.Task != nil {
+			marker := "▸"
+			expanded := b.expandedID == item.ID
+			if expanded {
+				marker = "▾"
+			}
+			lines = append(lines, taskRowLines(item, marker, inner.W, selected, expanded)...)
+			continue
 		}
 		if !cards {
 			lines = append(lines, b.compactLines(item, inner.W, selected)...)
@@ -498,7 +592,7 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	}
 	if cards {
 		for _, item := range b.sourceItems() {
-			if item.Resolved && (b.tab == 4 || boardTabKinds[b.tab] == item.Kind) {
+			if item.Resolved && !b.isTasksTab() && boardTabKinds[b.tab] == item.Kind {
 				line := b.resolvedLine(item, inner.W-4)
 				line.card = cardBody
 				lines = append(lines, boardLine{}, boardLine{card: cardTop}, line, boardLine{card: cardBottom})
@@ -602,19 +696,16 @@ func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMous
 
 func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Primitive)) {
 	act, _ := p.keys().Resolve(keymap.CtxHeraBoard, event)
+	if !p.board.actionAvailable(act) {
+		uxlog.Log("[board] action skipped orch=%d tab=%s action=%s", p.boardOrchID, boardTabKinds[p.board.tab], act)
+		return
+	}
 	switch {
+	case act == keymap.ActBoardShowFinished:
+		p.board.toggleFinished()
+		uxlog.Log("[board] finished visibility orch=%d show=%v rows=%d", p.boardOrchID, p.board.showFinished, len(p.board.items))
 	case act == keymap.ActBoardShowDeferred:
-		if p.board.allItems == nil {
-			p.board.allItems = p.board.items
-		}
-		var selected int64
-		if i := p.board.selected(); i != nil {
-			selected = i.ID
-		}
-		p.board.showDeferred = !p.board.showDeferred
-		p.board.filter(selected)
-		p.board.offset = 0
-		p.board.followCursor = true
+		p.board.toggleDeferred()
 		uxlog.Log("[board] deferred visibility orch=%d show=%v count=%d", p.boardOrchID, p.board.showDeferred, p.board.deferredCount())
 	case act == keymap.ActBoardTabPrev:
 		p.changeBoardTab(p.board.tab - 1)
@@ -632,7 +723,7 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 		}
 		if i := p.board.selected(); i != nil {
 			role = i.RoleID
-			if !i.Resolved {
+			if !i.Resolved || i.Kind == db.HeraBoardKindTask {
 				focus = i.ID
 			}
 		}
@@ -662,13 +753,13 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 				p.board.expandedID = 0
 			} else {
 				p.board.expandedID = i.ID
-				if p.OnBoardRead != nil {
+				if i.Kind != db.HeraBoardKindTask && p.OnBoardRead != nil {
 					p.OnBoardRead(i.RoleID, i.ID, i.UpdatedAt)
 				}
 			}
 			uxlog.Log("[board] expansion orch=%d item=%d expanded=%v", p.boardOrchID, i.ID, p.board.expandedID == i.ID)
 		case act == keymap.ActBoardDefer:
-			if !i.Resolved && p.OnBoardDefer != nil {
+			if i.Kind != db.HeraBoardKindTask && !i.Resolved && p.OnBoardDefer != nil {
 				p.OnBoardDefer(i, i.DeferredAt == nil)
 			}
 		case act == keymap.ActBoardReply:
@@ -681,6 +772,8 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 			p.completeBoardItem(i, "start")
 		case act == keymap.ActBoardDismiss:
 			switch {
+			case i.Kind == db.HeraBoardKindTask:
+				uxlog.Log("[board] clear skipped task item=%d", i.ID)
 			case i.ResidentApproval:
 				p.decideBoardApproval(i, false)
 			case i.Kind == "todo" || i.Kind == "action":

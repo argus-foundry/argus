@@ -145,7 +145,16 @@ func (p *HeraPage) buildFromSnapshot(s *rebuildSnapshot) rebuildResult {
 	start := time.Now()
 	reader := s.reader
 	if reader != nil {
-		reader = &tasksReader{HeraReader: reader, tasks: s.tasks, tasksKnown: s.tasksKnown}
+		tuiReader := &tuiModelReader{HeraReader: reader, tasks: s.tasks, tasksKnown: s.tasksKnown}
+		reader = tuiReader
+		// Preserve the existing distinction: the app's task-snapshot path
+		// infers bridges from bindings, while direct readers can supply links.
+		if links, ok := s.reader.(orchLinkReader); ok && !s.tasksKnown {
+			reader = struct {
+				*tuiModelReader
+				orchLinkReader
+			}{tuiReader, links}
+		}
 	}
 	m, err := heramodel.BuildModel(reader, s.gate.needsInput, s.gate.sessionIdle, s.gate.sessionRunning, s.gate.sustainedActive)
 	if err != nil {

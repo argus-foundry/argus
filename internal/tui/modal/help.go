@@ -92,7 +92,7 @@ var helpLayout = []helpGroup{
 		{"Cmd+← / Cmd+→", "left ⇄ right pane; from left → Projects"},
 	}},
 	{title: "Coordinator board", ctx: keymap.CtxHeraBoard, extra: []HelpBinding{
-		{"Enter", "expand / collapse item (expanding marks read)"},
+		{"Enter", "expand / collapse (human-facing items marked read)"},
 		{"↑ / ↓", "previous / next board item"},
 		{"PgUp / PgDn", "scroll expanded board text"},
 	}},

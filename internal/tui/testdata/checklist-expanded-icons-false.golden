@@ -19,7 +19,7 @@
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ╭─ Board ──────────────────────────────────────────────────╮
-│ Decisions  1  FYIs 0 Actions 0 Todos 0   All   1         │
+│   Decisions   1  FYIs 0 Actions 0 Todos 0 Tasks 0        │
 │                                                          │
 │ ╭──────────────────────────────────────────────────────╮ │
 │ │ Decision #4 · ● Open                                 │ │
@@ -43,4 +43,4 @@
 │←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide      │
 ╰──────────────────────────────────────────────────────────╯
 
-Cell styles SHA-256 342e44ffe790c852c9cfb010059aa1c6920e2e458bf83979160cc8aec64b4959
+Cell styles SHA-256 4a42e93308aa764aad2b3cc6145bd59e1af2125535c9a77a7eabd9c7b2a90ae3

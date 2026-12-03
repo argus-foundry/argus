@@ -164,6 +164,36 @@ func main() {
 	// echo-bash task. Bound under the same auth as the rest of the API.
 	resetMux := http.NewServeMux()
 	if os.Getenv("ARGUS_TEST_DECIDE_FIXTURE") == "1" {
+		resetMux.HandleFunc("POST /test/board-task-evidence", func(w http.ResponseWriter, r *http.Request) {
+			var p struct {
+				RoleID int64 `json:"role_id"`
+				ItemID int64 `json:"item_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			items, err := d.ListHeraBoardItems(p.RoleID, false)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			for _, item := range items {
+				if item.ID != p.ItemID || item.Task == nil {
+					continue
+				}
+				changed, err := d.UpdateHeraBoardTaskEvidence(item, db.HeraBoardTaskObservation{PR: &db.HeraBoardTaskPRObservation{
+					URL: item.Task.PRURL, State: "open", HeadSHA: "live-head", CIState: "passing", ObservedAt: time.Now(), Available: true,
+				}})
+				if err != nil || !changed {
+					http.Error(w, fmt.Sprintf("evidence update changed=%t: %v", changed, err), 500)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			http.NotFound(w, r)
+		})
 		resetMux.HandleFunc("POST /test/board-revise", func(w http.ResponseWriter, r *http.Request) {
 			var p struct {
 				RoleID  int64  `json:"role_id"`
@@ -186,7 +216,9 @@ func main() {
 		})
 	}
 	resetMux.HandleFunc("POST /test/reset", func(w http.ResponseWriter, r *http.Request) {
-		runner.StopAll()
+		for _, id := range runner.Running() {
+			_ = runner.Stop(id)
+		}
 		// Wait for cleanup so the new task ID doesn't collide.
 		time.Sleep(100 * time.Millisecond)
 		ts, _ := d.Tasks()
@@ -285,6 +317,12 @@ func seedHera(d *db.DB, task *model.Task) error {
 		if err != nil {
 			return err
 		}
+		const prURL = "https://github.com/example/repo/pull/2"
+		if _, err := d.PostHeraBoardItemWithMetadata(role.ID, db.HeraBoardKindTask, "Observed release", "Live evidence test", db.HeraBoardMetadataPatch{
+			Task: &db.HeraBoardTaskPatch{State: new(db.HeraBoardTaskReadyToRelease), PRURL: db.HeraBoardTaskField[string]{Set: true, Value: new(prURL)}},
+		}); err != nil {
+			return err
+		}
 		child, err := d.CreateHeraOrchestrator("demo-child", "")
 		if err != nil {
 			return err
@@ -340,7 +378,7 @@ func initTestRepo(dir string) error {
 	if err := run("add", "."); err != nil {
 		return err
 	}
-	return run("commit", "-q", "-m", "init")
+	return run("-c", "commit.gpgsign=false", "commit", "-q", "-m", "init")
 }
 
 func envOrInt(key string, fallback int) int {

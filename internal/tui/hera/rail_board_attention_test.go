@@ -40,9 +40,9 @@ func TestBoardAttentionJump(t *testing.T) {
 			}
 			board.Roles[0].BoardUnread, board.Roles[0].BoardJump = 2, 2
 			board.Roles[0].BoardItems = []*db.HeraBoardItem{
-				{ID: 1, Subject: "Already read", Read: true},
-				{ID: 2, Subject: "Choose a release"},
-				{ID: 3, Subject: "Another unread item"},
+				{ID: 1, Kind: "decision", Subject: "Already read", Read: true},
+				{ID: 2, Kind: "decision", Subject: "Choose a release"},
+				{ID: 3, Kind: "decision", Subject: "Another unread item"},
 			}
 			board.Roles[0].NeedsInput = tc.needs
 			m := heramodel.Model{Active: []heramodel.OrchView{parent, board}}

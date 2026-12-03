@@ -20,12 +20,15 @@ func TestBoardTabsDefaultsAndMemory(t *testing.T) {
 	for _, tc := range []struct {
 		kind string
 		want int
-	}{{"decision", 0}, {"fyi", 1}, {"action", 2}, {"todo", 3}, {"", 4}} {
+	}{{"decision", 0}, {"fyi", 1}, {"action", 2}, {"todo", 3}, {"task", 4}, {"", 0}} {
 		t.Run(tc.kind, func(t *testing.T) {
 			p := NewHeraPage(memDB(t))
 			var items []*db.HeraBoardItem
 			if tc.kind != "" {
 				items = []*db.HeraBoardItem{{ID: 1, Kind: tc.kind}}
+				if tc.kind == db.HeraBoardKindTask {
+					items[0].Task = &db.HeraBoardTask{EffectiveState: db.HeraBoardTaskPending}
+				}
 			}
 			o := tabOrch(1, items)
 			p.updateBoard(o)
@@ -46,10 +49,11 @@ func TestBoardTabsFilterAndCursor(t *testing.T) {
 	p.updateBoard(o)
 	testutil.Equal(t, len(p.board.items), 1)
 	p.changeBoardTab(4)
-	testutil.Equal(t, p.board.selected().ID, int64(1))
-	p.board.cursor = 3 // action #6
-	p.board.expandedID = 6
+	testutil.Nil(t, p.board.selected())
 	p.changeBoardTab(2)
+	p.board.cursor = 1 // action #6
+	p.board.expandedID = 6
+	p.updateBoard(o)
 	testutil.Equal(t, p.board.selected().ID, int64(6))
 	testutil.Equal(t, p.board.expandedID, int64(6))
 	p.changeBoardTab(1)
@@ -63,7 +67,7 @@ func TestBoardTabsFilterAndCursor(t *testing.T) {
 	// Refresh never changes the selected kind or total counts.
 	p.updateBoard(o)
 	testutil.Equal(t, p.board.tab, 1)
-	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 6})
+	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 0})
 	p.changeBoardTab(0)
 	p.handleBoardKey(tcell.NewEventKey(tcell.KeyLeft, 0, 0), nil)
 	testutil.Equal(t, p.board.tab, 0)
@@ -115,7 +119,7 @@ func TestBoardTabStripStylesAndBounds(t *testing.T) {
 				}
 				want := label
 				if width == 44 {
-					want = [5]string{"Dec", "FYI", "Act", "Todo", "All"}[tab]
+					want = [5]string{"Dec", "FYI", "Act", "Todo", "Tk"}[tab]
 				}
 				testutil.Contains(t, row, "\ue0b6 "+want+" \ue0b4")
 				pos := strings.Index(row, "\ue0b6 "+want+" \ue0b4")
@@ -138,7 +142,7 @@ func TestBoardTabsRefreshAndFilteredActions(t *testing.T) {
 	items = append(items, &db.HeraBoardItem{ID: 99, Kind: "decision", Resolved: true})
 	o := tabOrch(1, items)
 	p.updateBoard(o)
-	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 6})
+	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 0})
 	p.changeBoardTab(2)
 	var copied, completed int64
 	p.OnBoardCopy = func(i *db.HeraBoardItem) { copied = i.ID }
@@ -179,7 +183,7 @@ func TestBoardTabsAttentionJumpRevealsUnreadFYI(t *testing.T) {
 	// The jump must reveal the FYI even when the remembered decision tab has
 	// no attention items, without acknowledging it.
 	testutil.True(t, p.JumpToNextNeedsInput())
-	testutil.Equal(t, p.board.tab, 4)
+	testutil.Equal(t, p.board.tab, 1)
 	testutil.Equal(t, p.board.selected().ID, int64(2))
 	testutil.False(t, p.board.selected().Read)
 	// Ordinary refresh with an active filter must not repeatedly auto-show

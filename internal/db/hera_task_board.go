@@ -135,12 +135,19 @@ func (d *DB) PostHeraTaskBoardItem(taskID, kind, subject, body string, patch Her
 		if err != nil {
 			return err
 		}
+		if kind == HeraBoardKindTask {
+			item, _, err = writeBoardTaskTx(tx, binding.RoleID, 0, subject, body, patch, structure)
+			return err
+		}
 		item, err = insertHeraBoardItem(tx, binding.RoleID, kind, subject, body, patch, structure...)
 		return err
 	})
 	if err != nil {
 		uxlog.Log("[board] task post task=%s err=%v", taskID, err)
 		return nil, err
+	}
+	if kind == HeraBoardKindTask {
+		logBoardTask("write", item.RoleID, item.ID, true, nil)
 	}
 	d.emitBoardChanged(item.RoleID, item.ID, "posted")
 	return item, nil

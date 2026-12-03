@@ -334,3 +334,9 @@ true)` and `db.Delete(id)`; entrypoints that go through `db.Update`
 - **FYI receipts, resolutions and one comment summary commit in the same transaction.** Replay immutable role/action receipts before checking current item state, without re-emitting events or mail; comment-only preserves read state and revision, and silent dismiss never creates mail. Shortened notes point to master/device-authenticated receipt retrieval, which remains forbidden to page sessions.
 
 - **Human board deferral never rewrites `updated_at` or `is_read`; material agent edits retain `deferred_at`.** Apply attention suppression to both SQL summaries and `AttentionUnread`, publish the mutation event after releasing the DB lock, and leave explicit resolution available. Deferred items stay in MCP lists and full board snapshots; Decide defaults to hidden and requests `include_deferred=true` for its local visibility toggle.
+
+- **Board Tasks stay quiet in both the SQL unread summary and the shared attention predicate.** A Task blocked on Aaron still needs a separate Action or Decision to trigger landing, mailbox badges or needs-input jumps. Coordinator-authored Deferred remains open work for counts and both normal sub-coordinator archive guards.
+
+- **Commit Task evidence against the authored revision and previous observation, then publish `task_evidence` without moving `updated_at`.** Only a successful open PR observation at most five minutes old can support readiness. Bind an explicit no-CI grant to the observed PR and head, and retain a confirmed merge for the same tracked PR.
+
+- **A partial GitHub response must never turn into a no-CI grant.** The daemon batches exact PR identities on its PR polling cadence. A GraphQL error on an alias makes that lookup unavailable, and check rollup data must match the observed PR head. Keep discovery and GitHub I/O outside the evidence write transaction.

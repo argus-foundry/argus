@@ -3,6 +3,7 @@ package hera
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -751,18 +752,9 @@ func (p *HeraPage) JumpToNextNeedsInput() bool {
 		// selected; ordinary refresh must continue preserving the plan view.
 		p.showBoard = true
 		p.focus.SetRegion(FocusAgent)
-		// A remembered filter must not conceal the target of an explicit
-		// attention jump. Broaden only when this tab has no attention item.
-		visibleAttention := false
-		for _, item := range p.board.items {
-			visibleAttention = visibleAttention || heramodel.BoardAttention(item)
-		}
-		if !visibleAttention {
-			p.changeBoardTab(4)
-		}
-		for n, item := range p.board.items {
+		for _, item := range p.board.sourceItems() {
 			if heramodel.BoardAttention(item) {
-				p.board.cursor = n
+				p.selectBoardItem(item)
 				break
 			}
 		}
@@ -934,35 +926,42 @@ func (p *HeraPage) SetTasks(tasks []*model.Task) {
 	p.tasksKnown = true
 }
 
-// tasksReader wraps a heramodel.HeraReader and serves a pre-fetched task snapshot from
-// Tasks() instead of the wrapped reader's own fetch — see SetTasks. Every
-// other heramodel.HeraReader method passes through unchanged via interface embedding.
+// tuiModelReader includes finished Tasks and serves the pre-fetched Argus task
+// snapshot (see SetTasks) when available.
 // Constructed transiently at the heramodel.BuildModel call site (never stored back
 // into HeraPage.reader itself), so it never interferes with dbFingerprint's
 // type-assertion against the original, unwrapped reader.
-type tasksReader struct {
+type tuiModelReader struct {
 	heramodel.HeraReader
 	tasks      []*model.Task
 	tasksKnown bool
 }
 
-func (r *tasksReader) Tasks() ([]*model.Task, error) {
+func (r *tuiModelReader) Tasks() ([]*model.Task, error) {
 	if r.tasksKnown {
 		return r.tasks, nil
 	}
 	return r.HeraReader.Tasks()
 }
 
-func (r *tasksReader) ListHeraBoardItems(id int64, resolved bool) ([]*db.HeraBoardItem, error) {
+type orchLinkReader interface {
+	ListHeraOrchLinks() ([]db.HeraOrchLink, error)
+}
+
+// The TUI snapshot carries finished Tasks so toggling history requires no I/O.
+func (r *tuiModelReader) ListHeraBoardItems(id int64, _ bool) ([]*db.HeraBoardItem, error) {
 	if br, ok := r.HeraReader.(interface {
 		ListHeraBoardItemsForTUI(int64) ([]*db.HeraBoardItem, error)
-	}); ok && !resolved {
+	}); ok {
 		return br.ListHeraBoardItemsForTUI(id)
 	}
 	if br, ok := r.HeraReader.(interface {
 		ListHeraBoardItems(int64, bool) ([]*db.HeraBoardItem, error)
 	}); ok {
-		return br.ListHeraBoardItems(id, resolved)
+		items, err := br.ListHeraBoardItems(id, true)
+		return slices.DeleteFunc(items, func(item *db.HeraBoardItem) bool {
+			return item.Resolved && item.Kind != db.HeraBoardKindTask
+		}), err
 	}
 	return nil, nil
 }
@@ -1071,6 +1070,13 @@ func (p *HeraPage) shouldRebuild() bool {
 	}
 	fp, hasFP := p.dbFingerprint()
 	if !hasFP || fp != p.lastFingerprint {
+		return true
+	}
+	// The projection can age out without a DB write. Rebuild through the
+	// regular refresh path so the store owns the freshness transition.
+	if !p.building && p.showBoard && p.board.tab == boardTasksTab &&
+		!p.board.prFreshUntil.IsZero() && time.Now().After(p.board.prFreshUntil) {
+		uxlog.Log("[board] task evidence expired orch=%d", p.boardOrchID)
 		return true
 	}
 	return !maps.Equal(p.needsInput, p.lastNeedsInput) ||

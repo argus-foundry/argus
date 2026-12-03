@@ -31,6 +31,9 @@ func (d *DB) setHeraBoardItemDeferred(roleID, id int64, deferred bool, expected 
 	if err != nil {
 		return nil, false, err
 	}
+	if i.Kind == HeraBoardKindTask {
+		return nil, false, ErrHeraBoardInvalid
+	}
 	if i.Resolved {
 		return nil, false, ErrHeraBoardResolved
 	}

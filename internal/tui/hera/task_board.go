@@ -3,6 +3,7 @@ package hera
 import (
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/tui/keymap"
+	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -11,6 +12,7 @@ import (
 type TaskBoard struct {
 	*tview.Box
 	view           *boardView
+	tabSelected    bool
 	Focused        bool
 	Icons          bool
 	ContextPercent int
@@ -21,7 +23,9 @@ type TaskBoard struct {
 }
 
 func NewTaskBoard() *TaskBoard {
-	return &TaskBoard{Box: tview.NewBox(), view: newBoardView()}
+	b := &TaskBoard{Box: tview.NewBox()}
+	b.Reset()
+	return b
 }
 
 func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
@@ -30,10 +34,16 @@ func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
 		selected = item.ID
 	}
 	b.view.allItems = items
+	if !b.tabSelected {
+		b.view.tab, b.tabSelected = b.view.firstOpenTab()
+	}
 	b.view.filter(selected)
 }
 
-func (b *TaskBoard) Reset() { b.view = newBoardView() }
+func (b *TaskBoard) Reset() {
+	b.view = newBoardView()
+	b.tabSelected = false
+}
 
 func (b *TaskBoard) Selected() *db.HeraBoardItem { return b.view.selected() }
 
@@ -41,16 +51,19 @@ func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
 	b.view.icons = b.Icons
 	b.view.contextPct = b.ContextPercent
-	b.view.startKey = ""
-	b.view.decideKey = ""
-	if b.Keys != nil {
-		keys := b.Keys()
-		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok && b.OnStart != nil {
-			b.view.startKey = binding.String()
-		}
-		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDecide); ok && b.OnDecide != nil {
-			b.view.decideKey = binding.String()
-		}
+	b.view.startKey, b.view.finishedKey, b.view.deferredKey, b.view.decideKey = "", "", "", ""
+	keys := b.keys()
+	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok && b.OnStart != nil {
+		b.view.startKey = binding.String()
+	}
+	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowFinished); ok {
+		b.view.finishedKey = binding.String()
+	}
+	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowDeferred); ok {
+		b.view.deferredKey = binding.String()
+	}
+	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDecide); ok && b.OnDecide != nil {
+		b.view.decideKey = binding.String()
 	}
 	b.view.draw(screen, x, y, width, height, " Board ", b.Focused, nil)
 }
@@ -59,34 +72,51 @@ func (b *TaskBoard) CanAnimate() bool { return len(b.view.edges) > 0 }
 
 func (b *TaskBoard) Animate(screen tcell.Screen) bool { return b.view.animateBorder(screen) }
 
+func (b *TaskBoard) keys() *keymap.Keymap {
+	if b.Keys != nil {
+		return b.Keys()
+	}
+	return keymap.DefaultKeymap()
+}
+
 func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 	v := b.view
-	if b.Keys != nil {
-		action, _ := b.Keys().Resolve(keymap.CtxHeraBoard, e)
-		switch action {
-		case keymap.ActBoardDecide:
-			if b.OnDecide != nil {
-				b.OnDecide()
-				return
-			}
-		case keymap.ActBoardStart:
-			if b.OnStart != nil {
-				if item := v.selected(); todoCanStart(item) {
-					b.OnStart(item)
-				}
-				return
-			}
+	action, _ := b.keys().Resolve(keymap.CtxHeraBoard, e)
+	switch action {
+	case keymap.ActBoardDecide:
+		if b.OnDecide != nil {
+			b.OnDecide()
 		}
-	}
-	switch e.Key() {
-	case tcell.KeyLeft, tcell.KeyRight:
+		return
+	case keymap.ActBoardStart:
+		if item := v.selected(); b.OnStart != nil && todoCanStart(item) {
+			b.OnStart(item)
+		}
+		return
+	case keymap.ActBoardShowFinished:
+		if v.isTasksTab() {
+			v.toggleFinished()
+			uxlog.Log("[board] task board finished visibility show=%v rows=%d", v.showFinished, len(v.items))
+		}
+		return
+	case keymap.ActBoardShowDeferred:
+		if v.actionAvailable(action) {
+			v.toggleDeferred()
+			uxlog.Log("[board] task board deferred visibility show=%v count=%d", v.showDeferred, v.deferredCount())
+		}
+		return
+	case keymap.ActBoardTabPrev, keymap.ActBoardTabNext:
 		step := 1
-		if e.Key() == tcell.KeyLeft {
+		if action == keymap.ActBoardTabPrev {
 			step = -1
 		}
-		v.tab = max(0, min(4, v.tab+step))
-		v.filter(0)
-		v.offset = 0
+		if v.changeTab(v.tab + step) {
+			b.tabSelected = true
+			uxlog.Log("[board] task board tab kind=%s count=%d", boardTabKinds[v.tab], len(v.items))
+		}
+		return
+	}
+	switch e.Key() {
 	case tcell.KeyUp:
 		v.cursor = max(0, v.cursor-1)
 	case tcell.KeyDown:

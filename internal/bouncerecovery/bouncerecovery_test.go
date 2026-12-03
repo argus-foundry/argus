@@ -2,6 +2,7 @@ package bouncerecovery
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -172,7 +173,7 @@ func TestBuildNote(t *testing.T) {
 	t.Run("parked question", func(t *testing.T) {
 		n := BuildNote(&Entry{State: transcriptstate.ParkedQuestion, KilledAt: killed, Question: "Where?\nline2", Options: []string{"A", "B"}, Role: RolePlain}, nil)
 		testutil.True(t, strings.HasPrefix(n, "[argus] "))
-		testutil.Contains(t, n, "> Where?\n> line2")
+		testutil.Contains(t, n, `"Where?\nline2"`)
 		testutil.Contains(t, n, `Options offered (also data): "A"; "B"`)
 		testutil.Contains(t, n, "AskUserQuestion")
 		testutil.Contains(t, n, "12:35")
@@ -610,8 +611,26 @@ func TestWorker_NoteCarriesQuotedQuestionAndOptions(t *testing.T) {
 	record(h.d, []string{"p"}, nil, h.now, stateOf(map[string]transcriptstate.State{"p": {Kind: transcriptstate.ParkedQuestion, Question: "Which?", Options: []string{"a\nb", `say "hi"`}}}))
 	h.w.Tick()
 	n := h.n.sent["p"]
-	testutil.Contains(t, n, "> Which?")
-	testutil.Contains(t, n, `"a b"; "say 'hi'"`)
+	testutil.Contains(t, n, `"Which?"`)
+	testutil.Contains(t, n, `"a\nb"; "say \"hi\""`)
+}
+
+func TestWorker_CoordinatorNoteReadsCurrentTasks(t *testing.T) {
+	h := newHarness(t)
+	orch := team(t, h.d)
+	coord, err := h.d.HeraRoleByName(orch.ID, "coord")
+	testutil.NoError(t, err)
+	record(h.d, []string{"c"}, nil, h.now, stateOf(map[string]transcriptstate.State{"c": midState()}))
+	item, err := h.d.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Release", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+		State: new(db.HeraBoardTaskBlocked),
+		Blocker: db.HeraBoardTaskField[db.HeraBoardTaskBlocker]{
+			Set: true, Value: &db.HeraBoardTaskBlocker{Kind: "external", Detail: `Vendor grant for "pilot"`},
+		},
+	}})
+	testutil.NoError(t, err)
+	h.w.Tick()
+	testutil.Contains(t, h.n.sent["c"], "Tasks (1 open, 0 omitted)")
+	testutil.Contains(t, h.n.sent["c"], fmt.Sprintf(`#%d [blocked] "Release" (external) "Vendor grant for \"pilot\""`, item.ID))
 }
 
 func TestWorker_MinSettleHoldsSlot(t *testing.T) {

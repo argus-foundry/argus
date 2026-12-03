@@ -767,7 +767,7 @@ func (d *DB) createHeraTables() error {
 		CREATE TABLE IF NOT EXISTS hera_board_items (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			role_id INTEGER NOT NULL REFERENCES hera_roles(id) ON DELETE CASCADE,
-			kind TEXT NOT NULL CHECK(kind IN ('decision','fyi','action','todo')),
+			kind TEXT NOT NULL CHECK(kind IN ('decision','fyi','action','todo','task')),
 			subject TEXT NOT NULL,
 			body TEXT NOT NULL,
 			created_at TEXT NOT NULL,
@@ -775,7 +775,9 @@ func (d *DB) createHeraTables() error {
 			is_read INTEGER NOT NULL DEFAULT 0,
 			resolved INTEGER NOT NULL DEFAULT 0,
 			resolved_by TEXT NOT NULL DEFAULT '',
-			resolution_note TEXT NOT NULL DEFAULT ''
+			resolution_note TEXT NOT NULL DEFAULT '',
+			task_data TEXT NOT NULL DEFAULT '',
+			task_evidence TEXT NOT NULL DEFAULT ''
 		);
 		CREATE INDEX IF NOT EXISTS idx_hera_board_open ON hera_board_items(role_id, resolved, is_read);
 		CREATE TABLE IF NOT EXISTS resident_approvals (

@@ -53,7 +53,7 @@ func TestBoardVisualSnapshots(t *testing.T) {
 					o.Roles[0].ContextPercent = 17
 					p.Rail().SetModel(heramodel.Model{Active: []heramodel.OrchView{*o}})
 					p.updateBoard(o)
-					p.changeBoardTab(4)
+					p.changeBoardTab(0)
 					p.detailsMode = true
 					p.board.expandedID = 4
 					p.Draw(sim)

@@ -23,6 +23,7 @@ var (
 
 // HeraBoardItem is a curated human attention item, owned by a durable role.
 type HeraBoardItem struct {
+	Task             *HeraBoardTask      `json:"task,omitempty"`
 	Blocking         bool                `json:"blocking"`
 	Trigger          string              `json:"trigger"`
 	TriggerPending   bool                `json:"trigger_pending"`
@@ -49,17 +50,21 @@ type HeraBoardItem struct {
 	ApprovalState string `json:"approval_state,omitempty"`
 }
 
-const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at, started_at`
+const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at, started_at, task_data, task_evidence`
 
 func validBoardContent(kind, subject, body string) bool {
-	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && strings.TrimSpace(subject) != "" && len(subject) <= 240 && !strings.ContainsFunc(subject, unicode.IsControl) && len(body) <= 64*1024
+	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && validBoardText(subject, body)
+}
+
+func validBoardText(subject, body string) bool {
+	return strings.TrimSpace(subject) != "" && len(subject) <= 240 && !strings.ContainsFunc(subject, unicode.IsControl) && len(body) <= 64*1024
 }
 
 func scanBoard(s rowScanner) (*HeraBoardItem, error) {
 	var i HeraBoardItem
-	var created, updated, structured string
+	var created, updated, structured, task, evidence string
 	var deferred, started sql.NullString
-	err := s.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved, &i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger, &i.TriggerPending, &i.Command, &deferred, &started)
+	err := s.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved, &i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger, &i.TriggerPending, &i.Command, &deferred, &started, &task, &evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrHeraBoardNotFound
 	}
@@ -81,6 +86,16 @@ func scanBoard(s rowScanner) (*HeraBoardItem, error) {
 	}
 	i.CreatedAt = parseTime(created)
 	i.UpdatedAt = parseTime(updated)
+	if i.Kind == HeraBoardKindTask {
+		now := time.Now()
+		if i.Resolved {
+			now = i.UpdatedAt
+		}
+		i.Task, err = scanBoardTask(task, evidence, now, i.Resolved)
+		if err != nil {
+			return nil, err
+		}
+	}
 	i.ResidentApproval = i.ApprovalState != ""
 	return &i, nil
 }
@@ -94,6 +109,10 @@ func (d *DB) PostHeraBoardItem(roleID int64, kind, subject, body string, structu
 }
 
 func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
+	if kind == HeraBoardKindTask {
+		i, _, err := d.writeHeraBoardTask(roleID, 0, subject, body, patch, structure)
+		return i, err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return insertHeraBoardItem(d.conn, roleID, kind, subject, body, patch, structure...)
@@ -105,7 +124,7 @@ type boardInserter interface {
 }
 
 func insertHeraBoardItem(q boardInserter, roleID int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
-	if !validBoardContent(kind, subject, body) {
+	if patch.Task != nil || !validBoardContent(kind, subject, body) {
 		return nil, ErrHeraBoardInvalid
 	}
 	raw, err := encodeBoardStructure(kind, firstBoardStructure(structure))
@@ -180,7 +199,13 @@ func (d *DB) UpdateHeraBoardItem(roleID, id int64, kind, subject, body string, s
 }
 
 func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, bool, error) {
-	if !validBoardContent(kind, subject, body) {
+	if id <= 0 {
+		return nil, false, ErrHeraBoardInvalid
+	}
+	if kind == HeraBoardKindTask {
+		return d.writeHeraBoardTask(roleID, id, subject, body, patch, structure)
+	}
+	if patch.Task != nil || !validBoardContent(kind, subject, body) {
 		return nil, false, ErrHeraBoardInvalid
 	}
 	d.mu.Lock()
@@ -188,6 +213,9 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 	before, err := scanBoard(d.conn.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=? AND resolved=0`, roleID, id))
 	if err != nil {
 		return nil, false, err
+	}
+	if before.Kind == HeraBoardKindTask {
+		return nil, false, ErrHeraBoardInvalid
 	}
 	next := before.Structured
 	if kind != before.Kind {
@@ -232,17 +260,21 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 }
 
 func (d *DB) ListHeraBoardItems(roleID int64, includeResolved bool) ([]*HeraBoardItem, error) {
-	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND (? OR resolved=0) ORDER BY CASE WHEN resolved=0 AND kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind='todo' THEN 2 ELSE 1 END,id`, roleID, includeResolved)
+	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND (? OR resolved=0) ORDER BY CASE WHEN resolved=0 AND kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, roleID, includeResolved)
+}
+
+func (d *DB) ListHeraBoardDecideItems(roleID int64, includeFinishedTasks bool) ([]*HeraBoardItem, error) {
+	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND (resolved=0 OR (? AND kind='task')) ORDER BY CASE WHEN resolved=0 AND kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, roleID, includeFinishedTasks)
 }
 
 // ListHeraBoardItemsForTUI includes a bounded history alongside the open board.
 func (d *DB) ListHeraBoardItemsForTUI(roleID int64) ([]*HeraBoardItem, error) {
 	return d.listHeraBoardItems(`SELECT `+boardColumns+` FROM hera_board_items
-		WHERE role_id=? AND (resolved=0 OR id IN (
-			SELECT id FROM hera_board_items WHERE role_id=? AND resolved=1
+		WHERE role_id=? AND (resolved=0 OR kind='task' OR id IN (
+			SELECT id FROM hera_board_items WHERE role_id=? AND resolved=1 AND kind<>'task'
 			ORDER BY updated_at DESC,id DESC LIMIT 8
 		))
-		ORDER BY resolved, CASE WHEN kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind='todo' THEN 2 ELSE 1 END,id`, roleID, roleID)
+		ORDER BY resolved, CASE WHEN kind='action' AND blocking=1 THEN 0 WHEN trigger_pending=1 OR kind IN ('todo','task') THEN 2 ELSE 1 END,id`, roleID, roleID)
 }
 
 func (d *DB) listHeraBoardItems(query string, args ...any) ([]*HeraBoardItem, error) {
@@ -285,7 +317,7 @@ func (d *DB) readHeraBoardItem(roleID, id int64, revision string) error {
 func (d *DB) readHeraBoardItemLocked(roleID, id int64, revision string) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	res, err := d.conn.Exec(`UPDATE hera_board_items SET is_read=1 WHERE role_id=? AND id=? AND resolved=0 AND is_read=0 AND (?='' OR updated_at=?)`, roleID, id, revision, revision)
+	res, err := d.conn.Exec(`UPDATE hera_board_items SET is_read=1 WHERE role_id=? AND id=? AND kind!='task' AND resolved=0 AND is_read=0 AND (?='' OR updated_at=?)`, roleID, id, revision, revision)
 	if err != nil {
 		return false, err
 	}
@@ -294,6 +326,13 @@ func (d *DB) readHeraBoardItemLocked(roleID, id int64, revision string) (bool, e
 		return false, err
 	}
 	if n == 0 {
+		var task bool
+		if err := d.conn.QueryRow(`SELECT EXISTS(SELECT 1 FROM hera_board_items WHERE role_id=? AND id=? AND kind='task')`, roleID, id).Scan(&task); err != nil {
+			return false, err
+		}
+		if task {
+			return false, ErrHeraBoardInvalid
+		}
 		if revision != "" {
 			uxlog.Log("[board] read skipped stale revision role=%d item=%d", roleID, id)
 			return false, nil
@@ -337,6 +376,9 @@ func (d *DB) setHeraBoardItemRead(roleID, id int64, read bool, expected time.Tim
 	i, err := scanBoard(d.conn.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=?`, roleID, id))
 	if err != nil {
 		return nil, false, err
+	}
+	if i.Kind == HeraBoardKindTask {
+		return nil, false, ErrHeraBoardInvalid
 	}
 	if i.Resolved {
 		return nil, false, ErrHeraBoardResolved
@@ -438,6 +480,17 @@ func (d *DB) resolveHeraBoardItem(roleID, id int64, by, note, expected string) (
 	if err != nil {
 		return false, err
 	}
+	if i.Kind == HeraBoardKindTask {
+		if by != "agent" {
+			return false, ErrHeraBoardInvalid
+		}
+		changed, err := resolveBoardTask(tx, i, "done", note)
+		if err == nil && changed {
+			err = tx.Commit()
+		}
+		logBoardTask("resolve", roleID, id, changed && err == nil, err)
+		return changed && err == nil, err
+	}
 	if i.ResidentApproval {
 		// Approval items are decided only by the human approve/deny path.
 		// The agent may withdraw its own pending item (never a grant);
@@ -533,9 +586,10 @@ func (d *DB) HeraBoardUnread(roleID int64) (int, string, error) {
 	defer d.mu.Unlock()
 	var count int
 	var subject string
-	err := d.conn.QueryRow(`SELECT COUNT(*), COALESCE((SELECT subject FROM hera_board_items
- WHERE role_id=? AND resolved=0 AND is_read=0 AND deferred_at IS NULL AND trigger_pending=0 AND kind!='todo' ORDER BY CASE WHEN kind='action' AND blocking=1 THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT 1),'')
- FROM hera_board_items WHERE role_id=? AND resolved=0 AND is_read=0 AND deferred_at IS NULL AND trigger_pending=0 AND kind!='todo'`, roleID, roleID).Scan(&count, &subject)
+	const unread = `role_id=? AND resolved=0 AND is_read=0 AND deferred_at IS NULL AND trigger_pending=0 AND kind NOT IN ('todo','task')`
+	err := d.conn.QueryRow(`SELECT COUNT(*), COALESCE((SELECT subject FROM hera_board_items WHERE `+unread+`
+ ORDER BY CASE WHEN kind='action' AND blocking=1 THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT 1),'')
+ FROM hera_board_items WHERE `+unread, roleID, roleID).Scan(&count, &subject)
 	if err != nil && strings.Contains(err.Error(), "no such table: hera_board_items") {
 		uxlog.Log("[board] band summary skipped: board table absent")
 		return 0, "", nil

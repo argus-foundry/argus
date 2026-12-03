@@ -7,13 +7,17 @@ import (
 )
 
 func TestArchiveRefusesBoardWorkInTransaction(t *testing.T) {
-	for _, kind := range []string{"action", "todo"} {
+	for _, kind := range []string{"action", "todo", HeraBoardKindTask} {
 		t.Run(kind, func(t *testing.T) {
 			f := newUnitFixture(t)
 			p := HeraBoardMetadataPatch{Trigger: boardText("later")}
 			if kind == "action" {
 				p.Blocking = boardBool(false)
 			}
+			if kind == HeraBoardKindTask {
+				p = HeraBoardMetadataPatch{Task: &HeraBoardTaskPatch{State: boardText(HeraBoardTaskDeferred)}}
+			}
+			// Insert after a hypothetical preflight but before the archive tx.
 			i, err := f.d.PostHeraBoardItemWithMetadata(f.cc.ID, kind, "unsettled", "body", p)
 			testutil.NoError(t, err)
 			_, err = f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})

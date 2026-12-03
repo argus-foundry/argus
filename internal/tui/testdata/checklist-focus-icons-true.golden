@@ -10,7 +10,7 @@
 │                                              │
 ╰──────────────────────────────────────────────╯
 ╭─ Board ──────────────────────────────────────╮
-│ Dec 1 FYI 0 Act 0 Todo 0  All 1        │
+│  Dec 1 FYI 0 Act 0 Todo 0 Tk 0           │
 │                                              │
 │ ╭──────────────────────────────────────────╮ │
 │ │ Decision #4 · ● Open                     │ │
@@ -43,4 +43,4 @@
 │←/→ tabs · ↑/↓ move · Enter expand · Palette: │
 ╰──────────────────────────────────────────────╯
 
-Cell styles SHA-256 edb6c027f9e694483afb1b82480f118807fc27768536c6ccab0f0d4d8bff3b67
+Cell styles SHA-256 05723f0fae5b4d478b8ccf8efdc693749b9ec16b2124029b3d80df4727aa0eeb
