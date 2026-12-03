@@ -84,6 +84,7 @@ Argus exposes itself as a Model Context Protocol server, so any agent can drive 
 - **Schedule itself.** `schedule_create` accepts cron, `@every 30m`, or a one-shot `run_once_at` timestamp. An agent can plant a tomorrow-morning follow-up before signing off.
 - **Stage clipboard text** with `argus_clipboard_set` — solves the iOS Safari rule that `clipboard.writeText` requires a synchronous user gesture. The agent stages, you tap **Copy** (PWA) or hit `ctrl+y` (TUI). One tap, no escape-character mangling.
 - **Rename, fork, stop, resume** — every TUI verb has an MCP equivalent.
+- **Drive it by voice.** Short, token-free tools such as `task_overview`, `task_start` and `task_answer_prompt` return a `speech` sentence a voice assistant can read aloud. See [Voice control](#voice-control).
 
 Argus passes its MCP server to each Claude Code and Codex task it launches, including resumed sessions. The connection is scoped to Argus tasks; ordinary Claude and Codex sessions keep their own MCP configuration.
 
@@ -975,8 +976,34 @@ These tools are for a voice assistant that cannot hold the API token. Mutating o
 | `task_pending_prompts` | Questions, plans and permission requests as structured data with `prompt_id`, `options`, `risk` and `risk_reason`. No target lists every blocked session. |
 | `task_answer_prompt` | Answer by `option` (index, label fragment, `approve`/`deny`) or `text`. Destructive approvals need `confirmed_by_user: true`; a stale `prompt_id` is refused. |
 | `task_pr_status` / `task_pr_open` / `task_pr_merge` | PR state, CI, review and mergeability; open via `gh` or by typing `/pr` into the session; merge only with `confirm: true` and a green, non-draft, approved-or-unreviewed PR. |
-| `argus_projects` / `task_start` | Spoken project list and model aliases; create a task with fuzzy project and aliased model. A duplicate name returns the existing task with `created: false`. |
+| `argus_projects` | Spoken list of project names plus the accepted model aliases: `speech`, `projects`, `model_aliases`. Takes no arguments. |
+| `task_start` | Create a task from spoken input. Params: `project` and `prompt` (required), `name`, `model`. See [Starting a task by voice](#starting-a-task-by-voice). |
 | `skill_list` / `skill_read` / `skill_save_from_task` | Read builtin, user and draft skills; save a draft to `~/.argus/skill-drafts/<name>/SKILL.md` (never the KB, never a live skills directory). |
+
+#### Starting a task by voice
+
+`argus_projects` first, so the assistant knows what it can say. Then `task_start`:
+
+```bash
+curl -s http://127.0.0.1:7742/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_start","arguments":{"project":"argus","prompt":"Add a retry to the webhook sender","name":"webhook retry","model":"opus 5.5"}}}'
+```
+
+- **Project.** Matched case-insensitively against the configured project names: an exact name wins, otherwise a unique best fuzzy match (exact words, then prefix, then every spoken word contained in the name). A tie fails with `error: "ambiguous_project"` and up to five `projects` to choose from; no match fails with `unknown_project` and the full list.
+- **Model.** Spoken aliases resolve to a model id: `sonnet`, `opus`, `haiku` and `fable` pass through as those names; versioned forms map to the pinned ids (`sonnet 5.5`, `sonnet five` and `sonnet 5` to `claude-sonnet-5-5`, likewise `opus`, `haiku`, and `fable 5.2`/`fable 5` to `claude-fable-5-2`). Case, spaces, hyphens and underscores are ignored. Anything else is passed to the backend unchanged, so an explicit model id still works; the result then carries `model_note` and `speech` says the name went through unchanged. Omit `model` to use the default.
+- **Name.** Optional. Spaces become hyphens; without a name Argus uses the first 40 characters of the prompt. If a task with that name already exists in the project, nothing is started and the result is `created: false` with that task. A new task returns `created: true` and a `task` object (`id`, `name`, `project`, `status`, `branch`, `model`).
+
+#### The `speech` field
+
+Every voice-tool result, success or failure, is JSON with `ok` and `speech`. `speech` is one or a few plain sentences written to be read aloud, with no markdown. `argus_projects` speaks project names with hyphens and underscores turned into spaces. A voice client should read `speech`, then branch on `ok` and the machine `error` code (`not_local`, `ambiguous`, `name_too_loose`, `needs_confirm`, ...). Failures also set the MCP `isError` flag and their `speech` is always safe to read.
+
+#### Security and limitations
+
+- **Loopback only.** The MCP server listens on `127.0.0.1`. A mutating Lumi tool (`task_start`, `task_send_input`, `task_answer_prompt`, `task_pr_open`, `task_pr_merge`, `skill_save_from_task`) additionally requires a request whose `Host` is `localhost` or a loopback address and whose `Origin`, if present, matches it; otherwise it fails with `not_local`. Read tools (`task_overview`, `task_activity`, `task_changes`, `task_pending_prompts`, `task_pr_status`, `argus_projects`, `skill_list`, `skill_read`) need no check beyond reaching the port.
+- **No tokens.** The Lumi tools neither accept nor return the Argus API token, so put nothing secret in a voice client's config for them. Only the `argus_command` mutations (`start`, `stop`, `resume`, `send`) take the token, from the client's own environment (`ARGUS_VOICE_API_TOKEN` above is just a placeholder name). Never paste a token into a prompt or a log.
+- **Guard rails.** Tools that change something need the full task name or id (`name_too_loose` otherwise). `task_answer_prompt` requires the current `prompt_id` and refuses approval of anything not recognized as routine without `confirmed_by_user: true`, which the assistant should set only after the person said yes. `task_pr_merge` needs `confirm: true` and a green, non-draft PR. `task_send_input` refuses text that starts with `!` or `/`, and refuses sessions that are not live or are blocked on a prompt.
+- **Limitations.** `task_start` only takes `project`, `prompt`, `name` and `model`: no account, base branch, or sandbox override (use `task_create`). Tools are registered only when the MCP server and the REST API are both running. Prompts with several questions or multi-select options cannot be answered by voice. Recognition quality is the voice client's job; Argus only fuzzy-matches the text it is given.
 
 To hear about changes without polling, set a loopback URL:
 
