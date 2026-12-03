@@ -4,7 +4,7 @@ Hera's board gives agents a durable place to surface decisions and follow-ups, b
 
 ## What changes
 
-- Ship Delphi as a separately deployed application with a versioned REST API, MCP server, and a hosted human board. Adopt it directly or through the `delphi` Claude Code plugin, which bundles MCP configuration, skills, and a board mod.
+- Ship Delphi as a single Go daemon with local SQLite. The user's machine serves the versioned REST API, MCP, and the human board at `/decide`. Adopt it directly or through the `delphi` Claude Code plugin, which bundles MCP configuration, skills, and a board mod.
 - Configure board ownership, item types and behaviors, and delivery. Ship decision, FYI, action, and todo presets with guidance for agents on when to use each. Permit API callers to register additional types with their own guidance and allow authorized agents to create and select explicit boards.
 - Wake Claude sessions through the board mod. In other standalone sessions, including Codex, agents pull through MCP using the bundled skill and supported host hooks. Argus continues to wake its own sessions through its existing Hera path.
 - Complete and try the standalone service before starting the Argus integration. Plan that cutover separately. The Argus design preserves existing board identities, history, notices, REST and MCP facade, and specialized Task and resident approval behavior.
@@ -13,7 +13,7 @@ Hera's board gives agents a durable place to surface decisions and follow-ups, b
 
 ### New capabilities
 
-None in Argus. Delphi's product contract is outlined in the design and will be specified in the `delphi` repository.
+None in Argus. Delphi's product contract is outlined in the design and will be specified in the public `argus-foundry/delphi` repository.
 
 ### Modified capabilities
 
@@ -26,4 +26,4 @@ None in Argus. Delphi's product contract is outlined in the design and will be s
 
 - Argus daemon, Hera REST and MCP handlers, TUI data access, board persistence and migration, notification replay, archive and recovery, Task evidence, and resident approval synchronization.
 - Argus TUI, web/PWA, and macOS retain their existing board entry points and client contracts. The new service credentials live in the daemon.
-- Operators provision and configure Delphi before Argus cutover. The `delphi` binary and plugin require independent release and distribution.
+- Operators provision and configure Delphi before Argus cutover. The `delphi` binary and plugin marketplace ship from `argus-foundry/delphi`.
