@@ -24,9 +24,7 @@ async function fixture(page: Page, { items = [item], outcome = 'resolved', answe
     const url = new URL(route.request().url());
     if (url.origin !== origin) throw new Error(`Unexpected external request: ${url}`);
     if (url.pathname === '/decide') {
-      // Observe the restored preference immediately after the blocking head script.
-      const html = shell.replace('</script>', '</script><script>globalThis.themeBeforeBody=document.documentElement.dataset.theme;</script>');
-      await route.fulfill({ contentType: 'text/html', body: html });
+      await route.fulfill({ contentType: 'text/html', body: shell });
     } else if (url.pathname === '/api/hera/board/decision-session') {
       expect(route.request().postDataJSON()).toEqual({ ticket: 'launch-secret' });
       await route.fulfill({ json: { initial_role_id: 7, session: 'session-secret' } });
@@ -55,7 +53,7 @@ async function fixture(page: Page, { items = [item], outcome = 'resolved', answe
   return requests;
 }
 
-test('phone themes and all decision references preserve security boundaries', async ({ page }) => {
+test('phone layout and all decision references preserve security boundaries', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const requests = await fixture(page);
   await page.goto(`${origin}/decide?role=7#t=launch-secret`);
@@ -71,18 +69,9 @@ test('phone themes and all decision references preserve security boundaries', as
   await expect(page.locator('code')).toHaveText('https://example.com/code');
   await expect(page.locator('img, svg')).toHaveCount(0);
   await expect(page.locator('.situation')).toContainText('<img src=x onerror=alert(1)>');
-  for (const mode of ['light', 'dark']) {
-    await page.getByLabel('Theme').selectOption(mode);
-    await expect(page.locator('html')).toHaveCSS('color-scheme', mode);
-    await page.reload();
-    await expect(page.locator('#decision-40')).toBeVisible();
-    await expect(page.getByLabel('Theme')).toHaveValue(mode);
-    expect(await page.evaluate(() => (globalThis as any).themeBeforeBody)).toBe(mode);
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    }
-    await page.screenshot({ path: test.info().outputPath(`decide-${mode}.png`), fullPage: true });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   const values = await page.evaluate(() => Object.values(localStorage));
   expect(values.join(' ')).not.toContain('launch-secret');
@@ -90,32 +79,14 @@ test('phone themes and all decision references preserve security boundaries', as
   expect(requests.every(url => new URL(url).origin === origin)).toBe(true);
 });
 
-test('System follows live color scheme changes', async ({ page }) => {
-  await fixture(page);
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto(`${origin}/decide#t=launch-secret`);
-  await expect(page.getByLabel('Theme')).toHaveValue('system');
-  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
-  await page.getByLabel('Theme').selectOption('light');
-  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
-  await page.getByLabel('Theme').selectOption('system');
-  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
-});
-
-test('throwing localStorage still renders decisions and permits theme changes', async ({ page }) => {
+test('throwing localStorage still renders decisions', async ({ page }) => {
   await fixture(page);
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, 'localStorage', { get() { throw Error('Storage denied'); } });
   });
   await page.goto(`${origin}/decide?role=7#t=launch-secret`);
   await expect(page.locator('#decision-40')).toBeVisible();
-  await expect(page.getByLabel('Theme')).toHaveValue('system');
-  for (const mode of ['dark', 'light']) {
-    await page.getByLabel('Theme').selectOption(mode);
-    await expect(page.locator('html')).toHaveCSS('color-scheme', mode);
-  }
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
 });
 
 async function blockClose(page: Page) {
@@ -132,13 +103,11 @@ for (const outcome of ['resolved', 'already_resolved']) {
     const requests = await fixture(page, { items: [item, { ...item, id: 41 }], outcome });
     await blockClose(page);
     await page.goto(`${origin}/decide?role=7#t=launch-secret`);
-    const mode = outcome === 'resolved' ? 'dark' : 'light';
-    await page.getByLabel('Theme').selectOption(mode);
-    await page.locator('#decision-40 input[value="review"]').check();
+    await page.locator('#decision-40 input[value="review"]').click();
     await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();
     await expect(page.locator('main')).toContainText('1 answers · 0 comments · 0 dismissals');
-    await expect(page.locator('html')).toHaveCSS('color-scheme', mode);
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
     await expect(page.locator('.decision')).toHaveCount(0);
     expect(await page.evaluate(() => (globalThis as any).closeAttempts)).toBe(1);
     const count = requests.length;
@@ -157,7 +126,7 @@ test('a fully accepted partial round closes a script-opened tab', async ({ page 
   const popup = await opened;
   await fixture(popup, { items: [item, { ...item, id: 41 }] });
   await popup.goto(`${origin}/decide?role=7#t=launch-secret`);
-  await popup.locator('#decision-40 input[value="review"]').check();
+  await popup.locator('#decision-40 input[value="review"]').click();
   const closed = popup.waitForEvent('close');
   await popup.getByRole('button', { name: 'Submit & close', exact: true }).click();
   await closed;
@@ -182,7 +151,7 @@ test('an expiring in-flight poll cannot touch controls removed by the sent confi
   const polling = page.waitForRequest(`${origin}/api/hera/roles/7/board/decide-items?include_deferred=true`);
   await page.clock.fastForward(20000);
   await polling;
-  await page.locator('#decision-40 input[value="review"]').check();
+  await page.locator('#decision-40 input[value="review"]').click();
   await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();
   await page.evaluate(() => {
@@ -208,7 +177,7 @@ test('a pending copy cannot touch controls removed by the sent confirmation', as
     } });
   });
   await page.goto(`${origin}/decide?role=7#t=launch-secret`);
-  await page.locator('#decision-40 input[value="review"]').check();
+  await page.locator('#decision-40 input[value="review"]').click();
   await page.getByRole('button', { name: 'Copy responses', exact: true }).click();
   await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();
@@ -227,8 +196,8 @@ for (const outcome of ['conflict', 'invalid', 'not_found', 'request_failed']) {
     await fixture(page, { outcome, answerStatus: outcome === 'request_failed' ? 500 : 200 });
     await blockClose(page);
     await page.goto(`${origin}/decide?role=7#t=launch-secret`);
-    await page.locator('#decision-40 input[value="review"]').check();
     await page.locator('#note-40').fill('Keep this note');
+    await page.locator('#decision-40 input[value="review"]').click();
     const response = page.waitForResponse(`${origin}/api/hera/roles/7/board/answers`);
     await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
     await response;

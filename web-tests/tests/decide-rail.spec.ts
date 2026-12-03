@@ -48,7 +48,7 @@ test('rail traversal includes nested and empty rows; typing retains native arrow
 
 test('phone drawer traps focus, restores trigger and preserves queued decisions across tabs',async({page})=>{
  await page.setViewportSize({width:390,height:844});await rail(page);await page.goto(origin+'/decide#t=launch');
- await page.locator('#decision-11 input[value=a]').check();
+ await page.locator('#decision-11 input[value=a]').click();
  await page.locator('#drawer-trigger').click();await expect(page.locator('#drawer')).toBeVisible();
  await page.locator('#drawer-close').focus();await page.keyboard.press('Shift+Tab');
  await expect(page.locator('#phone-nav button').last()).toBeFocused();
@@ -70,7 +70,7 @@ test('phone drawer traps focus, restores trigger and preserves queued decisions 
 
 test('network uncertainty survives reload with stable ID and immutable payload; accepted answers are not resent',async({page})=>{
  const sends=await rail(page,{failFYI:true});await page.goto(origin+'/decide#t=launch');
- await page.locator('#decision-11 input[value=a]').check();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
+ await page.locator('#decision-11 input[value=a]').click();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.locator('#note-22').fill('Do this once');await page.getByRole('button',{name:'Comment',exact:true}).click();
  await page.getByRole('button',{name:'Submit & close',exact:true}).click();await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
  await expect(page.locator('#confirmed')).toHaveCount(0);
@@ -88,7 +88,7 @@ test('network uncertainty survives reload with stable ID and immutable payload; 
 
 for(const mode of ['hidden','missing'])test(`${mode} board result prevents full success while other boards commit`,async({page})=>{
  const sends=await rail(page,{hidden:mode==='hidden',omitResult:mode==='missing'});await page.goto(origin+'/decide#t=launch');
- await page.locator('#decision-11 input[value=a]').check();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
+ await page.locator('#decision-11 input[value=a]').click();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.getByRole('button',{name:'Dismiss',exact:true}).click();await page.getByRole('button',{name:'Submit & close',exact:true}).click();
  await expect(page.locator('#main h1')).toHaveText('Child');
  await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
@@ -165,6 +165,7 @@ test('poll refresh requires acceptance and retains removed-board drafts as unava
  await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.locator('#note-22').fill('Keep across refresh');await page.getByRole('button',{name:'Comment',exact:true}).click();
  removed=true;await page.clock.fastForward(20000);await expect(page.locator('#updates')).toBeVisible();
+ await page.locator('#decision-22 .fold-subject').click();
  await expect(page.locator('#note-22')).toHaveValue('Keep across refresh');
  await page.locator('#refresh').click();await page.getByRole('button',{name:'Review queued',exact:true}).click();
  await expect(page.locator('summary')).toContainText('1 unsent note, its item is unavailable');await page.locator('summary').click();await expect(page.locator('.unsent-recovery')).toContainText('Keep across refresh');
