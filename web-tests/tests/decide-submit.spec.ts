@@ -105,6 +105,16 @@ test('phone sheet dismisses with focus restoration and runs each action', async 
   await expect(more).toBeFocused();
   await expect.poll(() => page.evaluate(() => (window as any).copied)).toContain('#11 Item 11');
 
+  const footerHeight = (await footer.boundingBox())!.height;
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error('Clipboard unavailable'); };
+  });
+  await more.tap();
+  await sheet.getByRole('button', {name: 'Copy responses'}).tap();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole('textbox', {name: 'Responses to copy'})).toHaveValue(/#11 Item 11/);
+  expect((await footer.boundingBox())!.height).toBe(footerHeight);
+
   await more.tap();
   await review.tap();
   await expect(sheet).toBeHidden();

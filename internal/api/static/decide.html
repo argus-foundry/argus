@@ -1436,15 +1436,16 @@ globalThis.BoardDecisions = (() => {
   $('main').addEventListener('click',e=>{if(e.target.closest('.fyi-actions button,.options input,.clear,.annotation-card button')&&!busy)clearNotice();},true);
   function layoutQueue(){
     if(finished)return;
-    const description=$('queued-description'),summary=$('summary');
+    const description=$('queued-description'),summary=$('summary'),fallback=$('copy-fallback');
     const copy=$('copy'),review=$('review'),submitClose=$('submit-close');
     if(compactQueue.matches){
       $('queue-sheet-actions').append(review,copy,submitClose);
       queueSheet.querySelector('.queue-sheet-content').append(description);
-      $('main').before(summary);
+      $('main').before(summary,fallback);
     }else{
       $('queue-actions').prepend(copy,review,submitClose);
       $('queue').querySelector('.queue-status').append(description,summary);
+      $('queue').querySelector('.queue-inner').append(fallback);
     }
     update();
   }
