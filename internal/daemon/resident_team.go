@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/hera"
 )
 
 // residentTeamSection reads durable membership, never the task_meta marker:
@@ -15,14 +16,17 @@ func (r *taskRecycleRunner) residentTeamSection(taskID string) string {
 	bindings, err := r.database.ListHeraLiveBindingsByTask(taskID)
 	if err != nil {
 		residentLog("[resident] recycle team bindings failed task=%s: %v", taskID, err)
-		return ""
+		return hera.BoardTasksUnavailable
 	}
 	var b strings.Builder
+	tasksRestored := false
 	for _, binding := range bindings {
 		standing, err := r.database.IsResidentOrchestrator(binding.OrchestratorID)
 		if err != nil || !standing {
 			continue
 		}
+		b.WriteString(hera.BoardTasksSummary(r.database, binding.RoleID))
+		tasksRestored = true
 		roles, err := r.database.ListHeraRoles(binding.OrchestratorID, true)
 		if err != nil {
 			residentLog("[resident] recycle team roster failed: %v", err)
@@ -61,6 +65,9 @@ func (r *taskRecycleRunner) residentTeamSection(taskID string) string {
 			}
 			fmt.Fprintf(&b, "- %s: project=%s; status=%s; blocked=%t; unread=%d; last status: %s\n", role.Name, worker.Project, status, blocked, unread, last)
 		}
+	}
+	if !tasksRestored {
+		b.WriteString(hera.BoardTasksUnavailable)
 	}
 	residentLog("[resident] recycle team snapshot task=%s bytes=%d", taskID, b.Len())
 	return b.String()

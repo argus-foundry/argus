@@ -29,6 +29,8 @@ const boardBodyGuidance = "Format every body for scanning: open with one short s
 
 const boardAnnotationGuidance = " Feedback includes COMMENT and DELETION annotations with quoted text and comments: address every annotation. DELETION is a suggestion, never an applied board edit; comment-only decisions remain open. Retrieve full shortened feedback at authenticated GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id} through the API proxy (master/device only, never a page session). Keep settled follow-up reflected on the board."
 
+const boardTaskGuidance = " List Tasks with kind=task. Each task lists its authored state, effective state and cached linked evidence. Automatic evidence refresh never resolves a Task. Confirm Done yourself after verifying the outcome and any tracked PR merge."
+
 func boardToolDefs() []Tool {
 	var out []Tool
 	for _, verb := range []string{"post", "update", "resolve", "list"} {
@@ -41,7 +43,7 @@ func boardToolDefs() []Tool {
 		case "resolve":
 			required = append(required, "id")
 		}
-		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Coordinator board: " + verb + " items owned by your coordinator role. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it and resolve when settled. Tasks track team-owned work quietly. Material edits to human attention items mark them unread. Update supplies kind, subject and body. List defaults to open items and supports a kind filter and include_resolved. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance, InputSchema: map[string]interface{}{
+		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Coordinator board: " + verb + " items owned by your coordinator role. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it and resolve when settled. Tasks track team-owned work quietly. Material edits to human attention items mark them unread. Update supplies kind, subject and body. List defaults to open items and supports a kind filter and include_resolved. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance + boardTaskGuidance, InputSchema: map[string]interface{}{
 			"type": "object", "required": required, "properties": map[string]interface{}{
 				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "id": map[string]string{"type": "integer"},
 				"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},

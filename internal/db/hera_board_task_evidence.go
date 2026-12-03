@@ -196,6 +196,48 @@ func (d *DB) ListOpenHeraBoardTasks() ([]*HeraBoardItem, error) {
 		AND o.archived_at IS NULL AND o.nuked_at IS NULL)`)
 }
 
+// ReadHeraBoardTaskWork observes a work link through its stable role row.
+// Planned roles keep that identity after they acquire their first binding.
+func (d *DB) ReadHeraBoardTaskWork(ownerID int64, link HeraBoardTaskWorkLink) (HeraBoardTaskObservation, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	var sample HeraBoardTaskObservation
+	var archived, cancelled, bound bool
+	err := d.conn.QueryRow(`SELECT (target.archived_at IS NOT NULL OR target.nuked_at IS NOT NULL),
+		target.cancelled_at IS NOT NULL, EXISTS(SELECT 1 FROM hera_bindings WHERE role_id=target.id),
+		COALESCE(s.status,'') FROM hera_roles owner JOIN hera_roles target ON target.orchestrator_id=owner.orchestrator_id
+		LEFT JOIN hera_role_status s ON s.role_id=target.id WHERE owner.id=? AND target.id=?`, ownerID, link.ID).
+		Scan(&archived, &cancelled, &bound, &sample.RoleStatus)
+	if err == sql.ErrNoRows {
+		sample.WorkAvailability = "missing"
+		return sample, nil
+	}
+	if err != nil {
+		return sample, err
+	}
+	switch {
+	case cancelled:
+		sample.WorkAvailability = "cancelled"
+	case archived:
+		sample.WorkAvailability = "archived"
+	default:
+		sample.WorkAvailability = "available"
+	}
+	if link.Kind == HeraBoardTaskLinkPlanNode {
+		switch {
+		case cancelled:
+			sample.NodeStatus = "cancelled"
+		case bound:
+			sample.NodeStatus = "materialized"
+		default:
+			sample.NodeStatus = "planned"
+		}
+	}
+	sample.DerivedPRURL, err = readBoardTaskDerivedPR(d.conn, &link)
+	return sample, err
+}
+
 // UpdateHeraBoardTaskEvidence compares the authored revision and cached
 // evidence against the producer's snapshot. A resolved, removed, or
 // superseded item is skipped. Only committed changes publish a board event.

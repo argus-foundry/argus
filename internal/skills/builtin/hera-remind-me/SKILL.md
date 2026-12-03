@@ -30,11 +30,12 @@ Write it so it makes sense weeks from now without this conversation:
   - **When**: the trigger condition, or "no trigger, at Aaron's convenience".
   - **Why**: one sentence on why it matters or what breaks if it's skipped.
   - **Refs**: any PR, branch, task, file path or command it depends on. Leave this out if there are none.
-- **kind**: `todo` for future team work; `action` with `blocking: false` for a later step only Aaron can run; `action` with `blocking: true` when work is stuck until he acts now; `decision` for a choice; `fyi` for information only.
+- **kind** — Use `todo` for a story Aaron owns, including a choice to revisit later. Use `task` for team-owned work at any stage. Use `action` with `blocking: false` for a later step only Aaron can run, or `blocking: true` when work is stuck until he acts now. Use `decision` for a choice Aaron needs to make now and `fyi` for information.
+- **task.state** — Supply the team's current state on a Task post. Use `pending` for planned work and `deferred` for deliberately parked work. For `blocked`, supply `task.blocker` with its primary reason and detail. Tasks stay quiet even when blocked on Aaron. Post a separate Action or Decision when he needs to act.
 - **trigger / trigger_pending**: use typed trigger text for action/todo conditions; a trigger defaults to pending on post. Set `trigger_pending: false` only after verifying the condition. Pending items and all board todos remain visible without ringing Aaron's attention.
 - **command**: for an action, carry the exact copyable command or human UI step, if known; it is displayed as data and never executed by the board. Never invent a command.
 
-Board `todo` means team work on the Hera board, separate from the Things 3 `todo_*` backend. Do not sync or call that backend. Actions resolve as Done; board todos resolve as Done or Dropped, with optional notes. Coordinators explicitly update readiness when the trigger happens.
+Board Todos are separate from the Things 3 `todo_*` backend. Actions resolve Done. Todos resolve Done or Dropped with optional notes. Coordinators explicitly update Action and Todo readiness when the trigger happens.
 
 Don't invent details. If the trigger or action is unclear, write what was actually said.
 
@@ -59,7 +60,7 @@ mcp__argus__hera_send(
   cwd: "<pwd>",
   tldr: "Aaron asked to board: <subject>",
   status: "<your current role status, usually working>",
-  body: "Aaron ran /hera-remind-me and asked for this on your board. Please post it (or merge it into an existing item):\n\nkind: <kind>\nsubject: <subject>\nmetadata: <blocking, trigger, trigger_pending, command as applicable>\n\n<body>"
+  body: "Aaron ran /hera-remind-me and asked for this on your board. Please post it (or merge it into an existing item):\n\nkind: <kind>\nsubject: <subject>\nmetadata: <task, blocking, trigger, trigger_pending, command as applicable>\n\n<body>"
 )
 ```
 
