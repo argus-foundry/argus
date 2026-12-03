@@ -677,7 +677,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "8923c39c8540a6a399a1776ead8025f65c11609255da7430824f0db8bf42bdce"
+	SpawnSurfaceDigest  = "f186b18f2a5eb44d59c6adf956ab65f23da90abe5238730f2c5874c62479d4f7"
 	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
 )
 

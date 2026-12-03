@@ -13,9 +13,9 @@ If the requested Argus MCP tool is missing, explain that the operation requires 
 
 ## Write and save to the current task
 
-1. Create a self-contained .html file in the worktree or a temp directory. Inline styles, scripts, images, and other assets so the page renders with network access disabled.
-2. Call **artifact_register** with the absolute **path**, a descriptive **title**, and the task identity. Choose a distinct filename unless the user wants to replace a registered copy with the same filename. HTML registration allows up to 25 MiB.
-3. Report the registered filename and where to view it in Argus Web under the task's **Artifacts** tab or in the Argus TUI task's **Artifacts** browser. If registration fails, report the error and give the local file path.
+1. Create a complete .html page starting with <!DOCTYPE html> in the worktree or a temp directory. Inline styles, scripts, images, and other assets so the page renders with network access disabled. Choose a distinct filename unless the user wants to replace a registered copy with the same filename.
+2. Call **artifact_register** with the absolute **path**, a descriptive **title**, and the task identity. HTML registration allows up to 25 MiB.
+3. Report the registered filename and where to view it under **Artifacts** for the task in Argus Web or the TUI. If registration fails, report the error and give the local file path.
 
 ## Open or reveal a registered artifact
 
