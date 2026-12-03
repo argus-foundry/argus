@@ -43,6 +43,52 @@ async function openBoard(page: Page, items = [decision, { ...decision, id: 12, s
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
 const activeTab = (page: Page) => page.locator('[role="tab"][aria-selected="true"]');
 
+for (const { item, tabName, buttons } of [
+  { item: fyi, tabName: 'FYIs', buttons: ['Comment', 'Dismiss', 'Comment and dismiss'] },
+  { item: action, tabName: 'Actions', buttons: ['Done'] },
+  { item: todo, tabName: 'Todos', buttons: ['Done', 'Dropped', 'Start it'] },
+]) test(`${tabName} buttons show their shortcuts and toggle from the keyboard`, async ({ page }) => {
+  await openBoard(page, [item]);
+  await tab(page, `${tabName}, 1 open`).click();
+  const card = page.locator(`#decision-${item.id}`);
+  await page.keyboard.press('j');
+  for (const [index, name] of buttons.entries()) {
+    const key = String(index + 1);
+    const button = card.getByRole('button', { name, exact: true });
+    await expect(button.locator('.kbd')).toBeVisible();
+    await expect(button.locator('.kbd')).toHaveText(key);
+    await expect(button).toHaveAttribute('aria-keyshortcuts', key);
+    await page.keyboard.press(key);
+    if (tabName === 'FYIs' && key !== '2') await expect(button).toHaveAttribute('aria-pressed', 'true');
+    else await expect(card.locator('.fold-answer')).toHaveText(name);
+    await page.keyboard.press(key);
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+  }
+});
+
+test('FYI note typing queues Comment and Escape restores number shortcuts', async ({ page }) => {
+  await openBoard(page, [fyi]);
+  const card = page.locator('#decision-21');
+  const note = card.getByRole('textbox', { name: 'General comment' });
+  await expect(page.locator('#submit')).toBeDisabled();
+  await note.press('2');
+  await expect(note).toHaveValue('2');
+  await expect(card.getByRole('button', { name: 'Comment', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByRole('button', { name: 'Dismiss', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(tab(page, 'FYIs, 1 open')).toBeVisible();
+  await expect(page.locator('#submit')).toBeEnabled();
+  await note.fill('');
+  await expect(page.locator('#submit')).toBeDisabled();
+  await note.fill('Please review section ');
+  await note.press('3');
+  await expect(note).toHaveValue('Please review section 3');
+  await note.press('Escape');
+  await expect(card).toBeFocused();
+  await page.keyboard.press('3');
+  await expect(card.locator('.fold-answer')).toHaveText('Comment and dismiss · with note');
+  await expect(tab(page, 'FYIs, 0 open')).toBeVisible();
+});
+
 test('number keys fold a complete answer, movement refolds it and X restores counts', async ({ page }, info) => {
   const errors = await openBoard(page);
   const first = page.locator('#decision-11');
@@ -153,7 +199,6 @@ test('comment keeps counts open and complete closing responses reduce them', asy
   await expect(tab(page, 'FYIs, 0 open')).toBeVisible();
   await card.getByRole('button', { name: 'Undo' }).click();
   await card.locator('textarea').fill('Thanks');
-  await card.getByRole('button', { name: 'Comment', exact: true }).click();
   await expect(tab(page, 'FYIs, 1 open')).toBeVisible();
   await tab(page, 'Actions, 1 open').click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
