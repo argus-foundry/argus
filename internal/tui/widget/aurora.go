@@ -26,6 +26,12 @@ func Aurora(position float64) tcell.Color {
 	return ColorRamp(theme.BoardAurora[:], position)
 }
 
+const BoardCycleFrames = 24
+
+func BoardCycle(position float64) tcell.Color {
+	return ColorRamp(theme.BoardCycle[:], position-math.Floor(position))
+}
+
 // Pill draws one row with either Nerd Font caps or square caps at the same
 // cell positions. Padded pills leave an extra space on each side of the label.
 type Pill struct {

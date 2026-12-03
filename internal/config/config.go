@@ -499,6 +499,7 @@ type UIConfig struct {
 	CoordinatorBoard bool   `toml:"coordinator_board"`
 	TaskBoard        bool   `toml:"task_board"`
 	TaskBoardDisplay string `toml:"task_board_display"`
+	AgentChecklist   bool   `toml:"agent_checklist" json:"-"`
 	Theme            string `toml:"theme"`
 	ShowElapsed      bool   `toml:"show_elapsed"`
 	ShowIcons        bool   `toml:"show_icons"`

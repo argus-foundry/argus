@@ -8,6 +8,7 @@ import (
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -37,6 +38,8 @@ type StatusBar struct {
 	activeTab Tab
 	// BoardIndicator supplies the active view's attention count and icon preference.
 	BoardIndicator func() (count int, icons bool)
+	// ChecklistIndicator supplies the current plan step while the task rail is closed.
+	ChecklistIndicator func() (label string, icons bool)
 
 	// configWarning is a persistent (no TTL) warning shown in place of the
 	// default counts, below any transient notice. The app sets it while
@@ -116,6 +119,11 @@ func NewStatusBar() *StatusBar {
 		now: time.Now,
 	}
 	return sb
+}
+
+func (sb *StatusBar) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	// The status bar only presents information, including its chips.
+	return sb.WrapMouseHandler(nil)
 }
 
 // SetTasks updates the task list for stat counting.
@@ -391,6 +399,15 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	}
 	if chipWidth > 0 && chipWidth <= width {
 		col += 1 + DrawBoardChip(screen, col+1, y, chip, chipIcons, theme.ColorStatusBG)
+	}
+	if sb.ChecklistIndicator != nil {
+		label, icons := sb.ChecklistIndicator()
+		pill := Pill{Icons: icons, Padded: true, Under: theme.ColorStatusBG, Fill: theme.ColorBoardOutcome, Ink: theme.ColorBoardOutcomeInk}
+		if room := min(40, x+width-col-9); label != "" && room >= 7 {
+			label = runewidth.Truncate(label, room, "…")
+			pill.Draw(screen, col+1, y, label)
+			col += 1 + pill.Width(label)
+		}
 	}
 
 	// Right side: keybinding hints

@@ -163,6 +163,8 @@ type Family struct {
 	// read-only and bounded. UsageProvider and UsageSource label responses.
 	UsageReader                func(task *model.Task, cfg config.Config) (UsageReading, bool, error)
 	UsageProvider, UsageSource string
+	// ChecklistReader tails the task's local plan when supported.
+	ChecklistReader checklistReader
 
 	// Naming declares an isolated utility; nil means retain the fallback slug.
 	// NamingAccount resolves its auth directory and inherited credential denylist.
@@ -744,6 +746,7 @@ var families = []*Family{
 		Capture:              captureClaude,
 		TransferSession:      claudeTransferSession,
 		ResumeAvailable:      claudeResumeAvailable,
+		ChecklistReader:      readClaudeChecklist,
 		RecaptureEveryExit:   true,
 		SessionSwitcher:      true,
 		BridgeMod:            true,
@@ -799,6 +802,7 @@ var families = []*Family{
 		UsageReader:     readCodexUsage,
 		UsageProvider:   ContextProviderOpenAI,
 		UsageSource:     ContextSourceCodex,
+		ChecklistReader: readCodexChecklist,
 		// Keep this list synced with the Codex CLI's own `/model` picker and
 		// the seed diligence profiles' archetype.*.models.codex entries.
 		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra"},

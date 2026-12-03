@@ -30,6 +30,7 @@ commands get `customFamily`. To add one, follow `.agents/skills/add-backend/SKIL
 | Native artifacts | built-in claude.ai artifact tool | `ARGUS_ARTIFACT_ACCOUNT` (`artifact_publish`) | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` |
 | Prelaunch | — | — | Ollama warmup only for explicit local selection (20s Start RPC) | — | — | — | — | — |
 | Context source | Claude bridge | `ContextReader` rollout | — | — | — | — | — | — |
+| Checklist source | `TodoWrite` or task-list results | `update_plan` rollout | — | — | — | — | — | — |
 | Cost source | Stop hook + bridge mod | daemon rollout sweeper | — (n/a) | — (n/a) | — (n/a) | — (n/a) | — (n/a) | Stop hook |
 
 **Pi MCP uses native user-level configuration, refreshed before spawn.** Preserve unrelated servers and explicit operator settings; malformed JSON must remain untouched. Trusted `.pi/mcp.json` project overrides can disable or replace the global Argus registration.
