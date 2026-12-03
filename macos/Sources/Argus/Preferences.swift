@@ -64,4 +64,29 @@ final class Preferences {
         get { boolDefaultingTrue(Self.showMenuBarExtraKey) }
         set { defaults.set(newValue, forKey: Self.showMenuBarExtraKey) }
     }
+
+    var collapsedSections: [String]? {
+        get { defaults.stringArray(forKey: "argusmac.collapsedSections") }
+        set { defaults.set(newValue, forKey: "argusmac.collapsedSections") }
+    }
+
+    var openFolds: [String] {
+        get { defaults.stringArray(forKey: "argusmac.openFolds") ?? [] }
+        set { defaults.set(newValue, forKey: "argusmac.openFolds") }
+    }
+
+    var showHeraManaged: Bool {
+        get { boolDefaultingTrue("argusmac.showHeraManaged") }
+        set { defaults.set(newValue, forKey: "argusmac.showHeraManaged") }
+    }
+
+    var splitDetail: Bool {
+        get { defaults.bool(forKey: "argusmac.splitDetail") }
+        set { defaults.set(newValue, forKey: "argusmac.splitDetail") }
+    }
+
+    var terminalFontSize: Double {
+        get { defaults.object(forKey: "argusmac.terminalFontSize") == nil ? 12 : defaults.double(forKey: "argusmac.terminalFontSize") }
+        set { defaults.set(newValue, forKey: "argusmac.terminalFontSize") }
+    }
 }

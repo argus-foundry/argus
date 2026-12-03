@@ -44,26 +44,65 @@ final class AppState {
     /// polls on its own. Drives the sidebar's hera-managed visibility toggle.
     private(set) var heraManagedTaskIDs: Set<String> = []
 
-    /// Task ids known to be pinned — tracked purely client-side because
-    /// `/api/tasks`'s lossy wire shape (`taskJSON` in
-    /// `internal/api/handlers.go`) omits `pinned` entirely; only the raw
-    /// endpoint (`GET /api/tasks/{id}/raw`) carries it. Unlike
-    /// ``needsInputTaskIDs``, this set is NOT rebuilt from every `/api/tasks`
-    /// snapshot — it starts empty on every ``connect()`` and is populated
-    /// lazily via ``refreshPinnedState(taskID:)`` (called as each sidebar row
-    /// appears) and kept current afterward by this app's own optimistic
-    /// updates in ``setPinned(_:pinned:)``. A pin/unpin made from another
-    /// client (the TUI, the web SPA) is invisible to this cache until the
-    /// row is re-fetched — an accepted client-side-tracking gap, not a bug.
-    private(set) var pinnedTaskIDs: Set<String> = []
-
     /// Bound to the New Task sheet's presentation so both the toolbar `+` and the
     /// menu-bar "New Task…" item can open it. Owned here (not in a view's local
     /// `@State`) so an out-of-window trigger still works.
     var isPresentingNewTask = false
 
+    /// Prompt text handed to the next New Task sheet (from the palette's "New task: …" row).
+    var newTaskDraft = ""
+
     /// Bound to the shortcuts-help sheet's presentation (Cmd+Shift+/).
     var isPresentingShortcutsHelp = false
+
+    /// Opens a scene by id; installed by the main window, which owns `openWindow`.
+    @ObservationIgnored var openWindowHandler: (@MainActor (String) -> Void)?
+
+    // MARK: - Workspace (sidebar grouping, filter, palette, split)
+
+    var workspaceFilter: WorkspaceFilter {
+        didSet { preferences.showHeraManaged = workspaceFilter.showHeraManaged }
+    }
+
+    var workspaceFolds: WorkspaceFolds {
+        didSet {
+            preferences.collapsedSections = Array(workspaceFolds.collapsedSections)
+            preferences.openFolds = Array(workspaceFolds.openFolds)
+        }
+    }
+
+    var workspaceSections: [WorkspaceSection] {
+        WorkspaceBuilder.build(tasks: tasks, filter: workspaceFilter, heraManaged: heraManagedTaskIDs)
+    }
+
+    var visibleTaskOrder: [String] {
+        WorkspaceBuilder.visibleOrder(workspaceSections, folds: workspaceFolds,
+                                      forceOpen: workspaceFilter.isNarrowing)
+    }
+
+    var attentionCounts: [TaskAttention: Int] { WorkspaceBuilder.counts(tasks) }
+
+    enum Palette: Equatable { case jump, commands }
+    var palette: Palette?
+
+    /// Terminal on the left, `splitTab` on the right.
+    var isSplit: Bool {
+        didSet { preferences.splitDetail = isSplit }
+    }
+    var splitTab: DetailTab = .diff
+
+    /// Bumped to move keyboard focus into the sidebar filter field.
+    private(set) var filterFocusRequest = 0
+
+    var terminalFontSize: Double {
+        didSet {
+            preferences.terminalFontSize = terminalFontSize
+            for controller in terminalControllers.values { controller.setFontSize(terminalFontSize) }
+        }
+    }
+
+    private(set) var usage: ProviderUsage?
+    private var usagePollTask: _Concurrency.Task<Void, Never>?
 
     // MARK: - Settings mirrors (observable; persisted via Preferences)
 
@@ -103,8 +142,8 @@ final class AppState {
     /// ``DetailTab/terminal`` after creating or forking a task so the user
     /// lands on the live session rather than whatever tab a previously
     /// selected task left scrolled to.
-    enum DetailTab: Hashable {
-        case terminal, diff, files, info
+    enum DetailTab: Hashable, CaseIterable {
+        case terminal, diff, files, info, messages
 
         /// Parses `ARGUS_MAC_INITIAL_TAB`'s value; unrecognized strings are ignored.
         init?(envValue: String) {
@@ -113,6 +152,7 @@ final class AppState {
             case "diff": self = .diff
             case "files": self = .files
             case "info": self = .info
+            case "messages": self = .messages
             default: return nil
             }
         }
@@ -139,6 +179,19 @@ final class AppState {
     /// nodes — never synced to the daemon or across clients. Survives a
     /// roster refresh because ``HeraTreeNode/id`` is stable across polls.
     var heraFoldState = HeraFoldState()
+
+    /// Whether the Teams sidebar lists archived teams and roles. Off by default.
+    var showHiddenHera = false
+
+    /// Non-nil while the Teams rename sheet is open.
+    var renamingHera: HeraRenameTarget?
+
+    /// The role selected in the Teams sidebar, resolved against the cached roster.
+    var selectedHeraRole: HeraRole? {
+        guard let currentHeraRoster, let selectedHeraRoleID else { return nil }
+        return (currentHeraRoster.orchestrators.flatMap(\.roles) + currentHeraRoster.freelance)
+            .first { $0.roleID == selectedHeraRoleID }
+    }
 
     /// The most recently fetched `GET /api/hera` roster, cached for the
     /// Hera-tree sidebar and Stage 5's dual-pane view (``activeHeraOrchestrator``).
@@ -168,8 +221,63 @@ final class AppState {
         /// and cross-task (not scoped to one ``ArgusTask``), so it carries no
         /// associated value, mirroring the TUI's own Ctrl+R caution gate.
         case pruneCompleted
+        case stopAll
+        case discard(ArgusTask, path: String)
+        case nukeOrchestrator(HeraOrchestrator, HeraNukeCounts)
+        case nukeRole(HeraRole)
+        case archiveOrchestrator(HeraOrchestrator)
+        case hideRole(HeraRole)
+        case dismissBoardItem(roleID: Int64, HeraBoardItem)
+        case cleanSafeCandidates(count: Int)
+        case deleteProject(String)
+        case deleteBackend(String)
+        case deleteAccount(String)
+
+        /// Raised from the Settings window, so that window hosts the dialog.
+        var isSettingsAdmin: Bool {
+            switch self {
+            case .deleteProject, .deleteBackend, .deleteAccount: return true
+            default: return false
+            }
+        }
     }
     var pendingConfirmation: PendingConfirmation?
+
+    // MARK: - Settings editors (projects, backends, accounts)
+
+    /// A failed Settings delete, shown inline in the pane that raised it.
+    var settingsAdminError: String?
+    /// Bumped after every Settings write so the panes reload their lists.
+    private(set) var settingsAdminRevision = 0
+
+    // MARK: - Hera boards (Decide)
+
+    /// Fleet-wide board counts from `GET /api/hera/board/decision-counts`.
+    private(set) var decisionCounts: HeraDecisionCounts?
+    /// Per-coordinator board state, kept across navigation so drafts survive.
+    private(set) var boardSessions: [Int64: HeraBoardSession] = [:]
+    private(set) var boardErrors: [Int64: String] = [:]
+    /// Board item ids with an answers request in flight.
+    private(set) var boardSubmitting: Set<Int64> = []
+    var isPresentingDecide = false
+
+    // MARK: - Merge-safety cleanup
+
+    var isPresentingCleanup = false
+    private(set) var cleanupList: CleanupCandidateList?
+    private(set) var cleanupError: String?
+    private(set) var cleanupOutcome: CleanupOutcome?
+    private(set) var isCleaning = false
+    private var cleanupPollTask: _Concurrency.Task<Void, Never>?
+    var decideRoleID: Int64?
+    /// Bumped by Next Decision so the board opens its first open decision.
+    private(set) var decisionFocusRequest = 0
+    private var watchedBoards: [Int64: Int] = [:]
+    private var heraPulseTask: _Concurrency.Task<Void, Never>?
+    private(set) var lastDecisionCountsError: String?
+
+    /// Open decisions waiting on the human across every visible team.
+    var pendingDecisionCount: Int { decisionCounts?.decisions ?? 0 }
 
     /// Non-nil while the rename sheet is open, carrying the task being
     /// renamed. Driven by a single `.sheet(item:)` in ``ContentView``.
@@ -257,6 +365,12 @@ final class AppState {
         self.notifyOnNeedsInput = preferences.notifyOnNeedsInput
         self.notifyOnIdle = preferences.notifyOnIdle
         self.showMenuBarExtra = preferences.showMenuBarExtra
+        self.workspaceFilter = WorkspaceFilter(showHeraManaged: preferences.showHeraManaged)
+        self.workspaceFolds = WorkspaceFolds(
+            collapsedSections: Set(preferences.collapsedSections ?? ["§archived"]),
+            openFolds: Set(preferences.openFolds))
+        self.isSplit = preferences.splitDetail
+        self.terminalFontSize = preferences.terminalFontSize
         self.notificationManager.onSelectTask = { [weak self] id in
             self?.selectTask(id)
         }
@@ -295,25 +409,6 @@ final class AppState {
         tasks.filter { $0.archived }
     }
 
-    /// Non-archived tasks (every status), grouped into project folders and
-    /// ordered the way the TUI's task list orders them: projects sorted
-    /// alphabetically (`"(no project)"` last-resort label for an empty
-    /// project field), tasks within a folder in the order the daemon
-    /// returned them (`created_at ASC` — see `internal/tui/taskview/tasklist.go`
-    /// `groupByProject`). Drives ``Sidebar``'s per-folder sections; each row
-    /// still carries its own status icon since the folder no longer implies
-    /// a single status.
-    var tasksByFolder: [TaskFolder] {
-        TaskGrouping.byProject(tasks.filter { !$0.archived })
-    }
-
-    /// Archived tasks, grouped the same way as ``tasksByFolder`` — used inside
-    /// the sidebar's collapsed Archived section so archived tasks are still
-    /// organized by project once expanded.
-    var archivedTasksByFolder: [TaskFolder] {
-        TaskGrouping.byProject(archivedTasks)
-    }
-
     // MARK: - Connection lifecycle
 
     /// (Re)builds the client from the current preferences and restarts the event
@@ -337,6 +432,8 @@ final class AppState {
         _Concurrency.Task { [weak self] in await self?.loadConfigNames() }
         startEventStream()
         startFallbackPoll()
+        startUsagePoll()
+        startHeraPulse()
     }
 
     // MARK: - Terminal controllers
@@ -346,7 +443,7 @@ final class AppState {
     func terminalController(for taskID: String) -> TerminalController? {
         if let existing = terminalControllers[taskID] { return existing }
         guard let client else { return nil }
-        let controller = TerminalController(taskID: taskID, client: client)
+        let controller = TerminalController(taskID: taskID, client: client, fontSize: terminalFontSize)
         // The Terminal tab's local key monitor (`FocusTakingTerminalView`,
         // add-mac-keybinding-parity Stage 5) needs both this controller
         // (to run the scroll/copy actions) and this AppState (to run the
@@ -388,6 +485,10 @@ final class AppState {
         snapshotTask = nil
         fallbackPollTask?.cancel()
         fallbackPollTask = nil
+        usagePollTask?.cancel()
+        usagePollTask = nil
+        heraPulseTask?.cancel()
+        heraPulseTask = nil
         eventBuffering = false
         eventBuffer.removeAll()
     }
@@ -396,8 +497,67 @@ final class AppState {
     /// Wired to notification taps and the menu-bar task list.
     func selectTask(_ id: String) {
         NSApplication.shared.activate(ignoringOtherApps: true)
-        selectedTaskID = id
+        reveal(id)
         activeDetailTab = .terminal
+    }
+
+    /// Selects a task and makes sure the sidebar is actually showing its row.
+    func reveal(_ id: String) {
+        sidebarMode = .tasks
+        if !visibleTaskOrder.contains(id) {
+            if !workspaceSections.contains(where: { section in
+                (section.active + section.review + section.done).contains { $0.id == id }
+            }) {
+                workspaceFilter.text = ""
+                workspaceFilter.states = []
+            }
+            workspaceFolds = WorkspaceBuilder.revealing(id, in: workspaceSections, folds: workspaceFolds)
+        }
+        selectedTaskID = id
+    }
+
+    func focusFilter() {
+        sidebarMode = .tasks
+        filterFocusRequest += 1
+    }
+
+    func toggleSection(_ id: String) {
+        if workspaceFolds.collapsedSections.contains(id) {
+            workspaceFolds.collapsedSections.remove(id)
+        } else {
+            workspaceFolds.collapsedSections.insert(id)
+        }
+    }
+
+    func toggleFold(_ id: String) {
+        if workspaceFolds.openFolds.contains(id) {
+            workspaceFolds.openFolds.remove(id)
+        } else {
+            workspaceFolds.openFolds.insert(id)
+        }
+    }
+
+    func toggleStateFilter(_ state: TaskAttention) {
+        if workspaceFilter.states.contains(state) {
+            workspaceFilter.states.remove(state)
+        } else {
+            workspaceFilter.states.insert(state)
+        }
+    }
+
+    /// Shows `tab`; in split view a non-terminal tab lands in the right-hand pane.
+    func showTab(_ tab: DetailTab) {
+        if isSplit && tab != .terminal { splitTab = tab }
+        activeDetailTab = tab
+    }
+
+    func toggleSplit() {
+        isSplit.toggle()
+        if isSplit && activeDetailTab != .terminal { splitTab = activeDetailTab }
+    }
+
+    func adjustTerminalFont(by delta: Double) {
+        terminalFontSize = delta == 0 ? 12 : min(24, max(9, terminalFontSize + delta))
     }
 
     /// Opens the New Task sheet (from the menu-bar item), bringing the app
@@ -471,14 +631,6 @@ final class AppState {
         }
         needsInputTaskIDs = rebuilt
         updateBadge()
-        // Archiving clears `pinned` server-side (`model.Task.SetArchived`), and a
-        // deleted task obviously can't still be pinned — reconcile the
-        // client-only cache against the authoritative snapshot so it can't
-        // drift stale after either transition, regardless of which client (or
-        // this one, via a stale local toggle) caused it.
-        let archivedOrGone = Set(fetched.filter(\.archived).map(\.id))
-            .union(pinnedTaskIDs.subtracting(fetched.map(\.id)))
-        pinnedTaskIDs.subtract(archivedOrGone)
         applyLaunchStateIfNeeded(fetched)
     }
 
@@ -499,8 +651,15 @@ final class AppState {
         didApplyLaunchState = true
 
         if let tab = Self.envInitialTab {
-            activeDetailTab = tab
+            showTab(tab)
         }
+        switch ProcessInfo.processInfo.environment["ARGUS_MAC_PALETTE"] {
+        case "jump": palette = .jump
+        case "commands": palette = .commands
+        default: break
+        }
+        if ProcessInfo.processInfo.environment["ARGUS_MAC_SIDEBAR"] == "teams" { sidebarMode = .hera }
+        if ProcessInfo.processInfo.environment["ARGUS_MAC_SPLIT"] == "1", !isSplit { toggleSplit() }
 
         guard selectedTaskID == nil else { return }
 
@@ -634,6 +793,19 @@ final class AppState {
         await loadConfigNames()
     }
 
+    /// Runs a Settings admin call against the live client.
+    func withClient<T>(_ body: (ArgusClient) async throws -> T) async throws -> T {
+        guard let client else { throw ArgusError.invalidResponse("Not connected to the daemon.") }
+        return try await body(client)
+    }
+
+    /// Reloads the cached project, backend and account lists the New Task sheet reads,
+    /// and tells the Settings panes to refetch.
+    func settingsAdminDidChange() async {
+        settingsAdminRevision += 1
+        await loadConfigNames()
+    }
+
     // MARK: - Task lifecycle actions
 
     /// Creates a task from the New Task sheet. Throws (rather than routing
@@ -666,8 +838,9 @@ final class AppState {
     /// (collapsed-archive) view, so clear the selection rather than leaving
     /// the detail pane pointed at a task that just left the visible list.
     func archive(_ task: ArgusTask) async {
+        let neighbor = neighborSelection(excluding: task.id)
         await perform(task, label: "archive") { try await $0.archiveTask(id: task.id) }
-        if selectedTaskID == task.id { selectedTaskID = nil }
+        if selectedTaskID == task.id { selectedTaskID = neighbor }
     }
 
     func unarchive(_ task: ArgusTask) async {
@@ -685,45 +858,9 @@ final class AppState {
         }
     }
 
-    /// Returns whether ``task`` is known to be pinned. Backed by
-    /// ``pinnedTaskIDs``, a client-side-only cache — see its doc comment for
-    /// why `/api/tasks`'s lossy shape can't answer this directly.
-    func isPinned(_ task: ArgusTask) -> Bool {
-        pinnedTaskIDs.contains(task.id)
-    }
-
-    /// Lazily backfills ``pinnedTaskIDs`` for one task via the raw endpoint.
-    /// Called as each sidebar row appears (see ``TaskRow``) so its Pin/Unpin
-    /// label renders correctly without an eager bulk fetch of every task's
-    /// raw representation. Silent on failure — falls back to the "not
-    /// pinned" default rather than surfacing an error toast for a
-    /// non-interactive background refresh.
-    func refreshPinnedState(taskID: String) async {
-        guard let client, let raw = try? await client.rawTask(id: taskID) else { return }
-        if raw["pinned"]?.boolValue == true {
-            pinnedTaskIDs.insert(taskID)
-        } else {
-            pinnedTaskIDs.remove(taskID)
-        }
-    }
-
-    /// `PUT /api/tasks/{id}/raw` via ``ArgusClient/setPinned(id:pinned:)``.
-    /// Updates ``pinnedTaskIDs`` optimistically, but only on success (unlike
-    /// ``perform(_:label:_:)``'s callers, this one's success/failure
-    /// distinction matters: the client-side cache is this app's ONLY record
-    /// of pin state, so marking it pinned after a failed request would lie).
     func setPinned(_ task: ArgusTask, pinned: Bool) async {
-        guard let client else { return }
-        do {
-            try await client.setPinned(id: task.id, pinned: pinned)
-            if pinned {
-                pinnedTaskIDs.insert(task.id)
-            } else {
-                pinnedTaskIDs.remove(task.id)
-            }
-            await refreshOnce()
-        } catch {
-            showActionError("Failed to \(pinned ? "pin" : "unpin") \"\(task.name)\": \(Self.describe(error))")
+        await perform(task, label: pinned ? "pin" : "unpin") {
+            try await $0.pinTask(id: task.id, pinned: pinned)
         }
     }
 
@@ -739,10 +876,12 @@ final class AppState {
         guard let client else { return }
         do {
             let resp = try await client.forkTask(id: task.id)
+            Self.log.info("[task] forked \(task.id, privacy: .public) -> \(resp.id, privacy: .public)")
             await refreshOnce()
             selectedTaskID = resp.id
             activeDetailTab = .terminal
         } catch {
+            Self.log.error("[task] fork \(task.id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             showActionError("Failed to fork \"\(task.name)\": \(Self.describe(error))")
         }
     }
@@ -752,8 +891,16 @@ final class AppState {
     /// ``pruneTerminalControllers(keeping:)`` pass tears down the terminal
     /// controller once the deleted id drops out of the fetched list.
     func delete(_ task: ArgusTask) async {
-        if selectedTaskID == task.id { selectedTaskID = nil }
+        if selectedTaskID == task.id { selectedTaskID = neighborSelection(excluding: task.id) }
         await perform(task, label: "delete") { try await $0.deleteTask(id: task.id) }
+    }
+
+    /// The row to land on when `id` leaves the list, so the detail pane never goes blank.
+    private func neighborSelection(excluding id: String) -> String? {
+        let order = visibleTaskOrder
+        guard let index = order.firstIndex(of: id) else { return nil }
+        if index + 1 < order.count { return order[index + 1] }
+        return index > 0 ? order[index - 1] : nil
     }
 
     /// Opens the task's worktree root in Finder — the mac equivalent of the
@@ -783,46 +930,25 @@ final class AppState {
         NSWorkspace.shared.open(url)
     }
 
-    /// Moves the sidebar selection to the next task whose session needs
-    /// input (mirroring the TUI's jump-to-next-needs-input rail action). A
-    /// nil result (nothing currently needs input) is a no-op — the selection
-    /// is left untouched. Ordering follows the sidebar's own visual order
-    /// (``tasksByFolder``, project-folder then creation order) so cycling
-    /// matches what the user sees scanning the rail top to bottom.
+    /// Cycles to the next task waiting on the user, in sidebar order.
     func jumpToNextNeedsInput() {
-        let orderedIDs = tasksByFolder.flatMap { $0.tasks.map(\.id) }
+        let orderedIDs = WorkspaceBuilder.visibleOrder(
+            WorkspaceBuilder.build(tasks: tasks), folds: WorkspaceFolds(collapsedSections: []), forceOpen: true)
         guard let next = NeedsInputNavigation.next(orderedIDs: orderedIDs,
                                                     needingInput: needsInputTaskIDs,
                                                     current: selectedTaskID) else { return }
-        selectedTaskID = next
+        reveal(next)
+        activeDetailTab = .terminal
     }
 
-    /// Moves the sidebar selection to the previous/next task in the
-    /// sidebar's own visual order (``tasksByFolder``, project-folder then
-    /// creation order) — the Terminal tab's Cmd+Up/Cmd+Down shortcut
-    /// (spec.md "Switch tasks via Cmd+Up/Down without PTY leak"). Pure
-    /// index math lives in ``TaskNavigation`` (ArgusKit) so it has real
-    /// tests; this is just the ordered-id-list wiring. Distinct from
-    /// ``jumpToNextNeedsInput()``: this is a plain adjacent move over
-    /// EVERY task, not one filtered to tasks needing input, and — per
-    /// ``TaskNavigation``'s own doc comment — it CLAMPS at the rail's ends
-    /// rather than wrapping. Reaching either end (or an empty rail) is a
-    /// no-op.
-    func selectPreviousTask() {
-        let orderedIDs = tasksByFolder.flatMap { $0.tasks.map(\.id) }
-        guard let next = TaskNavigation.adjacent(orderedIDs: orderedIDs,
-                                                  current: selectedTaskID,
-                                                  direction: .previous) else { return }
-        selectedTaskID = next
-    }
+    func selectPreviousTask() { stepSelection(.previous) }
 
-    /// See ``selectPreviousTask()`` — the Cmd+Down half of the same
-    /// shortcut pair, stepping toward the bottom of the rail instead.
-    func selectNextTask() {
-        let orderedIDs = tasksByFolder.flatMap { $0.tasks.map(\.id) }
-        guard let next = TaskNavigation.adjacent(orderedIDs: orderedIDs,
+    func selectNextTask() { stepSelection(.next) }
+
+    private func stepSelection(_ direction: TaskNavigation.Direction) {
+        guard let next = TaskNavigation.adjacent(orderedIDs: visibleTaskOrder,
                                                   current: selectedTaskID,
-                                                  direction: .next) else { return }
+                                                  direction: direction) else { return }
         selectedTaskID = next
     }
 
@@ -836,10 +962,10 @@ final class AppState {
     /// analog. Wraps at both ends (``CyclicSelection``, ArgusKit); `true`
     /// cycles forward (Cmd+Right), `false` backward (Cmd+Left).
     func cycleDetailTab(forward: Bool) {
-        activeDetailTab = CyclicSelection.step(Self.detailTabCycleOrder, current: activeDetailTab, forward: forward)
+        showTab(CyclicSelection.step(Self.detailTabCycleOrder, current: activeDetailTab, forward: forward))
     }
 
-    private static let detailTabCycleOrder: [DetailTab] = [.terminal, .diff, .files, .info]
+    private static let detailTabCycleOrder: [DetailTab] = DetailTab.allCases
 
     /// `POST /api/maintenance/prune-completed` — removes every completed
     /// task, its worktree, and branch, and sweeps orphaned worktree
@@ -853,10 +979,394 @@ final class AppState {
         guard let client else { return }
         do {
             _ = try await client.pruneCompleted()
+            Self.log.info("[prune] completed tasks pruned")
             await refreshOnce()
         } catch {
+            Self.log.error("[prune] failed: \(String(describing: error), privacy: .public)")
             showActionError("Failed to prune completed tasks: \(Self.describe(error))")
         }
+    }
+
+    // MARK: - Merge-safety cleanup actions
+
+    func openCleanup() {
+        cleanupOutcome = nil
+        cleanupError = nil
+        isPresentingCleanup = true
+        startCleanupCompute()
+    }
+
+    func closeCleanup() {
+        cleanupPollTask?.cancel()
+        cleanupPollTask = nil
+        isPresentingCleanup = false
+    }
+
+    /// Starts a classification pass and polls the list until the daemon reports it finished.
+    func startCleanupCompute() {
+        guard let client else {
+            cleanupError = "Not connected to the daemon."
+            return
+        }
+        cleanupPollTask?.cancel()
+        cleanupError = nil
+        cleanupPollTask = _Concurrency.Task { [weak self] in
+            do {
+                try await client.computeCleanupCandidates()
+                Self.log.info("[cleanup] compute started")
+                while !_Concurrency.Task.isCancelled {
+                    let list = try await client.cleanupCandidates()
+                    guard let self else { return }
+                    self.cleanupList = list
+                    Self.log.debug("[cleanup] poll: \(list.candidates.count) candidates, \(list.pendingCount) pending, computing=\(list.computing)")
+                    if !list.computing { break }
+                    try await _Concurrency.Task.sleep(for: .seconds(1))
+                }
+                Self.log.info("[cleanup] compute finished")
+            } catch is CancellationError {
+            } catch {
+                Self.log.error("[cleanup] compute failed: \(String(describing: error), privacy: .public)")
+                self?.cleanupError = Self.describe(error)
+            }
+        }
+    }
+
+    func requestCleanSafe() {
+        let count = cleanupList?.safeCount ?? 0
+        guard count > 0, !isCleaning else { return }
+        pendingConfirmation = .cleanSafeCandidates(count: count)
+    }
+
+    /// Cleans every cached-safe task, then re-reads the list so each task's fate can be shown.
+    func cleanSafeCandidates() async {
+        guard let client, let before = cleanupList?.candidates else { return }
+        isCleaning = true
+        defer { isCleaning = false }
+        do {
+            let result = try await client.cleanCleanupCandidates(scope: .safe)
+            let after = try await client.cleanupCandidates()
+            cleanupList = after
+            cleanupOutcome = CleanupOutcome.diff(before: before, after: after.candidates, result: result)
+            Self.log.info("[cleanup] clean ok: cleaned=\(result.cleaned) skipped=\(result.skipped)")
+            await refreshOnce()
+        } catch {
+            Self.log.error("[cleanup] clean failed: \(String(describing: error), privacy: .public)")
+            showActionError("Failed to clean up merged work: \(Self.describe(error))")
+        }
+    }
+
+    // MARK: - Usage, messages, daemon-wide actions
+
+    /// `/api/usage` is a cache read on the daemon, so a slow poll is enough.
+    private func startUsagePoll() {
+        usagePollTask = _Concurrency.Task { [weak self] in
+            while !_Concurrency.Task.isCancelled {
+                if let client = self?.client {
+                    do {
+                        self?.usage = try await client.usage()
+                        Self.log.debug("[usage] poll ok")
+                    } catch is CancellationError {
+                        break
+                    } catch {
+                        Self.log.error("[usage] poll failed: \(String(describing: error), privacy: .public)")
+                    }
+                }
+                try? await _Concurrency.Task.sleep(for: .seconds(120))
+            }
+        }
+    }
+
+    func heraMessages(taskID: String) async throws -> [HeraMessage] {
+        guard let client else { throw ArgusError.invalidResponse("not connected") }
+        return try await client.heraMessages(taskID: taskID, limit: 200).messages
+    }
+
+    func inbox(taskID: String) async throws -> Inbox {
+        guard let client else { throw ArgusError.invalidResponse("not connected") }
+        return try await client.inbox(taskID: taskID, unreadOnly: false, limit: 200)
+    }
+
+    func taskContext(taskID: String) async -> TaskContext? {
+        guard let client else { return nil }
+        return try? await client.taskContext(taskID: taskID)
+    }
+
+    func stopAllSessions() async {
+        guard let client else { return }
+        do {
+            _ = try await client.stopAllSessions()
+            Self.log.info("[stop-all] all sessions stopped")
+            await refreshOnce()
+        } catch {
+            Self.log.error("[stop-all] failed: \(String(describing: error), privacy: .public)")
+            showActionError("Failed to stop all sessions: \(Self.describe(error))")
+        }
+    }
+
+    func discardFile(_ task: ArgusTask, path: String) async {
+        guard let client else { return }
+        do {
+            _ = try await client.discardFile(taskID: task.id, path: path, deleteUntracked: true)
+            gitRevision += 1
+            Self.log.info("[discard] \(task.id, privacy: .public) discarded \(path, privacy: .public)")
+        } catch {
+            Self.log.error("[discard] \(task.id, privacy: .public) \(path, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            showActionError("Failed to discard \(path): \(Self.describe(error))")
+        }
+    }
+
+    /// Bumped after a mutation to the worktree so the Changes tab reloads.
+    private(set) var gitRevision = 0
+
+    // MARK: - Hera mutations
+
+    func setHeraKanban(_ orch: HeraOrchestrator, status: String) async {
+        await heraMutation("move \"\(orch.name)\"") { try await $0.setHeraKanban(orchID: orch.id, status: status) }
+    }
+
+    func setHeraPinned(_ orch: HeraOrchestrator, pinned: Bool) async {
+        await heraMutation("\(pinned ? "pin" : "unpin") \"\(orch.name)\"") {
+            try await $0.setHeraPinned(.orchestrator(orch.id), pinned: pinned)
+        }
+    }
+
+    func setHeraArchived(_ orch: HeraOrchestrator, archived: Bool) async {
+        await heraMutation("\(archived ? "archive" : "unarchive") \"\(orch.name)\"") {
+            try await $0.setHeraArchived(.orchestrator(orch.id), archived: archived)
+        }
+    }
+
+    func setHeraArchived(_ role: HeraRole, archived: Bool) async {
+        await heraMutation("\(archived ? "hide" : "unhide") \"\(role.name)\"") {
+            try await $0.setHeraArchived(.role(role.roleID), archived: archived)
+        }
+    }
+
+    func renameHera(_ target: HeraRenameTarget, to name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != target.currentName else { return }
+        await heraMutation("rename \"\(target.currentName)\"") {
+            try await $0.renameHera(target.target, to: trimmed)
+        }
+    }
+
+    func setHeraRoleStatus(_ role: HeraRole, status: String) async {
+        await heraMutation("update \"\(role.name)\"") { try await $0.setHeraRoleStatus(roleID: role.roleID, status: status) }
+    }
+
+    /// Fetches what a nuke would remove, then asks for confirmation with those numbers.
+    func requestNuke(_ orch: HeraOrchestrator) async {
+        guard let client else { return }
+        do {
+            let preview = try await client.heraNukePreview(orchID: orch.id)
+            pendingConfirmation = .nukeOrchestrator(orch, preview.preview)
+            Self.log.info("[hera] nuke preview for orch \(orch.id) ready")
+        } catch {
+            Self.log.error("[hera] nuke preview for orch \(orch.id) failed: \(String(describing: error), privacy: .public)")
+            showActionError("Failed to preview nuke of \"\(orch.name)\": \(Self.describe(error))")
+        }
+    }
+
+    func nuke(_ orch: HeraOrchestrator) async {
+        await heraMutation("nuke \"\(orch.name)\"") { _ = try await $0.nukeHeraOrchestrator(orchID: orch.id) }
+    }
+
+    func nuke(_ role: HeraRole) async {
+        await heraMutation("nuke \"\(role.name)\"") { try await $0.nukeHeraRole(roleID: role.roleID) }
+    }
+
+    private func heraMutation(_ label: String, _ body: (ArgusClient) async throws -> Void) async {
+        guard let client else { return }
+        do {
+            try await body(client)
+            Self.log.info("[hera] \(label, privacy: .public) ok")
+            _ = try? await refreshHeraRoster()
+            await refreshOnce()
+        } catch {
+            Self.log.error("[hera] \(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            showActionError("Failed to \(label): \(Self.describe(error))")
+        }
+    }
+
+    // MARK: - Hera boards
+
+    /// One loop on the Hera cadence: fleet counts plus any board on screen.
+    /// Slows to every sixth tick while the app is in the background.
+    private func startHeraPulse() {
+        heraPulseTask = _Concurrency.Task { [weak self] in
+            var tick = 0
+            while !_Concurrency.Task.isCancelled {
+                guard let self else { return }
+                if NSApp.isActive || tick % 6 == 0 {
+                    await self.refreshDecisionCounts()
+                    for roleID in self.watchedBoards.keys {
+                        await self.loadBoard(roleID: roleID)
+                    }
+                }
+                tick += 1
+                try? await _Concurrency.Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func refreshDecisionCounts() async {
+        guard let client else { return }
+        do {
+            let counts = try await client.heraDecisionCounts()
+            if counts.total != decisionCounts?.total || counts.decisions != decisionCounts?.decisions {
+                Self.log.info("[board] counts decisions=\(counts.decisions) fyis=\(counts.fyis) total=\(counts.total)")
+            }
+            decisionCounts = counts
+            lastDecisionCountsError = nil
+            updateBadge()
+        } catch is CancellationError {
+            return
+        } catch {
+            let message = Self.describe(error)
+            if message != lastDecisionCountsError {
+                Self.log.error("[board] counts failed: \(message, privacy: .public)")
+            }
+            lastDecisionCountsError = message
+        }
+    }
+
+    func boardSession(_ roleID: Int64) -> HeraBoardSession {
+        boardSessions[roleID] ?? HeraBoardSession()
+    }
+
+    /// Registers a board as on screen so the pulse keeps it fresh.
+    func watchBoard(_ roleID: Int64) {
+        watchedBoards[roleID, default: 0] += 1
+    }
+
+    func unwatchBoard(_ roleID: Int64) {
+        guard let count = watchedBoards[roleID] else { return }
+        watchedBoards[roleID] = count > 1 ? count - 1 : nil
+    }
+
+    func loadBoard(roleID: Int64) async {
+        guard let client else { return }
+        do {
+            let board = try await client.heraBoard(roleID: roleID)
+            boardSessions[roleID, default: HeraBoardSession()].applySnapshot(board)
+            boardErrors[roleID] = nil
+            Self.log.debug("[board] load role=\(roleID) items=\(board.items.count) unread=\(board.unreadCount)")
+        } catch is CancellationError {
+            return
+        } catch {
+            let message = Self.describe(error)
+            if boardErrors[roleID] != message {
+                Self.log.error("[board] load role=\(roleID) failed: \(message, privacy: .public)")
+            }
+            boardErrors[roleID] = message
+        }
+    }
+
+    func setBoardChoice(roleID: Int64, itemID: Int64, _ choice: String) {
+        boardSessions[roleID]?.setChoice(itemID, choice)
+    }
+
+    func setBoardNote(roleID: Int64, itemID: Int64, _ note: String) {
+        boardSessions[roleID]?.setNote(itemID, note)
+    }
+
+    func acceptBoardUpdate(roleID: Int64, itemID: Int64) {
+        boardSessions[roleID]?.acceptUpdate(itemID)
+    }
+
+    func discardBoardEntry(roleID: Int64, itemID: Int64) {
+        boardSessions[roleID]?.discard(itemID)
+    }
+
+    /// Sends one decision answer. The payload and its action id are frozen
+    /// before the first send, so a retry after an unknown outcome is replayed
+    /// by the daemon instead of answering twice.
+    func submitDecision(roleID: Int64, itemID: Int64) async {
+        guard let client, !boardSubmitting.contains(itemID) else { return }
+        var session = boardSession(roleID)
+        let sent = session.prepareAnswers([itemID]) { HeraBoardActionID.make() }
+        boardSessions[roleID] = session
+        guard !sent.isEmpty else { return }
+        boardSubmitting.insert(itemID)
+        defer { boardSubmitting.remove(itemID) }
+        do {
+            let response = try await client.answerHeraDecisions(roleID: roleID, answers: sent)
+            boardSessions[roleID]?.applyAnswers(response, sent: sent)
+            let outcomes = response.results.map(\.outcome).joined(separator: ",")
+            Self.log.info("[board] answer role=\(roleID) item=\(itemID) outcomes=\(outcomes, privacy: .public)")
+            await refreshDecisionCounts()
+        } catch {
+            let definitive = (error as? ArgusError)?.isDefinitiveBoardRefusal ?? false
+            boardSessions[roleID]?.applyAnswerFailure(sent: sent, definitive: definitive,
+                                                       message: Self.describe(error))
+            Self.log.error("[board] answer role=\(roleID) item=\(itemID) failed definitive=\(definitive): \(String(describing: error), privacy: .public)")
+            if definitive { showActionError("The answer was refused: \(Self.describe(error))") }
+        }
+    }
+
+    func setBoardItemRead(roleID: Int64, _ item: HeraBoardItem, read: Bool, quiet: Bool = false) async {
+        await boardWrite(roleID: roleID, item, label: read ? "mark read" : "mark unread", quiet: quiet) {
+            try await $0.setHeraBoardItemRead(roleID: roleID, itemID: item.id, read: read,
+                                              expectedUpdatedAt: item.updatedAt)
+        }
+    }
+
+    func setBoardItemDeferred(roleID: Int64, _ item: HeraBoardItem, deferred: Bool) async {
+        await boardWrite(roleID: roleID, item, label: deferred ? "defer" : "restore") {
+            try await $0.setHeraBoardItemDeferred(roleID: roleID, itemID: item.id, deferred: deferred,
+                                                  expectedUpdatedAt: item.updatedAt)
+        }
+    }
+
+    /// Called after the Dismiss confirmation.
+    func dismissBoardItem(roleID: Int64, _ item: HeraBoardItem) async {
+        await boardWrite(roleID: roleID, item, label: "dismiss") {
+            try await $0.dismissHeraBoardItem(roleID: roleID, itemID: item.id, expectedUpdatedAt: item.updatedAt)
+        }
+    }
+
+    private func boardWrite(roleID: Int64, _ item: HeraBoardItem, label: String, quiet: Bool = false,
+                            _ body: (ArgusClient) async throws -> HeraBoardWriteResult) async {
+        guard let client else { return }
+        do {
+            let result = try await body(client)
+            boardSessions[roleID]?.applyWrite(result)
+            Self.log.info("[board] \(label, privacy: .public) role=\(roleID) item=\(item.id) ok unread=\(result.unreadCount)")
+            await refreshDecisionCounts()
+        } catch {
+            Self.log.error("[board] \(label, privacy: .public) role=\(roleID) item=\(item.id) failed: \(String(describing: error), privacy: .public)")
+            switch (error as? ArgusError)?.heraBoardWriteFailure {
+            case .revisionConflict, .alreadyResolved, .notFound:
+                await loadBoard(roleID: roleID)
+                if !quiet { showActionError("\u{201C}\(item.subject)\u{201D} changed since it was loaded, so the board was refreshed.") }
+            default:
+                if !quiet { showActionError("Failed to \(label) \u{201C}\(item.subject)\u{201D}: \(Self.describe(error))") }
+            }
+        }
+    }
+
+    /// Opens the cross-team Decide window on the coordinator with the most to decide.
+    func openDecide() {
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let rows = decisionCounts?.roles ?? []
+        if decideRoleID == nil || !rows.contains(where: { $0.roleID == decideRoleID }) {
+            decideRoleID = rows.first { $0.decisions > 0 }?.roleID ?? rows.first { $0.total > 0 }?.roleID
+                ?? rows.first?.roleID
+        }
+        isPresentingDecide = true
+    }
+
+    /// Cycles to the next coordinator with an open decision and opens its first one.
+    func nextDecision() {
+        let rows = decisionCounts?.roles ?? []
+        guard let next = DecisionNavigation.next(rows, current: isPresentingDecide ? decideRoleID : nil) else {
+            showActionError("No decisions are waiting on you.")
+            return
+        }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        decideRoleID = next
+        isPresentingDecide = true
+        decisionFocusRequest += 1
     }
 
     // MARK: - Claude session switcher
@@ -939,8 +1449,10 @@ final class AppState {
         guard let client else { return }
         do {
             try await body(client)
+            Self.log.info("[task] \(label, privacy: .public) \(task.id, privacy: .public) ok")
             await refreshOnce()
         } catch {
+            Self.log.error("[task] \(label, privacy: .public) \(task.id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             showActionError("Failed to \(label) \"\(task.name)\": \(Self.describe(error))")
         }
     }
@@ -1114,13 +1626,11 @@ final class AppState {
         case .taskArchived(let id):
             patchTask(id: id) { $0.with(archived: true) }
             clearNeedsInput(id)
-            pinnedTaskIDs.remove(id) // archiving clears pinned server-side too
             if selectedTaskID == id { selectedTaskID = nil }
         case .taskDeleted(let id):
             tasks.removeAll { $0.id == id }
             pruneTerminalControllers(keeping: Set(tasks.map(\.id)))
             clearNeedsInput(id)
-            pinnedTaskIDs.remove(id)
             if selectedTaskID == id { selectedTaskID = nil }
         case .sessionNeedsInput(let id, let needs):
             if needs { addNeedsInput(id, notify: notify) } else { clearNeedsInput(id) }
@@ -1173,9 +1683,9 @@ final class AppState {
         notificationManager.notifyIdle(taskID: id, taskName: task.name)
     }
 
-    /// Reflects the needs-input count on the Dock icon.
+    /// Reflects the needs-input count, plus decisions waiting on the user, on the Dock icon.
     private func updateBadge() {
-        let count = needsInputTaskIDs.count
+        let count = needsInputTaskIDs.count + pendingDecisionCount
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 
@@ -1196,12 +1706,8 @@ final class AppState {
     private func loadConfigNames() async {
         guard let client else { return }
         guard let cfg = try? await client.config() else { return }
-        if let projects = cfg["Projects"]?.objectValue {
-            projectNames = projects.keys.sorted()
-        }
-        if let backends = cfg["Backends"]?.objectValue {
-            backendNames = backends.keys.sorted()
-        }
+        projectNames = cfg["Projects"]?.objectValue?.keys.sorted() ?? []
+        backendNames = cfg["Backends"]?.objectValue?.keys.sorted() ?? []
         if let backend = cfg["Defaults"]?["Backend"]?.stringValue {
             defaultBackendName = backend
         }
@@ -1234,5 +1740,23 @@ final class AppState {
         default:
             return String(describing: error)
         }
+    }
+}
+
+/// What the Teams rename sheet is renaming.
+struct HeraRenameTarget: Identifiable, Equatable {
+    let target: HeraTarget
+    let currentName: String
+
+    var id: String {
+        switch target {
+        case .orchestrator(let id): return "orch-\(id)"
+        case .role(let id): return "role-\(id)"
+        }
+    }
+
+    var noun: String {
+        if case .orchestrator = target { return "Team" }
+        return "Role"
     }
 }

@@ -26,41 +26,25 @@ struct ShortcutsHelpSheet: View {
         let shortcuts: [Shortcut]
     }
 
-    /// Every shortcut in the app, grouped by area. Includes shortcuts owned
-    /// by other stages of `add-mac-keybinding-parity` (archive/pin, filter
-    /// focus, terminal chords) so this sheet is a single reference the
-    /// moment all stages land, not just this one.
-    static let sections: [Section] = [
-        Section(title: "Global", shortcuts: [
-            Shortcut(action: "New Task", chord: "\u{2318}N"),
-            Shortcut(action: "Rename Task", chord: "\u{2318}R"),
-            Shortcut(action: "Schedules", chord: "\u{21E7}\u{2318}S"),
-            Shortcut(action: "Show Shortcuts", chord: "\u{21E7}\u{2318}/"),
-            Shortcut(action: "Jump to Next Needs-Input Task", chord: "\u{21E7}\u{2318}J"),
-            Shortcut(action: "Focus Filter", chord: "\u{2318}F"),
-            Shortcut(action: "Quit", chord: "\u{2318}Q"),
-        ]),
-        Section(title: "Detail Tabs", shortcuts: [
-            Shortcut(action: "Switch to Terminal", chord: "\u{2318}1"),
-            Shortcut(action: "Switch to Diff", chord: "\u{2318}2"),
-            Shortcut(action: "Switch to Files", chord: "\u{2318}3"),
-            Shortcut(action: "Switch to Info", chord: "\u{2318}4"),
-        ]),
-        Section(title: "Task Actions", shortcuts: [
-            Shortcut(action: "Fork Task", chord: "\u{21E7}\u{2318}B"),
-            Shortcut(action: "Open Repo in Finder", chord: "\u{21E7}\u{2318}E"),
-            Shortcut(action: "Open PR", chord: "\u{21E7}\u{2318}U"),
-            Shortcut(action: "Delete Task", chord: "\u{2318}\u{232B}"),
-            Shortcut(action: "Archive Task", chord: "\u{21E7}\u{2318}A"),
-            Shortcut(action: "Pin Task", chord: "\u{21E7}\u{2318}P"),
-        ]),
-        Section(title: "Terminal", shortcuts: [
+    @Environment(AppState.self) private var app
+
+    /// Menu-bar shortcuts come straight from ``AppState/actions``; only the chords the
+    /// terminal itself intercepts are listed by hand.
+    private var sections: [Section] {
+        var sections = AppAction.Group.allCases.map { group in
+            Section(title: group.rawValue, shortcuts: app.actions.compactMap { action in
+                guard action.group == group, let chord = action.shortcutLabel else { return nil }
+                return Shortcut(action: action.title.replacingOccurrences(of: "\u{2026}", with: ""), chord: chord)
+            })
+        }
+        sections.append(Section(title: "Terminal", shortcuts: [
             Shortcut(action: "Previous / Next Task", chord: "\u{2318}\u{2191} / \u{2318}\u{2193}"),
-            Shortcut(action: "Move Focus Between Panes", chord: "\u{2318}\u{2190} / \u{2318}\u{2192}"),
+            Shortcut(action: "Previous / Next Tab", chord: "\u{2318}\u{2190} / \u{2318}\u{2192}"),
             Shortcut(action: "Scroll Terminal", chord: "\u{21E7}\u{2191}/\u{2193}/PgUp/PgDn/End"),
             Shortcut(action: "Copy Visible Output", chord: "\u{21E7}\u{2318}C"),
-        ]),
-    ]
+        ]))
+        return sections.filter { !$0.shortcuts.isEmpty }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -77,7 +61,7 @@ struct ShortcutsHelpSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    ForEach(Self.sections) { section in
+                    ForEach(sections) { section in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(section.title)
                                 .font(.headline)

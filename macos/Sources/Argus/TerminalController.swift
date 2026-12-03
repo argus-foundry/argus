@@ -43,6 +43,8 @@ final class TerminalController {
     private(set) var viewState: ViewState = .connecting
     /// Non-nil while a "copied to clipboard" toast should show.
     private(set) var clipboardToast: String?
+    /// True once any output has painted, so a later connect never blanks readable content.
+    private(set) var hasContent = false
 
     // MARK: - Collaborators
 
@@ -74,7 +76,8 @@ final class TerminalController {
 
     private static let log = Logger(subsystem: "com.argus.mac", category: "terminal")
 
-    init(taskID: String, client: ArgusClient) {
+    init(taskID: String, client: ArgusClient, fontSize: Double = 12) {
+        self.fontSize = fontSize
         self.taskID = taskID
         self.client = client
         self.terminalView = FocusTakingTerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
@@ -92,8 +95,19 @@ final class TerminalController {
         }
     }
 
+    @ObservationIgnored private var fontSize: Double
+
+    func setFontSize(_ size: Double) {
+        fontSize = size
+        terminalView.font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    func focus() {
+        terminalView.window?.makeFirstResponder(terminalView)
+    }
+
     private func configureAppearance() {
-        terminalView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        terminalView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         // Match the OS light/dark appearance for fg/bg.
         terminalView.configureNativeColors()
         terminalView.translatesAutoresizingMaskIntoConstraints = false
@@ -241,6 +255,7 @@ final class TerminalController {
             case .feed(let data):
                 let bytes = [UInt8](data)
                 terminalView.feed(byteArray: bytes[...])
+                if !bytes.isEmpty && !hasContent { hasContent = true }
             case .openStream(let since):
                 openStream(since: since, after: nil)
             case .reconnect(let since, let after):
@@ -259,6 +274,7 @@ final class TerminalController {
     }
 
     private func resetTerminal() {
+        hasContent = false
         terminalView.getTerminal().resetToInitialState()
         terminalView.needsDisplay = true
     }

@@ -45,29 +45,45 @@ struct ChromeShortcutCollisionTests {
     ///  - Cmd+Shift+P — pin/unpin
     ///  - Cmd+Delete — delete (destroy)
     ///  - Cmd+F — focus the sidebar filter field
+    ///  - Cmd+Shift+D — next Hera decision
     static let chromeChords: Set<KeyChord> = [
         KeyChord(.character("n"), [.command]),
         KeyChord(.character("q"), [.command]),
+        KeyChord(.character("."), [.command]),
         KeyChord(.character("r"), [.command]),
+        KeyChord(.character("r"), [.command, .shift]),
         KeyChord(.character("s"), [.command, .shift]),
         KeyChord(.character("/"), [.command, .shift]),
+        KeyChord(.character("j"), [.command]),
+        KeyChord(.character("k"), [.command]),
         KeyChord(.character("j"), [.command, .shift]),
+        KeyChord(.character("t"), [.command]),
+        KeyChord(.character("f"), [.command]),
+        KeyChord(.up, [.command, .option]),
+        KeyChord(.down, [.command, .option]),
         KeyChord(.character("1"), [.command]),
         KeyChord(.character("2"), [.command]),
         KeyChord(.character("3"), [.command]),
         KeyChord(.character("4"), [.command]),
+        KeyChord(.character("5"), [.command]),
+        KeyChord(.character("1"), [.command, .control]),
+        KeyChord(.character("2"), [.command, .control]),
+        KeyChord(.character("\\"), [.command]),
+        KeyChord(.character("="), [.command]),
+        KeyChord(.character("-"), [.command]),
+        KeyChord(.character("0"), [.command]),
         KeyChord(.character("b"), [.command, .shift]),
         KeyChord(.character("a"), [.command, .shift]),
         KeyChord(.character("e"), [.command, .shift]),
         KeyChord(.character("u"), [.command, .shift]),
         KeyChord(.character("p"), [.command, .shift]),
         KeyChord(.delete, [.command]),
-        KeyChord(.character("f"), [.command]),
+        KeyChord(.character("d"), [.command, .shift]),
     ]
 
-    @Test("chromeChords is exactly 17 distinct chords — a canary for the hardcoded list going stale")
+    @Test("chromeChords is exactly 32 distinct chords — a canary for the hardcoded list going stale")
     func chromeChordsCountCanary() {
-        #expect(Self.chromeChords.count == 17)
+        #expect(Self.chromeChords.count == 32)
     }
 
     @Test("no chrome-level chord collides with the terminal-safe allowlist")
