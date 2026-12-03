@@ -55,6 +55,7 @@ const (
 	srCrossTabArrows
 	srProjectFirst
 	srTasksRail
+	srTaskBoard
 	srTaskBoardDisplay
 	srVaultPath
 	srUpdateArgus
@@ -368,6 +369,7 @@ type SettingsView struct {
 	projectFirstError string
 	tasksRail         bool
 	tasksRailError    string
+	taskBoardEnabled  bool
 	taskBoardDisplay  int
 	taskBoardError    string
 
@@ -506,6 +508,7 @@ type SettingsView struct {
 	// so the App's key dispatcher can apply the new value immediately.
 	OnCrossTabArrowsToggle func(enabled bool)
 	OnTasksRailToggle      func(enabled bool)
+	OnTaskBoardToggle      func(enabled bool)
 
 	// OnBranchChange fires whenever the active category changes or focus
 	// moves between the left rail and the right pane — i.e. whenever the
@@ -726,6 +729,7 @@ func (sv *SettingsView) Refresh() {
 	sv.crossTabArrows = cfg.UI.CrossTabArrows
 	sv.projectFirst = cfg.UI.ProjectFirst
 	sv.tasksRail = cfg.UI.TasksRail
+	sv.taskBoardEnabled = cfg.UI.TaskBoard
 	sv.taskBoardDisplay = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay)
 
 	// Default permission mode. Fall back to the config default when unset so
@@ -1324,7 +1328,12 @@ func (sv *SettingsView) rebuildRows() {
 			railLabel = "Persistent task rail: On"
 		}
 		sv.rows = append(sv.rows, settingsRow{kind: srTasksRail, label: railLabel, key: "_tasks_rail"})
-		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoardDisplay, label: "Task board: " + taskBoardDisplayLabels[sv.taskBoardDisplay], key: "_task_board_display"})
+		boardLabel := "Task board: Off"
+		if sv.taskBoardEnabled {
+			boardLabel = "Task board: On"
+		}
+		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoard, label: boardLabel, key: "_task_board"})
+		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoardDisplay, label: "Task board display: " + taskBoardDisplayLabels[sv.taskBoardDisplay], key: "_task_board_display"})
 		projectLabel := "Project first: Off"
 		if sv.projectFirst {
 			projectLabel = "Project first: On"
@@ -1814,6 +1823,9 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 		case srTasksRail:
 			sv.toggleTasksRail()
 			return true
+		case srTaskBoard:
+			sv.toggleTaskBoard()
+			return true
 		case srTaskBoardDisplay:
 			sv.cycleTaskBoardDisplay()
 			return true
@@ -2244,6 +2256,9 @@ func (sv *SettingsView) handleEnter() bool {
 		return true
 	case srTasksRail:
 		sv.toggleTasksRail()
+		return true
+	case srTaskBoard:
+		sv.toggleTaskBoard()
 		return true
 	case srTaskBoardDisplay:
 		sv.cycleTaskBoardDisplay()
@@ -3286,6 +3301,8 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		sv.renderCrossTabArrowsDetail(screen, x, y, w, h)
 	case srTasksRail:
 		sv.renderTasksRailDetail(screen, x, y, w, h)
+	case srTaskBoard:
+		sv.renderTaskBoardToggle(screen, x, y, w, h)
 	case srTaskBoardDisplay:
 		sv.renderTaskBoardDisplay(screen, x, y, w, h)
 	case srProjectFirst:

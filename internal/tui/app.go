@@ -905,6 +905,9 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 		uxlog.Log("[tui] cross-tab arrows enabled=%v", enabled)
 	}
 	app.settings.OnTasksRailToggle = app.setTasksRail
+	app.settings.OnTaskBoardToggle = func(enabled bool) {
+		app.taskBoard.enabled = enabled
+	}
 	app.settings.OnStreamFocus = app.openStreamSection
 	app.settings.OnStreamBlur = app.closeStreamSection
 	app.settings.SetPluginSubmit(app.submitPluginSection)
@@ -4937,6 +4940,7 @@ func (a *App) setAgentZen() {
 // at runtime regardless of the default. Main goroutine only.
 func (a *App) applyDefaultAgentZen() {
 	cfg := a.db.Config().UI
+	a.taskBoard.enabled = cfg.TaskBoard
 	a.taskBoard.display, a.taskBoard.icons = cfg.TaskBoardDisplay, cfg.ShowIcons
 	if cfg.DefaultAgentZoom {
 		a.setAgentZen()
@@ -6162,6 +6166,7 @@ func (a *App) refreshAutoRerender() {
 // settings it keeps live.
 func (a *App) refreshTickConfig() {
 	cfg := a.db.Config()
+	a.taskBoard.enabled = cfg.UI.TaskBoard
 	a.taskBoard.display, a.taskBoard.icons = cfg.UI.TaskBoardDisplay, cfg.UI.ShowIcons
 	a.heraPage.BoardIcons = cfg.UI.ShowIcons
 	a.heraPage.BoardInFocus = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay) == 2

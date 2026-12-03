@@ -36,3 +36,14 @@ func TestSettings_TasksRailSaveFailure(t *testing.T) {
 	testutil.Equal(t, sv.tasksRail, false)
 	testutil.Contains(t, sv.tasksRailError, "Could not save:")
 }
+
+func TestSettings_TaskBoardSaveFailure(t *testing.T) {
+	d := testDB(t)
+	sv := NewSettingsView(d)
+	sv.Refresh()
+	sv.OnTaskBoardToggle = func(bool) { t.Error("failed save changed board visibility") }
+	testutil.NoError(t, d.Close())
+	sv.toggleTaskBoard()
+	testutil.True(t, sv.taskBoardEnabled)
+	testutil.Contains(t, sv.taskBoardError, "Could not save:")
+}

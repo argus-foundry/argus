@@ -240,6 +240,7 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+b`              | Restore the rail's pre-interruption fold/selection snapshot at any time (see the Task List table above — same global action) |
 | `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
 | Command palette       | Toggle the task board or open it in Decide. Optional bindings are `agent.task_board` and `agent.task_decide`. |
+| `o` (focused task board) | Open the task's board or selected item in Decide. Rebind with `[keybindings.hera_board] decide`. |
 | `ctrl+l`              | Open link picker (fuzzy search all session URLs)                          |
 | `ctrl+t`              | Browse the current task's registered artifacts (intercepted before PTY input) |
 | `ctrl+r`              | Switch Claude session (searchable picker of this task's conversations; resumes the chosen one). Claude backends only |
@@ -1454,7 +1455,8 @@ Registered repos, keyed by name. The DB projects table is the primary source; en
 | `spinner_style` | string | `"progress"` | Spinner animation: `progress`, `dots`, `braille`, or `classic`. |
 | `default_agent_zoom` | bool | `true` | Resting agent-view layout: `true` opens single-pane/zoomed (side panels collapsed); `false` opens the 1:3:1 three-pane layout. `Ctrl+Z` toggles at runtime. |
 | `tasks_rail` | bool | `false` | Keep a 34-column Tasks rail beside the selected agent; Appearance → Persistent task rail applies live. |
-| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board. |
+| `task_board` | bool | `true` | Enable the Tasks board panel. Toggle live under Appearance → Task board. |
+| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board display. |
 | `cross_tab_arrows` | bool | `false` | Opt-in. One continuous `Cmd+Left`/`Cmd+Right` chain: Resident rail ⇄ resident conversation ⇄ worker pane (when shown) ⇄ Tasks list / agent view (unzoomed or zoomed) ⇄ Projects rail ⇄ coordinator pane ⇄ agent pane ⇄ Settings left pane ⇄ Settings right pane. Entering from the left lands on the leftmost pane, from the right on the rightmost. Never fires while a modal, filter / inline edit has focus, or while a Projects or resident pane is fullscreen. |
 | `theme` | string | `"default"` | ⚠️ Color theme name. Only `default` exists today and nothing reads this yet — reserved for a future theming layer. |
 | `show_elapsed` | bool | `true` | ⚠️ Reserved — show elapsed time on task rows. Not yet consumed. |
