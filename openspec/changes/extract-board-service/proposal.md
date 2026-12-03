@@ -1,0 +1,29 @@
+## Why
+
+Hera's board gives agents a durable place to surface decisions and follow-ups, but today it comes with Argus task identity, storage, and notification machinery. Make that workflow available to any agent while preserving Argus's existing boards and human controls.
+
+## What changes
+
+- Ship the board as a separately deployed application with a versioned REST API, MCP server, and a hosted human board. Adopt it directly or through a Claude Code plugin that bundles MCP configuration, skills, and a board mod.
+- Configure board ownership, item types and behaviors, and delivery. Ship decision, FYI, action, and todo presets with guidance for agents on when to use each. Permit API callers to register additional types with their own guidance and allow authorized agents to create and select explicit boards.
+- Deliver answers through the Claude mod. In manually launched Codex and other sessions, agents pull through MCP using skills or host-provided instructions. Argus continues to wake its own sessions through its existing Hera path.
+- Complete and try the standalone service before starting the Argus integration. Plan that cutover separately. The Argus design preserves existing board identities, history, notices, REST and MCP facade, and specialized Task and resident approval behavior.
+
+## Capabilities
+
+### New capabilities
+
+None in Argus. The standalone product contract is outlined in the design and will be specified in its own repository.
+
+### Modified capabilities
+
+- `coordinator-board` gains hosted persistence, a cutover and recovery contract, and external board event delivery.
+- `board-decision-page` gains hosted data behind the existing Argus Decide page and scoped session.
+- `resident-approvals` gains service-backed presentation and a defined failure boundary around Argus's approval authority.
+- `hera-auto-archive` checks hosted board state and reconciles FYI forwarding and handed-off PR notices across service boundaries.
+
+## Impact
+
+- Argus daemon, Hera REST and MCP handlers, TUI data access, board persistence and migration, notification replay, archive and recovery, Task evidence, and resident approval synchronization.
+- Argus TUI, web/PWA, and macOS retain their existing board entry points and client contracts. The new service credentials live in the daemon.
+- Operators provision and configure a separate service before Argus cutover. The service and plugin require independent release and distribution.
