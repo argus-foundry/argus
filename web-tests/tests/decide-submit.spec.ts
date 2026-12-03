@@ -30,7 +30,7 @@ async function setup(page:Page,items:any[],failures:Record<number,string>={}){
  await page.goto('http://decide.test/decide?role=1#t=launch');await expect(page.locator('#decision-'+items[0].id)).toBeVisible();
  return {sends};
 }
-async function choose(page:Page,id:number){await page.locator('#decision-'+id+' input[value=yes]').check();}
+async function choose(page:Page,id:number){await page.locator('#decision-'+id+' input[value=yes]').click();}
 async function board(page:Page,role:number){if((page.viewportSize()?.width||0)<700){await page.locator('#drawer-trigger').click();await page.locator('#phone-nav [data-role="'+role+'"]').click();}else await page.locator('#desktop-nav [data-role="'+role+'"]').click();}
 async function shot(page:Page,name:string,project:string){await expect(page.locator('.submit-note')).toBeVisible();const folder=process.env.DECIDE_SCREENSHOT_DIR||resolve(__dirname,'../test-results/decide-submit-screenshots');mkdirSync(folder,{recursive:true});await page.screenshot({path:folder+'/'+'after'+'-'+name+'-'+project+'.png',fullPage:true});}
 for(const left of ['none','same','other'])test('accepted responses stay on board with '+left+' remaining',async({page},info)=>{
@@ -44,14 +44,14 @@ for(const left of ['none','same','other'])test('accepted responses stay on board
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 test('mixed conflict stays on current tab and reanswer uses new revision',async({page},info)=>{
- const {sends}=await setup(page,[item(11),item(12)],{12:'conflict'});await choose(page,11);await choose(page,12);await page.locator('#note-12').fill('Keep my reasoning');await page.locator('#submit-close').click();
+ const {sends}=await setup(page,[item(11),item(12)],{12:'conflict'});await choose(page,11);await page.locator('#note-12').fill('Keep my reasoning');await choose(page,12);await page.locator('#submit-close').click();
  await shot(page,'mixed',info.project.name);await expect(page.locator('#main h1')).toHaveText('Current board');await expect(page.locator('#main')).toContainText('1 sent · 1 needs another look');
  await expect(page.locator('#decision-12')).toContainText('Item changed');await expect(page.locator('#note-12')).toHaveValue('Keep my reasoning');expect(await page.evaluate(()=>(window as any).closedBySubmit)).toBeUndefined();
  await page.locator('#review').click();await expect(page.locator('#main')).not.toContainText('Item 12');await page.getByRole('button',{name:'← Keep reviewing boards'}).click();
  await choose(page,12);await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(await page.evaluate(()=>(window as any).closedBySubmit)).toBe(true);expect(sends.map(a=>a.item_id)).toEqual([11,12,12]);expect(sends[2].expected_updated_at).not.toBe(sends[1].expected_updated_at);
 });
 test('failure on another coordinator marks rail and owning tab',async({page},info)=>{
- await setup(page,[item(11),item(22,'fyi',2)],{22:'conflict'});await choose(page,11);await board(page,2);await page.getByRole('tab',{name:'FYIs, 1 open',exact:true}).click();await page.locator('#note-22').fill('Please keep this');await page.getByRole('button',{name:'Comment',exact:true}).click();await board(page,1);await page.getByRole('tab',{name:'Decisions, 1 open',exact:true}).click();await page.locator('#submit').click();
+ await setup(page,[item(11),item(22,'fyi',2)],{22:'conflict'});await choose(page,11);await board(page,2);await page.getByRole('tab',{name:'FYIs, 1 open',exact:true}).click();await page.locator('#note-22').fill('Please keep this');await page.getByRole('button',{name:'Comment',exact:true}).click();await board(page,1);await page.getByRole('tab',{name:'Decisions, 0 open',exact:true}).click();await page.locator('#submit').click();
  await shot(page,'remote-failure',info.project.name);await expect(page.locator('#main h1')).toHaveText('Current board');await expect(page.locator('#desktop-nav [data-role="2"] .queued-dot')).toHaveCount(1);
  await board(page,2);await expect(page.getByRole('tab',{name:/FYIs, 1 open/})).toHaveAttribute('data-attention','true');await page.getByRole('tab',{name:/FYIs, 1 open/}).click();await expect(page.locator('#decision-22')).toContainText('Item changed');
 });

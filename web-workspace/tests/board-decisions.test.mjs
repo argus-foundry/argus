@@ -49,7 +49,6 @@ test('keyboard traverses empty rows with clamping and ignores editing, modifiers
  const event={key:'ArrowDown',metaKey:true};
  assert.equal(logic.navigate(event,rows,1,'decision').role,2);
  assert.equal(logic.navigate(event,rows,3,'decision').role,3);
- assert.equal(logic.navigate({...event,key:'ArrowRight'},rows,1,'decision').tab,'fyi');
  for(const flags of [{isComposing:true},{shiftKey:true},{altKey:true},{metaKey:false}])assert.equal(logic.navigate({...event,...flags},rows,1,'decision'),null);
  assert.equal(logic.navigate({...event,target:{closest:()=>({})}},rows,1,'decision'),null);
 });
@@ -89,37 +88,9 @@ class Node {
 const doc={createElement:t=>new Node(t),createTextNode:t=>new Node('#text',t)};
 function nodes(root,tag){return [root,...root.children.flatMap(c=>typeof c==='string'?[]:nodes(c))].filter(n=>!tag || n.tag===tag);}
 
-function theme(storage) {
- const root={dataset:{}},env={};
- Object.defineProperty(env,'localStorage',{get:typeof storage==='function'?storage:()=>storage});
- const source=html.match(/<script id="decision-theme">([\s\S]*?)<\/script>/)?.[1];
- assert.ok(source,'theme restoration must run in the head before styles/body');
- assert.ok(html.indexOf('id="decision-theme"')<html.indexOf('<style>'));
- vm.runInNewContext(source,{globalThis:env,document:{documentElement:root}});
- return {root,api:env.BoardDecisionTheme};
-}
-
-test('theme defaults to system and persists only a validated theme across pages',()=>{
- const saved=new Map(),storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
- const first=theme(storage);
- assert.equal(first.root.dataset.theme,'system');
- first.api.set('dark');
- assert.deepEqual([...saved.values()],['dark']);
- assert.equal(theme(storage).root.dataset.theme,'dark');
- first.api.set('light');assert.equal(theme(storage).root.dataset.theme,'light');
- first.api.set('system');assert.equal(theme(storage).root.dataset.theme,'system');
- first.api.set('javascript:payload');assert.equal(first.root.dataset.theme,'system');
- assert.deepEqual([...saved.values()],['system']);
- assert.equal(theme({getItem:()=> 'invalid'}).root.dataset.theme,'system');
-});
-
-test('throwing storage access, reads and writes never prevent theme rendering or changes',()=>{
- for(const [storage,initial] of [[()=>{throw Error('denied');},'system'],[{getItem(){throw Error('read');},setItem(){throw Error('write');}},'system'], [{getItem:()=> 'dark',setItem(){throw Error('full');}},'dark']]) {
-  const page=theme(storage);
-  assert.equal(page.root.dataset.theme,initial);
-  assert.doesNotThrow(()=>page.api.set('light'));assert.equal(page.root.dataset.theme,'light');
-  assert.doesNotThrow(()=>page.api.set('dark'));assert.equal(page.root.dataset.theme,'dark');
- }
+test('Aurora uses a dark shell without a theme preference',()=>{
+ assert.match(html,/:root\s*\{\s*color-scheme: dark;/);
+ assert.doesNotMatch(html,/board-decision-theme|prefers-color-scheme|id="theme"/);
 });
 
 test('invalid URL candidates remain text and uppercase HTTP(S) references link',()=>{
@@ -235,8 +206,18 @@ test('tabs expose all four kinds and swipes move to the adjacent tab without wra
  assert.equal(logic.adjacent('todo',-70),'todo');
  assert.equal(logic.adjacent('todo',70),'action');
  assert.equal(logic.adjacent('decision',70),'decision');
- const event={key:'ArrowRight',metaKey:true,target:{}};
- assert.equal(logic.navigate(event,[{role_id:1}],1,'todo').tab,'fyi','existing keyboard shortcut stays Decisions/FYIs only');
+});
+
+test('keyboard tab cycling skips empty kinds and wraps from either end',()=>{
+ const rows=[{role_id:1}],event={key:'ArrowRight',metaKey:true,target:{}};
+ const hasOpen=kind=>['decision','action','todo'].includes(kind);
+ assert.equal(logic.navigate(event,rows,1,'decision',hasOpen).tab,'action');
+ assert.equal(logic.navigate(event,rows,1,'action',hasOpen).tab,'todo');
+ assert.equal(logic.navigate(event,rows,1,'todo',hasOpen).tab,'decision');
+ assert.equal(logic.navigate({...event,key:'ArrowLeft'},rows,1,'decision',hasOpen).tab,'todo');
+ assert.equal(logic.cycleTab('fyi',1,hasOpen),'action');
+ assert.equal(logic.cycleTab('fyi',-1,hasOpen),'decision');
+ assert.equal(logic.cycleTab('fyi',1,()=>false),'fyi');
 });
 
 test('Decide page renders new kinds without innerHTML, executes nothing and offers copy for commands',()=>{
