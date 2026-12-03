@@ -163,6 +163,7 @@
 ## MCP Task Tools
 
 - **A handoff backend override still inherits the caller's pinned account.** If that account cannot run the chosen backend, task creation fails. Keep the handoff and surface the error so the user can correct the selection.
+- **The session supervisor ships its own embedded handoff skill.** Changes to task-creation instructions belong in the spawn surface so Argus can detect an older supervisor that would keep materializing the previous skill.
 
 - **MCP task tools use the same `TaskCreator` injection pattern as the API.** `SetTaskManager()` wires in the creator, querier, and stopper after construction — the same circular-import-avoidance pattern. Task tools only appear in `tools/list` when `taskMgmtEnabled()` confirms all three deps are non-nil.
 - **MCP `task_create` is rate-limited to 5 concurrent calls.** `maxConcurrentCreates` prevents unbounded process spawning from a misbehaving MCP client. Each HeadlessCreateTask creates a worktree + PTY process.

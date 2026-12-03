@@ -847,11 +847,13 @@ func TestTaskCreate_Backend(t *testing.T) {
 func TestTaskCreate_SchemaDocumentsBackend(t *testing.T) {
 	for _, def := range taskToolDefs {
 		if def.Name == "task_create" {
-			props := def.InputSchema.(map[string]interface{})["properties"].(map[string]interface{})
+			schema := def.InputSchema.(map[string]interface{})
+			props := schema["properties"].(map[string]interface{})
 			backend, ok := props["backend"].(map[string]interface{})
 			testutil.True(t, ok)
 			testutil.Equal(t, backend["type"], "string")
 			testutil.Contains(t, backend["description"].(string), "dynamic")
+			testutil.DeepEqual(t, schema["required"].([]string), []string{"prompt", "project"})
 			return
 		}
 	}
