@@ -1714,6 +1714,11 @@ func (tp *TerminalPane) InputHandler() func(event *tcell.EventKey, setFocus func
 // forwarding contract.
 func (tp *TerminalPane) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
 	return tp.WrapMouseHandler(func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
+		// A forwarded press still needs its matching release if the pointer
+		// moved across a pane boundary. Other mouse events belong to their pane.
+		if action != tview.MouseLeftUp && !tp.InRect(event.Position()) {
+			return false, nil
+		}
 		switch action {
 		case tview.MouseLeftDown:
 			// A click on the owed-re-render notice (top border, right side) runs

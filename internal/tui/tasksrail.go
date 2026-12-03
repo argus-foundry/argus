@@ -175,7 +175,8 @@ func (a *App) handleTasksRailKey(e *tcell.EventKey) bool {
 			a.enterTasksRailTerminal()
 			return true
 		}
-	} else if act, _ := a.activeKeymap().Resolve(keymap.CtxAgent, e); act == keymap.ActAgentPaneLeft && (a.agentZen || a.agentFocus == focusTerminal) {
+	} else if act, _ := a.activeKeymap().Resolve(keymap.CtxAgent, e); act == keymap.ActAgentPaneLeft &&
+		(a.agentFocus == focusTerminal || (a.agentZen && !a.checklist.open)) {
 		a.focusTasksRail()
 		return true
 	}

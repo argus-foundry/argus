@@ -9,6 +9,9 @@
 - **Quit through `stopTUI`, which stops output wakes and lets the single queued repaint return before stopping tview.** `QueueUpdateDraw` is synchronous and cannot be cancelled after enqueue; stopping the event loop first would strand the pump.
 - **Board animation may reuse only the selected perimeter from the latest full draw on the front page.** Its timer wakes the repaint pump, which queues the cell writes on the tview event loop. A hidden board, overlay, terminal blur or shutdown cancels the timer, and a resize waits for the next full draw to establish coordinates.
 
+- **Checklist animation shares the board timer and paints only its current marker and meter cell.** Refresh transcripts off the UI thread and publish copied steps. A partial JSONL record must remain unread until its newline arrives.
+- **A checklist step waits on the operator only while it is in progress and its task board has an open, undeferred decision or blocking action.** Read status on the board item does not affect whether it blocks.
+
 - **Output subscriptions follow panes actually drawn, including Hera fullscreen, rather than tab or focus guesses.** The shared pump coalesces notifications before a draw, preserving output that arrives during it; its writers never block, and each Done watcher is cancelled when its pane hides or rebinds.
 - **Keep the historical redraw-loop generation guard on the renamed PTY-only loop (`ptySyncLoopGen`, `startAgentPTYSyncLoop`, `ptySyncLoopShouldExit`).** The fast leave/return leak described below still applies to size sync, but that timer no longer queues draws.
 - **Use existing `AddWriterFrom` for repaint notifications; do not add a signal to `agent/session.go` or change its ring buffer.** Those files participate in the supervisor stream digest, while an in-process writer subscription needs only a TUI relaunch.

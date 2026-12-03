@@ -8,6 +8,7 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/argus/internal/transcriptstate"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -53,6 +54,40 @@ func TestBoardAnimationStopsWhenHiddenOrBlurred(t *testing.T) {
 		testutil.Nil(t, animation.timer)
 		testutil.Equal(t, wakes, 3)
 	})
+}
+
+func TestSmoke_ChecklistTickerStops(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app := New(testDB(t), agent.NewRunner(nil), false)
+	tapp, screen, wrapped := simApp(t)
+	app.tapp, app.screen = tapp, wrapped
+	screen.SetSize(170, 46)
+	tapp.SetRoot(app.root, true)
+	tapp.SetAfterDrawFunc(app.afterDraw)
+	app.setAgentChecklist(true)
+	app.clearAgentZen()
+	app.resetTaskChecklist("fixture")
+	app.applyTaskChecklist("fixture", []transcriptstate.Step{{Title: "Working", Status: transcriptstate.Current}})
+	app.pages.SwitchToPage("agent")
+	app.startOutputRepaint()
+	stop := runApp(t, tapp)
+	defer func() {
+		app.stopLoops()
+		<-app.repaint.stopped
+		stop()
+	}()
+	armed := func() bool {
+		app.boardAnimation.mu.Lock()
+		defer app.boardAnimation.mu.Unlock()
+		return app.boardAnimation.timer != nil
+	}
+	waitForCond(t, tapp, "visible checklist timer", armed)
+	testutil.NoError(t, screen.PostEvent(tcell.NewEventFocus(false)))
+	waitForCond(t, tapp, "checklist timer stopped on blur", func() bool { return !armed() })
+	testutil.NoError(t, screen.PostEvent(tcell.NewEventFocus(true)))
+	waitForCond(t, tapp, "checklist timer resumed on focus", armed)
+	tapp.QueueUpdateDraw(func() { app.applyTaskChecklist("fixture", nil) })
+	testutil.False(t, armed())
 }
 
 func TestSmoke_BoardAnimationFollowsTerminalFocusAndPages(t *testing.T) {

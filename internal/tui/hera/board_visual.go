@@ -193,8 +193,6 @@ type boardEdge struct {
 	rune     rune
 }
 
-const boardCycleFrames = 24
-
 func (b *boardView) drawRows(screen tcell.Screen, inner widget.InnerRect, lines []boardLine, focused bool) {
 	start, end := b.offset, min(len(lines), b.offset+inner.H)
 	top, bottom := -1, -1
@@ -272,9 +270,8 @@ func (b *boardView) drawRows(screen tcell.Screen, inner widget.InnerRect, lines 
 
 func (b *boardView) paintBorder(screen tcell.Screen) {
 	for _, edge := range b.edges {
-		position := edge.position + float64(b.phase)/boardCycleFrames
-		position -= float64(int(position))
-		color := widget.ColorRamp(theme.BoardCycle[:], position)
+		position := edge.position + float64(b.phase)/widget.BoardCycleFrames
+		color := widget.BoardCycle(position)
 		screen.SetContent(edge.x, edge.y, edge.rune, nil, boardStyle.Foreground(color))
 	}
 }
@@ -283,7 +280,7 @@ func (b *boardView) animateBorder(screen tcell.Screen) bool {
 	if len(b.edges) == 0 {
 		return false
 	}
-	b.phase = (b.phase + 1) % boardCycleFrames
+	b.phase = (b.phase + 1) % widget.BoardCycleFrames
 	b.paintBorder(screen)
 	return true
 }
