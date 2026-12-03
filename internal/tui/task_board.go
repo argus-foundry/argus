@@ -18,6 +18,7 @@ type taskBoardState struct {
 	right       *tview.Flex
 	owner       taskBoardSnapshot
 	override    map[string]bool
+	enabled     bool
 	display     string
 	icons       bool
 	open        bool
@@ -47,7 +48,7 @@ func taskBoardDisplayIndex(value string) int {
 var taskBoardDisplayLabels = [...]string{"On demand", "Expanded view", "Expanded and focus views"}
 
 func (b *taskBoardState) wantsRail(zoom bool) bool {
-	if !b.owner.eligible {
+	if !b.enabled || !b.owner.eligible {
 		return false
 	}
 	if value, ok := b.override[b.owner.taskID]; ok {
@@ -110,6 +111,7 @@ func (a *App) resetTaskBoard(id string) {
 	b.owner = taskBoardSnapshot{taskID: id}
 	b.entered, b.defaultOpen = false, false
 	b.panel.Reset()
+	b.panel.OnDecide = nil
 }
 
 func (a *App) applyTaskBoard(board taskBoardSnapshot) {
@@ -122,6 +124,12 @@ func (a *App) applyTaskBoard(board taskBoardSnapshot) {
 	}
 	if b.owner.roleID != board.roleID || len(b.owner.items) != len(board.items) {
 		uxlog.Log("[board] task snapshot task=%s role=%d items=%d", board.taskID, board.roleID, len(board.items))
+	}
+	if b.owner.roleID != board.roleID {
+		b.panel.OnDecide = nil
+		if board.roleID != 0 {
+			b.panel.OnDecide = a.openTaskBoardDecide
+		}
 	}
 	b.owner = board
 	b.panel.SetItems(board.items)
@@ -215,7 +223,7 @@ func (a *App) leaveTaskBoardFocus(next agentFocus) {
 
 func (a *App) toggleTaskBoard() {
 	b := &a.taskBoard
-	if b.owner.taskID == "" || !b.owner.eligible {
+	if !b.enabled || b.owner.taskID == "" || !b.owner.eligible {
 		return
 	}
 	b.override[b.owner.taskID] = !b.wantsRail(a.agentZen)
@@ -248,7 +256,10 @@ func (a *App) taskBoardPaletteRows(km *keymap.Keymap) []paletteRow {
 		}
 		return ""
 	}
-	rows := []paletteRow{{Label: km.ActionLabel(toggle), Key: bindingLabel(toggle), invoke: a.toggleTaskBoard}}
+	var rows []paletteRow
+	if a.taskBoard.enabled {
+		rows = append(rows, paletteRow{Label: km.ActionLabel(toggle), Key: bindingLabel(toggle), invoke: a.toggleTaskBoard})
+	}
 	if a.taskBoard.owner.roleID != 0 {
 		rows = append(rows, paletteRow{Label: km.ActionLabel(decide), Key: bindingLabel(decide), invoke: a.openTaskBoardDecide})
 	}

@@ -281,7 +281,7 @@ var actionLabels = map[Action]string{
 	ActHeraCleanup:       "cleanup stuck-task backlog (all projects)",
 	ActHeraInbox:         "view role's message inbox (read-only)",
 	ActHeraMoveAccount:   "move to another account (resumes there)",
-	ActBoardDecide:       "open Decide board in browser",
+	ActBoardDecide:       "open Decide in browser (task or coordinator board)",
 	ActBoardToggle:       "toggle plan / human board",
 	ActBoardReply:        "compose reply / approve exact resident call",
 	ActBoardDefer:        "defer / restore selected item",

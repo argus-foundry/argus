@@ -118,6 +118,7 @@ func (d *DB) Config() config.Config {
 		{"ui.tasks_rail", &cfg.UI.TasksRail},
 		{"ui.project_first", &cfg.UI.ProjectFirst},
 		{"ui.coordinator_board", &cfg.UI.CoordinatorBoard},
+		{"ui.task_board", &cfg.UI.TaskBoard},
 	}
 	for _, f := range boolFields {
 		if v, ok := kv[f.key]; ok {

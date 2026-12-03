@@ -42,6 +42,32 @@ func (sv *SettingsView) renderTasksRailDetail(screen tcell.Screen, x, y, w, h in
 	}
 }
 
+func (sv *SettingsView) toggleTaskBoard() {
+	if err := sv.database.SetConfigValue("ui.task_board", strconv.FormatBool(!sv.taskBoardEnabled)); err != nil {
+		sv.taskBoardError = "Could not save: " + err.Error()
+		uxlog.Log("[board] enable preference failed: %v", err)
+		return
+	}
+	sv.taskBoardEnabled = sv.database.Config().UI.TaskBoard
+	sv.taskBoardError = ""
+	sv.rebuildRows()
+	uxlog.Log("[board] task board enabled=%v", sv.taskBoardEnabled)
+	if sv.OnTaskBoardToggle != nil {
+		sv.OnTaskBoardToggle(sv.taskBoardEnabled)
+	}
+}
+
+func (sv *SettingsView) renderTaskBoardToggle(screen tcell.Screen, x, y, w, h int) {
+	sv.renderTaskBoardSettings(screen, x, y, w, h, []string{
+		"Task board",
+		"",
+		"Show the board for Tasks using the selected display mode.",
+		"Changes apply immediately.",
+		"",
+		"[enter/▶] toggle  [◀] rail",
+	})
+}
+
 func (sv *SettingsView) cycleTaskBoardDisplay() {
 	values := [...]string{"on-demand", "expanded", "all"}
 	next := (sv.taskBoardDisplay + 1) % len(values)
@@ -57,7 +83,7 @@ func (sv *SettingsView) cycleTaskBoardDisplay() {
 }
 
 func (sv *SettingsView) renderTaskBoardDisplay(screen tcell.Screen, x, y, w, h int) {
-	lines := []string{
+	sv.renderTaskBoardSettings(screen, x, y, w, h, []string{
 		"Task board display",
 		"",
 		"On demand — open it from the command palette.",
@@ -65,7 +91,10 @@ func (sv *SettingsView) renderTaskBoardDisplay(screen tcell.Screen, x, y, w, h i
 		"Expanded and focus views — keep it visible in focus mode.",
 		"",
 		"Enter cycles the preference.",
-	}
+	})
+}
+
+func (sv *SettingsView) renderTaskBoardSettings(screen tcell.Screen, x, y, w, h int, lines []string) {
 	if sv.taskBoardError != "" {
 		lines = append(lines, sv.taskBoardError)
 	}
