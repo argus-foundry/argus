@@ -2,7 +2,7 @@
 
 ### Requirement: Read-only Tasks in Decide
 
-Decide SHALL honor an explicit Task launch focus with the owning coordinator, Tasks tab and item selected. Normal attention launches SHALL keep their human-facing focus policy. Tasks cards SHALL expose the canonical task state, blocker details and linked evidence, including unavailable status, on desktop and phone. Task inspection and tab switching SHALL preserve pending drafts and queued responses for other items. The page SHALL exclude Tasks from the human response queue, completion controls, annotations and defer controls. The Tasks tab SHALL offer a focusable Show finished toggle with an accessible pressed state and use its opt-in scoped Decide item read to retrieve finished Tasks.
+Decide SHALL honor an explicit Task launch focus with the owning coordinator, Tasks tab and item selected. A launch targeting a finished Task SHALL accept the same role-scoped focus URL and enable Show finished to reveal the item. Normal attention launches SHALL keep their human-facing focus policy. Tasks cards SHALL expose the canonical task state, blocker details and linked evidence, including unavailable status, on desktop and phone. Task inspection and tab switching SHALL preserve pending drafts and queued responses for other items. The page SHALL exclude Tasks from the human response queue, completion controls, annotations and defer controls. The Tasks tab SHALL offer a focusable Show finished toggle with an accessible pressed state and use its opt-in scoped Decide item read to retrieve finished Tasks.
 
 #### Scenario: Open a Task from the TUI with a draft present
 

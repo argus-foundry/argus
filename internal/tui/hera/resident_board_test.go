@@ -105,6 +105,14 @@ func TestResidentBoardTaskStaysQuiet(t *testing.T) {
 	testutil.Equal(t, role.BoardJump, 0)
 	testutil.False(t, f.p.showBoard)
 
+	testutil.NoError(t, f.d.ResolveHeraBoardWorkItem(coord, row.ID, "done", "Released"))
+	f.p.Refresh()
+	testutil.Equal(t, len(f.p.board.items), 0)
+	f.p.handleBoardKey(tcell.NewEventKey(tcell.KeyRune, 'F', 0), nil)
+	testutil.Equal(t, len(f.p.board.items), 1)
+	testutil.True(t, f.p.board.selected().Resolved)
+	testutil.False(t, f.p.showBoard)
+
 	blocking := true
 	_, err = f.d.PostHeraBoardItemWithMetadata(coord, "action", "Approve rollout", "Take action", db.HeraBoardMetadataPatch{Blocking: &blocking})
 	testutil.NoError(t, err)
@@ -113,4 +121,5 @@ func TestResidentBoardTaskStaysQuiet(t *testing.T) {
 	testutil.Equal(t, role.BoardUnread, 1)
 	testutil.Equal(t, role.BoardJump, 1)
 	testutil.True(t, f.p.showBoard)
+	testutil.Equal(t, f.p.board.tab, 2) // Attention selects Actions even with Tasks remembered.
 }

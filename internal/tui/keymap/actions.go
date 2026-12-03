@@ -161,6 +161,7 @@ const (
 	ActBoardDismiss      Action = "hera_board.dismiss"
 	ActBoardDefer        Action = "hera_board.defer"
 	ActBoardShowDeferred Action = "hera_board.show_deferred"
+	ActBoardShowFinished Action = "hera_board.show_finished"
 	ActBoardDown         Action = "hera_board.down"
 	ActBoardUp           Action = "hera_board.up"
 	ActBoardCopy         Action = "hera_board.copy"
@@ -221,7 +222,7 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActHeraAdopt: "J", ActHeraNewCoord: "n", ActHeraClear: "c",
 		ActHeraCleanup: "C", ActHeraInbox: "i", ActHeraMoveAccount: ">",
 	},
-	CtxHeraBoard: {ActBoardDecide: "o", ActBoardToggle: "p", ActBoardReply: "r", ActBoardDismiss: "x", ActBoardDefer: "d", ActBoardShowDeferred: "D", ActBoardDown: "j", ActBoardUp: "k", ActBoardCopy: "c", ActBoardTabPrev: "left", ActBoardTabNext: "right"},
+	CtxHeraBoard: {ActBoardDecide: "o", ActBoardToggle: "p", ActBoardReply: "r", ActBoardDismiss: "x", ActBoardDefer: "d", ActBoardShowDeferred: "D", ActBoardShowFinished: "F", ActBoardDown: "j", ActBoardUp: "k", ActBoardCopy: "c", ActBoardTabPrev: "left", ActBoardTabNext: "right"},
 }
 
 // actionLabels are the human-readable descriptions used in the help overlay.
@@ -277,6 +278,7 @@ var actionLabels = map[Action]string{
 	ActBoardReply:        "compose reply / approve exact resident call",
 	ActBoardDefer:        "defer / restore selected item",
 	ActBoardShowDeferred: "show / hide deferred items",
+	ActBoardShowFinished: "show / hide finished tasks (Tasks tab)",
 	ActBoardDismiss:      "clear (dismiss FYI · done action/todo · deny call)",
 	ActBoardDown:         "next board item",
 	ActBoardUp:           "previous board item",
@@ -353,7 +355,7 @@ var contextOrder = map[Context][]Action{
 	CtxHeraRail: {ActHeraSpawn, ActHeraNewCoord, ActHeraRename, ActHeraArchive, ActHeraPin,
 		ActHeraStatAdv, ActHeraStatRev, ActHeraKanbanAdv, ActHeraKanbanRev, ActHeraAdopt, ActHeraClear,
 		ActHeraCleanup, ActHeraInbox, ActHeraMoveAccount, ActHeraDelete},
-	CtxHeraBoard: {ActBoardDecide, ActBoardToggle, ActBoardReply, ActBoardDismiss, ActBoardDefer, ActBoardShowDeferred, ActBoardCopy, ActBoardTabPrev, ActBoardTabNext, ActBoardDown, ActBoardUp},
+	CtxHeraBoard: {ActBoardDecide, ActBoardToggle, ActBoardReply, ActBoardDismiss, ActBoardDefer, ActBoardShowDeferred, ActBoardShowFinished, ActBoardCopy, ActBoardTabPrev, ActBoardTabNext, ActBoardDown, ActBoardUp},
 }
 
 // ResidentAccess classifies a Projects-rail action for the resident tab.

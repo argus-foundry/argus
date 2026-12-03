@@ -20,12 +20,15 @@ func TestBoardTabsDefaultsAndMemory(t *testing.T) {
 	for _, tc := range []struct {
 		kind string
 		want int
-	}{{"decision", 0}, {"fyi", 1}, {"action", 2}, {"todo", 3}, {"", 4}} {
+	}{{"decision", 0}, {"fyi", 1}, {"action", 2}, {"todo", 3}, {"task", 4}, {"", 0}} {
 		t.Run(tc.kind, func(t *testing.T) {
 			p := NewHeraPage(memDB(t))
 			var items []*db.HeraBoardItem
 			if tc.kind != "" {
 				items = []*db.HeraBoardItem{{ID: 1, Kind: tc.kind}}
+				if tc.kind == db.HeraBoardKindTask {
+					items[0].Task = &db.HeraBoardTask{EffectiveState: db.HeraBoardTaskPending}
+				}
 			}
 			o := tabOrch(1, items)
 			p.updateBoard(o)
@@ -46,10 +49,11 @@ func TestBoardTabsFilterAndCursor(t *testing.T) {
 	p.updateBoard(o)
 	testutil.Equal(t, len(p.board.items), 1)
 	p.changeBoardTab(4)
-	testutil.Equal(t, p.board.selected().ID, int64(1))
-	p.board.cursor = 3 // action #6
-	p.board.expandedID = 6
+	testutil.Nil(t, p.board.selected())
 	p.changeBoardTab(2)
+	p.board.cursor = 1 // action #6
+	p.board.expandedID = 6
+	p.updateBoard(o)
 	testutil.Equal(t, p.board.selected().ID, int64(6))
 	testutil.Equal(t, p.board.expandedID, int64(6))
 	p.changeBoardTab(1)
@@ -63,7 +67,7 @@ func TestBoardTabsFilterAndCursor(t *testing.T) {
 	// Refresh never changes the selected kind or total counts.
 	p.updateBoard(o)
 	testutil.Equal(t, p.board.tab, 1)
-	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 6})
+	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 0})
 	p.changeBoardTab(0)
 	p.handleBoardKey(tcell.NewEventKey(tcell.KeyLeft, 0, 0), nil)
 	testutil.Equal(t, p.board.tab, 0)
@@ -86,7 +90,7 @@ func boardTabRow(sim tcell.SimulationScreen, x, y, width int) string {
 }
 
 func TestBoardTabStripStylesAndBounds(t *testing.T) {
-	colors := [5]tcell.Color{theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardDecision}
+	colors := [5]tcell.Color{theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardTask}
 	for _, background := range []tcell.Color{tcell.ColorBlack, tcell.ColorWhite} {
 		t.Run(fmt.Sprint(background), func(t *testing.T) {
 			for tab, label := range boardTabLabels {
@@ -99,7 +103,7 @@ func TestBoardTabStripStylesAndBounds(t *testing.T) {
 						sim.SetStyle(tcell.StyleDefault.Background(background))
 						sim.Clear()
 						b := newBoardView()
-						for kind := range 4 {
+						for kind := range boardTabKinds {
 							for range count {
 								b.allItems = append(b.allItems, &db.HeraBoardItem{Kind: boardTabKinds[kind]})
 							}
@@ -107,11 +111,7 @@ func TestBoardTabStripStylesAndBounds(t *testing.T) {
 						b.tab = tab
 						b.drawTabs(sim, 3, 1, 90)
 						row := boardTabRow(sim, 3, 1, 90)
-						selectedCount := count
-						if tab == 4 {
-							selectedCount *= 4
-						}
-						pill := fmt.Sprintf(" %s %d ", label, selectedCount)
+						pill := fmt.Sprintf(" %s %d ", label, count)
 						pos := strings.Index(row, pill)
 						testutil.True(t, pos >= 0)
 						if pos < 0 {
@@ -128,11 +128,7 @@ func TestBoardTabStripStylesAndBounds(t *testing.T) {
 							if other == tab {
 								continue
 							}
-							otherCount := count
-							if other == 4 {
-								otherCount *= 4
-							}
-							text := fmt.Sprintf("%s  %d ", otherLabel, otherCount)
+							text := fmt.Sprintf("%s  %d ", otherLabel, count)
 							if count == 0 {
 								text = otherLabel + " 0"
 							}
@@ -201,11 +197,18 @@ func TestBoardTabStripStylesAndBounds(t *testing.T) {
 				selectedText := label[:1]
 				if width >= 7 {
 					visibleLabel := label
-					// This fixture's full strip occupies 60 cells, including padding.
-					if width < 60 && tab != 4 {
-						visibleLabel = label[:1]
+					// Selecting the zero-count Tasks tab adds a filled pair of padding cells.
+					fullWidth := 60
+					if tab == boardTasksTab {
+						fullWidth += 2
 					}
-					selectedText = fmt.Sprintf(" %s %d ", visibleLabel, [5]int{1, 1, 3, 1, 6}[tab])
+					if width < fullWidth {
+						visibleLabel = label[:1]
+						if tab == boardTasksTab {
+							visibleLabel = "Tk"
+						}
+					}
+					selectedText = fmt.Sprintf(" %s %d ", visibleLabel, [5]int{1, 1, 3, 1, 0}[tab])
 				}
 				pos := strings.Index(row, selectedText)
 				testutil.True(t, pos >= 0)
@@ -230,13 +233,12 @@ func TestBoardTabCapture(t *testing.T) {
 	defer sim.Fini()
 	sim.SetSize(90, 3)
 	b := newBoardView()
-	for kind, n := range []int{4, 3, 2, 6} {
+	for kind, n := range []int{4, 3, 2, 6, 5} {
 		for range n {
 			b.allItems = append(b.allItems, &db.HeraBoardItem{Kind: boardTabKinds[kind]})
 		}
 	}
 	t.Log("SimulationScreen: [text] below denotes the actual continuous filled cells; brackets are capture annotations.")
-	t.Logf("Fill palette: Decisions/All %s; FYIs %s; Actions %s; Todos %s; ink %s.", theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardBadgeInk)
 	capture := func(width int) string {
 		sim.Clear()
 		b.drawTabs(sim, 0, 0, width)
@@ -286,7 +288,7 @@ func TestBoardTabsRefreshAndFilteredActions(t *testing.T) {
 	items = append(items, &db.HeraBoardItem{ID: 99, Kind: "decision", Resolved: true})
 	o := tabOrch(1, items)
 	p.updateBoard(o)
-	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 6})
+	testutil.Equal(t, p.board.counts(), [5]int{1, 1, 3, 1, 0})
 	p.changeBoardTab(2)
 	var copied, completed int64
 	p.OnBoardCopy = func(i *db.HeraBoardItem) { copied = i.ID }
@@ -327,7 +329,7 @@ func TestBoardTabsAttentionJumpRevealsUnreadFYI(t *testing.T) {
 	// The jump must reveal the FYI even when the remembered decision tab has
 	// no attention items, without acknowledging it.
 	testutil.True(t, p.JumpToNextNeedsInput())
-	testutil.Equal(t, p.board.tab, 4)
+	testutil.Equal(t, p.board.tab, 1)
 	testutil.Equal(t, p.board.selected().ID, int64(2))
 	testutil.False(t, p.board.selected().Read)
 	// Ordinary refresh with an active filter must not repeatedly auto-show

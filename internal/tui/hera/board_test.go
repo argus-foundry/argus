@@ -641,20 +641,21 @@ func TestBoardAccordionRefresh(t *testing.T) {
 		items []*db.HeraBoardItem
 		want  int64
 	}{
-		{"retained and reordered", []*db.HeraBoardItem{{ID: 2, Body: "updated"}, {ID: 1}}, 2},
-		{"resolved or removed", []*db.HeraBoardItem{{ID: 1}}, 0},
+		{"retained and reordered", []*db.HeraBoardItem{{ID: 2, Kind: "decision", Body: "updated"}, {ID: 1, Kind: "decision"}}, 2},
+		{"resolved or removed", []*db.HeraBoardItem{{ID: 1, Kind: "decision"}}, 0},
 		{"all removed", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewHeraPage(nil)
-			o := &heramodel.OrchView{ID: 1, Roles: []heramodel.RoleView{{RoleID: 8, Kind: db.HeraKindCoordinator, BoardItems: []*db.HeraBoardItem{{ID: 1}, {ID: 2}}}}}
+			items := []*db.HeraBoardItem{{ID: 1, Kind: "decision"}, {ID: 2, Kind: "decision"}}
+			o := tabOrch(1, items)
 			p.updateBoard(o)
 			p.board.cursor = 1
 			p.handleBoardKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0), nil)
 			o.Roles[0].BoardItems = tc.items
 			p.updateBoard(o)
 			testutil.Equal(t, p.board.expandedID, tc.want)
-			o.Roles[0].BoardItems = []*db.HeraBoardItem{{ID: 1}, {ID: 2}}
+			o.Roles[0].BoardItems = items
 			p.updateBoard(o)
 			testutil.Equal(t, p.board.expandedID, tc.want)
 		})
