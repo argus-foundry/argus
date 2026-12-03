@@ -6,7 +6,7 @@ The board tables key ownership by coordinator role. Decide builds its navigation
 
 - Give standalone tasks a durable board with the same Decide controls, counts, and delivery as coordinator boards.
 - Keep task boards out of the TUI, web, and macOS Hera team surfaces and preserve existing team privileges and transitions.
-- Use the shared Decide page as the task-board UI. Native task-board panels and task-to-task answer forwarding are outside this change. Existing Decide entry points use the shared counts where they already show attention.
+- Give the TUI task view a board preview and a direct path to the full Decide page. Web uses `/decide`. **Follow-up: macOS task-board panel parity.** Task-to-task answer forwarding is outside this change.
 
 ## Decisions
 
@@ -20,7 +20,17 @@ The first valid `hera_board_post` from an active ordinary task with no team bind
 
 Team resolvers, name lookup for team mutations, and team read models exclude solo orchestrators, including explicit targets and worktree fallbacks. Audit direct consumers of coordinator-kind rows too, including join/move/rebind, spawn, plan, archive/revive, hierarchy, resident views, and task classification. Keep role-keyed board and delivery reads able to load the solo role. Only the exact owner task can use the solo binding. Team creation and admission keep their existing checks and do not see the solo binding as membership.
 
-If the owner later creates or joins a real team, retain the original board, item IDs, queued drafts, and notices under the task. Team tools continue resolving the team as if the solo binding were absent. For board and inbox tools, preserve normal team resolution whenever a team binding exists. The owner can explicitly target the solo board with `scope=task` on the four board tools, `hera_inbox`, or `hera_mark_read`. That selector is mutually exclusive with an explicit orchestrator and never creates a board on a team-bound task. A board-only task defaults to its solo board and inbox. Born-bound worker spawn creates a fresh task, so it inherits no solo board. A pre-existing owner attached to a team retains its explicitly addressable board.
+If the owner joins a team as a worker or freelancer, retain the solo board under the task. Team tools resolve the team as if the solo binding were absent. For board and inbox tools, preserve normal team resolution whenever a team binding exists. The owner can explicitly target the solo board with `scope=task` on the four board tools, `hera_inbox`, or `hera_mark_read`. That selector is mutually exclusive with an explicit orchestrator and never creates a board on a team-bound task. A board-only task defaults to its solo board and inbox. Born-bound worker spawn creates a fresh task, so it inherits no solo board.
+
+### Promote the existing board with its owner
+
+When `hera_new_orchestrator` succeeds for an eligible task with a solo board, promote the board's existing role and live binding to the real coordinator in the same transaction. For a new name, reclassify and rename the solo orchestrator. For an existing team that can accept a coordinator under current admission rules, move the same role and binding into the target and remove the now-empty solo orchestrator. Keep role and item IDs, resolution and deferral state, drafts, response receipts, and unread or pending notices. The same role ID lets an open Decide page keep its selection and queued drafts as the row moves from Tasks to the coordinator section. Clear solo lifecycle ownership as part of the promotion. Normal Hera coordinator lifecycle and permissions apply from commit onward.
+
+Reuse the existing backend, role, name, and worktree admission checks. A rejected promotion leaves the solo board and target team unchanged. Serialize promotion with board updates and task archive. Existing solo doorbells must remain readable after promotion. Keep a task-scoped inbox alias for the promoted role, tied to the same task and live binding.
+
+### Place the board in the task view
+
+In the TUI's expanded task view, put Files and Board tabs in the existing right column. Git stays on the left. Default to Files, and update the Board attention count without changing the selected tab or stealing input focus. The Board tab previews the current task's open items by kind and lets the user open Decide on that board or a selected item. An unposted board can show an empty state without creating storage. In full-screen focus mode, collapse the entire side column and show a compact current-task attention count in the status bar when positive. A discoverable, rebindable Decide action opens the current task's board from either layout. The TUI uses the same read model and attention rules as Decide.
 
 ### Keep Decide access and delivery on the existing paths
 
@@ -36,7 +46,8 @@ Use the shared task archive write transaction for solo cleanup, including a task
 
 ## Risks / Trade-offs
 
-- One task can have two inboxes after joining a team. Explicit task scope keeps existing team calls predictable and lets the solo doorbell identify its inbox.
+- An owner who joins a team as a worker or freelancer can have two inboxes. Explicit task scope keeps existing team calls predictable and lets the solo doorbell identify its inbox.
+- Promotion changes the board's navigation group while requests and drafts may still be active. Keep board identity stable and validate authorization against the current owner when processing requests.
 - Some team readers bypass the standard rail store. Check raw query, cache, direct lookup, and lifecycle paths as well as each frontend's team views.
 - Board changes and task lifecycle can race across requests. Serialize updates at the database boundary and exercise both orderings in tests.
 - Archive closes open task commitments. Resolved history and earlier answers stay available on restore, while pending work must be posted again if it is still relevant.
@@ -47,4 +58,4 @@ Add the nullable owner column and its unique index through the normal startup sc
 
 ## Open questions
 
-No unresolved design questions. Approval covers three user-visible defaults: first valid post creates the board, task archive drops remaining work, and later team membership keeps the task board separately addressable.
+Approval covers the proposed Files and Board tabs with a compact focus-mode count. The other defaults are first-post creation, dropping remaining work on task archive, and carrying the same board into Hera when the owner becomes a coordinator.

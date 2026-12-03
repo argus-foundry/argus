@@ -70,9 +70,9 @@ A solo orchestrator SHALL own exactly one board role bound only to its owner tas
 - **WHEN** the solo board owner calls a team-only tool or another caller explicitly targets the solo orchestrator through team operations
 - **THEN** the request is refused under team authorization without changing any team or task state
 
-#### Scenario: Task owner joins a team
+#### Scenario: Task owner joins as a worker or freelancer
 
-- **WHEN** a solo board owner creates a real team under existing bootstrap rules or is attached to a team role
+- **WHEN** a solo board owner is attached to a worker or freelance role
 - **THEN** the original board, history, and pending notices remain under the task, and ordinary team tool resolution ignores the solo binding
 
 #### Scenario: Select the correct board and inbox
@@ -89,3 +89,22 @@ A solo orchestrator SHALL own exactly one board role bound only to its owner tas
 
 - **WHEN** a worker with a solo board is archived through a team
 - **THEN** the solo board is cleaned up with the task without contributing sub-coordinator blockers or FYI forwarding, and real team predicates retain their normal behavior
+
+### Requirement: Coordinator promotion preserves the task board
+
+Successful `hera_new_orchestrator` for a solo board owner SHALL promote that board's role and live binding to the new team coordinator in one transaction, subject to existing team admission and backend checks. It SHALL preserve board, item, receipt, and message identities and states. The promoted board SHALL be the coordinator board and follow normal coordinator lifecycle and authorization. A failed promotion SHALL leave the board and team state unchanged.
+
+#### Scenario: Promotion carries the existing board into Hera
+
+- **WHEN** an eligible task with a solo board succeeds in becoming a coordinator
+- **THEN** the same role ID and item IDs identify the coordinator board, with all open, deferred, and resolved items and response receipts intact
+
+#### Scenario: Previously delivered notice remains readable
+
+- **WHEN** an agent follows a task-scoped board doorbell after the task becomes a coordinator
+- **THEN** the same unread reply remains available to that task through the inbox, and a task-scoped acknowledgment still works
+
+#### Scenario: Promotion refused
+
+- **WHEN** a solo board owner requests promotion with a backend, role, name, or worktree conflict that would prevent it from becoming a coordinator
+- **THEN** the call creates no team and leaves the solo board, binding, items, and inbox intact

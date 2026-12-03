@@ -42,7 +42,7 @@ An active ordinary Argus task with neither a team binding nor a solo board SHALL
 
 ### Requirement: Task board lifecycle and recovery
 
-A task board SHALL follow its owner's archive, restore, and deletion. Archival SHALL close open decisions, actions, and todos as dropped with a task-archive note, close open FYIs without forwarding, hide the board, and end the binding atomically with task archive. Archive SHALL create no notice for this cleanup. Restoring the task SHALL reactivate the same board with resolved history and earlier committed notices, without reopening items. Deleting or pruning the owner SHALL remove the entire board and its dependent records in the same transaction. These rules also apply after team admission.
+A solo task board SHALL follow its owner's archive, restore, and deletion. Archival SHALL close open decisions, actions, and todos as dropped with a task-archive note, close open FYIs without forwarding, hide the board, and end the binding atomically with task archive. Archive SHALL create no notice for this cleanup. Restoring the task SHALL reactivate the same board with resolved history and earlier committed notices, without reopening items. Deleting or pruning the owner SHALL remove the entire board and its dependent records in the same transaction. These rules also apply after the owner joins a team as a worker or freelancer. On promotion to coordinator, normal coordinator board lifecycle rules SHALL take over.
 
 #### Scenario: Archive races a board request
 

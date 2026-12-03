@@ -133,6 +133,11 @@ Decide SHALL list active task-owned boards in a flat Tasks group after the coord
 - **WHEN** a visible task is renamed after posting an item
 - **THEN** its current name appears when the page refreshes and its unsent drafts remain keyed to the same board
 
+#### Scenario: Board owner becomes a coordinator
+
+- **WHEN** a task with a selected board and a queued Decide draft successfully becomes a coordinator
+- **THEN** the board moves from Tasks to the coordinator rows under the new team name, and selection and the queued draft remain attached to the same role and item IDs
+
 #### Scenario: Archive invalidates an open page
 
 - **WHEN** a task is archived or deleted while its board is selected
