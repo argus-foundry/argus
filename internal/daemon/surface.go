@@ -319,9 +319,11 @@ const (
 	// Ollama models block on local warmup (default-pi-to-sonnet).
 	// 65: new sessions receive Hera skill guidance for started board todos
 	// and coordinator follow-through (add-board-todo-start).
-	// 66: materialized Hera skills guide coordinators to track team work as
+	// 66: new sessions receive argus-handoff instructions for choosing
+	// the follow-up task's backend (allow-argus-handoff-specify-backend).
+	// 67: materialized Hera skills guide coordinators to track team work as
 	// board Tasks and reserve board Todos for Aaron-owned stories.
-	SupervisorSpawnSurface = 66
+	SupervisorSpawnSurface = 67
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -618,6 +620,7 @@ var SupervisorSpawnPaths = []string{
 	"internal/skills/builtin/hera/SKILL.md",       // bridge delivery instructions materialized for Hera agents
 	"internal/skills/skills.go",                   // --add-dir skill provisioning
 	"internal/routing/builtin/argus-artifacts.md", // artifact publishing guidance injected at spawn
+	"internal/skills/builtin/argus-handoff/SKILL.md",
 }
 
 // SupervisorStreamPaths declares every source file whose content the supervisor
@@ -671,7 +674,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "86f5b578d48853e5f16aeb2070ad6d758a435e641574d0df41deb402905c9ab7"
+	SpawnSurfaceDigest  = "5ad5c15bb746840fde9f55e94b8f07fb18015d8963fc3a0554e7411163307a87"
 	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
 )
 

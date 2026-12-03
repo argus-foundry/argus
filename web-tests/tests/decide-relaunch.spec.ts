@@ -1,4 +1,5 @@
-import {expect, test} from '@playwright/test';
+import {expect} from '@playwright/test';
+import {test, signalBoardChange} from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
@@ -8,6 +9,7 @@ const origin = 'http://decide.test';
 test('native relaunch renews the session and selects a board without reloading or losing notes', async ({page}) => {
   const exchanged: string[] = [];
   let documentLoads = 0;
+  let liveEdit = false;
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/decide') {
@@ -28,7 +30,9 @@ test('native relaunch renews the session and selects a board without reloading o
     const first = path.includes('/1/');
     return route.fulfill({json: {items: [{
       id: first ? 11 : 22, role_id: first ? 1 : 2, kind: first ? 'decision' : 'fyi',
-      updated_at: 'r1', subject: first ? 'First question' : 'Second item', body: 'Context',
+      updated_at: !first && liveEdit ? 'r2' : 'r1',
+      subject: first ? 'First question' : liveEdit ? 'Updated second item' : 'Second item',
+      body: 'Context',
     }]}});
   });
 
@@ -47,6 +51,10 @@ test('native relaunch renews the session and selects a board without reloading o
   await launch('switch', 'role=2&focus=22');
   await expect(page.locator('#decision-22')).toHaveClass(/focused/);
   await expect(page).toHaveURL(`${origin}/decide?role=2&focus=22`);
+  await expect.poll(() => page.evaluate(() => (window as any).decideStreamAuthorization)).toBe('Bearer session-switch');
+  liveEdit = true;
+  await signalBoardChange(page);
+  await expect(page.locator('#decision-22 h2')).toHaveText('Updated second item');
   await launch('return', 'role=1');
   await page.locator('#decision-11 .fold-subject').click();
   await expect(note).toHaveValue('Keep this note');

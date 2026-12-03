@@ -1,4 +1,5 @@
-import {test,expect,Page} from '@playwright/test';
+import {expect,Page} from '@playwright/test';
+import { test, signalBoardChange } from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
@@ -152,9 +153,8 @@ test('an explicitly linked empty board stays in the rail until navigation leaves
  await expect(empty).toHaveCount(0);
 });
 
-test('refresh updates Tasks and keeps an empty parent as context for a populated child',async({page})=>{
+test('live updates refresh Tasks and keep an empty parent as context for a populated child',async({page})=>{
  await page.setViewportSize({width:1280,height:800});
- await page.clock.install();
  let refreshed=false;
  await rail(page,{solo:true});
  await page.route('**/decision-navigation',route=>route.fulfill({json:{roles:[
@@ -175,9 +175,7 @@ test('refresh updates Tasks and keeps an empty parent as context for a populated
  await expect(nav.getByRole('button',{name:/Parked board/})).toBeVisible();
  await expect(nav.getByRole('heading',{name:'Tasks'})).toHaveCount(0);
  await expect(nav.locator('button[data-role="2"]')).toHaveAttribute('aria-current','true');
- refreshed=true;await page.clock.fastForward(20000);
- await expect(page.locator('#updates')).toBeVisible();
- await page.locator('#refresh').click();
+ refreshed=true;await signalBoardChange(page);
  await expect(nav.locator('button[data-role="2"]')).toHaveAttribute('aria-current','true');
  await expect(nav.getByRole('heading',{name:'Tasks'})).toBeVisible();
  await nav.getByRole('button',{name:/Solo rollout/}).click();
@@ -296,16 +294,16 @@ test('a new expired ticket clears the old session and keeps the phone return pat
  expect(await page.evaluate(()=>sessionStorage.getItem('board-decision-session'))).toBeNull();expect(nav).toHaveLength(0);await expect(page).toHaveURL(origin+'/decide');
 });
 
-test('poll refresh requires acceptance and retains removed-board drafts as unavailable',async({page})=>{
- await page.clock.install();await rail(page);let removed=false;
+test('live updates retain removed-board drafts as unavailable',async({page})=>{
+ await rail(page);let removed=false;
  await page.route('**/decision-navigation',route=>route.fulfill({json:{roles:removed?rows.filter(r=>r.role_id!==2):rows}}));
  await page.goto(origin+'/decide#t=launch');await expect(page.locator('#decision-11')).toBeVisible();
  await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
- await page.locator('#note-22').fill('Keep across refresh');await page.locator('#note-22').press('Escape');
- removed=true;await page.clock.fastForward(20000);await expect(page.locator('#updates')).toBeVisible();
- await page.locator('#decision-22 .fold-subject').click();
- await expect(page.locator('#note-22')).toHaveValue('Keep across refresh');
- await page.locator('#refresh').click();await page.getByRole('button',{name:'Review queued',exact:true}).click();
+ await page.locator('#note-22').fill('Keep across refresh');
+ await expect(page.locator('#tally')).toContainText('1 queued');
+ removed=true;await signalBoardChange(page);
+ await expect(page.locator('#decision-22')).toHaveCount(0);
+ await page.getByRole('button',{name:'Review queued',exact:true}).click();
  await expect(page.locator('summary')).toContainText('1 unsent note, its item is unavailable');await page.locator('summary').click();await expect(page.locator('.unsent-recovery')).toContainText('Keep across refresh');
  await expect(page.locator('#tally')).toContainText('0 queued');
 });

@@ -21,8 +21,6 @@ struct DetailHeaderChips: View {
                             PRChip(link: link, state: task.prState)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
                 }
             }
         }

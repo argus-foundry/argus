@@ -39,6 +39,16 @@ struct HeraTreeBuilderTests {
         return try! JSONDecoder().decode(HeraRoster.self, from: Data(json.utf8))
     }
 
+    @Test("Only a top-level team accepts a kanban move")
+    func kanbanMoveEligibility() {
+        let roster = decodeRoster(orchestrators: [
+            orchJSON(id: 1, name: "top"),
+            orchJSON(id: 2, name: "nested", bridgeParentOrchID: 1, bridgeParentRoleID: 10),
+        ])
+        #expect(HeraTreeBuilder.acceptsKanbanMove(roster.orchestrators[0]))
+        #expect(!HeraTreeBuilder.acceptsKanbanMove(roster.orchestrators[1]))
+    }
+
     @Test("Empty roster yields no sections and no freelance")
     func empty() {
         let tree = HeraTreeBuilder.build(decodeRoster(orchestrators: []))

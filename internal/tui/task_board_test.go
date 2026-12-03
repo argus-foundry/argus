@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,78 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/gdamore/tcell/v2"
 )
+
+func TestSmoke_TaskBoardSetting(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "settings.db")
+	d, err := db.Open(path)
+	testutil.NoError(t, err)
+	defer func() { testutil.NoError(t, d.Close()) }()
+	testutil.True(t, d.Config().UI.TaskBoard)
+	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
+	task := &model.Task{ID: "solo", Name: "Solo", Status: model.StatusComplete}
+	testutil.NoError(t, d.Add(task))
+	_, err = d.PostHeraTaskBoardItem(task.ID, "decision", "Choose a path", "Context", db.HeraBoardMetadataPatch{})
+	testutil.NoError(t, err)
+	app := New(d, agent.NewRunner(nil), false)
+	snapshot, err := app.readTaskBoard(task.ID)
+	testutil.NoError(t, err)
+	sim, stop := wireApp(t, app)
+	defer stop()
+	app.tapp.QueueUpdateDraw(func() {
+		sim.SetSize(150, 40)
+		app.settings.Refresh()
+		app.onTaskSelect(task, false)
+		app.applyTaskBoard(snapshot)
+	})
+	for _, tc := range []struct {
+		name string
+		key  tcell.Key
+		want bool
+	}{
+		{"disable", tcell.KeyEnter, false},
+		{"enable", tcell.KeyRight, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app.tapp.QueueUpdateDraw(func() {
+				testutil.Equal(t, app.taskBoard.open, !tc.want)
+				if app.taskBoard.open {
+					app.focusTaskBoard()
+				}
+				selectRowInCategory(t, app.settings, catAppearance, srTaskBoard, "")
+				app.settings.setFocus(focusPane)
+				testutil.True(t, app.settings.HandleKey(tcell.NewEventKey(tc.key, 0, 0)))
+			})
+			app.tapp.QueueUpdateDraw(func() {
+				testutil.Equal(t, app.taskBoard.open, tc.want)
+				testutil.Equal(t, app.agentFocus, focusTerminal)
+				testutil.True(t, app.heraPage.BoardInFocus)
+			})
+			reopened, openErr := db.Open(path)
+			testutil.NoError(t, openErr)
+			defer func() { testutil.NoError(t, reopened.Close()) }()
+			testutil.Equal(t, reopened.Config().UI.TaskBoard, tc.want)
+			settings := NewSettingsView(reopened)
+			settings.Refresh()
+			selectRowInCategory(t, settings, catAppearance, srTaskBoard, "")
+			settings.SetRect(0, 0, 100, 30)
+			rendered := drawSim(t)
+			rendered.SetSize(100, 30)
+			settings.Draw(rendered)
+			label := "Task board: Off"
+			if tc.want {
+				label = "Task board: On"
+			}
+			grid := screenText(rendered, 100, 30)
+			testutil.Contains(t, grid, label)
+			for _, row := range strings.Split(grid, "\n") {
+				if strings.Contains(row, label) {
+					t.Log(strings.TrimRight(row, " "))
+				}
+			}
+		})
+	}
+}
 
 func TestSmoke_StartTaskBoardTodo(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -63,7 +137,9 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 	testutil.NoError(t, d.Add(task))
 	item, err := d.PostHeraTaskBoardItem(task.ID, "decision", "Choose a path", "Context", db.HeraBoardMetadataPatch{})
 	testutil.NoError(t, err)
-	app := New(d, agent.NewRunner(nil), false)
+	session := &recordingWriteSession{fakeKickSession: &fakeKickSession{alive: true}}
+	runner := &bounceTestRunner{Runner: agent.NewRunner(nil), sessions: map[string]agent.SessionHandle{task.ID: session}}
+	app := New(d, runner, false)
 	snapshot, err := app.readTaskBoard(task.ID)
 	testutil.NoError(t, err)
 	screen, stop := wireApp(t, app)
@@ -75,15 +151,45 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 	})
 	var role, focus int64
 	app.tapp.QueueUpdateDraw(func() {
+		app.heraPage.OnBoardDecide = func(r, f int64) { role, focus = r, f }
 		testutil.True(t, app.taskBoard.open)
 		testutil.True(t, app.agentZen)
 		app.toggleAgentZen()
 	})
+	screen.InjectKey(tcell.KeyRune, 'o', 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, role, int64(0))
+		testutil.DeepEqual(t, session.writes, [][]byte{[]byte("o")})
+	})
 	app.tapp.QueueUpdateDraw(func() {
 		testutil.True(t, app.taskBoard.gitMoved)
 		app.focusTaskBoard()
-		app.heraPage.OnBoardDecide = func(r, f int64) { role, focus = r, f }
-		app.openTaskBoardDecide()
+	})
+	readUI(t, app.tapp, func() {
+		w, h := screen.Size()
+		grid := screenText(screen, w, h)
+		testutil.Contains(t, grid, "o decide")
+		for _, row := range strings.Split(grid, "\n") {
+			if _, footer, ok := strings.Cut(row, "│o decide"); ok {
+				t.Log("│o decide" + strings.TrimRight(footer, " "))
+			}
+		}
+	})
+	screen.InjectKey(tcell.KeyCtrlK, 0, 0)
+	screen.InjectKey(tcell.KeyRune, 'o', 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, role, int64(0))
+		testutil.Equal(t, string(app.commandPaletteModal.query), "o")
+	})
+	screen.InjectKey(tcell.KeyEscape, 0, 0)
+	screen.InjectKey(tcell.KeyRune, 'o', 0)
+	syncUI(t, app.tapp)
+	app.tapp.QueueUpdateDraw(func() {
+		testutil.Equal(t, role, item.RoleID)
+		testutil.Equal(t, focus, item.ID)
+		testutil.Equal(t, len(session.writes), 1)
 		app.toggleTaskBoard()
 	})
 	app.tapp.QueueUpdateDraw(func() {
@@ -92,8 +198,6 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 		count, _ := app.boardAttentionChip()
 		testutil.Equal(t, count, 1)
 	})
-	testutil.Equal(t, role, item.RoleID)
-	testutil.Equal(t, focus, item.ID)
 }
 
 func TestTaskBoardDisplay(t *testing.T) {
@@ -110,6 +214,7 @@ func TestTaskBoardDisplay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := taskBoardState{
+				enabled: true,
 				display: tc.mode,
 				owner:   taskBoardSnapshot{roleID: 1, eligible: true},
 			}
@@ -117,6 +222,8 @@ func TestTaskBoardDisplay(t *testing.T) {
 			state.override = map[string]bool{"task": !tc.want}
 			state.owner.taskID = "task"
 			testutil.Equal(t, state.wantsRail(tc.zoom), !tc.want)
+			state.enabled = false
+			testutil.False(t, state.wantsRail(tc.zoom))
 		})
 	}
 }

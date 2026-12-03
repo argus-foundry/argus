@@ -62,13 +62,13 @@ Argus ships a real, installable Progressive Web App. Tap **Add to Home Screen** 
 
 ### 🖥️ macOS app — native point-and-click mission control
 
-A native SwiftUI app (`make mac-app`) that turns the same daemon into a Mac-first control room — no browser tab, no keyboard chords to memorize. A source-list sidebar of tasks grouped into per-project folders (mirroring the TUI task list, with a collapsed Archived section at the bottom), a live agent terminal powered by SwiftTerm, and detail tabs for the session, the diff, the file tree, and task info. **Reach for it** when you're at your Mac and want the OS working for you: native notifications when an agent needs input or goes idle, a **Dock badge** counting how many are waiting, and a **menu-bar extra** for a glance without switching windows.
+A native SwiftUI app (`make mac-app`) that turns the same daemon into a Mac-first control room — no browser tab, no keyboard chords to memorize. A sidebar ordered by attention (Needs you, Pinned, then per-project sections with a collapsed Archived section at the bottom, plus a Teams mode for Hera), a live agent terminal powered by SwiftTerm, and detail tabs for the session, the changes, the file tree, task info, and messages. **Reach for it** when you're at your Mac and want the OS working for you: native notifications when an agent needs input or goes idle, a **Dock badge** counting how many are waiting, and a **menu-bar extra** for a glance without switching windows.
 
 - **Full task lifecycle** — create (a project / backend / model / prompt sheet), fork, stop, restart, resume, rename, archive, and delete, each with native confirmations.
 - **Live everything** — the task list and every terminal update ride the daemon's SSE event stream, not polling; a connection banner appears the moment the daemon is unreachable.
-- **Diff & files tabs** — a unified diff with per-file collapsible sections and a browsable worktree file tree, parsed client-side by ArgusKit.
+- **Changes & files tabs** — a unified diff with per-file collapsible sections and a browsable worktree file tree, parsed client-side by ArgusKit.
 - **Schedules & System windows** — manage scheduled tasks (⇧⌘S) and watch host load / agent-session counts, the same data the TUI and PWA show.
-- **Hera roster** — the orchestration tree, read-only (see the parity note in the Reference).
+- **Hera teams and decisions** — the orchestration tree with rail mutations, each coordinator's board, and a cross-team Decide sheet (see the parity note in the Reference).
 - **Keychain-backed remote settings** — point it at any daemon by overriding the server URL; the token lives in the macOS Keychain, never on disk. Defaults to `http://127.0.0.1:7743` with the token from `~/.argus/api-token`.
 
 Requires macOS 15+ and the Swift 6.3 Command Line Tools — no Xcode. Build and run details are in the [macOS app](#macos-app) reference below.
@@ -240,6 +240,7 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+b`              | Restore the rail's pre-interruption fold/selection snapshot at any time (see the Task List table above — same global action) |
 | `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
 | Command palette       | Toggle the task board or open it in Decide. Optional bindings are `agent.task_board` and `agent.task_decide`. |
+| `o` (focused task board) | Open the task's board or selected item in Decide. Rebind with `[keybindings.hera_board] decide`. |
 | `ctrl+l`              | Open link picker (fuzzy search all session URLs)                          |
 | `ctrl+t`              | Browse the current task's registered artifacts (intercepted before PTY input) |
 | `ctrl+r`              | Switch Claude session (searchable picker of this task's conversations; resumes the chosen one). Claude backends only |
@@ -384,21 +385,26 @@ A native SwiftUI client (`Argus`) built on **ArgusKit**, a typed Swift SDK over 
 
 | Target          | Command                                        | What it does                                                                                     |
 | --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `make mac-build` | `swift build --disable-sandbox`               | Compile ArgusKit + Argus.                                                                        |
-| `make mac-test`  | `swift run --disable-sandbox ArgusKitTests`   | Run the ArgusKit test suite. **This is the test entry point, not `swift test`** (see below).     |
-| `make mac-run`   | `swift run --disable-sandbox Argus`           | Build and launch the app from source.                                                            |
+| `make mac-build` | `swift build --disable-sandbox --build-system native` | Compile ArgusKit + Argus.                                                                |
+| `make mac-test`  | `swift run --disable-sandbox --build-system native ArgusKitTests` | Run the ArgusKit test suite. **This is the test entry point, not `swift test`** (see below).     |
+| `make mac-run`   | `swift run --disable-sandbox --build-system native Argus` | Build and launch the app from source.                                                            |
 | `make mac-app`   | `./scripts/mac-app.sh`                         | Assemble the double-clickable `macos/dist/Argus.app` (release build + `Info.plist` + codesign) and print the `open` command. |
 
-`--disable-sandbox` is required because macOS forbids nested `sandbox-exec` profiles: when you build from inside an argus agent sandbox (how this repo is dogfooded), SwiftPM's own manifest sandbox fails to apply. The app's own manifest needs no protection from us, so disabling it makes the targets work everywhere.
+`--disable-sandbox` is required because macOS forbids nested `sandbox-exec` profiles: when you build from inside an argus agent sandbox (how this repo is dogfooded), SwiftPM's own manifest sandbox fails to apply. The app's own manifest needs no protection from us, so disabling it makes the targets work everywhere. `--build-system native` is required because SwiftPM's default build system compiles SwiftTerm's Metal shader, which fails without the separately-downloaded Metal Toolchain; `scripts/mac-app.sh` passes it too. Run the same flags if you invoke `swift` in `macos/` by hand.
 
 **Why not `swift test`:** on a CLT-only install (no Xcode) `swift test` builds the `.xctest` bundle but cannot execute it — it silently runs **zero** tests and exits `0`, so even failing tests "pass". The suite is therefore an *executable* swift-testing target (`ArgusKitTests`) run via `make mac-test`, which executes it for real and propagates a correct exit code.
 
 **Launch env hooks** (automation / deep-linking; each read once at startup):
 
-| Variable                | Value                                       | Effect                                                                                          |
-| ----------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `ARGUS_MAC_SELECT_TASK` | task id or exact name                       | Selects that task at launch, overriding the default auto-select.                                |
-| `ARGUS_MAC_INITIAL_TAB` | `terminal` \| `diff` \| `files` \| `info`   | Sets the initial detail tab regardless of which task is selected. Unrecognized values ignored.  |
+| Variable                | Value                                                   | Effect                                                                                          |
+| ----------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `ARGUS_MAC_SELECT_TASK` | task id or exact name                                   | Selects that task at launch, overriding the default auto-select.                                |
+| `ARGUS_MAC_INITIAL_TAB` | `terminal` \| `diff` \| `files` \| `info` \| `messages` | Sets the initial detail tab regardless of which task is selected. Unrecognized values ignored.  |
+| `ARGUS_MAC_PALETTE`     | `jump` \| `commands`                                    | Opens the task switcher or command palette at launch.                                           |
+| `ARGUS_MAC_SIDEBAR`     | `teams`                                                 | Starts in the Teams (Hera) sidebar mode.                                                        |
+| `ARGUS_MAC_SPLIT`       | `1`                                                     | Turns split view on; this is saved to `UserDefaults` and persists on later launches.            |
+| `ARGUS_MAC_SNAPSHOT`    | PNG path                                                | Dev hook: renders the main window to the file after a delay, then quits. It opens a real window, attaches to the live daemon and resizes the selected task's PTY, so use it only where that is acceptable. |
+| `ARGUS_MAC_SNAPSHOT_DELAY` | seconds                                              | Delay before the snapshot (default 5).                                                          |
 
 ```sh
 # run the bundle binary directly — `open` does not pass environment variables through
@@ -406,46 +412,58 @@ ARGUS_MAC_SELECT_TASK=my-task ARGUS_MAC_INITIAL_TAB=diff \
   macos/dist/Argus.app/Contents/MacOS/Argus
 ```
 
-**Settings:** by default the app connects to `http://127.0.0.1:7743` using the master token from `~/.argus/api-token`. To drive a **remote** daemon (e.g. over Tailscale), set a **Server URL override** (stored in `UserDefaults`) and a **token override** in Preferences — the token is written to the macOS **Keychain**, never to disk. Preferences also carries the needs-input / idle notification toggles and the menu-bar-extra toggle.
+**Settings:** by default the app connects to `http://127.0.0.1:7743` using the master token from `~/.argus/api-token`. To drive a **remote** daemon (e.g. over Tailscale), set a **Server URL override** (stored in `UserDefaults`) and a **token override** in Preferences — the token is written to the macOS **Keychain**, never to disk. Preferences also carries the needs-input / idle notification toggles and the menu-bar-extra toggle. The Settings window also has **Projects**, **Backends** and **Accounts** tabs to add, edit and delete them (Backends that carry TUI-set env vars are locked from editing; Accounts defined in `config.toml` are read-only).
 
 **Feature surface:**
 
 | Area          | What's there                                                                                              |
 | ------------- | -------------------------------------------------------------------------------------------------------- |
-| Task rail     | Sidebar of tasks grouped into per-project folders (TUI-parity ordering; Archived collapsed at the bottom), with status icons, needs-input markers, and a live connection indicator. |
-| Detail tabs   | **Terminal** (live SwiftTerm session), **Diff** (unified, per-file collapsible), **Files** (worktree tree), **Info**. |
-| Lifecycle     | New-task sheet (project / backend / model / prompt), fork, stop, restart, resume, rename, archive, delete — with confirmations. |
+| Task rail     | Sidebar ordered by attention (Needs you, Pinned, per-project sections with in-review and done folded, Archived collapsed), state filter chips with counts, status icons, needs-input markers, and a live connection indicator. |
+| Detail tabs   | **Terminal** (live SwiftTerm session), **Changes** (unified diff, per-file collapsible, discard a file), **Files** (worktree tree), **Info**, **Messages** (read-only), plus a split view that keeps the terminal beside another tab. |
+| Lifecycle     | New-task sheet (project / backend / model / account / prompt), fork, stop, restart, resume, rename, pin, archive, delete, advance/revert status, Claude session switcher, stop all, prune — destructive ones with confirmations. |
+| Switchers     | Cmd+J task switcher and Cmd+K command palette; the menu bar and palette are generated from one action list. |
+| Status bar    | Connection, fleet counts that filter the rail, pending decisions, and per-account usage. |
 | Live updates  | Task list + terminals driven by the SSE event stream; a 30 s safety-net poll; offline/connection banner. |
 | Notifications | Native `UNUserNotificationCenter` alerts on needs-input / idle (when not frontmost), a Dock badge counting tasks awaiting you, and an optional menu-bar extra. |
-| Windows       | Main window, **Schedules** (⇧⌘S), **System** (host metrics + session counts), and standard **Settings**. |
-| Hera          | Orchestration roster (`GET /api/hera`) plus nuke / hide / pin / rename / status / kanban actions.          |
+| Windows       | Main window, **Schedules** (⇧⌘S), **System** (host metrics + session counts), and **Settings** (General, Projects, Backends, Accounts, System, Sandbox). |
+| Hera          | Teams sidebar mode: roster tree with kanban, role status, nuke (with preview), pin, rename and hide/unhide; roles with no live session fold away; a coordinator's Board (read, answer decisions, mark read, defer, dismiss); a cross-team **Decide** sheet and **Next Decision** action. |
+| Cleanup       | **Clean Up Merged Work…** lists the daemon's safe / not-safe / unchecked candidates grouped by coordinator and cleans the safe scope. |
 
-**Parity note:** the **Hera view is read-only in both the macOS app and the web app** — they render the roster and plan but expose no coordinator mutations (spawn / block / status). Driving a hera team stays **TUI-only** until the hera mutation endpoints are exposed over REST. Everything else — task lifecycle, terminal I/O, diffs, schedules, settings — is at full parity across all three clients.
+**Parity note:** the macOS Hera surface has the rail mutations (kanban, role status, nuke, pin, rename, hide), the coordinator Board and Decide, and a Cleanup sheet that only cleans the `safe` scope (no per-task selection). **Spawn, new coordinator, move, join, detach and inbox remain TUI-only** over REST. macOS also has no resident view, account move, message sending/acknowledging, or Bridge and usage-routing settings controls; these are named follow-ups. Everything else — task lifecycle, terminal I/O, diffs, schedules, settings — is at full parity.
 
-**Keyboard shortcuts:**
+**Keyboard shortcuts:** every shortcut is a menu-bar command generated from the app's action list, so each also appears in the Cmd+K command palette and the ⇧⌘/ help sheet.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘N | New task |
+| ⌘. | Stop session |
+| ⇧⌘R | Resume session |
 | ⌘R | Rename selected task |
-| ⇧⌘S | Schedules window |
-| ⌘Q | Quit |
-| ⌘1 / ⌘2 / ⌘3 / ⌘4 | Switch detail tab: Terminal / Diff / Files / Info |
-| ⇧⌘/ | Shortcuts help sheet |
-| ⌘⌫ | Destroy selected task (with confirmation) |
 | ⇧⌘B | Fork selected task |
-| ⇧⌘E | Open selected task's worktree in Finder |
-| ⇧⌘U | Open selected task's PR in the browser — works from the app's global scope and while the Terminal tab has focus |
-| ⇧⌘J | Jump to the next task whose session needs input |
-| ⇧⌘A | Archive/unarchive selected task |
 | ⇧⌘P | Pin/unpin selected task |
+| ⇧⌘A | Archive/unarchive selected task |
+| ⇧⌘U | Open selected task's PR in the browser — works from the app's global scope and while the Terminal tab has focus |
+| ⇧⌘E | Open selected task's worktree in Finder |
+| ⌘⌫ | Delete selected task (with confirmation) |
+| ⌘J / ⌘K | Task switcher / command palette |
+| ⇧⌘J | Jump to the next task whose session needs input |
+| ⇧⌘D | Jump to the next coordinator with an open decision |
+| ⌘⌥↑ / ⌘⌥↓ | Previous/next task |
 | ⌘F | Focus the sidebar's filter field |
+| ⌘T | Focus the terminal |
+| ⌃⌘1 / ⌃⌘2 | Show Tasks / Teams in the sidebar |
+| ⌘1 … ⌘5 | Switch detail tab: Terminal / Changes / Files / Info / Messages |
+| ⌘\ | Toggle split view |
+| ⌘= / ⌘- / ⌘0 | Bigger / smaller / default terminal text |
+| ⇧⌘S | Schedules window |
+| ⇧⌘/ | Shortcuts help sheet |
+| ⌘Q | Quit |
 | ⌘↑ / ⌘↓ | Previous/next task, while the Terminal tab has focus |
 | ⌘← / ⌘→ | Cycle the detail tab, while the Terminal tab has focus |
 | ⇧↑ / ⇧↓ / ⇧PageUp / ⇧PageDown / ⇧End | Scroll the terminal's scrollback, while the Terminal tab has focus |
-| ⇧⌘C | Copy the terminal's visible output |
+| ⇧⌘C | Copy the terminal's visible output, while the Terminal tab has focus |
 
-The Cmd-modified chords listed as "while the Terminal tab has focus" are intercepted by a local key monitor before they reach the live terminal — they never leak into the agent's input stream. Every other keystroke, including all Ctrl chords, reaches the agent unchanged. Right-clicking a task row also surfaces status-advance/status-revert; the toolbar's "…" overflow menu has "Prune Stale Worktrees"; the sidebar's filter bar has a persistent hera-managed-tasks visibility toggle; and the Terminal tab's toolbar has a button that opens the Claude session switcher (see the REST endpoints above).
+The chords listed as "while the Terminal tab has focus" are intercepted by a local key monitor before they reach the live terminal — they never leak into the agent's input stream; the menu-bar shortcuts still fire while the terminal is focused. Every other keystroke, including all Ctrl chords, reaches the agent unchanged. Right-clicking a task row also surfaces status-advance/status-revert; the Argus menu has Prune Completed Tasks, Stop All Sessions and Clean Up Merged Work; the sidebar's filter bar has a persistent hera-managed-tasks visibility toggle; and the Terminal tab's toolbar has a button that opens the Claude session switcher (see the REST endpoints above).
 
 ### Self-Update
 
@@ -630,7 +648,7 @@ Each account is a separate config directory per tool. A Claude task runs with `C
 
 #### Setup
 
-Easiest: open **Settings → Accounts** in the TUI. Press `n` to add an account (it starts with `~/.claude-<name>`), then `e` on its rows to set the Claude config dir, Codex home, or label. `▶`/`Enter` on the **Default account** row, or on a project row, cycles which account is the default. Deleting an account (press `d` twice) also resets any default or project selection that pointed at it, so tasks never silently fall through to another login. Settings also refuses two accounts that share a directory, since that would share a login. Edits take effect for the next task, with no restart. Anything defined in `config.toml` (below) overrides the same name from Settings and shows as `(config.toml)`, read-only. The web and macOS apps pick an account when you start a task but can't edit accounts yet; `--remote` mode shows them read-only.
+Easiest: open **Settings → Accounts** in the TUI. Press `n` to add an account (it starts with `~/.claude-<name>`), then `e` on its rows to set the Claude config dir, Codex home, or label. `▶`/`Enter` on the **Default account** row, or on a project row, cycles which account is the default. Deleting an account (press `d` twice) also resets any default or project selection that pointed at it, so tasks never silently fall through to another login. Settings also refuses two accounts that share a directory, since that would share a login. Edits take effect for the next task, with no restart. Anything defined in `config.toml` (below) overrides the same name from Settings and shows as `(config.toml)`, read-only. The web app picks an account when you start a task but can't edit accounts yet; the macOS Settings window has an Accounts tab to add, edit and delete them; `--remote` mode shows them read-only.
 
 Or edit the file directly:
 
@@ -793,7 +811,7 @@ Argus runs an MCP server on port 7742 by default (or the next available port) an
 
 | Tool                   | Description                                                                                                                                                        |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `task_create`          | Create a task with worktree and start an agent. Params: `name`, `prompt`, `project`, `model` (optional `--model` override), `base_branch` (stacked-PR start point), `upsert`, `account` (explicit [account](#accounts), `"default"` included), `sandbox_override` (`"enabled"` \| `"disabled"`; `disabled` is rejected when the caller is sandboxed or unidentified), `caller_id` / `cwd` (identify the calling task so the new task inherits its account when pinned; unpinned callers' children route by usage). The session starts immediately. |
+| `task_create`          | Create a task with worktree and start an agent. Params: `name`, `prompt`, `project`, `backend` (optional configured name or `dynamic`), `model` (optional `--model` override), `base_branch` (stacked-PR start point), `upsert`, `account` (explicit [account](#accounts), `"default"` included), `sandbox_override` (`"enabled"` \| `"disabled"`; `disabled` is rejected when the caller is sandboxed or unidentified), `caller_id` / `cwd` (identify the calling task so the new task inherits its account when pinned; unpinned callers' children route by usage). The session starts immediately. |
 | `task_move_account`    | Move a Claude task to another [account](#moving-a-task-to-another-account) and resume it there (same task/worktree/branch/hera role). Params: `task_id`, `account` (name, `"default"`, or `"auto"` for the lowest current usage), `force` (interrupt a busy agent), `caller_id` / `cwd` (a task cannot move itself). For a coordinator rescuing workers stuck on a usage cap; check usage first with `argus_api_get` on `/api/accounts`. Pass `backend` (a configured backend of the other CLI) to restart on Codex, or back on Claude, with a handoff instead of a resume (`account` defaults to `default`); the result adds `from_backend`, `to_backend`, `handoff`, `conversation_carried` (always false). Codex loses the bridge mod and context indicator, accurate needs-input detection, and `hera_new_orchestrator`. |
 | `task_list`            | List tasks, filtered by `status` and/or `project`.                                                                                                                |
 | `task_get`             | Get task details by `id`                                                                                                                                           |
@@ -973,6 +991,8 @@ A Claude session inside an argus worktree sees the `mcp__argus__*` tool names bu
 - **Skill bodies** — `argus-archive`, `argus-complete`, `argus-handoff`, `argus-recycle`, `argus-resolve-model`, `argus-schedule`, `hera`, `hera-plan`, `hera-remind-me`, `hera-review`, `hera-review-test-adversary`, and `hera-spawn-review` are embedded from their sole in-repo sources at `internal/skills/builtin/<name>/SKILL.md` via `go:embed`. They are materialized into `~/.argus/skills/.claude/skills/<name>` and reach every spawned Claude backend session via an appended `--add-dir` flag — a documented exception where Claude Code loads `.claude/skills/` from an `--add-dir` root instead of just granting file access.
 - **Routing content** (`internal/routing/builtin/*.md`, embedded the same way) — orientation text that points the agent at the skills above, plus the `argus-artifacts` publish rule (see [Artifact home account](#artifact-home-account)) — is materialized and injected into every spawned Claude backend session via an appended `--append-system-prompt-file` flag.
 
+`/argus-handoff backend=codex` selects the configured `codex` backend for the follow-up task. Omit `backend=` to use normal task routing.
+
 `internal/skills/builtin/` is the sole in-repo source for Argus builtins; none is mirrored under `.agents/skills/`, which remains available for project-only skills such as `update-agent-models`. `hera-spawn-review` resolves configured review and lens instructions by exact ID from the child session's native skill catalog before spawning any finder; a project-scoped same-ID skill remains an intentional override when the backend's catalog selects it.
 
 Both are unconditional across every session kind (coordinator, worker, freelance, plain solo task) and self-gating at read time — each section checks `ARGUS_TASK_ID`/`$PWD` sandbox residency (the artifacts section checks `ARGUS_ARTIFACT_ACCOUNT`), so injecting them into a non-argus spawn is inert. Materialization failure is logged and the launch continues without them rather than blocking. See `internal/skills/builtin.go` and `internal/routing/routing.go`.
@@ -1104,6 +1124,7 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `POST` | `/api/hera/board/decision-link` | Master/device only; empty body or `{}` → `{path,ticket,expires_at}` for phone launch from the global Decide entry. Device credentials stay in headers. |
 | `GET` | `/api/hera/board/decision-counts` | Master/device only. Returns `decisions`, `fyis`, `actions`, `todos`, `tasks`, `ready_actions`, `total` and per-role counts. Human-deferred items are excluded. Coordinator-deferred Tasks count as open. The Decide badge totals decisions, FYIs and ready actions. |
 | `GET` | `/api/hera/board/decision-navigation` | Master/device or rail-board session; visible coordinator rows in rail order with `parent_role_id` and open-kind counts; hidden/archived branches are excluded. |
+| `GET` | `/api/hera/board/decision-events` | Requires a rail-board session. Payload-free SSE invalidations prompt clients to load current scoped board snapshots. |
 | `GET` | `/api/hera/roles/{role_id}/board/decide-items` | Master/device or rail-board session. Returns open items, kind counts and typed metadata. Set `include_deferred=true` for human-deferred items or `include_finished_tasks=true` for Done and Dropped Tasks with their resolution notes. |
 | `POST` | `/api/hera/roles/{role_id}/board/fyi-actions` | `{actions:[{action_id,item_id,expected_updated_at,action,note,annotations?}]}` (1–16). FYIs accept `comment`, `dismiss`, or `comment_and_dismiss`. Open actions and todos accept `comment` with a nonblank note and stay open. Actions accept `done`. Unstarted todos accept `done`, `dropped`, or `start`. These work actions accept optional notes. A `started` receipt returns the open todo with `started_at`. Durable revision checks and idempotent receipts. Up to 20 COMMENT/DELETION annotations on FYIs. Notes and comments have a 4 KiB UTF-8 limit. |
 | `GET` | `/api/hera/roles/{role_id}/board/fyi-actions/{action_id}` | Master/device only. Returns a successful FYI, decision, action, or todo response receipt with kind/action, full annotations and original outcome. Recover shortened summaries through the authenticated API proxy using the role/action pointer. Rail-board sessions and scope tokens are denied. |
@@ -1436,7 +1457,8 @@ Registered repos, keyed by name. The DB projects table is the primary source; en
 | `spinner_style` | string | `"progress"` | Spinner animation: `progress`, `dots`, `braille`, or `classic`. |
 | `default_agent_zoom` | bool | `true` | Resting agent-view layout: `true` opens single-pane/zoomed (side panels collapsed); `false` opens the 1:3:1 three-pane layout. `Ctrl+Z` toggles at runtime. |
 | `tasks_rail` | bool | `false` | Keep a 34-column Tasks rail beside the selected agent; Appearance → Persistent task rail applies live. |
-| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board. |
+| `task_board` | bool | `true` | Enable the Tasks board panel. Toggle live under Appearance → Task board. |
+| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board display. |
 | `cross_tab_arrows` | bool | `false` | Opt-in. One continuous `Cmd+Left`/`Cmd+Right` chain: Resident rail ⇄ resident conversation ⇄ worker pane (when shown) ⇄ Tasks list / agent view (unzoomed or zoomed) ⇄ Projects rail ⇄ coordinator pane ⇄ agent pane ⇄ Settings left pane ⇄ Settings right pane. Entering from the left lands on the leftmost pane, from the right on the rightmost. Never fires while a modal, filter / inline edit has focus, or while a Projects or resident pane is fullscreen. |
 | `theme` | string | `"default"` | ⚠️ Color theme name. Only `default` exists today and nothing reads this yet — reserved for a future theming layer. |
 | `show_elapsed` | bool | `true` | ⚠️ Reserved — show elapsed time on task rows. Not yet consumed. |

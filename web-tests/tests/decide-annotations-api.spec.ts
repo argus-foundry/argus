@@ -15,8 +15,6 @@ test('a committed PR observation reaches the open Tasks tab', async ({ page, req
  await expect(card.locator('summary')).toContainText('PR evidence unavailable');
  const update=await request.post(control+'/test/board-task-evidence',{data:{role_id:role,item_id:item.id}});
  expect(update.status()).toBe(204);
- await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
- await page.getByRole('button',{name:'Refresh',exact:true}).click();
  await expect(card.locator('summary')).toContainText('Ready to release');
  await expect(card.locator('summary')).toContainText('CI passing');
  await expect(card.locator('.task-detail')).toContainText('live-head');

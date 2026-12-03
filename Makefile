@@ -164,17 +164,21 @@ secrets-smoke:
 # inside an argus agent sandbox (how this repo is dogfooded) dies with
 # "sandbox_apply: Operation not permitted". Our own manifest needs no
 # protection from us; disable it so the targets work everywhere.
+# --build-system native: the default build system compiles SwiftTerm's Metal shader,
+# which needs the separately-downloaded Metal Toolchain; see gotchas/macos-app.md.
+MAC_SWIFT_FLAGS ?= --disable-sandbox --build-system native
+
 mac-build:
-	cd macos && swift build --disable-sandbox
+	cd macos && swift build $(MAC_SWIFT_FLAGS)
 
 # NOT `swift test`: on a CLT-only install (no Xcode) `swift test` silently
 # runs ZERO tests and exits 0 — even failing tests "pass". The suite is an
 # executable target instead; see the ArgusKitTests comment in macos/Package.swift.
 mac-test:
-	cd macos && swift run --disable-sandbox ArgusKitTests
+	cd macos && swift run $(MAC_SWIFT_FLAGS) ArgusKitTests
 
 mac-run:
-	cd macos && swift run --disable-sandbox Argus
+	cd macos && swift run $(MAC_SWIFT_FLAGS) Argus
 
 # Assembles the real, double-clickable macos/dist/Argus.app bundle (release
 # build + Info.plist + codesign) — see scripts/mac-app.sh for the why.

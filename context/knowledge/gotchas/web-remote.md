@@ -330,6 +330,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 ## Board decisions
 
 - **`/decide` is a standalone shell, excluded from service-worker caching.** Strip the single-use 90-second fragment ticket before fetching; exchange for an 8-hour in-memory rail-board session kept only in sessionStorage; decision auth permits only scoped navigation and current rail-visible board reads/actions; never treat it as a device or plugin token, and bump SW_VERSION for shell changes.
+
+- **An HTTP Decide page cannot rely on direct `file://` navigation.** Chromium blocks it, so the View in browser action copies the encoded file URL for the address bar. Keep path action labels outside the selectable text projection and retain `~/` verbatim for Copy path when the page has no home directory.
 - **Restore `/decide` appearance in the head before styles/body, and guard access to localStorage itself as well as reads/writes.** The theme key holds only light/dark/system; System stays CSS-driven so live OS changes work, and storage failure must not prevent temporary selection.
 - **Decision links must remain DOM-built and skip backtick code spans, including code inside bold text.** Use the inline renderer for every displayed decision field; only HTTP(S) anchors get blank targets with noopener noreferrer, and punctuation removed from the destination must remain visible as text.
 - **Do not assume window.close succeeds for an OS-opened `/decide` tab, and complete only when every submitted action has a matching accepted result (commented for comment-only; resolved/already_resolved for answers and dismissals).** Keep unsuccessful submissions editable; a blocked close needs a sent confirmation and finished guards on polling, late errors, bootstrap loads and clipboard completions so removed controls are never updated.
@@ -373,6 +375,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Decide rail count widths come from the whole visible roster.** The legend and every board row use the same segment width, even when one board has wider counts. Hide inactive attention dots with `visibility` so they keep their slot.
 
 - **Native Decide relaunch must change only the existing tab's fragment.** The page strips the ticket before exchange, then applies the requested query with `replaceState` so it can renew the session and preserve editors and drafts in the current document. Wait for active board mutations before replacing the session, and fence stale reads from expiring it.
+
+- **Decide SSE delivers invalidations without board data.** Subscribe before the opening signal and recheck scoped reads on every snapshot. Fence live reads around local writes, keep frozen submissions intact, and reconnect with the new session when a relaunch reuses the tab.
 
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 

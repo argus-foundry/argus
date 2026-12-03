@@ -379,6 +379,26 @@ func TestCreateAndStart_RejectsMissingProject(t *testing.T) {
 	}
 }
 
+func TestCreateAndStart_RejectsUnknownBackend(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	// This path is deliberately not a Git repo. Backend validation must run
+	// before any attempt to create a worktree.
+	d := createTestDB(t, t.TempDir())
+	runner := &fakeRunner{}
+	task, session, err := CreateAndStart(d, runner, CreateInput{
+		Name:    "handoff",
+		Project: "proj",
+		Backend: "missing",
+	})
+	testutil.Contains(t, fmt.Sprint(err), `backend "missing" not configured`)
+	testutil.Nil(t, task)
+	testutil.Nil(t, session)
+	testutil.Equal(t, runner.startCalls, 0)
+	tasks, err := d.Tasks()
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(tasks), 0)
+}
+
 func TestCreateAndStart_HookReceivesWorktreePath(t *testing.T) {
 	repo := initGitRepo(t)
 	d := createTestDB(t, repo)

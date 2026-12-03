@@ -5,6 +5,7 @@ import vm from 'node:vm';
 
 const html = readFileSync(new URL('../../internal/api/static/decide.html', import.meta.url),'utf8');
 const context = {globalThis: {}, URL, TextEncoder, document: {addEventListener() {}}};
+vm.runInNewContext(readFileSync(new URL('../../internal/api/static/vendor/local-paths.js',import.meta.url),'utf8'),context);
 vm.runInNewContext(html.match(/<script id="decision-logic">([\s\S]*?)<\/script>/)[1],context);
 const logic = context.globalThis.BoardDecisions;
 
@@ -82,10 +83,11 @@ class Node {
  constructor(tag,text=''){this.tag=tag;this.text=text;this.children=[];this.attributes={};}
  append(...values){this.children.push(...values);}
  setAttribute(key,value){this.attributes[key]=value;}
+ addEventListener(){}
  set textContent(value){this.text=value;this.children=[];}
  get textContent(){return this.text+this.children.map(c=>typeof c==='string'?c:c.textContent).join('');}
 }
-const doc={createElement:t=>new Node(t),createTextNode:t=>new Node('#text',t)};
+const doc={createElement:t=>new Node(t),createTextNode:t=>new Node('#text',t),location:{protocol:'http:'}};
 function nodes(root,tag){return [root,...root.children.flatMap(c=>typeof c==='string'?[]:nodes(c))].filter(n=>!tag || n.tag===tag);}
 
 test('Aurora uses a dark shell without a theme preference',()=>{
@@ -137,6 +139,19 @@ test('linkification preserves XSS payloads as literal text and rejects unsafe sc
  assert.equal(rendered.textContent,text);
  assert.equal(nodes(rendered,'img').length,0);assert.equal(nodes(rendered,'svg').length,0);
  assert.deepEqual(nodes(rendered,'a').map(n=>n.attributes.href),['https://example.com/']);
+});
+
+test('local path controls preserve the formatted annotation text and existing web references',()=>{
+ const text='See **"/tmp/qa shots/é#1.png"** then https://example.org/Users/test/image and \x60/tmp/code\x60.';
+ const rendered=logic.markup(text,doc,true);
+ assert.equal(rendered.textContent,text.replace(/\*\*|\x60/g,''));
+ assert.deepEqual(nodes(rendered,'a').map(n=>n.href||n.attributes.href),[
+  'file:///tmp/qa%20shots/%C3%A9%231.png',
+  'file:///tmp/qa%20shots/%C3%A9%231.png',
+  'https://example.org/Users/test/image',
+ ]);
+ assert.equal(nodes(rendered,'button')[0].attributes['aria-label'],'Copy path: /tmp/qa shots/é#1.png');
+ assert.equal(nodes(nodes(rendered,'code')[0],'a').length,0);
 });
 
 test('payload includes only decided cards and keeps revisions',()=>{

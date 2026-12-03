@@ -19,6 +19,7 @@ type TaskBoard struct {
 	OnFocus        func()
 	Keys           func() *keymap.Keymap
 	OnStart        func(*db.HeraBoardItem)
+	OnDecide       func()
 }
 
 func NewTaskBoard() *TaskBoard {
@@ -50,7 +51,7 @@ func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
 	b.view.icons = b.Icons
 	b.view.contextPct = b.ContextPercent
-	b.view.startKey, b.view.finishedKey, b.view.deferredKey = "", "", ""
+	b.view.startKey, b.view.finishedKey, b.view.deferredKey, b.view.decideKey = "", "", "", ""
 	keys := b.keys()
 	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok && b.OnStart != nil {
 		b.view.startKey = binding.String()
@@ -60,6 +61,9 @@ func (b *TaskBoard) Draw(screen tcell.Screen) {
 	}
 	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowDeferred); ok {
 		b.view.deferredKey = binding.String()
+	}
+	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDecide); ok && b.OnDecide != nil {
+		b.view.decideKey = binding.String()
 	}
 	b.view.draw(screen, x, y, width, height, " Board ", b.Focused, nil)
 }
@@ -79,6 +83,11 @@ func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 	v := b.view
 	action, _ := b.keys().Resolve(keymap.CtxHeraBoard, e)
 	switch action {
+	case keymap.ActBoardDecide:
+		if b.OnDecide != nil {
+			b.OnDecide()
+		}
+		return
 	case keymap.ActBoardStart:
 		if item := v.selected(); b.OnStart != nil && todoCanStart(item) {
 			b.OnStart(item)

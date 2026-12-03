@@ -25,7 +25,7 @@ The daemon SHALL serve a standalone page at `GET /decide` from its REST server, 
 
 ### Requirement: Scoped launch and session
 
-The page SHALL read a launch ticket from the URL fragment, remove it from address bar/history with history.replaceState before any network request, exchange it once for a decision session and store the session only in sessionStorage. A new ticket SHALL supersede old stored context. TUI and phone SHALL receive the same rail-board session class: eight-hour absolute lifetime and access limited to board navigation and permitted board read/answer/FYI action endpoints for currently Decide-visible boards. A TUI role URL parameter SHALL choose initial selection, never restrict or grant authorization. The server SHALL recheck current board visibility on every request; hidden, archived, nuked, deleted, and non-board targets SHALL be denied. The page SHALL NOT read the PWA device credential. On expired/missing/rejected sessions it SHALL preserve drafts and Copy responses, offering Return to Argus for phone launches or press-o relaunch guidance for TUI launches. Neither ticket nor session SHALL appear in query strings, localStorage or logs.
+The page SHALL read a launch ticket from the URL fragment, remove it from address bar/history with history.replaceState before any network request, exchange it once for a decision session and store the session only in sessionStorage. A new ticket SHALL supersede old stored context. TUI and phone SHALL receive the same rail-board session class: eight-hour absolute lifetime and access limited to board navigation, payload-free change notifications and permitted board read/answer/FYI action endpoints for currently Decide-visible boards. A TUI role URL parameter SHALL choose initial selection, never restrict or grant authorization. The server SHALL recheck current board visibility on every request; hidden, archived, nuked, deleted, and non-board targets SHALL be denied. The page SHALL NOT read the PWA device credential. On expired/missing/rejected sessions it SHALL preserve drafts and Copy responses, offering Return to Argus for phone launches or press-o relaunch guidance for TUI launches. Neither ticket nor session SHALL appear in query strings, localStorage or logs.
 
 #### Scenario: Fragment removed
 
@@ -202,19 +202,43 @@ The existing summary SHALL include annotation type, quoted selection and comment
 
 ### Requirement: Live change awareness and drafts
 
-While visible and unfinished the page SHALL poll scoped navigation metadata and mixed-item endpoints every 20 seconds. Changes SHALL produce a Refresh banner without replacing editing cards or drafts. Accepted refresh SHALL reconcile the visible rail tree using the canonical visibility/order policy; server-side visibility revocation SHALL take effect even before refresh. Drafts for closed or unavailable items SHALL never block submission: choice-only drafts SHALL be dropped; notes/annotations SHALL remain in one collapsed recovery line per item with Copy and Discard. Frozen uncertain payloads SHALL remain immutable until reconciled. A submit SHALL refuse writes to those boards with a clear hidden/archived/unavailable message while still submitting queued actions for other authorized coordinators. Refused batches SHALL prevent overall success/close for that submit and retain written feedback recoverably. Selection SHALL stay on the same role if still authorized, otherwise move to the first remaining board with non-deferred open items or the first with deferred items. With neither, the page SHALL have no selection. Drafts SHALL persist in `localStorage` keyed by role, item ID and item revision, containing decision choice/note or FYI pending action/note/action ID; no credentials SHALL be stored there. Explicit refresh after a coordinator revision SHALL clear the queued choice/action while preserving written notes; conflict results SHALL retain note text as described in partial results. Unrevised drafts SHALL survive reload, tab changes and session expiry. While unfinished, Copy responses SHALL copy or expose selectable plain text for all queued decisions/FYIs across tabs, labeled by coordinator and action.
+While visible and unfinished the page SHALL automatically reconcile scoped board navigation and open-item snapshots. It SHALL use existing canonical visibility, hide-empty and ordering rules for the rail, including keeping the selected board visible when empty. Existing cards SHALL keep their relative positions and new cards SHALL appear at the end of the applicable tab or deferred group. Tab and rail counts SHALL reflect the current open items and existing queue count rules. A live update SHALL preserve the selected board, tab and card, focused control, scroll, typed notes and queued responses, except where a control becomes unavailable. The page SHALL show `Live updates paused – reload` only when it cannot receive or apply live updates.
 
-For annotation-bearing drafts, an accepted refresh after revision SHALL retain the prior note/annotations as a recoverable stale draft instead of discarding them. It SHALL clear the queued choice/action and require explicit reanchoring or removal before submit. Frozen uncertain payloads SHALL never be discarded or changed by refresh.
+An item resolved outside the page SHALL remain in place on the selected board, visually subdued and labeled `Resolved elsewhere`. It SHALL have no available answer controls and SHALL leave the actionable queue. Written feedback SHALL remain recoverable with a Copy control. On navigation away from that board, the card SHALL disappear and its written feedback SHALL remain available through the existing recovery disclosure. Frozen uncertain payloads SHALL remain immutable until reconciled. Confirmed successful local submissions SHALL continue to clear their confirmed cards and drafts.
 
-#### Scenario: New item arrives
+Untouched cards SHALL show the latest authored content immediately. An authored edit to a card with typed or queued work SHALL show the new content and `Changed since you answered`, keeping the response queued but ineligible for submission until Aaron explicitly reconfirms or clears it. Old annotation anchors SHALL remain recoverable and require reanchoring or removal. An edit to metadata alone SHALL preserve the ability to submit, subject to the existing revision and receipt checks.
 
-- **WHEN** an existing scoped coordinator adds a decision or FYI
-- **THEN** polling offers Refresh without changing edits; a newly visible coordinator appears in canonical rail order only after accepted refresh
+Server-side visibility restrictions SHALL apply on every board read and write. Drafts for unavailable items SHALL never block unrelated submissions. Written notes/annotations SHALL remain recoverable with Copy and Discard. Selection SHALL stay on the same authorized role or move to the first remaining board with non-deferred open items, then the first with deferred items, or no selection. Drafts SHALL persist in localStorage without credentials and survive tab changes, reloads and expiry. Copy responses SHALL copy or expose selectable plain text for queued responses across boards.
 
-#### Scenario: Revised item discards its draft
+#### Scenario: Arrival while composing
 
-- **WHEN** the coordinator revises an item and the user accepts Refresh
-- **THEN** that card clears its queued choice/action and keeps written notes/annotations recoverable while unrevised cards keep their drafts
+- **WHEN** a board receives a new item while Aaron is typing in an existing card
+- **THEN** the item appends at the end of its group and counts update while the selected card, focus, scroll, typing and queued responses persist
+
+#### Scenario: Rail membership changes
+
+- **WHEN** a board gains its first open item or loses its last one
+- **THEN** its row appears or disappears in canonical order with the existing selected-board and ancestor exceptions
+
+#### Scenario: Elsewhere resolution
+
+- **WHEN** an item on the selected board resolves elsewhere
+- **THEN** its disabled card remains in place with the resolved label and Copy for any typed feedback, and disappears on the next board navigation
+
+#### Scenario: Authored edit
+
+- **WHEN** a coordinator revises an untouched card and another card with a typed or queued draft
+- **THEN** both show the new content and only the touched card requires reconfirmation or clearing, while retaining its draft
+
+#### Scenario: Native relaunch renews live updates
+
+- **WHEN** a native relaunch reuses the current tab with a fresh decision session
+- **THEN** the page renews the stream using the fresh session and keeps the existing editor and drafts for work that remains in view
+
+#### Scenario: Connection interruption
+
+- **WHEN** the live connection drops
+- **THEN** the pause fallback is shown, local work remains intact and a successful catch-up clears the fallback
 
 #### Scenario: Copy fallback
 
@@ -256,7 +280,7 @@ HTTP and HTTPS URLs in decision subjects, situation/body, option summary, upside
 
 ### Requirement: Finish successful submissions
 
-Submit SHALL never attempt to close the page. It SHALL refresh boards/counts after confirmed actions, remove resolved items, clear confirmed queued drafts, and show a transient confirmation on the selected coordinator/tab with partial failures on their affected cards so further work can continue. Submit & close SHALL attempt `window.close` only after every submitted action across all role batches has a matching accepted result. Accepted decision outcomes SHALL be resolved/already_resolved; accepted FYI comment outcomes SHALL be commented; accepted FYI dismissal/comment-and-dismiss outcomes SHALL be resolved/already_resolved. Replay of a stored successful result SHALL count as accepted. Untouched decisions/FYIs and successfully commented FYIs remaining open SHALL NOT block completion. If closing throws or leaves the page open, the page SHALL replace its action controls with `Actions sent — you can close this tab`, accepted counts for answers/comments/dismissals and a same-origin Return to Argus link. Any conflict, invalid, not_found, missing/mismatched result, unaccepted outcome or failed request SHALL keep the page open with confirmed results and drafts. Completion SHALL stop polling and fence late responses from removed controls.
+Submit SHALL never attempt to close the page. It SHALL refresh boards/counts after confirmed actions, remove resolved items, clear confirmed queued drafts, and show a transient confirmation on the selected coordinator/tab with partial failures on their affected cards so further work can continue. Submit & close SHALL attempt `window.close` only after every submitted action across all role batches has a matching accepted result. Accepted decision outcomes SHALL be resolved/already_resolved; accepted FYI comment outcomes SHALL be commented; accepted FYI dismissal/comment-and-dismiss outcomes SHALL be resolved/already_resolved. Replay of a stored successful result SHALL count as accepted. Untouched decisions/FYIs and successfully commented FYIs remaining open SHALL NOT block completion. If closing throws or leaves the page open, the page SHALL replace its action controls with `Actions sent — you can close this tab`, accepted counts for answers/comments/dismissals and a same-origin Return to Argus link. Any conflict, invalid, not_found, missing/mismatched result, unaccepted outcome or failed request SHALL keep the page open with confirmed results and drafts. Completion SHALL disconnect live updates and fence late responses from removed controls.
 
 Accepted decision comment outcomes SHALL additionally be commented. Annotation-bearing actions SHALL require an explicit receipt-confirmed success; already_resolved without delivery confirmation SHALL NOT count as accepted feedback.
 
@@ -445,7 +469,7 @@ Saving a valid Comment or Delete annotation SHALL queue the item in the existing
 
 ### Requirement: Annotation draft recovery and limits
 
-Annotations SHALL persist in the same guarded localStorage response records as note drafts, bound to role, item and updated_at. Each COMMENT SHALL require non-whitespace text at most 4096 UTF-8 bytes; DELETION SHALL allow an empty comment (any supplied comment SHALL be at most 4096 UTF-8 bytes); at most 20 annotations of all types combined SHALL be saved per item. The UI SHALL retain editor text on validation/storage failure and expose the limit/error. Drafts SHALL survive reload, tab/board changes and expiry. Frozen uncertain payloads SHALL include annotations and action IDs, remain immutable until reconciled, and retry identically. A conflict or accepted refresh changing the item revision SHALL retain notes, old anchors and quotes in a recoverable stale draft, clear the queued choice/action and require explicit reanchoring or removal before resubmission. No stale annotation SHALL be silently discarded or automatically rebound. Accepted actions SHALL clear only their confirmed drafts; failures and visibility refusals SHALL prevent overall finish for that round and retain written feedback in collapsed recovery when closed/unavailable. All-confirmed annotation-only comments SHALL keep the decision open. Submit SHALL keep the page open; Submit & close SHALL finish even though items remain open.
+Annotations SHALL persist in the same guarded localStorage response records as note drafts, bound to role, item and updated_at. Each COMMENT SHALL require non-whitespace text at most 4096 UTF-8 bytes; DELETION SHALL allow an empty comment (any supplied comment SHALL be at most 4096 UTF-8 bytes); at most 20 annotations of all types combined SHALL be saved per item. The UI SHALL retain editor text on validation/storage failure and expose the limit/error. Drafts SHALL survive reload, tab/board changes and expiry. Frozen uncertain payloads SHALL include annotations and action IDs, remain immutable until reconciled, and retry identically. A definitive submit conflict SHALL preserve notes, old anchors and quotes in a recoverable stale draft and require reanchoring or removal before resubmission. A live edit SHALL likewise preserve stale annotation anchors and require reanchoring or removal, while keeping the response queued for explicit review. No stale annotation SHALL be silently discarded or automatically rebound. Accepted actions SHALL clear only their confirmed drafts; failures and visibility refusals SHALL prevent overall finish for that round and retain written feedback in collapsed recovery when closed/unavailable. All-confirmed annotation-only comments SHALL keep the decision open. Submit SHALL keep the page open; Submit & close SHALL finish even though items remain open.
 
 #### Scenario: Byte and count limits
 
@@ -464,8 +488,8 @@ Annotations SHALL persist in the same guarded localStorage response records as n
 
 #### Scenario: Changed item
 
-- **WHEN** a conflict result or accepted refresh supplies a new updated_at
-- **THEN** old note and annotations remain recoverable, choice/action clears and Aaron must reanchor or remove stale annotations explicitly
+- **WHEN** a conflict result or live update supplies revised authored text
+- **THEN** the old note and annotations remain recoverable and Aaron must reanchor or remove stale annotations explicitly before resubmission
 
 #### Scenario: Partial acceptance
 
@@ -541,7 +565,7 @@ Decide SHALL explain a result containing an already-resolved item as closed feed
 
 #### Scenario: Closed feedback recovery
 
-- **WHEN** a queued item closes or its coordinator becomes unavailable
+- **WHEN** submit confirms an item was already closed, its coordinator becomes unavailable, or the user navigates away from an externally resolved card
 - **THEN** an empty choice/Done/dismiss draft is dropped, written notes and annotations survive in one collapsed line per item with Copy and Discard, and neither blocks further submissions
 
 #### Scenario: Explicit queue review
@@ -687,6 +711,30 @@ Native Decide launchers SHALL use a shared opener. On macOS it SHALL attempt to 
 
 - **WHEN** the platform or browser lacks reuse support, a matching tab is absent, or automation fails or times out
 - **THEN** the standard opener receives the original launch URL
+
+### Requirement: Local paths are actionable in Decide
+
+The Decide page SHALL identify absolute and home-relative local paths in rendered decision, FYI and action bodies, option summary and tradeoffs, and rendered notes. It SHALL preserve ordinary text and current link, code and annotation behavior. An absolute path SHALL have a file URL with individually encoded path segments and a Copy path action. A home-relative path without a known absolute home SHALL offer Copy path with the original text.
+
+#### Scenario: Copy an absolute screenshot location
+
+- **WHEN** a card contains `/Users/aaron/.sketch/qa/bp-search-scope/`
+- **THEN** the path has a file URL and a Copy path action
+
+#### Scenario: Open from an HTTP page
+
+- **WHEN** an operator activates a file link on an HTTP(S) Decide page
+- **THEN** the browser copies the encoded file URL and tells the operator to paste it into the address bar
+
+#### Scenario: Home is unavailable
+
+- **WHEN** a note cites `~/Screenshots/shot.png` and the page has no absolute home value
+- **THEN** the operator can copy the written path
+
+#### Scenario: Clipboard is blocked
+
+- **WHEN** the browser refuses an automatic copy
+- **THEN** Decide presents selectable text for manual copy
 
 ### Requirement: Read-only Tasks in Decide
 

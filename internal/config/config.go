@@ -497,6 +497,7 @@ type UIConfig struct {
 	// TasksRail keeps the project task rail visible beside task terminals.
 	TasksRail        bool   `toml:"tasks_rail"`
 	CoordinatorBoard bool   `toml:"coordinator_board"`
+	TaskBoard        bool   `toml:"task_board"`
 	TaskBoardDisplay string `toml:"task_board_display"`
 	Theme            string `toml:"theme"`
 	ShowElapsed      bool   `toml:"show_elapsed"`
@@ -614,6 +615,7 @@ func DefaultConfig() Config {
 			ShowElapsed:       true,
 			ShowIcons:         true,
 			CoordinatorBoard:  true,
+			TaskBoard:         true,
 			SpinnerStyle:      "progress",
 			DefaultAgentZoom:  true,
 			RerenderKeepPlace: true,

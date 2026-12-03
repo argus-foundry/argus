@@ -36,6 +36,7 @@ type boardView struct {
 	startKey     string // task view's configured Start it binding
 	finishedKey  string // task view's configured Show finished binding
 	deferredKey  string // task view's configured Show deferred binding
+	decideKey    string // task view's configured Decide binding
 	rect         widget.InnerRect
 	edges        []boardEdge
 	phase        int
@@ -486,6 +487,9 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	}
 	// Reserve the footer before layout and scrolling, including empty boards.
 	hintText := "←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide"
+	if focused && b.decideKey != "" {
+		hintText = b.decideKey + " decide · ←/→ tabs · ↑/↓ move · ⏎ expand"
+	}
 	startKey := b.startKey
 	if keys != nil {
 		hintText = b.hint(keys, focused)

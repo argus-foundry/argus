@@ -1,4 +1,5 @@
-import {test,expect} from '@playwright/test';
+import {expect} from '@playwright/test';
+import { test } from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 

@@ -33,6 +33,16 @@ func TestBuiltinItems_IncludesAllExpectedSkills(t *testing.T) {
 	})
 }
 
+func TestArgusHandoff_BackendDirective(t *testing.T) {
+	body, err := builtinFS.ReadFile("builtin/argus-handoff/SKILL.md")
+	testutil.NoError(t, err)
+	arguments, taskCreation, found := strings.Cut(string(body), "Call `mcp__argus__task_create` with:")
+	testutil.True(t, found)
+	testutil.Contains(t, arguments, "/argus-handoff backend=codex")
+	testutil.Contains(t, taskCreation, "- `backend`: the exact value")
+	testutil.Contains(t, taskCreation, "same backend")
+}
+
 // TestBuiltinItems_HaveNoProjectLocalMirror pins internal/skills/builtin as
 // the sole in-repo source for builtins. Project-specific skills may coexist in
 // .agents/skills, but a same-named directory would shadow the body materialized

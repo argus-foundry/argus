@@ -20,7 +20,7 @@ struct ArgusApp: App {
         WindowGroup {
             ContentView()
                 .environment(appState)
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(minWidth: 900, minHeight: 540)
                 .task {
                     // Kick off the first connect + polling loop once the window
                     // is on screen. Idempotent: re-entrancy cancels the prior
@@ -28,7 +28,9 @@ struct ArgusApp: App {
                     appState.connect()
                 }
         }
+        .defaultSize(width: 1320, height: 840)
         .windowToolbarStyle(.unified)
+        .commands { AppCommands(app: appState) }
 
         // The Schedules window, opened via the toolbar's clock button
         // (⇧⌘S) — see `ContentView`'s `openWindow(id: "schedules")`.
@@ -78,6 +80,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApplication.shared.applicationIconImage = icon
+        }
+        scheduleSnapshotIfRequested()
+    }
+
+    /// Dev hook: `ARGUS_MAC_SNAPSHOT=<png path>` renders the main window to a file a few
+    /// seconds after launch and quits, for checking layout where screen capture is unavailable.
+    private func scheduleSnapshotIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["ARGUS_MAC_SNAPSHOT"], !path.isEmpty else { return }
+        let delay = Double(env["ARGUS_MAC_SNAPSHOT_DELAY"] ?? "") ?? 5
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            let window = NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }
+            if let view = window?.contentView?.superview ?? window?.contentView,
+               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                do {
+                    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                } catch {
+                    FileHandle.standardError.write(Data("snapshot write failed: \(error)\n".utf8))
+                }
+            } else {
+                FileHandle.standardError.write(Data("snapshot: no window among \(NSApp.windows.count)\n".utf8))
+            }
+            NSApp.terminate(nil)
         }
     }
 

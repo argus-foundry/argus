@@ -39,8 +39,14 @@ public struct ArgusClient: Sendable {
         guard var comps = URLComponents(url: config.baseURL, resolvingAgainstBaseURL: false) else {
             throw ArgusError.invalidResponse("invalid base URL: \(config.baseURL.absoluteString)")
         }
-        let base = comps.path == "/" ? "" : comps.path
-        comps.path = base + path
+        let base = comps.percentEncodedPath == "/" ? "" : comps.percentEncodedPath
+        // Paths arrive with components already escaped by pc(); assigning them to
+        // `path` would escape the `%` a second time.
+        if path.addingPercentEncoding(withAllowedCharacters: Self.encodedPathAllowed) == path {
+            comps.percentEncodedPath = base + path
+        } else {
+            comps.path = (comps.path == "/" ? "" : comps.path) + path
+        }
         if !query.isEmpty {
             comps.queryItems = query
         }
@@ -61,6 +67,8 @@ public struct ArgusClient: Sendable {
     }
 
     func pc(_ component: String) -> String { Self.pc(component) }
+
+    private static let encodedPathAllowed = CharacterSet.urlPathAllowed.union(CharacterSet(charactersIn: "%"))
 
     func makeRequest(method: String, path: String, query: [URLQueryItem] = [],
                      body: Data? = nil, contentType: String? = nil) throws -> URLRequest {

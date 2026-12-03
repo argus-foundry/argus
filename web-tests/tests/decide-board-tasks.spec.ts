@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { signalBoardChange, test } from './decide-stream-fixture';
 
 const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
 const origin = 'http://decide.test';
@@ -45,6 +46,9 @@ async function setup(page: Page, { focus = '', holdHistory = Promise.resolve(), 
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/decide') return route.fulfill({ contentType: 'text/html', body: shell });
+    if (['/vendor/local-paths.js', '/vendor/local-paths.css'].includes(url.pathname)) {
+      return route.fulfill({ path: resolve(__dirname, '../../internal/api/static', '.' + url.pathname) });
+    }
     if (url.pathname.endsWith('/decision-session')) return route.fulfill({ json: { session: 'board-session', initial_role_id: 1 } });
     expect(route.request().headers().authorization).toBe('Bearer board-session');
     if (url.pathname.endsWith('/decision-navigation')) return route.fulfill({ json: { roles: [
@@ -180,8 +184,7 @@ test('evidence refresh and scoped finished history remain readable at phone widt
 
   const refreshed = { ...stale, task: { ...stale.task, evidence: { ...stale.task.evidence, role_status: 'done' } } };
   setTasks([ready, refreshed, blocked, deferred]);
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await signalBoardChange(page);
   await expect(evidence).toBeVisible();
   await expect(evidence).toContainText('Role status · done');
   await expect(page.locator('#tally')).toContainText('1 queued');
@@ -192,8 +195,7 @@ test('evidence refresh and scoped finished history remain readable at phone widt
   await toggle.click();
   await expect(history.locator('summary strong')).toHaveText(['Transferred release', 'Old release']);
   await expect(page.locator('#decision-15')).toHaveCount(1);
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await signalBoardChange(page);
   await expect(history.locator('summary strong')).toHaveText(['Later onboarding', 'Transferred release', 'Old release']);
   await expect(page.locator('#decision-15')).toHaveCount(1);
 });

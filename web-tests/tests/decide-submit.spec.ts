@@ -1,4 +1,5 @@
-import {test,expect,Page} from '@playwright/test';
+import {expect,Page} from '@playwright/test';
+import { test } from './decide-stream-fixture';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 const shell=readFileSync(resolve(__dirname,'../../internal/api/static/decide.html'),'utf8');

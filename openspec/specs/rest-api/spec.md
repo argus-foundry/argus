@@ -1711,6 +1711,20 @@ The retry-safe FYI actions endpoint SHALL accept `comment` with a non-whitespace
 - **WHEN** a new work comment targets an already-resolved action or todo
 - **THEN** the response is invalid with the resolved item and no new feedback delivery.
 
+### Requirement: Scoped Decide change notifications
+
+The daemon SHALL offer a same-origin Decide SSE endpoint using the existing event bus and rail-board bearer-session scope. The endpoint SHALL emit payload-free invalidations after connection and on committed board changes, and close when the session expires. Scoped navigation and mixed-item reads SHALL continue to enforce current board visibility.
+
+#### Scenario: Board change signal
+
+- **WHEN** an authenticated Decide client is connected and an item is committed
+- **THEN** it receives a change signal carrying no role or item data and can load the latest authorized snapshot
+
+#### Scenario: Scoped access
+
+- **WHEN** a client uses a Decide session
+- **THEN** it can open the Decide stream and remains denied on the general event stream
+
 ### Requirement: Board task read fields and scope
 
 Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a `task` object for Tasks. The object SHALL include `state`, `effective_state`, `state_detail` when they differ, optional `blocker` with kind and detail, optional `work_link` with kind and ID, optional authored `pr_url`, `allow_no_ci` and `evidence` with link availability, role/node statuses and tracked PR URL, source, state, draft flag, head SHA, CI classification, observation timestamp, freshness and `no_ci_override_active` where applicable. Other kinds SHALL omit `task`. Role-scoped history SHALL honor `include_resolved=true` under existing credentials. Decide sessions SHALL retain existing exact route and rail-role scope. On `GET /api/hera/roles/{role_id}/board/decide-items`, `include_finished_tasks=true` SHALL include the authorized role's resolved Tasks with their outcomes and notes. Default reads SHALL exclude them. Opting in SHALL leave open counts unchanged and SHALL NOT include historical rows from other kinds. Human board mutation routes SHALL reject Task targets under all credential classes.

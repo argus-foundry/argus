@@ -91,9 +91,12 @@
 
 ## Board decisions
 
+- **Check the Tasks board enable switch before applying a per-task visibility override.** Keep the saved display mode and session overrides so they take effect again when the panel is re-enabled. Hera focus-mode layout still reads the display mode independently.
+
 - **Board Left/Right are rebindable navigation exceptions; preserve navigation modifiers in keymap lookup.** Modified arrows still traverse panes. Arrival detection and title attention use the complete snapshot, while commands use the visible tab. An explicit ctrl+g opens the target item's kind tab.
 
 - **The board’s `o` opens the coordinator’s complete decision round without acknowledging or changing the board selection.** Resolve it through `hera_board.decide`; `d` suggests dismissal and `a` conflicts with the rail archive mnemonic, so neither is the default.
+- **Resolve `hera_board.decide` in the focused Tasks board after agent-terminal and modal focus have been routed.** The Tasks palette and board share the existing Decide launch method and selected-item handling.
 - **Board `x` clears by kind: dismiss FYI/decision, complete action/todo as done, or retain resident approval review-and-deny.** Completion uses `FYIHeraBoardItems` with the visible `expected_updated_at` off the UI thread; todo dropping remains on web Decide. The retired `hera_board.done` override is silently ignored by the keymap's unknown-action handling; command contents never enter logs.
 - **Board attention uses the shared `BoardAttention` predicate.** Every Task stays quiet, including a Task blocked on Aaron. Use the predicate for the title, resident auto-show and attention jumps even while Tasks is visible.
 

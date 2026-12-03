@@ -79,6 +79,11 @@ func (s *decisionStore) mint(role int64, session bool) (string, time.Time, error
 	return plain, expires, nil
 }
 func (s *decisionStore) lookup(plain string, consume bool) (int64, bool) {
+	entry, ok := s.credential(plain, consume)
+	return entry.role, ok
+}
+
+func (s *decisionStore) credential(plain string, consume bool) (decisionCredential, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweep(s.clock())
@@ -88,10 +93,10 @@ func (s *decisionStore) lookup(plain string, consume bool) (int64, bool) {
 			if consume {
 				s.entries = append(s.entries[:n], s.entries[n+1:]...)
 			}
-			return e.role, true
+			return e, true
 		}
 	}
-	return 0, false
+	return decisionCredential{}, false
 }
 
 // This branch precedes the ordinary auth middleware, including its public-path
