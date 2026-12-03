@@ -1,8 +1,7 @@
 import {expect,Page} from '@playwright/test';
-import { test } from './decide-stream-fixture';
-import {readFileSync,mkdirSync} from 'node:fs';
+import { test, serveDecideShell } from './decide-stream-fixture';
+import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
-const shell=readFileSync(resolve(__dirname,'../../internal/api/static/decide.html'),'utf8');
 const rev='2026-11-20T00:00:00Z';
 const item=(id:number,kind='decision',role_id=1)=>({id,role_id,kind,updated_at:rev,subject:'Item '+id,body:'A human response is needed.',...(kind==='decision'?{structured:{options:[{id:'yes',label:'Go ahead'}]}}:{})});
 async function setup(page:Page,items:any[],failures:Record<number,string>={}){
@@ -10,7 +9,7 @@ async function setup(page:Page,items:any[],failures:Record<number,string>={}){
  await page.addInitScript(()=>{window.close=()=>{(window as any).closedBySubmit=true;};Object.defineProperty(navigator,'clipboard',{value:{writeText:async(t:string)=>{(window as any).copied=t;}}});});
  await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path==='/decide')return serveDecideShell(route);
   if(path.endsWith('decision-session'))return route.fulfill({json:{session:'test',initial_role_id:1}});
   if(path.endsWith('decision-navigation'))return route.fulfill({json:{roles:[1,2].filter(role=>role!==2||!invisible).map(role=>({role_id:role,orchestrator:role===1?'Current board':'Other board',coordinator:'coord',...Object.fromEntries(['decision','fyi','action','todo'].map((kind,n)=>[['decisions','fyis','actions','todos'][n],items.filter(i=>i.role_id===role&&i.kind===kind&&!i.resolved).length]))}))}});
   const role=Number(path.match(/roles\/(\d+)/)?.[1]);
@@ -31,7 +30,10 @@ async function setup(page:Page,items:any[],failures:Record<number,string>={}){
  await page.goto('http://decide.test/decide?role=1#t=launch');await expect(page.locator('#decision-'+items[0].id)).toBeVisible();
  return {sends};
 }
-async function choose(page:Page,id:number){await page.locator('#decision-'+id+' input[value=yes]').click();}
+async function choose(page:Page,id:number){
+ await page.locator('#decision-'+id+' input[value=yes]').click();
+ await expect(page.locator('body')).not.toHaveAttribute('data-answering','');
+}
 async function board(page:Page,role:number){if((page.viewportSize()?.width||0)<700){await page.locator('#drawer-trigger').click();await page.locator('#phone-nav [data-role="'+role+'"]').click();}else await page.locator('#desktop-nav [data-role="'+role+'"]').click();}
 async function shot(page:Page,name:string,project:string){await expect(page.locator('.submit-note')).toBeVisible();const folder=process.env.DECIDE_SCREENSHOT_DIR||resolve(__dirname,'../test-results/decide-submit-screenshots');mkdirSync(folder,{recursive:true});await page.screenshot({path:folder+'/'+'after'+'-'+name+'-'+project+'.png',fullPage:true});}
 for(const left of ['none','same','other'])test('accepted responses stay on board with '+left+' remaining',async({page},info)=>{

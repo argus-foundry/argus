@@ -24,7 +24,7 @@
 /* Base */
 [hidden] { display: none !important; }
 * { box-sizing: border-box; }
-body { isolation: isolate; margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--body); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+body { isolation: isolate; margin: 0; overflow-x: clip; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--body); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
 body::after { content: ""; position: fixed; inset: -20%; z-index: -1; pointer-events: none;
   background: radial-gradient(40% 35% at 18% 12%, rgba(124,58,237,.42), transparent 70%), radial-gradient(35% 30% at 85% 5%, rgba(6,182,212,.32), transparent 70%), radial-gradient(45% 40% at 60% 100%, rgba(219,39,119,.22), transparent 70%);
   filter: blur(30px); animation: aurora 26s ease-in-out infinite alternate; }
@@ -66,6 +66,20 @@ h2 { font-size: 16px; line-height: 1.3; font-weight: 620; }
 
 .tally { font: 500 12px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.04); }
 .tally[data-queued="true"] { color: var(--accent-ink); border-color: rgba(167,139,250,.5); background: var(--accent-soft); box-shadow: 0 0 18px -4px var(--accent); }
+.decide-progress { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; color: var(--ink-2); font: 600 13px/1.4 var(--body); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.decide-progress[hidden] { display: none; }
+.progress-arrow, .progress-dot { display: grid; place-items: center; flex: none; padding: 0; color: inherit; cursor: pointer; }
+.progress-arrow { width: 30px; height: 30px; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgba(255,255,255,.04); font: 600 20px/1 var(--body); }
+.progress-arrow:disabled { opacity: .35; cursor: default; }
+.progress-arrow:focus-visible, .progress-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.progress-dots { display: flex; min-width: 0; overflow: auto; scrollbar-width: none; }
+.progress-dot { width: 24px; height: 28px; border: 0; border-radius: 50%; background: none; }
+.progress-dot::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,.17); }
+.progress-dot[data-state="done"]::before { background: var(--grad); box-shadow: 0 0 8px rgba(129,140,248,.8); }
+.progress-dot[aria-current="step"]::before { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 10px var(--accent); }
+.roll { display: inline-grid; grid-template-areas: "value"; overflow: hidden; vertical-align: bottom; }
+.roll > * { grid-area: value; }
+.roll-out::before { content: attr(data-value); }
 .bar-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
 .icon-btn { width: 32px; padding: 0; font: 600 14px var(--body); }
@@ -196,19 +210,30 @@ section.decision h2 { font-size: 21px; letter-spacing: -.015em; }
 .opt.other:has(input:checked) { border-style: solid; background: var(--accent-soft); }
 
 .hero-stat { display: grid; grid-template-columns: auto auto auto auto; justify-content: start; align-items: baseline; gap: 6px 10px; margin-top: 18px; }
-.hero-stat span { font: 600 11px var(--body); text-transform: uppercase; letter-spacing: .14em; color: var(--muted); }
+.hero-stat > span { font: 600 11px var(--body); text-transform: uppercase; letter-spacing: .14em; color: var(--muted); }
 .hero-stat b.q { margin-left: 22px; background: none; color: var(--ink-2); }
-.hero-stat b { font: 700 40px/1 var(--display); letter-spacing: -.03em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-stat b { font: 700 40px/1.08 var(--display); letter-spacing: -.03em; }
+.hero-stat b:not(.q) > span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 /* Folded (answered) items: one line, click to reopen */
-section.decision.collapsed { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 8px 10px 8px 14px; min-height: 44px; border-radius: var(--r); background: rgba(255,255,255,.03); box-shadow: none; cursor: pointer; animation: fold-in .22s ease-out; backdrop-filter: blur(12px); }
+section.decision.collapsed { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 8px 10px 8px 14px; min-height: 44px; border-radius: var(--r); background: rgba(255,255,255,.03); box-shadow: none; cursor: pointer; backdrop-filter: blur(12px); }
 section.decision.collapsed:hover { background: rgba(255,255,255,.06); border-color: var(--line-strong); }
 section.decision.collapsed.kb-active, section.decision.collapsed.focused { background: linear-gradient(#151327, #151327) padding-box, conic-gradient(from var(--spin), #a78bfa, #818cf8, #22d3ee, #9ddcff, #a78bfa) border-box; border-color: transparent; animation: border-spin 7s linear infinite; }
 section.decision.collapsed::after { display: none; }
 .fold-check { display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%; background: var(--grad); color: #08061a; font: 700 11px/1 var(--body); box-shadow: 0 0 14px rgba(129,140,248,.8); }
+.fold-check svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .fold-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-weight: 500; }
 .fold-answer { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 9px; border-radius: 999px; background: rgba(167,139,250,.14); color: #ddd6fe; font: 600 12px/1.3 var(--body); box-shadow: inset 0 0 0 1px rgba(167,139,250,.3); }
 .fold-undo { min-height: 26px !important; padding: 0 8px !important; font-size: 12px !important; }
-@keyframes fold-in { from { opacity: .4; transform: scaleY(.9); } to { opacity: 1; transform: none; } }
+section.decision.waiting { opacity: .5; transform: scale(.985); filter: saturate(.55); cursor: pointer; }
+section.decision.waiting:hover { opacity: .72; }
+.answer-ripple { position: absolute; width: 24px; height: 24px; margin: -12px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(196,181,253,.55), rgba(34,211,238,.18) 60%, transparent 70%); }
+.opt.locking-in { overflow: hidden; }
+.fold-flight { position: absolute; z-index: 19; pointer-events: none; background: #281e50; }
+.next-tag { position: absolute; top: -11px; left: 18px; z-index: 2; padding: 3px 10px; border-radius: 999px; background: var(--grad); color: #0b0716; font: 700 11px/1.3 var(--body); box-shadow: 0 0 22px -2px rgba(129,140,248,.9); pointer-events: none; }
+.handoff-ring { position: absolute; inset: -1px; border: 2px solid var(--accent-ink); border-radius: inherit; pointer-events: none; }
+.handoff-sweep { position: absolute; top: -1px; left: 0; width: 34%; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #9ddcff, #fff, #c4b5fd, transparent); filter: drop-shadow(0 0 6px #9ddcff); pointer-events: none; }
+.handoff-shine { background: linear-gradient(100deg, var(--ink) 38%, #c4b5fd 46%, #9ddcff 52%, var(--ink) 60%); background-size: 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; }
+body[data-answering] #main { overflow-anchor: none; }
 /* Note, item actions */
 .note { display: grid; gap: 6px; }
 .note label { font: 600 12px var(--body); color: var(--muted); }
@@ -310,7 +335,10 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 @media (min-width: 1400px) { .page-layout { --rail-width: 408px; } }
 @media (max-width: 1100px) { .page-layout { --annotation-width: 270px; } .board-column > .wrap { padding-inline: 20px; } }
 @media (max-width: 850px) {
-  .page-layout, body.panel-open .page-layout { display: block; }
+  :root { padding-block-end: 0; }
+  body:has(#board-scroll) { display: flex; flex-direction: column; height: calc(100dvh - env(safe-area-inset-top, 0px)); }
+  .bar, .queue { position: static; flex: none; }
+  .page-layout, body.panel-open .page-layout { display: block; flex: 1; min-height: 0; overflow: auto; overscroll-behavior-y: contain; }
   #rail, #annotation-panel { display: none !important; }
   .phone-trigger { display: flex; justify-content: space-between; width: calc(100% - 24px); margin: 10px 12px 0; }
   .board-column > .wrap, .wrap { padding-inline: 12px; }
@@ -335,12 +363,24 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
   .toolbar .spacer { display: none; }
   .toolbar { position: static; box-shadow: none; }
   .tabs { width: 100%; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .tabs .btn { flex: 1 0 auto; min-height: 36px; padding: 0 8px; gap: 5px; }
+  .tabs .btn { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 0 6px; gap: 4px; }
   .trade { grid-template-columns: 68px minmax(0, 1fr); }
   .keys { grid-template-columns: 1fr; }
 }
+@media (max-width: 600px) {
+  body:has(.decide-progress:not([hidden])) { --bar-h: 88px; }
+  .bar:has(.decide-progress:not([hidden])) { background: #0c0b16; }
+  body:has(.decide-progress:not([hidden])) .toolbar { position: sticky; top: 0; background: #0c0b16; }
+  .bar-in:has(.decide-progress:not([hidden])) { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: 46px 1fr; gap: 0 10px; }
+  .bar-in .tally { justify-self: start; }
+  .bar-tools { grid-column: 3; grid-row: 1; }
+  .decide-progress { grid-column: 1 / -1; grid-row: 2; margin: 0; }
+}
 @media (hover: none) { #tip { display: none; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  section.decision.waiting { transform: none; }
+}
 .task-list{margin-block:16px}.task-group{display:grid;gap:6px;margin-block:16px}.task-group h2{font:600 13px var(--mono);color:var(--muted);margin-bottom:2px}
 .task-card{background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere;scroll-margin-block:80px 135px}
 .task-card.focused{padding-inline:0;border-color:var(--accent);background:var(--accent-soft)}
@@ -354,15 +394,21 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 </style>
 </head>
 <body>
-<header class="bar"><div class="wrap bar-in"><span class="brand"><span class="brand-mark" aria-hidden="true">A</span><span>Argus</span></span><span class="tally" id="tally" aria-live="polite" data-tip="Responses queued in this browser. Nothing is sent until you submit.">Loading boards…</span><div class="bar-tools"><button class="btn ghost icon-btn help-trigger" id="help-open" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-keys="?">?</button></div></div></header>
-<button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button>
-<div class="page-layout"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
+<header class="bar"><div class="wrap bar-in"><span class="brand"><span class="brand-mark" aria-hidden="true">A</span><span>Argus</span></span><span class="tally" id="tally" aria-live="polite" data-tip="Responses queued in this browser. Nothing is sent until you submit.">Loading boards…</span>
+<nav id="decide-progress" class="decide-progress" aria-label="Item progress" hidden>
+  <button id="decide-prev" class="progress-arrow" type="button" aria-label="Previous item" data-tip="Previous item" data-keys="K">‹</button>
+  <span id="decide-position" class="roll" aria-live="polite"></span>
+  <button id="decide-next" class="progress-arrow" type="button" aria-label="Next item" data-tip="Next item" data-keys="J">›</button>
+  <div id="decide-dots" class="progress-dots"></div>
+</nav>
+<div class="bar-tools"><button class="btn ghost icon-btn help-trigger" id="help-open" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-keys="?">?</button></div></div></header>
+<div class="page-layout" id="board-scroll"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
 <footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button></div><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
 <dialog id="drawer"><div class="drawer-head"><h2>Coordinators</h2><button class="btn" id="drawer-close">Close</button></div><nav id="phone-nav" aria-label="Choose coordinator"></nav></dialog>
 <div id="selection-toolbar" role="toolbar" aria-label="Annotate selected text" hidden></div><dialog id="annotation-sheet" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">Annotations</h2><button class="btn" id="sheet-close">Close</button></div><div id="sheet-content"></div></dialog>
 <dialog id="shortcuts" aria-labelledby="shortcuts-title"><div class="sheet-head"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button class="btn ghost" id="shortcuts-close">Close</button></div><div class="keys">
 <h3>Move around</h3>
-<div><span>Next / previous item</span><span><kbd>J</kbd><kbd>K</kbd></span></div><div><span>Next / previous tab with items</span><span><kbd>]</kbd><kbd>[</kbd></span></div>
+<div><span>J goes next. K goes back.</span><span><kbd>J</kbd><kbd>K</kbd></span></div><div><span>Next / previous tab with items</span><span><kbd>]</kbd><kbd>[</kbd></span></div>
 <div><span>Next / previous coordinator</span><span><kbd>⌘</kbd><kbd>↓</kbd><kbd>↑</kbd></span></div><div><span>Next / previous tab with items</span><span><kbd>⌘</kbd><kbd>←</kbd><kbd>→</kbd></span></div>
 <h3>Respond to the selected item</h3>
 <div><span>Pick option or action 1–9</span><span><kbd>1</kbd>…<kbd>9</kbd></span></div><div><span>Take the recommendation</span><span><kbd>R</kbd></span></div>
@@ -376,6 +422,7 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 <div><span>Submit &amp; close</span><span><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↵</kbd></span></div><div><span>This list</span><span><kbd>?</kbd></span></div>
 </div></dialog>
 <div id="tip" role="tooltip" aria-hidden="true"></div>
+<template id="receipt-check"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.6 3.6" pathLength="1" /></svg></template>
 <script src="/vendor/local-paths.js"></script>
 <script id="decision-logic">
 globalThis.BoardDecisions = (() => {
@@ -521,10 +568,16 @@ globalThis.BoardDecisions = (() => {
   const acceptedCounts={answers:0,comments:0,dismissals:0,completions:0,starts:0};
   let submitNotice=null;
   let pendingLaunch=null;
+  let answering=false,answerPoint=null,arrival=null;
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  const motionEase='cubic-bezier(.2,.8,.2,1)',springEase='cubic-bezier(.34,1.56,.64,1)';
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   function clearNotice(){submitNotice=null;document.querySelector('.submit-note')?.remove();}
   const key=(role,id)=>`${role}:${id}`,base=role=>`/api/hera/roles/${role}/board`;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn,cls='btn')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
+  const phoneLayout=matchMedia('(max-width: 850px)');
+  const boardScroller=()=>phoneLayout.matches?$('board-scroll'):document.scrollingElement;
   const fmt=(tag,cls,text,localPaths)=>{const n=el(tag,cls);L.inline(n,String(text||''),document,localPaths);return n;};
   const pathText=(tag,text)=>{const n=el(tag);if(globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(n,text);else n.textContent=text||'';return n;};
   const queued=()=>Object.values(records).filter(r=>r.draft.sent||!r.closed&&!r.recovery&&(r.draft.choice||r.draft.action));
@@ -701,8 +754,9 @@ globalThis.BoardDecisions = (() => {
     const q=queued(),invalid=q.some(r=>!ready(r));
     const boards=new Set(q.map(r=>r.role)).size;
     $('tally').textContent=`${q.length} queued · ${boards} ${boards===1?'board':'boards'}`;$('tally').dataset.queued=String(!!q.length);
-    $('submit').disabled=busy||expired||!q.length||invalid;
-    $('review').disabled=busy;
+    $('submit').disabled=busy||answering||expired||!q.length||invalid;
+    $('review').disabled=busy||answering;
+    $('copy').disabled=answering;
     $('submit-close').disabled=$('submit').disabled;
     $('submit').querySelector('.label').textContent=busy?'Sending…':'Submit';
     $('submit-close').querySelector('.label').textContent=busy?'Sending…':'Submit & close';
@@ -724,7 +778,10 @@ globalThis.BoardDecisions = (() => {
     const row=rowFor(selected),hero=document.querySelector('.hero-stat');
     if(!row||!hero)return;
     const left=liveTotal(row),count=queued().filter(r=>r.role===selected).length;
-    hero.replaceChildren(el('b','',String(left)),el('span','',left===1?'item left':'items left'),el('b','q',String(count)),el('span','','queued'));
+    if(!hero.firstChild)hero.append(el('b','roll'),el('span'),el('b','q roll'),el('span','','queued'));
+    const [remaining,label,queuedCount]=hero.children;
+    roll(remaining,String(left));roll(queuedCount,String(count));
+    label.textContent=left===1?'item left':'items left';
     hero.setAttribute('aria-label',`${left} ${left===1?'item':'items'} left, ${count} queued`);
     for(const kind of L.TABS){
       const b=document.querySelector(`[data-tab="${kind}"]`),n=countOf(row,kind);
@@ -801,9 +858,10 @@ globalThis.BoardDecisions = (() => {
     }
   }
   function browse(role,kind){
-    if(busy)return;
+    if(busy||answering)return;
+    clearArrival();
     clearNotice();selectBoard(role);tab=kind;kbKey='';expandedKey='';panelPinned=false;
-    screen='browse';render();window.scrollTo(0,0);
+    screen='browse';render();boardScroller().scrollTo(0,0);
   }
   function visit(role){browse(role,tab);}
   const TASK_STATE={ready_to_release:'Ready to release',in_progress:'In progress',blocked:'Blocked',pending:'Pending',deferred:'Deferred'};
@@ -940,7 +998,10 @@ globalThis.BoardDecisions = (() => {
       subject.textContent=subject.textContent;
       const kind=el('span','kind');
       kind.append(el('span','fold-kind',KIND_LABEL[i.kind]||'Decision'),` #${i.id}`);
-      card.append(el('span','fold-check','✓'),kind,subject,el('span','fold-answer',answer+((d.note||'').trim()||anns(r).length?' · with note':'')),undo);
+      const check=el('span','fold-check');
+      check.setAttribute('aria-hidden','true');
+      check.append($('receipt-check').content.cloneNode(true));
+      card.append(check,kind,subject,el('span','fold-answer',answer+((d.note||'').trim()||anns(r).length?' · with note':'')),undo);
       main.append(card);return;
     }
     card.dataset.key=k;card.dataset.queued=String(!!(d.choice||d.action));card.tabIndex=-1;
@@ -994,7 +1055,7 @@ globalThis.BoardDecisions = (() => {
         input.type='radio';input.name=`choice-${i.id}`;input.value=o.id;input.setAttribute('aria-label',o.label);input.checked=d.choice===o.id;input.disabled=locked;
         input.onchange=()=>{
           d.choice=o.id;delete r.previousChoice;card.querySelector('.previous-response')?.remove();changed();
-          if(foldable(r))settle(r);
+          if(foldable(r))settle(r,label,label.querySelector('.opt-label'));
           else if(o.id==='other')text.focus();
         };
         const ob=el('div','opt-body'),head=el('div','opt-head');head.append(o.id==='other'?el('span','opt-label',o.label):selectable(r,`options.${o.id}.label`,fmt('span','opt-label',o.label,true)));ob.append(head);
@@ -1090,6 +1151,7 @@ globalThis.BoardDecisions = (() => {
     if(finished)return;
     if(screen==='browse'&&tab==='task')changed=null;
     if(!changed)toolbar.hidden=true;
+    const previousHero=$('main').querySelector('.hero-stat');
     const main=changed?document.createDocumentFragment():$('main');
     main.replaceChildren();drawNav();
     if(screen==='review')renderReview(main);
@@ -1098,7 +1160,8 @@ globalThis.BoardDecisions = (() => {
       if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Boards with open items will appear here.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
       else {
         lede.append(el('p','eyebrow',row.owner_kind==='task'?'Task':row.coordinator),el('h1','',boardName(row)),el('p','subtle','Pick responses to queue. Anything you leave alone stays open.'));
-        const stat=el('div','hero-stat');stat.setAttribute('role','status');lede.append(stat);
+        const stat=previousHero?.dataset.board===String(selected)?previousHero:el('div','hero-stat');
+        stat.dataset.board=String(selected);stat.setAttribute('role','status');lede.append(stat);
         const visible=Object.values(records).filter(r=>r.role===selected&&(!r.closed||r.elsewhere)&&!r.unavailable&&(showDeferred||!r.item.deferred_at)&&r.item.kind===tab);
         visible.sort((a,b)=>cardOrder.get(key(a.role,a.item.id))-cardOrder.get(key(b.role,b.item.id)));
         const bar=el('div','toolbar'),tabs=el('div','tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Board items');
@@ -1118,6 +1181,7 @@ globalThis.BoardDecisions = (() => {
     updateBoardCounts();update();paintHighlights(retained);
     if(!changed||!composer)renderPanel();
     applyKb(false);
+    paintArrival(activeCard());
   }
   function renderResponses(main,row,bar,visible){
     const parked=Object.values(records).filter(r=>r.role===selected&&!r.closed&&!r.unavailable&&r.item.deferred_at).length;const visibility=button(`${showDeferred?'Hide':'Show'} deferred (${parked})`,()=>{showDeferred=!showDeferred;render();},'btn ghost');visibility.setAttribute('aria-pressed',String(showDeferred));visibility.dataset.tip='Deferred items are parked, not answered';visibility.dataset.keys='D';visibility.dataset.act='deferred';bar.append(visibility);
@@ -1165,7 +1229,7 @@ globalThis.BoardDecisions = (() => {
     const controls=root?[...root.querySelectorAll(selector)]:[];
     const index=controls.indexOf(focused);
     const caret=typeof focused?.selectionStart==='number'?[focused.selectionStart,focused.selectionEnd,focused.selectionDirection]:null;
-    const offsets=[$('rail'),$('drawer'),$('annotation-panel'),$('sheet-content'),document.scrollingElement]
+    const offsets=[$('rail'),$('drawer'),$('annotation-panel'),$('sheet-content'),boardScroller()]
       .map(node=>[node,node.scrollLeft,node.scrollTop]);
     renderUpdate();
     if(focused&&!focused.isConnected){
@@ -1177,7 +1241,8 @@ globalThis.BoardDecisions = (() => {
         ||(action&&updatedRoot?.querySelector(attr('act',action)))
         ||(field&&updatedRoot?.querySelector(attr('field',field)))
         ||(focused.type==='radio'&&updatedRoot?.querySelector(`input[value="${CSS.escape(focused.value)}"]`))
-        ||(index>=0&&updatedRoot?.querySelectorAll(selector)[index])||updatedRoot;
+        ||(index>=0&&updatedRoot?.querySelectorAll(selector)[index])||updatedRoot
+        ||(root?.classList.contains('decision')&&activeCard());
       restoringFocus=true;
       replacement?.focus({preventScroll:true});
       restoringFocus=false;
@@ -1283,7 +1348,7 @@ globalThis.BoardDecisions = (() => {
     const main=el('main','wrap');main.tabIndex=-1;const section=el('section','confirmation');section.append(el('h1','','Actions sent — you can close this tab'),el('p','intro',`${acceptedCounts.answers} answers · ${acceptedCounts.comments} comments · ${acceptedCounts.dismissals} dismissals · ${acceptedCounts.completions} completions`+(acceptedCounts.starts?` · ${acceptedCounts.starts} started`:'')),returnLink());main.append(section);document.body.replaceChildren(main);main.focus();
   }
   async function submit(closeAfter=false){
-    if(busy||expired||finished)return;
+    if(busy||answering||expired||finished)return;
     const q=queued();if(!q.length||q.some(r=>!ready(r)))return;
     busy=true;generation++;expandedKey='';render();
     let failed=false;const roundRole=selected,roundTab=tab;let failureCount=0,roundConfirmed=0;
@@ -1328,13 +1393,13 @@ globalThis.BoardDecisions = (() => {
     try{const next=await snapshot();reconcile(next);}catch(e){refreshError='Board refresh failed: '+e.message;}
     busy=false;
     submitNotice={role:roundRole,tab:roundTab,sent:roundConfirmed,failed:failureCount};
-    message(refreshError);render();window.scrollTo(0,0);applyPendingLaunch();scheduleRefresh();
+    message(refreshError);render();boardScroller().scrollTo(0,0);applyPendingLaunch();scheduleRefresh();
   }
   function closeDrawer(){$('drawer').close();$('drawer-trigger').focus();}
   $('drawer-trigger').onclick=()=>{$('drawer').showModal();};$('drawer-close').onclick=closeDrawer;$('drawer').addEventListener('cancel',e=>{e.preventDefault();closeDrawer();});
   $('drawer').addEventListener('keydown',e=>{if(e.key!=='Tab')return;const nodes=[...$('drawer').querySelectorAll('button')],first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
   let touch=null;$('main').addEventListener('touchstart',e=>{touch=e.touches.length===1&&!L.editable(e.target)&&!e.target.closest('button,a,label,input,textarea,select,[data-field],mark,[role="button"],[role="tab"]')?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;},{passive:true});
-  $('main').addEventListener('touchend',e=>{const start=touch;touch=null;if(!start||!e.changedTouches.length||busy||screen!=='browse'||getSelection()?.toString())return;const dx=e.changedTouches[0].clientX-start.x,dy=e.changedTouches[0].clientY-start.y;if(Math.abs(dx)>65&&Math.abs(dx)>Math.abs(dy)*1.5)browse(selected,L.adjacent(tab,dx));},{passive:true});
+  $('main').addEventListener('touchend',e=>{const start=touch;touch=null;if(!start||!e.changedTouches.length||busy||answering||screen!=='browse'||getSelection()?.toString())return;const dx=e.changedTouches[0].clientX-start.x,dy=e.changedTouches[0].clientY-start.y;if(Math.abs(dx)>65&&Math.abs(dx)>Math.abs(dy)*1.5)browse(selected,L.adjacent(tab,dx));},{passive:true});
   $('main').addEventListener('input',clearNotice);
   $('main').addEventListener('change',clearNotice);
   $('main').addEventListener('click',e=>{if(e.target.closest('.fyi-actions button,.options input,.clear,.annotation-card button')&&!busy)clearNotice();},true);
@@ -1344,18 +1409,18 @@ globalThis.BoardDecisions = (() => {
     try{await navigator.clipboard.writeText(text);if(!finished)$('summary').textContent='Responses copied.';}catch{if(finished)return;$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}
   };
   function scheduleRefresh(){
-    if(!refreshPending||refreshTimer||refreshing||busy||expired||finished||document.hidden)return;
+    if(!refreshPending||refreshTimer||refreshing||busy||answering||expired||finished||document.hidden)return;
     refreshTimer=setTimeout(refreshLive,60);
   }
   async function refreshLive(){
     refreshTimer=0;
-    if(busy||expired||finished||document.hidden)return;
+    if(busy||answering||expired||finished||document.hidden)return;
     refreshPending=false;refreshing=true;
     const epoch=generation,watcher=liveConnection;
     try{
       const next=await snapshot();
       if(expired||finished||watcher!==liveConnection)return;
-      if(busy||epoch!==generation){refreshPending=true;return;}
+      if(busy||answering||epoch!==generation){refreshPending=true;return;}
       reconcile(next,{live:true});
       $('updates').hidden=streamUp;
     }catch{
@@ -1411,15 +1476,151 @@ globalThis.BoardDecisions = (() => {
   // Keyboard layer: one active card (J/K), single-key actions on it, page-wide submit.
   const ACTION_LABEL={done:'Done',dropped:'Dropped',start:'Start it',comment:'Comment',dismiss:'Dismiss',comment_and_dismiss:'Comment and dismiss'};
   const TIPS={done:'Mark done. The coordinator is notified.',dropped:'Drop this todo. The coordinator is notified.',start:'Tell the coordinator to start this todo. It stays open.',comment:'Send your note. The FYI stays open.',dismiss:'Close silently. No message is sent.',comment_and_dismiss:'Send your note and close the FYI'};
-  const TAB_TIPS={decision:'Choices the coordinator needs from you',fyi:'Updates to acknowledge, comment on or dismiss',action:'Steps for you to run, then mark done',todo:'Work to start, finish or drop',task:'Coordinator-owned work and release evidence'};
-  // After a response is queued, fold its card and select the next unanswered one.
-  function settle(r){
-    const k=key(r.role,r.item.id),list=cards(),at=list.findIndex(c=>c.dataset.key===k);
-    const next=[...list.slice(at+1),...list.slice(0,at)].find(c=>!foldable(records[c.dataset.key]));
-    expandedKey='';kbKey=next?.dataset.key||k;
-    render();
-    activeCard()?.focus({preventScroll:true});
-    applyKb();
+  const TAB_TIPS={decision:'Choices the coordinator needs from you',fyi:'Updates to acknowledge, comment on or dismiss',action:'Steps for you to run, then mark done',todo:'Team work to start, finish or drop',task:'Coordinator-owned work and release evidence'};
+  const positionLabel=()=>tab==='decision'?'Question':KIND_LABEL[tab];
+  function roll(node,value){
+    const previous=node.querySelector('.roll-value')?.textContent;
+    if(value===previous)return;
+    const current=el('span','roll-value',value);
+    node.replaceChildren(current);
+    if(!previous)return;
+    if(reducedMotion.matches){current.animate([{opacity:.55},{opacity:1}],200);return;}
+    const old=el('span','roll-out');old.dataset.value=previous;old.setAttribute('aria-hidden','true');node.prepend(old);
+    old.animate([{transform:'none',opacity:1},{transform:'translateY(-100%)',opacity:0}],{duration:320,easing:motionEase}).onfinish=()=>old.remove();
+    current.animate([{transform:'translateY(100%)',opacity:0},{transform:'none',opacity:1}],{duration:360,easing:motionEase});
+  }
+  function updateProgress(list){
+    const progress=$('decide-progress'),dots=$('decide-dots'),at=list.findIndex(c=>c.dataset.key===kbKey);
+    progress.hidden=at<0;
+    if(at<0){$('decide-position').replaceChildren();dots.replaceChildren();return;}
+    $('decide-prev').disabled=at===0;$('decide-next').disabled=at===list.length-1;
+    roll($('decide-position'),`${positionLabel()} ${at+1} of ${list.length}`);
+    if(list.length!==dots.children.length||list.some((c,n)=>c.dataset.key!==dots.children[n].dataset.key)){
+      dots.replaceChildren(...list.map(c=>{
+        const dot=button('',()=>goToCard(c.dataset.key),'progress-dot');dot.dataset.key=c.dataset.key;
+        return dot;
+      }));
+    }
+    for(const [n,dot] of [...dots.children].entries()){
+      const r=records[dot.dataset.key],state=settles(r)||r.closed?'done':n===at?'current':'open';
+      dot.dataset.state=state;dot.setAttribute('aria-current',n===at?'step':'false');
+      dot.setAttribute('aria-label',`${positionLabel()} ${n+1} of ${list.length}, ${state}`);
+    }
+    const current=dots.children[at];
+    const left=current.offsetLeft-dots.offsetLeft;
+    if(left<dots.scrollLeft)dots.scrollLeft=left;
+    else if(left+current.offsetWidth>dots.scrollLeft+dots.clientWidth)dots.scrollLeft=left+current.offsetWidth-dots.clientWidth;
+  }
+  function clearArrival(){
+    const card=activeCard();
+    card?.querySelector('.next-tag')?.remove();
+    for(const animation of card?.getAnimations({subtree:true})||[])if(animation.id==='decide-arrival')animation.cancel();
+    card?.querySelectorAll('.handoff-ring, .handoff-sweep').forEach(node=>node.remove());
+    card?.querySelector('.handoff-shine')?.classList.remove('handoff-shine');
+    arrival=null;
+  }
+  function paintArrival(card,enter=false){
+    if(!card||arrival?.key!==card.dataset.key||card.querySelector('.next-tag'))return;
+    const remaining=arrival.until-performance.now();
+    if(remaining<=0)return;
+    const tag=el('span','next-tag',arrival.label);
+    tag.setAttribute('aria-hidden','true');card.append(tag);
+    const fade=Math.min(200,remaining);
+    tag.animate([{opacity:1},{opacity:0}],{duration:fade,delay:remaining-fade,fill:'forwards'}).onfinish=()=>tag.remove();
+    if(!enter)return;
+    if(reducedMotion.matches){card.animate([{opacity:.5},{opacity:1}],200);return;}
+    const animate=(node,frames,options)=>{const animation=node.animate(frames,options);animation.id='decide-arrival';return animation;};
+    animate(tag,[{transform:'translateY(8px) scale(.9)',opacity:0},{transform:'none',opacity:1}],{duration:340,delay:80,fill:'backwards',easing:springEase});
+    animate(card,[{transform:'translateY(16px) scale(.985)',opacity:.5,filter:'saturate(.55)'},{transform:'none',opacity:1,filter:'none'}],{duration:560,easing:motionEase});
+    const halo='0 0 0 1px rgba(167,139,250,.2), 0 0 60px -12px rgba(129,140,248,.7)';
+    animate(card,[{boxShadow:'0 0 0 0 transparent'},{boxShadow:'0 0 0 1px #a78bfa, 0 0 100px -6px #818cf8',offset:.55},{boxShadow:halo}],{duration:900,easing:motionEase});
+    const ring=el('span','handoff-ring'),sweep=el('span','handoff-sweep');card.append(ring,sweep);
+    animate(ring,[{transform:'none',opacity:.85},{transform:'scale(1.035,1.06)',opacity:0}],{duration:700,delay:180,fill:'both',easing:'ease-out'}).onfinish=()=>ring.remove();
+    animate(sweep,[{left:'0%',opacity:0},{opacity:1,offset:.2},{left:'66%',opacity:0}],{duration:800,delay:80,fill:'both',easing:motionEase}).onfinish=()=>sweep.remove();
+    const title=card.querySelector('h2, .fold-subject');
+    title.classList.add('handoff-shine');
+    animate(title,[{backgroundPosition:'100% 0'},{backgroundPosition:'0 0'}],{duration:1000,delay:220,fill:'both',easing:'ease-out'}).onfinish=()=>title.classList.remove('handoff-shine');
+  }
+  function lockIn(control){
+    const rect=control.getBoundingClientRect(),point=answerPoint?.control===control?answerPoint:null;
+    const ripple=el('span','answer-ripple');
+    ripple.style.left=(point?point.x-rect.left:rect.width/2)+'px';
+    ripple.style.top=(point?point.y-rect.top:rect.height/2)+'px';
+    control.classList.add('locking-in');control.append(ripple);
+    ripple.animate([{transform:'scale(0)',opacity:1},{transform:`scale(${Math.hypot(rect.width,rect.height)/12})`,opacity:0}],{duration:390,easing:'ease-out'}).onfinish=()=>ripple.remove();
+    control.animate([{transform:'none'},{transform:'scale(.985)'},{transform:'none'}],{duration:220,easing:motionEase});
+    for(const sibling of control.parentElement.children)if(sibling!==control)sibling.animate([{opacity:1},{opacity:.3}],{duration:180,fill:'forwards'});
+  }
+  function foldReceipt(card,height,source){
+    const finalHeight=card.offsetHeight,pill=card.querySelector('.fold-answer'),target=pill.getBoundingClientRect();
+    const check=card.querySelector('.fold-check');
+    // Invert the measured layout and animate back to the receipt's natural height.
+    card.style.overflow='hidden';
+    card.animate([{height:height+'px'},{height:finalHeight+'px'}],{duration:440,easing:motionEase}).onfinish=()=>card.style.removeProperty('overflow');
+    for(const child of card.children)child.animate([{opacity:0},{opacity:1}],{duration:200,delay:90,fill:'backwards'});
+    check.animate([{transform:'scale(.3)'},{transform:'scale(1)'}],{duration:380,delay:120,easing:springEase,fill:'backwards'});
+    check.querySelector('path').animate([{strokeDasharray:1,strokeDashoffset:1},{strokeDasharray:1,strokeDashoffset:0}],{duration:270,delay:200,fill:'both'});
+    if(source){
+      const flight=el('span','fold-answer fold-flight',source.text);
+      flight.setAttribute('aria-hidden','true');
+      const x=source.x-9,y=source.y-3;
+      Object.assign(flight.style,{left:x+'px',top:y+'px',maxWidth:Math.max(target.width,60)+'px'});
+      document.body.append(flight);
+      pill.style.opacity='0';
+      flight.animate([{opacity:0,transform:'none'},{opacity:1,offset:.18},{opacity:1,transform:`translate(${target.left+scrollX-x}px,${target.top+scrollY-y}px)`}],{duration:425,easing:'cubic-bezier(.5,0,.2,1)'}).onfinish=()=>{
+        flight.remove();pill.style.removeProperty('opacity');
+      };
+    }
+    return finalHeight;
+  }
+  function nextUnanswered(k){
+    const list=cards(),at=list.findIndex(c=>c.dataset.key===k);
+    return [...list.slice(at+1),...list.slice(0,at)].find(c=>{
+      const record=records[c.dataset.key];return !record.closed&&!foldable(record);
+    });
+  }
+  // The draft is already persisted. Keep measured card nodes stable until
+  // the fold and focus transfer finish, then resume live reconciliation.
+  async function settle(r,control,label){
+    const k=key(r.role,r.item.id),original=cards().find(c=>c.dataset.key===k);
+    if(answering||!original)return;
+    clearArrival();activateCard(k,false);
+    if(r.item.kind!=='decision'){
+      expandedKey='';kbKey=nextUnanswered(k)?.dataset.key||k;
+      render();activeCard()?.focus({preventScroll:true});applyKb();
+      return;
+    }
+    answering=true;document.body.dataset.answering='';
+    update();
+    const reduced=reducedMotion.matches;
+    try{
+      const rect=label?.getBoundingClientRect();
+      const source=rect&&{x:rect.left+scrollX,y:rect.top+scrollY,text:label.textContent};
+      if(!reduced){
+        if(control)lockIn(control);
+        for(const child of original.children)child.animate([{opacity:1},{opacity:0}],{duration:100,delay:120,fill:'forwards'});
+        await wait(220);
+      }
+      const firstHeight=original.offsetHeight;
+      expandedKey='';render();
+      const receipt=activeCard();
+      if(!receipt?.classList.contains('collapsed'))return;
+      receipt.focus({preventScroll:true});
+      const finalHeight=reduced?receipt.offsetHeight:foldReceipt(receipt,firstHeight,source);
+      if(reduced)receipt.animate([{opacity:.45},{opacity:1}],200);
+      else await wait(240);
+      const next=nextUnanswered(k),after=next&&(receipt.compareDocumentPosition(next)&Node.DOCUMENT_POSITION_FOLLOWING);
+      if(next)goToCard(next.dataset.key,{
+        forward:true,offset:after?receipt.offsetHeight-finalHeight:0,
+        headroom:receipt.nextElementSibling===next?finalHeight+12:0,
+      });
+      else receipt.scrollIntoView({block:'nearest'});
+      await wait(reduced?200:460);
+    }finally{
+      answering=false;delete document.body.dataset.answering;update();
+      if(pendingLaunch)applyPendingLaunch();
+      scheduleRefresh();
+    }
   }
   function clearResponse(r){
     clearNotice();r.draft=draft();forgetEdit(r);expandedKey='';
@@ -1428,7 +1629,17 @@ globalThis.BoardDecisions = (() => {
   function cards(){return [...document.querySelectorAll('#main .decision[data-key]')];}
   function activeCard(){return cards().find(c=>c.dataset.key===kbKey)||null;}
   function applyKb(scroll=true){
-    const list=cards();for(const c of list)c.classList.toggle('kb-active',c.dataset.key===kbKey);
+    const list=cards();
+    if(!list.some(c=>c.dataset.key===kbKey)){
+      const first=list.find(c=>!records[c.dataset.key].closed&&!foldable(records[c.dataset.key]))||list[0];
+      kbKey=first?.dataset.key||'';
+    }
+    for(const c of list){
+      const active=c.dataset.key===kbKey;
+      c.classList.toggle('kb-active',active);
+      c.classList.toggle('waiting',!active&&!records[c.dataset.key].closed&&!foldable(records[c.dataset.key]));
+    }
+    updateProgress(list);
     if(scroll)activeCard()?.scrollIntoView({block:'nearest'});
   }
   function refold(){
@@ -1440,35 +1651,68 @@ globalThis.BoardDecisions = (() => {
     renderCard(newCard,r);card.replaceWith(newCard);
   }
   function activateCard(key,fold=true){
+    if(key!==kbKey)clearArrival();
     if(fold&&expandedKey&&expandedKey!==key)refold();
     for(const c of cards())if(c.dataset.key!==key)c.classList.remove('focused');
     kbKey=key;applyKb(false);
   }
-  function moveKb(dx){
+  function goToCard(key,{forward,offset=0,headroom=0}={}){
     const list=cards();
-    if(!list.length)return;
-    const at=list.findIndex(c=>c.dataset.key===kbKey);
-    const c=list[at<0?0:Math.max(0,Math.min(list.length-1,at+dx))];
-    activateCard(c.dataset.key);
-    c.focus({preventScroll:true});
-    applyKb();
+    const at=list.findIndex(c=>c.dataset.key===kbKey),next=list.findIndex(c=>c.dataset.key===key);
+    if(next<0)return;
+    activateCard(key);
+    const card=activeCard();
+    card.focus({preventScroll:true});
+    if(at===next){applyKb();return;}
+    const direction=(forward??next>at)?'Next':'Previous';
+    arrival={key,label:`${direction} ${positionLabel().toLowerCase()} · ${next+1} of ${list.length}`,until:performance.now()+2800};
+    const top=card.getBoundingClientRect().top-offset;
+    const toolbar=$('main').querySelector('.toolbar');
+    const stickyHeight=toolbar&&getComputedStyle(toolbar).position==='sticky'?toolbar.offsetHeight:0;
+    const obstruction=document.querySelector('.bar').getBoundingClientRect().bottom+stickyHeight;
+    const margin=Math.max(parseFloat(getComputedStyle(card).scrollMarginTop)+12,obstruction+headroom+16);
+    const scroller=boardScroller();
+    if(top<margin||top>innerHeight*.45)scroller.scrollTo({top:scroller.scrollTop+top-margin,behavior:'instant'});
+    paintArrival(card,true);
   }
+  function moveKb(dx){
+    const list=cards(),at=list.findIndex(c=>c.dataset.key===kbKey);
+    const card=list[Math.max(0,Math.min(list.length-1,at+dx))];
+    if(card)goToCard(card.dataset.key);
+  }
+  $('decide-prev').onclick=()=>moveKb(-1);$('decide-next').onclick=()=>moveKb(1);
   function hideAnnotationPanel(){
     panelPinned=false;
     $('annotation-panel').hidden=true;
     document.body.classList.remove('panel-open');
   }
   let pointerFocus=false;
+  document.addEventListener('click',e=>{
+    const control=e.target.closest?.('.opt');
+    if(!e.detail||!control)return;
+    const point={control,x:e.clientX,y:e.clientY};answerPoint=point;
+    setTimeout(()=>{if(answerPoint===point)answerPoint=null;},0);
+  },true);
+  for(const event of ['pointerdown','click','keydown','beforeinput']){
+    document.addEventListener(event,e=>{
+      if(!answering)return;
+      e.preventDefault();e.stopImmediatePropagation();
+    },true);
+  }
   document.addEventListener('pointerdown',()=>{pointerFocus=true;},true);
   for(const event of ['click','pointercancel','keydown']){
     document.addEventListener(event,()=>{pointerFocus=false;},true);
   }
   function trackCard(e){
-    if(restoringFocus)return;
+    if(restoringFocus||answering)return;
     if(!e.target.closest?.('#main, #rail, .queue'))return;
     const card=e.target.closest('.decision[data-key]');
     // Folding can move the target before the browser delivers its click.
-    if(card)activateCard(card.dataset.key,!pointerFocus);
+    if(card){
+      if(pointerFocus&&card.classList.contains('waiting'))return;
+      if(e.type==='click'&&card.classList.contains('waiting')&&!getSelection()?.toString()&&!e.target.closest('button,input,textarea,a,mark,.opt'))goToCard(card.dataset.key);
+      else activateCard(card.dataset.key,!pointerFocus);
+    }
     else if(!pointerFocus&&expandedKey&&e.target.closest('button, [role="tab"]')){refold();applyKb(false);}
   }
   document.addEventListener('click',trackCard);
@@ -1557,9 +1801,12 @@ globalThis.BoardDecisions = (() => {
         tab=task?'task':(counts&&countOf(counts,'decision')?'decision':'')||(focused&&focusItem.item.kind)||(counts&&L.TABS.find(kind=>countOf(counts,kind)))||'decision';
         focusedTask=task?.id||0;
         if(task)expandedTasks.add(task.id);
+        else if(focused&&focusItem.item.kind===tab)kbKey=key(selected,focus);
         render();
         if(task){$(`task-summary-${focus}`)?.focus({preventScroll:true});$(`decision-${focus}`)?.scrollIntoView({block:'nearest'});}
-        else if(focused&&focusItem.item.kind===tab){const n=$(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}
+        else if(focused&&focusItem.item.kind===tab){
+          const card=activeCard();card?.classList.add('focused');card?.scrollIntoView();
+        }
       }else if(wasExpired)render();
       else if(changed)preserveView(()=>render(changed));
     }catch(e){busy=false;if(!initial&&!session)expire();message(e.message);if(initial||expired)render();}
@@ -1572,7 +1819,7 @@ globalThis.BoardDecisions = (() => {
     }
   }
   function applyPendingLaunch(){
-    if(busy||!pendingLaunch)return;
+    if(busy||answering||!pendingLaunch)return;
     const launch=pendingLaunch;pendingLaunch=null;
     if(finished){
       history.replaceState(null,'',launch.path+'#'+new URLSearchParams({t:launch.ticket}));

@@ -39,26 +39,34 @@ func TestPTYSyncLoopKeepsResizeWithoutDrawQueue(t *testing.T) {
 	})
 }
 
-func TestPTYSyncLoopTasksRailVisibility(t *testing.T) {
+func TestPTYSyncLoopPublishedVisibility(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := New(testDB(t), agent.NewRunner(nil), false)
-	a.mode = modeTaskList
 	a.agentState.TaskID = "rail-task"
+	sim := tcell.NewSimulationScreen("UTF-8")
+	testutil.NoError(t, sim.Init())
+	t.Cleanup(sim.Fini)
 	for _, tc := range []struct {
 		name       string
+		mode       viewMode
 		rail       bool
 		task       string
 		generation uint64
 		exit       bool
 	}{
-		{"visible rail", true, "rail-task", 1, false},
-		{"hidden rail", false, "rail-task", 1, true},
-		{"another task", true, "other", 1, true},
-		{"superseded rail loop", true, "rail-task", 2, true},
+		{"agent view", modeAgent, false, "rail-task", 1, false},
+		{"visible rail", modeTaskList, true, "rail-task", 1, false},
+		{"palette over rail", modeCommandPalette, true, "rail-task", 1, false},
+		{"palette over agent view", modeCommandPalette, false, "rail-task", 1, true},
+		{"hidden rail", modeTaskList, false, "rail-task", 1, true},
+		{"another task", modeTaskList, true, "other", 1, true},
+		{"superseded rail loop", modeTaskList, true, "rail-task", 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			a.mode = tc.mode
 			a.tasksRailViewing = tc.rail
 			a.ptySyncLoopGen["rail-task"] = tc.generation
+			a.afterDraw(sim)
 			testutil.Equal(t, a.ptySyncLoopShouldExit(tc.task, 1), tc.exit)
 		})
 	}

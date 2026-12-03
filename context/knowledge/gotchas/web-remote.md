@@ -356,6 +356,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Refold Decide cards after the click.** Refolding on pointer-down or focus-in can shift the scrolled page before the browser dispatches the click.
 
+- **Keep the phone Decide submit bar outside the board scroll area.** A sticky footer over the document can intercept a tap even after the browser scrolls a choice into the viewport. Board navigation and live updates must use the same scroll container as the cards.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
 - **Keep the Tasks column in the same count grid as the other kinds.** The rail and drawer derive their segment widths from all visible boards. Phone swipes traverse adjacent tabs without wrapping. Keyboard tab cycling uses the existing count-aware navigation.
@@ -377,6 +379,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Native Decide relaunch must change only the existing tab's fragment.** The page strips the ticket before exchange, then applies the requested query with `replaceState` so it can renew the session and preserve editors and drafts in the current document. Wait for active board mutations before replacing the session, and fence stale reads from expiring it.
 
 - **Decide SSE delivers invalidations without board data.** Subscribe before the opening signal and recheck scoped reads on every snapshot. Fence live reads around local writes, keep frozen submissions intact, and reconnect with the new session when a relaunch reuses the tab.
+
+- **Keep Decide's measured card nodes stable through the answer transition.** Persist the response at lock-in, then defer live painting and fragment relaunch until the receipt and focus hand-off finish. Restore the arrival tag by record key if a live revision replaces the focused card.
 
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 

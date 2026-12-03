@@ -1,9 +1,6 @@
 import { expect, Page } from '@playwright/test';
-import { test, signalBoardChange } from './decide-stream-fixture';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
 
-const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
 const origin = 'http://decide.test';
 const item = {
   id: 40, role_id: 7, kind: 'decision', updated_at: 'revision',
@@ -25,7 +22,7 @@ async function fixture(page: Page, { items = [item], outcome = 'resolved', answe
     const url = new URL(route.request().url());
     if (url.origin !== origin) throw new Error(`Unexpected external request: ${url}`);
     if (url.pathname === '/decide') {
-      await route.fulfill({ contentType: 'text/html', body: shell });
+      await serveDecideShell(route);
     } else if (url.pathname === '/api/hera/board/decision-session') {
       expect(route.request().postDataJSON()).toEqual({ ticket: 'launch-secret' });
       await route.fulfill({ json: { initial_role_id: 7, session: 'session-secret' } });

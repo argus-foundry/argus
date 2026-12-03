@@ -1,9 +1,8 @@
 import {expect,Page} from '@playwright/test';
-import { test, signalBoardChange } from './decide-stream-fixture';
+import { test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
-const shell=readFileSync(resolve(__dirname,'../../internal/api/static/decide.html'),'utf8');
 const origin='http://decide.test';
 const decision={id:11,role_id:1,kind:'decision',updated_at:'r1',subject:'Choose a path',body:'Context',structured:{options:[{id:'a',label:'Path A'},{id:'b',label:'Path B'}],recommended:'a'}};
 const fyi={id:22,role_id:2,kind:'fyi',updated_at:'r2',subject:'Preview ready',body:'**Ready** to review. <img src=x>',structured:null};
@@ -14,7 +13,7 @@ async function rail(page:Page,{failFYI=false,hidden=false,omitResult=false,solo=
  await page.addInitScript(()=>{window.close=()=>{(globalThis as any).attemptedClose=true;};});
  await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path==='/decide')return serveDecideShell(route);
   if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'rail-session',initial_role_id:1}});
   expect(route.request().headers().authorization).toBe('Bearer rail-session');
   if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:solo?[...rows,{role_id:4,owner_kind:'task',task_name:'Solo rollout',decisions:1,fyis:0}]:rows}});
@@ -108,7 +107,7 @@ test('promotion moves a selected task board and preserves its queued draft',asyn
  await page.setViewportSize({width:1280,height:800});
  await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path==='/decide')return serveDecideShell(route);
   if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'rail-session',initial_role_id:1}});
   const owner=promoted?{orchestrator:'New team',coordinator:'coord'}:{owner_kind:'task',task_name:'Solo rollout'};
   if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:[{role_id:1,decisions:1,fyis:0,...owner}]}});
@@ -186,6 +185,7 @@ test('live updates refresh Tasks and keep an empty parent as context for a popul
 test('phone drawer traps focus, restores trigger and preserves queued decisions across tabs',async({page})=>{
  await page.setViewportSize({width:390,height:844});await rail(page);await page.goto(origin+'/decide#t=launch');
  await page.locator('#decision-11 input[value=a]').click();
+ await expect(page.locator('body')).not.toHaveAttribute('data-answering','');
  await page.locator('#drawer-trigger').click();await expect(page.locator('#drawer')).toBeVisible();
  await page.locator('#drawer-close').focus();await page.keyboard.press('Shift+Tab');
  await expect(page.locator('#phone-nav button').last()).toBeFocused();
@@ -206,7 +206,8 @@ test('phone drawer traps focus, restores trigger and preserves queued decisions 
 
 test('network uncertainty survives reload with stable ID and immutable payload; accepted answers are not resent',async({page})=>{
  const sends=await rail(page,{failFYI:true});await page.goto(origin+'/decide#t=launch');
- await page.locator('#decision-11 input[value=a]').click();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
+ await page.locator('#decision-11 input[value=a]').click();await expect(page.locator('body')).not.toHaveAttribute('data-answering','');
+ await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.locator('#note-22').fill('Do this once');
  await page.getByRole('button',{name:'Submit & close',exact:true}).click();await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
  await expect(page.locator('#confirmed')).toHaveCount(0);
@@ -224,7 +225,8 @@ test('network uncertainty survives reload with stable ID and immutable payload; 
 
 for(const mode of ['hidden','missing'])test(`${mode} board result prevents full success while other boards commit`,async({page})=>{
  const sends=await rail(page,{hidden:mode==='hidden',omitResult:mode==='missing'});await page.goto(origin+'/decide#t=launch');
- await page.locator('#decision-11 input[value=a]').click();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
+ await page.locator('#decision-11 input[value=a]').click();await expect(page.locator('body')).not.toHaveAttribute('data-answering','');
+ await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.getByRole('button',{name:'Dismiss',exact:true}).click();await page.getByRole('button',{name:'Submit & close',exact:true}).click();
  await expect(page.locator('#main h1')).toHaveText('Child');
  await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
@@ -240,7 +242,7 @@ test('installed-phone-style app opens Decide in place with the device token only
  await page.route('**/*',async route=>{
   const url=new URL(route.request().url());urls.push(url.href);
   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:app});
-  if(url.pathname==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(url.pathname==='/decide')return serveDecideShell(route);
   if(url.pathname.startsWith('/vendor/'))return route.fulfill({contentType:'text/javascript',body:''});
   if(!url.pathname.startsWith('/api/'))return route.fulfill({status:404});
   if(url.pathname.endsWith('/decision-session')){expect(route.request().postDataJSON()).toEqual({ticket:'phone-ticket'});return route.fulfill({json:{session:'phone-session',initial_role_id:null}});}
@@ -343,7 +345,7 @@ async function mixedBoard(page:Page,{decisions}:{decisions:number}){
  const mixedFyi={...fyi,id:33,role_id:1};
  await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+  if(path==='/decide')return serveDecideShell(route);
   if(path.endsWith('/decision-session'))return route.fulfill({json:{session:'mixed-session',initial_role_id:1}});
   if(path.endsWith('/decision-navigation'))return route.fulfill({json:{roles:[{role_id:1,parent_role_id:null,orchestrator:'Parent',coordinator:'coord',decisions,fyis:1}]}});
   if(path.endsWith('/decide-items'))return route.fulfill({json:{items:decisions?[decision,mixedFyi]:[mixedFyi],coordinator:'coord',orchestrator:'team'}});

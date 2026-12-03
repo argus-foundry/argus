@@ -19,7 +19,7 @@ func TestDecisionStaticAssets(t *testing.T) {
 	testutil.NoError(t, err)
 	source := string(sw)
 	testutil.Contains(t, source, "url.pathname === '/decide'")
-	testutil.Contains(t, source, "argus-shell-v128")
+	testutil.Contains(t, source, "argus-shell-v131")
 	for _, asset := range []string{"/vendor/local-paths.js", "/vendor/local-paths.css"} {
 		t.Run(asset, func(t *testing.T) {
 			testutil.Contains(t, text, asset)

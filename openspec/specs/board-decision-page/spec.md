@@ -599,7 +599,7 @@ The page SHALL fold a complete queued response to a row showing the item number,
 #### Scenario: Queue and reopen a complete option
 
 - **WHEN** the user moves to a decision with J and picks an option with its number key
-- **THEN** the card folds immediately and Enter on that row reopens it for editing
+- **THEN** the card folds to a receipt, and Enter on that row reopens it for editing after the transition
 
 #### Scenario: Move away and undo
 
@@ -756,4 +756,48 @@ Decide SHALL honor an explicit Task launch focus with the owning coordinator, Ta
 
 - **WHEN** Aaron follows a role-scoped link targeting a finished Task
 - **THEN** Decide enables Show finished on the owning coordinator's Tasks tab, expands the requested row and focuses its summary
+
+### Requirement: Answer hand-off and card progress
+
+When the user selects a complete decision answer, Decide SHALL mark the chosen option, fold the card into a checked receipt and visibly hand focus to the next unanswered card. The sticky progress control SHALL show each tab's current position, one navigable dot per visible item with its status, and previous and next controls that share J/K behavior. Unanswered cards waiting their turn SHALL be visually subdued and clicking a waiting card SHALL activate it. The page SHALL suppress repeated input during answer motion and preserve the active card across live updates. With reduced motion, the hand-off SHALL use an opacity fade only and retain the cue and progress.
+
+#### Scenario: Answer and advance
+
+- **WHEN** a user answers a question with another question open
+- **THEN** the chosen option locks in, its card folds into a receipt, and the next question receives focus, an arrival tag and updated progress
+
+#### Scenario: Navigate to a receipt
+
+- **WHEN** a user selects an answered item using K, the previous button or its dot
+- **THEN** its folded row is focused with the arrival cue and Enter can reopen it
+
+#### Scenario: A second input and a live invalidation arrive during the fold
+
+- **WHEN** the user tries to answer again during the transition and a live update arrives
+- **THEN** only the first answer is queued and the live changes appear with the active card's focus preserved
+
+#### Scenario: Reduced motion
+
+- **WHEN** a user answers with reduced motion enabled
+- **THEN** the cards fade without movement and the tag, counter and dots are visible
+
+#### Scenario: Phone toolbar stays below progress
+
+- **WHEN** a user scrolls or advances to the next item at phone width
+- **THEN** the board toolbar remains below the full sticky header, including its progress row
+
+### Requirement: Phone decision touch interaction
+
+On phones, the Decide page SHALL keep the submit controls visible and reserve their space outside the board's scrolling area. A touch on an available choice SHALL queue it and run the answer hand-off when the answer is complete.
+
+#### Scenario: Select choices with the submit bar visible
+
+- **WHEN** the reader scrolls an option on the first decision into view and taps it
+- **THEN** Decide SHALL queue the choice, fold the answered card, and hand focus to the next unanswered decision
+- **AND** the reader SHALL be able to scroll to and tap a choice on the next card with the submit bar still visible
+
+#### Scenario: Navigate by touch
+
+- **WHEN** the reader taps a dimmed waiting card's heading, an enabled progress arrow, or a progress dot
+- **THEN** Decide SHALL activate the corresponding card
 

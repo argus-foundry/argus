@@ -113,6 +113,7 @@ test('task launch takes focus on a mixed board and preserves the queued human dr
 
   await decisionTab.click();
   await page.locator('.opt').filter({ hasText: 'Pilot' }).click();
+  await expect(page.locator('body')).not.toHaveAttribute('data-answering', '');
   await page.locator('#decision-11.collapsed').click();
   await page.locator('#note-11').fill('Start with two stores.');
   await page.reload();
@@ -140,6 +141,7 @@ test('evidence refresh and scoped finished history remain readable at phone widt
   const { historyRoles, setTasks, setFinished } = await setup(page);
   await expect(page.getByRole('tab', { name: 'Decisions, 1 open' })).toHaveAttribute('aria-selected', 'true');
   await page.locator('.opt').filter({ hasText: 'Pilot' }).click();
+  await expect(page.locator('body')).not.toHaveAttribute('data-answering', '');
   await page.getByRole('tab', { name: 'Todos, 0 open' }).click();
   await page.locator('#main h1').evaluate(heading => {
     // Deliver a horizontal gesture through the phone tab listeners.
