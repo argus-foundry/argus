@@ -15,7 +15,7 @@
 
 ## 3. P2 — standalone trials and release
 
-- [ ] 3.1 Package and document MCP and skill-based pull for manually launched Codex. Verify turn-end and on-demand checks through a manually launched session. Document the next-pull behavior and the tradeoff with a possible future managed launcher.
+- [ ] 3.1 Package and document MCP pull for manually launched Codex and other agents through the bundled skill and supported host hooks. Verify turn-end and on-demand checks and document the next-pull behavior.
 - [ ] 3.2 Trial the standalone hosted browser, REST, generic MCP, Claude plugin/mod and manual Codex paths. Compare ownership modes and manual overrides. Choose the default installation and credential setup from the trial.
 - [ ] 3.3 Release the standalone product and review its trial results before starting the Argus integration plan.
 
@@ -25,3 +25,7 @@
 - [ ] 4.2 Plan Task evidence, resident approval projection and archive/recovery work against the deltas. Include tests for notice replay, exact one-time grants, concurrent first posts, FYI forwarding and handed-off PR reconciliation.
 - [ ] 4.3 Plan parity checks across TUI, web/PWA and macOS, including task and coordinator boards, visibility and rail counts, drafts, annotations, receipts, partial retries, history and approval behavior where exposed.
 - [ ] 4.4 Choose the migration installation and retention period in the cutover plan. Specify export/import rehearsal, accepted rollback boundary and legacy storage retirement. Archive the Argus deltas with the implementation that activates their contract.
+
+## 5. Optional follow-up after V1
+
+Evaluate an opt-in `codex exec resume` adapter for unattended sessions, with an exclusive thread ownership check and a pull fallback. Evaluate an app-server launcher separately if the product takes on agent launch and management. Both follow-ups can be evaluated independently after V1.
