@@ -94,6 +94,20 @@ test('identical ranges remain independent at the 20 annotation cap',async({page}
  await page.locator('#decision-11 .annotation-trigger').click();await expect(panel(page).locator('.annotation-card')).toHaveCount(20);await panel(page).locator('.annotation-card').first().getByRole('button',{name:'Remove'}).click();await expect(panel(page).locator('.annotation-card')).toHaveCount(19);await expect(page.locator('mark[data-ann="overlap-19"]')).toBeAttached();await expect(page.locator('mark[data-ann="overlap-0"]')).toHaveCount(0);
 });
 
+test('an FYI note remains queued when the last annotation is removed',async({page})=>{
+ await setup(page,{kind:'fyi',structured:null});
+ const card=page.locator('#decision-11');
+ await card.getByRole('textbox',{name:'General comment'}).fill('General feedback');
+ await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();
+ await card.locator('.annotation-trigger').click();
+ await panel(page).getByRole('button',{name:'Remove',exact:true}).click();
+ if(page.viewportSize()!.width<851)await page.locator('#sheet-close').click();
+ await expect(page.locator('#submit')).toBeEnabled();
+ await expect(card.getByRole('button',{name:'Comment',exact:true})).toHaveAttribute('aria-pressed','true');
+ await card.getByRole('textbox',{name:'General comment'}).fill('');
+ await expect(page.locator('#submit')).toBeDisabled();
+});
+
 test('FYI annotations convert dismiss visibly and plain decision comments retain open semantics',async({page})=>{
  const sends=await setup(page,{kind:'fyi',structured:null});await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await page.locator('#decision-11').getByRole('button',{name:'Dismiss',exact:true}).click();await expect(page.locator('#decision-11 .fold-answer')).toContainText('Comment and dismiss');
  let action:any;await page.route('**/board/fyi-actions',route=>{action=route.request().postDataJSON().actions[0];return route.fulfill({json:{results:[{item_id:action.item_id,action_id:action.action_id,outcome:'resolved'}]}});});await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(action.annotations).toHaveLength(1);expect(action.action).toBe('comment_and_dismiss');

@@ -16,7 +16,6 @@ test('real mixed submit accepts unchanged FYIs across two coordinators and retri
   await page.getByRole('tab',{name:/^FYIs/}).click();
   for(const item of boards[n].items.filter((i:any)=>i.kind==='fyi')){
    await page.locator('#note-'+item.id).fill('Feedback '+item.id);
-   await page.locator('#decision-'+item.id).getByRole('button',{name:'Comment',exact:true}).click();
   }
  }
  const changed=boards.map(b=>b.items.find((i:any)=>i.subject==='Changed FYI'));

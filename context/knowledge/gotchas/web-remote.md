@@ -356,7 +356,9 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
-- **Keyboard shortcuts stay Decisions/FYIs only; swipe walks all four tabs.** `navigate` still maps ⌘/Ctrl ←/→ to decision/fyi to keep existing behavior, while `adjacent()` moves one tab without wrapping. Tabs use `flex-wrap` so four labels never overflow at phone width.
+- **Decide number keys invoke the active card’s response button by its display position.** A folded response can reopen before invoking its button. Text editing handles number keys first, so a digit in a note remains text.
+
+- **An implicit FYI Comment stays queued while either its note or an annotation remains.** Explicit Comment still requires feedback. Typing in an unsaved annotation composer leaves the queue unchanged.
 - **A command/step is only ever `textContent` in a `<pre>` plus a Copy button.** Nothing is executed, linkified or parsed; clipboard failure falls back to the shared `#copy-fallback` textarea.
 - **Nav rows may lack `actions`/`todos` against an older daemon** — every count read goes through `countOf`/`total` with a `||0` default, so the page degrades to the two-kind view instead of rendering `NaN`.
 
