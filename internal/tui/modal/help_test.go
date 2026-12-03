@@ -60,6 +60,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "Coordinator board")
 	testutil.Contains(t, body, "open Decide in browser (task or coordinator board)")
 	testutil.Contains(t, body, "start selected todo")
+	testutil.Contains(t, body, "show or hide completed checklist steps")
 	testutil.Contains(t, body, "toggle plan / human board")
 	testutil.Contains(t, body, "compose reply / approve exact resident call")
 	testutil.Contains(t, body, "clear (dismiss FYI · done action/todo · deny call)")

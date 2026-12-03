@@ -77,40 +77,11 @@ func codexUsageOf(f *os.File, path string) (codexctx.SessionUsage, bool, error) 
 // readCodexUsage measures the task's recorded Codex conversation, resolved
 // through its own account's home and scoped to its worktree and session.
 func readCodexUsage(task *model.Task, cfg config.Config) (UsageReading, bool, error) {
-	home, err := CodexHomeForTask(task, cfg)
-	if err != nil {
-		return UsageReading{}, false, err
-	}
-	stateDB, err := CodexStateDBPath(home)
-	if err != nil {
-		return UsageReading{}, false, err
-	}
-	th, ok, err := codexctx.FindThread(stateDB, task.Worktree, task.SessionID)
-	if err != nil || !ok {
-		return UsageReading{}, false, err
-	}
-	if home == "" {
-		home, err = skills.UserCodexHome()
-		if err != nil {
-			return UsageReading{}, false, err
-		}
-	}
-	overlay, err := skills.ArgusCodexHomeFor(home)
-	if err != nil {
-		return UsageReading{}, false, err
-	}
-	f, err := codexctx.OpenThreadRollout(home, th, overlay)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return UsageReading{}, false, nil
-		}
+	f, th, started, err := openCodexTaskRollout(task, cfg)
+	if err != nil || f == nil {
 		return UsageReading{}, false, err
 	}
 	defer f.Close() //nolint:errcheck // read-only handle
-	started, err := codexctx.ValidateThreadRollout(f, task.Worktree, th)
-	if err != nil {
-		return UsageReading{}, false, err
-	}
 	out := UsageReading{
 		Provider: ContextProviderOpenAI, Source: ContextSourceCodex, SessionID: th.ID,
 		SessionStartedAt: started,
@@ -124,4 +95,42 @@ func readCodexUsage(task *model.Task, cfg config.Config) (UsageReading, bool, er
 		out.Turns = append(out.Turns, UsageTurn{ID: t.ID, StartedAt: t.StartedAt, MeasuredAt: t.MeasuredAt, UsageCounters: UsageCounters(t.Counters)})
 	}
 	return out, true, nil
+}
+
+func openCodexTaskRollout(task *model.Task, cfg config.Config) (*os.File, codexctx.Thread, time.Time, error) {
+	home, err := CodexHomeForTask(task, cfg)
+	if err != nil {
+		return nil, codexctx.Thread{}, time.Time{}, err
+	}
+	stateDB, err := CodexStateDBPath(home)
+	if err != nil {
+		return nil, codexctx.Thread{}, time.Time{}, err
+	}
+	th, ok, err := codexctx.FindThread(stateDB, task.Worktree, task.SessionID)
+	if err != nil || !ok {
+		return nil, th, time.Time{}, err
+	}
+	if home == "" {
+		home, err = skills.UserCodexHome()
+		if err != nil {
+			return nil, th, time.Time{}, err
+		}
+	}
+	overlay, err := skills.ArgusCodexHomeFor(home)
+	if err != nil {
+		return nil, th, time.Time{}, err
+	}
+	f, err := codexctx.OpenThreadRollout(home, th, overlay)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, th, time.Time{}, nil
+		}
+		return nil, th, time.Time{}, err
+	}
+	started, err := codexctx.ValidateThreadRollout(f, task.Worktree, th)
+	if err != nil {
+		_ = f.Close()
+		return nil, th, time.Time{}, err
+	}
+	return f, th, started, nil
 }

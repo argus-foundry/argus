@@ -116,6 +116,7 @@ func (d *DB) Config() config.Config {
 		{"ui.auto_rerender_on_resize", &cfg.UI.AutoRerenderOnResize},
 		{"ui.cross_tab_arrows", &cfg.UI.CrossTabArrows},
 		{"ui.tasks_rail", &cfg.UI.TasksRail},
+		{"ui.agent_checklist", &cfg.UI.AgentChecklist},
 		{"ui.project_first", &cfg.UI.ProjectFirst},
 		{"ui.coordinator_board", &cfg.UI.CoordinatorBoard},
 		{"ui.task_board", &cfg.UI.TaskBoard},

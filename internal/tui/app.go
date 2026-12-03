@@ -103,6 +103,7 @@ const (
 	focusTerminal agentFocus = iota
 	focusFiles
 	focusBoard
+	focusChecklist
 )
 
 // App is the top-level tview application shell.
@@ -376,6 +377,7 @@ type App struct {
 	agentFocus     agentFocus
 	agentZen       bool // single-pane (zoom) mode: side panels collapsed to 0 width
 	taskBoard      taskBoardState
+	checklist      taskChecklist
 	boardAnimation boardAnimation
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
@@ -908,6 +910,7 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 	app.settings.OnTaskBoardToggle = func(enabled bool) {
 		app.taskBoard.enabled = enabled
 	}
+	app.settings.OnAgentChecklistToggle = app.setAgentChecklist
 	app.settings.OnStreamFocus = app.openStreamSection
 	app.settings.OnStreamBlur = app.closeStreamSection
 	app.settings.SetPluginSubmit(app.submitPluginSection)
@@ -1130,6 +1133,7 @@ func (a *App) buildUI() {
 	a.heraPage.BoardInFocus = taskBoardDisplayIndex(a.taskBoard.display) == 2
 	a.heraPage.Keys = a.activeKeymap
 	a.statusbar.BoardIndicator = a.boardAttentionChip
+	a.statusbar.ChecklistIndicator = a.checklistChip
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
 			go a.mutateHeraBoard(d, roleID, itemID, updatedAt, false)
@@ -1329,7 +1333,7 @@ func (a *App) afterDraw(screen tcell.Screen) {
 	a.reconcilePluginViewSize()
 	a.publishInitialPTYLayout(screen)
 	if a.repaint != nil {
-		a.boardAnimation.setVisible(a.boardVisible(), a.repaint.wakeBoard)
+		a.boardAnimation.setVisible(a.boardVisible() || a.checklistCanAnimate(), a.repaint.wakeBoard)
 	}
 	if a.typing != nil || a.repaint != nil {
 		frames := terminalFrames(a.agentPane, a.heraPage.CoordPane(), a.heraPage.AgentPane())
@@ -1852,6 +1856,7 @@ func (a *App) onTick() {
 	}
 	a.mu.Unlock()
 	board, boardErr := a.readTaskBoard(boardTaskID)
+	checklist := a.readTaskChecklist(boardTaskID)
 	if boardErr != nil {
 		uxlog.Log("[board] task snapshot failed task=%s: %v", boardTaskID, boardErr)
 	}
@@ -1917,6 +1922,9 @@ func (a *App) onTick() {
 		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
 		if boardErr == nil && taskID == boardTaskID {
 			a.applyTaskBoard(board)
+		}
+		if taskID == boardTaskID {
+			a.applyTaskChecklist(taskID, checklist)
 		}
 		a.refreshResidentTab()
 		a.pollResidentState()
@@ -4893,6 +4901,7 @@ func (a *App) updateFocusIndicators() {
 	a.filePanel.SetFocused(a.agentFocus == focusFiles)
 	if a.taskBoard.panel != nil {
 		a.taskBoard.panel.Focused = a.agentFocus == focusBoard
+		a.checklist.panel.focused = a.agentFocus == focusChecklist
 	}
 }
 
@@ -4942,6 +4951,7 @@ func (a *App) applyDefaultAgentZen() {
 	cfg := a.db.Config().UI
 	a.taskBoard.enabled = cfg.TaskBoard
 	a.taskBoard.display, a.taskBoard.icons = cfg.TaskBoardDisplay, cfg.ShowIcons
+	a.setAgentChecklist(cfg.AgentChecklist)
 	if cfg.DefaultAgentZoom {
 		a.setAgentZen()
 	} else {
@@ -4972,7 +4982,17 @@ func (a *App) toggleAgentZen() {
 // rightmost visible pane (files unzoomed, the lone terminal when zoomed)
 // instead hops to the Hera tab. Not while the diff view owns the keyboard.
 func (a *App) agentPaneRight() {
-	if a.taskBoard.open && (a.agentFocus == focusFiles || (a.agentZen && a.agentFocus == focusTerminal)) {
+	if a.agentFocus == focusFiles || (a.agentZen && a.agentFocus == focusTerminal) {
+		if a.checklist.open {
+			a.focusTaskChecklist()
+			return
+		}
+		if a.taskBoard.open {
+			a.focusTaskBoard()
+			return
+		}
+	}
+	if a.agentFocus == focusChecklist && a.taskBoard.open {
 		a.focusTaskBoard()
 		return
 	}
@@ -4988,15 +5008,24 @@ func (a *App) agentPaneRight() {
 }
 
 func (a *App) agentPaneLeft() {
-	if a.agentFocus == focusBoard {
+	switch a.agentFocus {
+	case focusBoard:
+		if a.checklist.open {
+			a.focusTaskChecklist()
+			return
+		}
+		fallthrough
+	case focusChecklist:
 		next := focusFiles
 		if a.agentZen {
 			next = focusTerminal
 		}
 		a.leaveTaskBoardFocus(next)
-	} else if !a.agentZen && a.agentFocus == focusFiles {
-		a.agentFocus = focusTerminal
-		a.updateFocusIndicators()
+	case focusFiles:
+		if !a.agentZen {
+			a.agentFocus = focusTerminal
+			a.updateFocusIndicators()
+		}
 	}
 }
 
@@ -5055,7 +5084,7 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			a.updateFocusIndicators()
 			return nil
 		}
-		if a.agentFocus == focusBoard {
+		if a.agentFocus == focusBoard || a.agentFocus == focusChecklist {
 			a.leaveTaskBoardFocus(focusTerminal)
 			return nil
 		}
@@ -5161,6 +5190,12 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 	}
 	if a.agentFocus == focusBoard {
 		a.taskBoard.panel.HandleKey(event)
+		return nil
+	}
+	if a.agentFocus == focusChecklist {
+		if event.Key() == tcell.KeyEnter {
+			a.toggleChecklistDone()
+		}
 		return nil
 	}
 
@@ -5942,6 +5977,7 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentState.Reset(task.ID, task.Name)
 	a.mu.Unlock()
 	a.resetTaskBoard("")
+	a.resetTaskChecklist("")
 
 	if a.focusTracker != nil && task.ID != "" {
 		a.focusTracker.SetFocused(task.ID, true)
@@ -6007,6 +6043,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.agentState.Reset(task.ID, task.Name)
 	a.mu.Unlock()
 	a.resetTaskBoard(initialTaskBoardID(task))
+	a.resetTaskChecklist(task.ID)
 	if a.focusTracker != nil {
 		// Clear focus on the prior task when navigating task-to-task inside
 		// agent view (navigateAgentTask), so a task we just left isn't
@@ -6168,6 +6205,7 @@ func (a *App) refreshTickConfig() {
 	cfg := a.db.Config()
 	a.taskBoard.enabled = cfg.UI.TaskBoard
 	a.taskBoard.display, a.taskBoard.icons = cfg.UI.TaskBoardDisplay, cfg.UI.ShowIcons
+	a.setAgentChecklist(cfg.UI.AgentChecklist)
 	a.heraPage.BoardIcons = cfg.UI.ShowIcons
 	a.heraPage.BoardInFocus = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay) == 2
 	a.applyAutoRerender(cfg)

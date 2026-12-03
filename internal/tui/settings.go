@@ -57,6 +57,7 @@ const (
 	srTasksRail
 	srTaskBoard
 	srTaskBoardDisplay
+	srAgentChecklist
 	srVaultPath
 	srUpdateArgus
 	srSourcePath
@@ -364,14 +365,16 @@ type SettingsView struct {
 	defaultAgentZoom bool
 
 	// Cross-tab modified-arrow navigation between the Tasks list and Hera rail.
-	crossTabArrows    bool
-	projectFirst      bool
-	projectFirstError string
-	tasksRail         bool
-	tasksRailError    string
-	taskBoardEnabled  bool
-	taskBoardDisplay  int
-	taskBoardError    string
+	crossTabArrows      bool
+	projectFirst        bool
+	projectFirstError   string
+	tasksRail           bool
+	tasksRailError      string
+	taskBoardEnabled    bool
+	taskBoardDisplay    int
+	taskBoardError      string
+	agentChecklist      bool
+	agentChecklistError string
 
 	// Default permission mode injected into Claude-style backend commands
 	// (one of config.PermissionModes). Empty falls back to the bypass-active
@@ -509,6 +512,7 @@ type SettingsView struct {
 	OnCrossTabArrowsToggle func(enabled bool)
 	OnTasksRailToggle      func(enabled bool)
 	OnTaskBoardToggle      func(enabled bool)
+	OnAgentChecklistToggle func(enabled bool)
 
 	// OnBranchChange fires whenever the active category changes or focus
 	// moves between the left rail and the right pane — i.e. whenever the
@@ -731,6 +735,7 @@ func (sv *SettingsView) Refresh() {
 	sv.tasksRail = cfg.UI.TasksRail
 	sv.taskBoardEnabled = cfg.UI.TaskBoard
 	sv.taskBoardDisplay = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay)
+	sv.agentChecklist = cfg.UI.AgentChecklist
 
 	// Default permission mode. Fall back to the config default when unset so
 	// the row always reflects what BuildCmd will actually inject.
@@ -1334,6 +1339,13 @@ func (sv *SettingsView) rebuildRows() {
 		}
 		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoard, label: boardLabel, key: "_task_board"})
 		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoardDisplay, label: "Task board display: " + taskBoardDisplayLabels[sv.taskBoardDisplay], key: "_task_board_display"})
+		if _, local := sv.database.(*db.DB); local {
+			label := "Agent checklist: Off"
+			if sv.agentChecklist {
+				label = "Agent checklist: On"
+			}
+			sv.rows = append(sv.rows, settingsRow{kind: srAgentChecklist, label: label, key: "_agent_checklist"})
+		}
 		projectLabel := "Project first: Off"
 		if sv.projectFirst {
 			projectLabel = "Project first: On"
@@ -1829,6 +1841,9 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 		case srTaskBoardDisplay:
 			sv.cycleTaskBoardDisplay()
 			return true
+		case srAgentChecklist:
+			sv.toggleAgentChecklist()
+			return true
 		case srProjectFirst:
 			sv.toggleProjectFirst()
 			return true
@@ -2262,6 +2277,9 @@ func (sv *SettingsView) handleEnter() bool {
 		return true
 	case srTaskBoardDisplay:
 		sv.cycleTaskBoardDisplay()
+		return true
+	case srAgentChecklist:
+		sv.toggleAgentChecklist()
 		return true
 	case srProjectFirst:
 		sv.toggleProjectFirst()
@@ -3305,6 +3323,8 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		sv.renderTaskBoardToggle(screen, x, y, w, h)
 	case srTaskBoardDisplay:
 		sv.renderTaskBoardDisplay(screen, x, y, w, h)
+	case srAgentChecklist:
+		sv.renderAgentChecklistDetail(screen, x, y, w, h)
 	case srProjectFirst:
 		sv.renderProjectFirstDetail(screen, x, y, w, h)
 	case srPermissionMode:

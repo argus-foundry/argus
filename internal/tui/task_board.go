@@ -59,10 +59,12 @@ func (b *taskBoardState) wantsRail(zoom bool) bool {
 }
 
 func (a *App) initTaskBoard() {
+	a.initTaskChecklist()
 	b := &a.taskBoard
 	b.panel = hera.NewTaskBoard()
 	b.right = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.filePanel, 0, 1, false).
+		AddItem(a.checklist.panel, 0, 0, false).
 		AddItem(b.panel, 0, 0, false)
 	b.override = make(map[string]bool)
 	b.panel.OnFocus = func() {
@@ -71,7 +73,7 @@ func (a *App) initTaskBoard() {
 		}
 		a.focusTaskBoard()
 	}
-	a.agentPane.AllowPaste = func() bool { return a.agentFocus != focusBoard }
+	a.agentPane.AllowPaste = func() bool { return a.agentFocus != focusBoard && a.agentFocus != focusChecklist }
 }
 
 func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
@@ -150,15 +152,17 @@ func taskBoardAttention(items []*db.HeraBoardItem) int {
 // changes flow through the normal pane resize, including on narrow windows.
 func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, int, int) {
 	b := &a.taskBoard
+	c := &a.checklist
 	open := b.wantsRail(a.agentZen) && w >= 76 && h >= 7
-	gitMoved := open && !a.agentZen
+	checklistOpen := a.checklistFits(open, w, h)
+	gitMoved := (open || checklistOpen) && !a.agentZen
 	if b.gitMoved != gitMoved {
 		if gitMoved {
 			a.agentLeftCol.RemoveItem(a.gitPanel)
-			b.right.AddItem(a.gitPanel, 0, 1, false)
-			// Keep Git and Files above Board.
-			b.right.RemoveItem(a.filePanel).RemoveItem(b.panel)
-			b.right.AddItem(a.filePanel, 0, 2, false).AddItem(b.panel, 0, 5, false)
+			b.right.Clear().AddItem(a.gitPanel, 0, 1, false).
+				AddItem(a.filePanel, 0, 2, false).
+				AddItem(c.panel, 0, 0, false).
+				AddItem(b.panel, 0, 5, false)
 		} else {
 			b.right.RemoveItem(a.gitPanel)
 			a.agentLeftCol.AddItem(a.gitPanel, 0, 1, false)
@@ -169,13 +173,17 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 		uxlog.Log("[board] task rail task=%s visible=%v zoom=%v", b.owner.taskID, open, a.agentZen)
 		b.open = open
 	}
+	c.open = checklistOpen
+	c.panel.blocker = checklistBlocker(b.owner.items)
+	c.panel.icons = b.icons
 	left, file, board := 1, 1, 0
-	width, proportion := 0, 1
+	width, proportion, checklistHeight := 0, 1, 0
+	gitHeight, filesHeight := 0, 0
 	if a.agentZen {
 		left, file, proportion = 0, 0, 0
 	}
-	if open {
-		width, proportion, board = min(60, max(38, w/2)), 0, 5
+	if open || checklistOpen {
+		width, proportion = min(60, max(38, w/2)), 0
 		if a.agentZen {
 			width = min(48, width)
 		}
@@ -183,9 +191,24 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 			left = 0
 		}
 	}
+	if open {
+		board = 5
+	}
+	if checklistOpen {
+		if gitMoved && open {
+			gitHeight, filesHeight = checklistGitHeight, checklistFilesHeight
+		}
+		checklistHeight = min(c.panel.height(), h-checklistRailReserve(a.agentZen, open))
+	} else if a.agentFocus == focusChecklist {
+		a.leaveTaskBoardFocus(focusTerminal)
+	}
 	a.agentPanels.ResizeItem(a.agentLeftCol, 0, left)
 	a.agentPanels.ResizeItem(b.right, width, proportion)
-	b.right.ResizeItem(a.filePanel, 0, file)
+	if gitMoved {
+		b.right.ResizeItem(a.gitPanel, gitHeight, 1)
+	}
+	b.right.ResizeItem(a.filePanel, filesHeight, file)
+	b.right.ResizeItem(c.panel, checklistHeight, 0)
 	b.right.ResizeItem(b.panel, 0, board)
 	b.panel.Icons = b.icons
 	a.gitPanel.PRIcons = b.icons

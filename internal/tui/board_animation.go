@@ -103,7 +103,8 @@ func (a *App) boardVisible() bool {
 }
 
 func (a *App) paintBoardFrame(screen tcell.Screen) {
-	if !a.boardVisible() {
+	board, checklist := a.boardVisible(), a.checklistCanAnimate()
+	if !board && !checklist {
 		return
 	}
 	w, h := screen.Size()
@@ -112,13 +113,22 @@ func (a *App) paintBoardFrame(screen tcell.Screen) {
 	}
 	front, _ := a.pages.GetFrontPage()
 	var drawn bool
-	switch front {
-	case "hera":
-		drawn = a.heraPage.AnimateBoard(screen)
-	case "agent", "tasks-rail":
-		drawn = a.taskBoard.open && a.taskBoard.panel.Animate(screen)
+	if board {
+		if front == "hera" {
+			drawn = a.heraPage.AnimateBoard(screen)
+		} else {
+			drawn = a.taskBoard.panel.Animate(screen)
+		}
+	}
+	if checklist && a.checklist.panel.animate(screen) {
+		drawn = true
 	}
 	if drawn {
 		screen.Show()
 	}
+}
+
+func (a *App) checklistCanAnimate() bool {
+	c := &a.checklist
+	return a.taskPanelsInFront() && c.open && c.enabled.Load() && len(c.panel.pulse) > 0
 }
