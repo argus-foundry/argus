@@ -93,7 +93,14 @@ struct NewTaskSheet: View {
         }
         .frame(width: 480, height: 460)
         .onAppear {
-            if project.isEmpty { project = app.projectNames.first ?? "" }
+            if project.isEmpty {
+                let current = app.selectedTask?.project ?? ""
+                project = app.projectNames.contains(current) ? current : (app.projectNames.first ?? "")
+            }
+            if !app.newTaskDraft.isEmpty {
+                prompt = app.newTaskDraft
+                app.newTaskDraft = ""
+            }
             reselectAccount()
         }
         .task(id: project) {

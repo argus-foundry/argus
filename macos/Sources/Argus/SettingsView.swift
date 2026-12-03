@@ -1,9 +1,8 @@
 import ArgusKit
 import SwiftUI
 
-/// The Settings scene (Cmd+,): a General tab (server URL + token overrides,
-/// notification/menu-bar toggles) and a System tab (daemon status + host
-/// metrics, see ``SystemView``).
+/// The Settings scene (Cmd+,): General, the project/backend/account editors,
+/// System and Sandbox tabs.
 struct SettingsView: View {
     @Environment(AppState.self) private var app
 
@@ -11,6 +10,12 @@ struct SettingsView: View {
         TabView {
             GeneralSettingsTab()
                 .tabItem { Label("General", systemImage: "gearshape") }
+            ProjectsSettingsTab()
+                .tabItem { Label("Projects", systemImage: "folder") }
+            BackendsSettingsTab()
+                .tabItem { Label("Backends", systemImage: "terminal") }
+            AccountsSettingsTab()
+                .tabItem { Label("Accounts", systemImage: "person.2") }
             SystemView()
                 .tabItem { Label("System", systemImage: "cpu") }
             SandboxProposalsView()
@@ -20,7 +25,8 @@ struct SettingsView: View {
                           systemImage: "lock.shield")
                 }
         }
-        .frame(width: 460)
+        .frame(minWidth: 460)
+        .taskConfirmationDialog(app: app, active: app.pendingConfirmation?.isSettingsAdmin == true)
     }
 }
 

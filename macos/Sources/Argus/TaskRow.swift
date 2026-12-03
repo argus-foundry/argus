@@ -1,68 +1,57 @@
+import ArgusKit
 import SwiftUI
 
-/// A single task row: status icon + name, with a needs-input marker. No
-/// project badge — the sidebar now groups tasks into per-project folder
-/// Sections (see ``Sidebar``), so the folder header carries the project
-/// name and the icon alone carries the status signal the old status-based
-/// sections used to.
+/// A sidebar row: status glyph, name, and a quiet second line of context.
 struct TaskRow: View {
     @Environment(AppState.self) private var app
     let task: ArgusTask
-
-    /// Whether this task is in the app-wide needs-input set (the same source the
-    /// dock badge + menu-bar count read), so the sidebar marker can never drift
-    /// from them.
-    private var needsInput: Bool { app.needsInputTaskIDs.contains(task.id) }
+    /// Rows outside their project group (Needs you, Pinned, Archived) name the project.
+    var showsProject = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             TaskStatusIcon(task: task)
-                .frame(width: 18)
-            Text(task.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 6)
-            if needsInput {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.orange)
-                    .symbolRenderingMode(.hierarchical)
-                    .help("Needs input")
-                    .accessibilityLabel("Needs input")
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(task.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fontWeight(task.attention == .needsYou ? .semibold : .regular)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            Spacer(minLength: 4)
+            if app.heraManagedTaskIDs.contains(task.id) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.caption2)
+                    .foregroundStyle(.purple)
+                    .help("Managed by a Hera team")
+            }
+            if task.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            PRBadge(task: task, compact: true)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
         .contextMenu {
-            statusMenuItems
-            Divider()
             TaskActionMenuItems(task: task)
-        }
-        // Lazily backfills the client-side pinned cache as this row comes on
-        // screen, so TaskActionMenuItems' Pin/Unpin label (and its shortcut's
-        // toggle target) reflect the task's real state without an eager bulk
-        // fetch of every row's raw representation. See
-        // `AppState.pinnedTaskIDs`'s doc comment for why this can't come from
-        // the lossy `/api/tasks` snapshot already driving `task`.
-        .task(id: task.id) {
-            await app.refreshPinnedState(taskID: task.id)
         }
     }
 
-    /// Status-advance/status-revert context-menu items — the mac equivalent
-    /// of the TUI's `s`/`S` keys (design.md D4). Disabled rather than left as
-    /// a silent no-op at the ladder's ends (`.complete` for advance,
-    /// `.pending` for revert) or for an unrecognized `.other` status, which
-    /// clamps in both directions — the more polished choice, and it mirrors
-    /// what a TUI status-bar hint would show.
-    @ViewBuilder
-    private var statusMenuItems: some View {
-        Button("Advance Status") {
-            _Concurrency.Task { await app.setStatus(task, to: task.taskStatus.advanced()) }
+    private var subtitle: String {
+        var parts: [String] = []
+        if showsProject && !task.project.isEmpty { parts.append(task.project) }
+        if let failure = task.failure, !failure.reason.isEmpty {
+            parts.append(failure.reason)
+        } else if let branch = task.branch, !branch.isEmpty {
+            parts.append(branch.hasPrefix("argus/") ? String(branch.dropFirst(6)) : branch)
         }
-        .disabled(task.taskStatus.advanced() == task.taskStatus)
-
-        Button("Revert Status") {
-            _Concurrency.Task { await app.setStatus(task, to: task.taskStatus.reverted()) }
-        }
-        .disabled(task.taskStatus.reverted() == task.taskStatus)
+        if let elapsed = task.elapsed, !elapsed.isEmpty { parts.append(elapsed) }
+        return parts.isEmpty ? task.attention.label : parts.joined(separator: " · ")
     }
 }

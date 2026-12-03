@@ -93,6 +93,10 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
     /// The account the task was pinned to at creation; nil/absent means
     /// the default account.
     public let account: String?
+    public let live: Bool
+    public let pinned: Bool
+    public let prLifecycle: String?
+    public let failure: TaskFailure?
 
     /// Typed view of ``status``.
     public var taskStatus: TaskStatus { TaskStatus(rawValue: status) }
@@ -103,7 +107,8 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
         case createdAt = "created_at"
         case worktreePath = "worktree_path"
         case prState = "pr_state"
-        case account
+        case account, live, pinned, failure
+        case prLifecycle = "pr_lifecycle"
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +128,11 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         prState = try c.decodeIfPresent(String.self, forKey: .prState)
         account = try c.decodeIfPresent(String.self, forKey: .account)
+        // An absent `live` means an older daemon: fall back to "in progress and not idle".
+        live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? (status == "in_progress" && !idle)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        prLifecycle = try c.decodeIfPresent(String.self, forKey: .prLifecycle)
+        failure = try c.decodeIfPresent(TaskFailure.self, forKey: .failure)
     }
 
     /// Memberwise initializer, used to build patched copies from incremental
@@ -133,7 +143,8 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
     public init(id: String, name: String, status: String, idle: Bool, needsInput: Bool,
                 project: String, branch: String?, backend: String?, elapsed: String?,
                 createdAt: String, archived: Bool, worktreePath: String?, prompt: String?,
-                prState: String?, account: String? = nil) {
+                prState: String?, account: String? = nil, live: Bool? = nil,
+                pinned: Bool = false, prLifecycle: String? = nil, failure: TaskFailure? = nil) {
         self.id = id
         self.name = name
         self.status = status
@@ -149,6 +160,10 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
         self.prompt = prompt
         self.prState = prState
         self.account = account
+        self.live = live ?? (status == "in_progress" && !idle)
+        self.pinned = pinned
+        self.prLifecycle = prLifecycle
+        self.failure = failure
     }
 
     /// Returns a copy with the given fields replaced. Only the fields that an
@@ -156,7 +171,8 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
     /// over unchanged. A subsequent `/api/tasks` snapshot (the fallback poll or a
     /// resync) heals any field this patch cannot reach (e.g. `elapsed`).
     public func with(name: String? = nil, status: String? = nil, idle: Bool? = nil,
-                     needsInput: Bool? = nil, archived: Bool? = nil) -> Task {
+                     needsInput: Bool? = nil, archived: Bool? = nil,
+                     live: Bool? = nil, pinned: Bool? = nil) -> Task {
         Task(id: id,
              name: name ?? self.name,
              status: status ?? self.status,
@@ -171,12 +187,34 @@ public struct Task: Sendable, Equatable, Identifiable, Decodable {
              worktreePath: worktreePath,
              prompt: prompt,
              prState: prState,
-             account: account)
+             account: account,
+             live: live ?? self.live,
+             pinned: pinned ?? self.pinned,
+             prLifecycle: prLifecycle,
+             failure: failure)
     }
 }
 
 /// The envelope returned when creating (`POST /api/tasks`), or forking
 /// (`POST /api/tasks/{id}/fork`) a task.
+public struct TaskFailure: Sendable, Equatable, Decodable {
+    public let reason: String
+    public let source: String
+
+    public init(reason: String, source: String = "") {
+        self.reason = reason
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey { case reason, source }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+    }
+}
+
 public struct CreateTaskResponse: Sendable, Equatable, Decodable {
     public let id: String
     public let name: String

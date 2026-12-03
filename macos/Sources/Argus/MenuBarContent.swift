@@ -22,6 +22,11 @@ struct MenuBarContent: View {
     }
 
     var body: some View {
+        if app.pendingDecisionCount > 0 {
+            let n = app.pendingDecisionCount
+            Button("\(n) Decision\(n == 1 ? "" : "s") Waiting\u{2026}") { app.openDecide() }
+            Divider()
+        }
         if rows.isEmpty {
             Text("No active tasks")
         } else {
@@ -66,7 +71,7 @@ struct MenuBarLabel: View {
     let app: AppState
 
     var body: some View {
-        let count = app.needsInputTaskIDs.count
+        let count = app.needsInputTaskIDs.count + app.pendingDecisionCount
         if count > 0 {
             Label("\(count)", systemImage: "eye.fill")
         } else {

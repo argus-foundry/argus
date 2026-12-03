@@ -242,21 +242,24 @@ private struct TerminalContent: View {
             TerminalSurface(controller: controller)
 
             switch controller.viewState {
-            case .connecting:
+            case .connecting where !controller.hasContent:
                 overlay {
                     VStack(spacing: 10) {
                         ProgressView()
                         Text("Connecting\u{2026}").foregroundStyle(.secondary)
                     }
                 }
-            case .reconnecting:
-                // Non-blocking banner; the terminal stays visible underneath.
+            case .connecting, .reconnecting:
+                // Non-blocking: the last output stays readable underneath.
                 VStack {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Reconnecting\u{2026}").font(.callout)
-                        Button("Reconnect now") { controller.reconnectNow() }
-                            .buttonStyle(.link)
+                        Text(controller.viewState == .connecting ? "Connecting\u{2026}" : "Reconnecting\u{2026}")
+                            .font(.callout)
+                        if controller.viewState == .reconnecting {
+                            Button("Reconnect now") { controller.reconnectNow() }
+                                .buttonStyle(.link)
+                        }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.thinMaterial, in: Capsule())

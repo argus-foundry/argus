@@ -1,178 +1,72 @@
 import ArgusKit
 import SwiftUI
 
-/// The shared set of per-task lifecycle actions (Stop, Restart, Resume,
-/// Archive/Unarchive, Rename, Fork, Delete), enabled per the task's current
-/// status. Used both as a sidebar row's `.contextMenu` content
-/// (``TaskRow``) and the detail pane's toolbar overflow menu
-/// (``TaskDetailTabs``).
-///
-/// Stop and Delete only *request* confirmation (via
-/// ``AppState/pendingConfirmation``) — the actual confirmation dialog is
-/// mounted once, app-wide, by ``taskConfirmationDialog(app:)``. Every other
-/// action fires immediately; failures surface through ``ActionErrorBanner``.
+/// A task's context menu: the lifecycle and navigation actions that apply to that one task.
+/// Keyboard shortcuts live on the menu bar (``AppCommands``), never here.
 struct TaskActionMenuItems: View {
     let task: ArgusTask
-    /// Only the persistently-mounted detail-pane instance should register
-    /// keyboard shortcuts. A `.contextMenu`'s content is only built while the
-    /// menu is actually open, so a shortcut there wouldn't fire reliably —
-    /// worse, one instance per visible sidebar row would fight over the same
-    /// key equivalent.
-    var showShortcuts: Bool = false
-
     @Environment(AppState.self) private var app
-
-    /// Mirrors the daemon's own 409 guard on `/restart` and `/resume`: both
-    /// only refuse while the agent is actively (non-idle) in progress.
-    private var canRunAgain: Bool {
-        !(task.taskStatus == .inProgress && !task.idle)
-    }
 
     var body: some View {
         Group {
-            Button("Stop") {
-                app.pendingConfirmation = .stop(task)
-            }
-            .disabled(task.taskStatus != .inProgress)
-
-            Button("Restart") {
-                _Concurrency.Task { await app.restart(task) }
-            }
-            .disabled(!canRunAgain)
-
-            Button("Resume") {
-                _Concurrency.Task { await app.resume(task) }
-            }
-            .disabled(!canRunAgain)
-
-            Divider()
-
-            renameButton
-            forkButton
-            openRepoButton
-            openPRButton
-
-            archiveButton
-
-            pinButton
-
-            Divider()
-
-            deleteButton
-        }
-    }
-
-    @ViewBuilder
-    private var renameButton: some View {
-        let button = Button("Rename") { app.renamingTask = task }
-        if showShortcuts {
-            button.keyboardShortcut("r", modifiers: .command)
-        } else {
-            button
-        }
-    }
-
-    @ViewBuilder
-    private var forkButton: some View {
-        let button = Button("Fork") {
-            _Concurrency.Task { await app.fork(task) }
-        }
-        if showShortcuts {
-            button.keyboardShortcut("b", modifiers: [.command, .shift])
-        } else {
-            button
-        }
-    }
-
-    /// Archive/Unarchive, now reachable via Cmd+Shift+A (design.md acceptance
-    /// criteria "Archive via shortcut") in addition to the existing
-    /// mouse-driven button. The chord is fixed by the wider
-    /// add-mac-keybinding-parity change (Stage 5's terminal-safe-chord
-    /// collision test relies on this exact value) — not a free pick here.
-    @ViewBuilder
-    private var archiveButton: some View {
-        let label = task.archived ? "Unarchive" : "Archive"
-        let button = Button(label) {
-            _Concurrency.Task {
-                if task.archived {
-                    await app.unarchive(task)
-                } else {
-                    await app.archive(task)
+            Button("Stop Session") { app.pendingConfirmation = .stop(task) }
+                .disabled(!task.live)
+            Button("Resume Session") { _Concurrency.Task { await app.resume(task) } }
+                .disabled(task.live)
+            Button("Restart Session") { _Concurrency.Task { await app.restart(task) } }
+                .disabled(task.attention == .working)
+            if AppState.isLikelyClaudeBacked(task, backends: app.backendInfos) {
+                Button("Switch Claude Session\u{2026}") {
+                    _Concurrency.Task { await app.openClaudeSessionPicker(for: task) }
                 }
             }
-        }
-        if showShortcuts {
-            button.keyboardShortcut("a", modifiers: [.command, .shift])
-        } else {
-            button
+
+            Divider()
+
+            Button("Rename\u{2026}") { app.renamingTask = task }
+            Button("Fork") { _Concurrency.Task { await app.fork(task) } }
+            Button(task.pinned ? "Unpin" : "Pin") {
+                _Concurrency.Task { await app.setPinned(task, pinned: !task.pinned) }
+            }
+            Button(task.archived ? "Unarchive" : "Archive") {
+                _Concurrency.Task {
+                    if task.archived { await app.unarchive(task) } else { await app.archive(task) }
+                }
+            }
+            Menu("Status") {
+                Button("Advance to \(Self.label(task.taskStatus.advanced()))") {
+                    _Concurrency.Task { await app.setStatus(task, to: task.taskStatus.advanced()) }
+                }
+                .disabled(task.taskStatus.advanced() == task.taskStatus)
+                Button("Revert to \(Self.label(task.taskStatus.reverted()))") {
+                    _Concurrency.Task { await app.setStatus(task, to: task.taskStatus.reverted()) }
+                }
+                .disabled(task.taskStatus.reverted() == task.taskStatus)
+            }
+
+            Divider()
+
+            Button("Open Pull Request") { _Concurrency.Task { await app.openPR(for: task) } }
+            Button("Open Worktree in Finder") { app.openRepo(task) }
+                .disabled(task.worktreePath?.isEmpty != false)
+            Button("Copy Branch Name") { AppState.copyToPasteboard(task.branch ?? "") }
+                .disabled(task.branch?.isEmpty != false)
+            Button("Copy Worktree Path") { AppState.copyToPasteboard(task.worktreePath ?? "") }
+                .disabled(task.worktreePath?.isEmpty != false)
+
+            Divider()
+
+            Button("Delete\u{2026}", role: .destructive) { app.pendingConfirmation = .delete(task) }
         }
     }
 
-    /// Opens the task's worktree root in Finder. Chord: Shift+Cmd+E — the
-    /// O-family (Cmd+O, Cmd+Shift+O) is reserved/near-reserved macOS
-    /// "Open…" territory, so this picks a free letter instead.
-    @ViewBuilder
-    private var openRepoButton: some View {
-        let button = Button("Open Repo") { app.openRepo(task) }
-        if showShortcuts {
-            button.keyboardShortcut("e", modifiers: [.command, .shift])
-        } else {
-            button
-        }
-    }
-
-    /// Opens the task's PR in the browser. Chord: Shift+Cmd+U — deliberately
-    /// has no natural terminal-editing meaning (unlike Cmd+C/V/X/A/Z or an
-    /// arrow-adjacent chord) since this must also fire while the Terminal
-    /// tab's SwiftTerm view has focus (spec.md "Open PR via shortcut from
-    /// either context").
-    @ViewBuilder
-    private var openPRButton: some View {
-        let button = Button("Open PR") {
-            _Concurrency.Task { await app.openPR(for: task) }
-        }
-        if showShortcuts {
-            button.keyboardShortcut("u", modifiers: [.command, .shift])
-        } else {
-            button
-        }
-    }
-
-    /// Pin/Unpin — net-new UI (design.md acceptance criteria "Pin via
-    /// shortcut"; no pin affordance existed anywhere in the mac app before
-    /// this change). Mirrors ``archiveButton``'s structure exactly. Cmd+Shift+P
-    /// mirrors the TUI's own `P` (Shift+p) mnemonic for pin, augmented with
-    /// Cmd the same way Archive's `a` became Cmd+Shift+A — Cmd+P alone is
-    /// the system-reserved Print shortcut.
-    ///
-    /// The label (and which direction the shortcut toggles) reads
-    /// ``AppState/isPinned(_:)``, a client-side-only cache — see that
-    /// property's doc comment for why `/api/tasks`'s lossy wire shape can't
-    /// answer this directly.
-    @ViewBuilder
-    private var pinButton: some View {
-        let pinned = app.isPinned(task)
-        let button = Button(pinned ? "Unpin" : "Pin") {
-            _Concurrency.Task { await app.setPinned(task, pinned: !pinned) }
-        }
-        if showShortcuts {
-            button.keyboardShortcut("p", modifiers: [.command, .shift])
-        } else {
-            button
-        }
-    }
-
-    /// Chord: Cmd+Delete — mirrors macOS's own "move to Trash"/destructive-
-    /// delete idiom (Finder, Mail) for a destructive action.
-    @ViewBuilder
-    private var deleteButton: some View {
-        let button = Button("Delete", role: .destructive) {
-            app.pendingConfirmation = .delete(task)
-        }
-        if showShortcuts {
-            button.keyboardShortcut(.delete, modifiers: .command)
-        } else {
-            button
+    private static func label(_ status: TaskStatus) -> String {
+        switch status {
+        case .pending: return "Pending"
+        case .inProgress: return "In Progress"
+        case .inReview: return "In Review"
+        case .complete: return "Complete"
+        case .other(let raw): return raw
         }
     }
 }
@@ -185,13 +79,15 @@ extension View {
     /// ``AppState/pendingConfirmation`` is the single source of truth for
     /// what's showing — mount this once, high in the hierarchy
     /// (``ContentView``), rather than once per menu.
-    func taskConfirmationDialog(app: AppState) -> some View {
-        modifier(TaskConfirmationDialogModifier(app: app))
+    func taskConfirmationDialog(app: AppState, active: Bool = true) -> some View {
+        modifier(TaskConfirmationDialogModifier(app: app, active: active))
     }
 }
 
 private struct TaskConfirmationDialogModifier: ViewModifier {
     let app: AppState
+    /// False while a sheet above this view mounts its own copy of the dialog.
+    let active: Bool
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
@@ -207,7 +103,7 @@ private struct TaskConfirmationDialogModifier: ViewModifier {
 
     private var isPresented: Binding<Bool> {
         Binding(
-            get: { app.pendingConfirmation != nil },
+            get: { active && app.pendingConfirmation != nil },
             set: { if !$0 { app.pendingConfirmation = nil } }
         )
     }
@@ -217,6 +113,18 @@ private struct TaskConfirmationDialogModifier: ViewModifier {
         case .stop(let task): return "Stop \u{201C}\(task.name)\u{201D}?"
         case .delete(let task): return "Delete \u{201C}\(task.name)\u{201D}?"
         case .pruneCompleted: return "Prune completed tasks?"
+        case .stopAll: return "Stop every running session?"
+        case .discard(_, let path): return "Discard changes to \(path)?"
+        case .nukeOrchestrator(let orch, _): return "Nuke \u{201C}\(orch.name)\u{201D}?"
+        case .nukeRole(let role): return "Nuke role \u{201C}\(role.name)\u{201D}?"
+        case .archiveOrchestrator(let orch): return "Archive \u{201C}\(orch.name)\u{201D}?"
+        case .hideRole(let role): return "Hide \u{201C}\(role.name)\u{201D}?"
+        case .dismissBoardItem(_, let item): return "Dismiss \u{201C}\(item.subject)\u{201D}?"
+        case .cleanSafeCandidates(let count):
+            return "Clean up \(count) merged task\(count == 1 ? "" : "s")?"
+        case .deleteProject(let name): return "Delete project \u{201C}\(name)\u{201D}?"
+        case .deleteBackend(let name): return "Delete backend \u{201C}\(name)\u{201D}?"
+        case .deleteAccount(let name): return "Delete account \u{201C}\(name)\u{201D}?"
         case nil: return ""
         }
     }
@@ -231,6 +139,38 @@ private struct TaskConfirmationDialogModifier: ViewModifier {
         case .pruneCompleted:
             return "This permanently removes every completed task along with its worktree and " +
                 "git branch, and sweeps orphaned worktree directories. This cannot be undone."
+        case .stopAll:
+            return "Every agent session the daemon is running will be stopped. Tasks keep their " +
+                "worktrees and can be resumed."
+        case .discard:
+            return "The file is restored to its committed state; an untracked file is deleted. " +
+                "This cannot be undone."
+        case .nukeOrchestrator(_, let counts):
+            return "This removes \(counts.orchestrators) team\(counts.orchestrators == 1 ? "" : "s"), stops " +
+                "\(counts.agents) agent\(counts.agents == 1 ? "" : "s") and deletes \(counts.worktrees) " +
+                "worktree\(counts.worktrees == 1 ? "" : "s"). \(counts.preserved) preserved. This cannot be undone."
+        case .nukeRole:
+            return "The role's agent is stopped and its worktree and branch are removed. This cannot be undone."
+        case .archiveOrchestrator:
+            return "The team moves out of the Teams list. Show Hidden Teams brings it back."
+        case .hideRole:
+            return "The role's live session is stopped; its worktree is kept. Unhide restores the row but does not restart the session."
+        case .dismissBoardItem(_, let item):
+            return item.kind == "decision"
+                ? "The decision is closed without an answer. This cannot be undone."
+                : "The item is closed and leaves the board. This cannot be undone."
+        case .cleanSafeCandidates(let count):
+            return "This permanently deletes \(count) task\(count == 1 ? "" : "s") that were verified as merged, " +
+                "along with their worktrees and git branches (including remote branches). Tasks with a live " +
+                "team role are skipped. This cannot be undone."
+        case .deleteProject:
+            return "The project is removed from Argus. Its tasks, worktrees and repository are left alone."
+        case .deleteBackend:
+            return "Tasks and projects that name this backend can no longer start a session until they are " +
+                "pointed at another backend."
+        case .deleteAccount:
+            return "The account is removed from Argus. Its config directories on disk are left alone. " +
+                "The daemon refuses while tasks, projects or defaults still use it."
         case nil:
             return ""
         }
@@ -252,6 +192,61 @@ private struct TaskConfirmationDialogModifier: ViewModifier {
         case .pruneCompleted:
             Button("Prune", role: .destructive) {
                 _Concurrency.Task { await app.pruneCompleted() }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .stopAll:
+            Button("Stop All", role: .destructive) {
+                _Concurrency.Task { await app.stopAllSessions() }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .discard(let task, let path):
+            Button("Discard", role: .destructive) {
+                _Concurrency.Task { await app.discardFile(task, path: path) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .nukeOrchestrator(let orch, _):
+            Button("Nuke", role: .destructive) {
+                _Concurrency.Task { await app.nuke(orch) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .archiveOrchestrator(let orch):
+            Button("Archive", role: .destructive) {
+                _Concurrency.Task { await app.setHeraArchived(orch, archived: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .hideRole(let role):
+            Button("Hide", role: .destructive) {
+                _Concurrency.Task { await app.setHeraArchived(role, archived: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .nukeRole(let role):
+            Button("Nuke", role: .destructive) {
+                _Concurrency.Task { await app.nuke(role) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .dismissBoardItem(let roleID, let item):
+            Button("Dismiss", role: .destructive) {
+                _Concurrency.Task { await app.dismissBoardItem(roleID: roleID, item) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .cleanSafeCandidates(let count):
+            Button("Clean \(count) Task\(count == 1 ? "" : "s")", role: .destructive) {
+                _Concurrency.Task { await app.cleanSafeCandidates() }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .deleteProject(let name):
+            Button("Delete Project", role: .destructive) {
+                _Concurrency.Task { await app.deleteProject(name) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .deleteBackend(let name):
+            Button("Delete Backend", role: .destructive) {
+                _Concurrency.Task { await app.deleteBackend(name) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .deleteAccount(let name):
+            Button("Delete Account", role: .destructive) {
+                _Concurrency.Task { await app.deleteAccount(name) }
             }
             Button("Cancel", role: .cancel) {}
         case nil:
