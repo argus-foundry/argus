@@ -16,7 +16,6 @@ import (
 	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/gdamore/tcell/v2"
-	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -500,22 +499,24 @@ func TestBoardHintRendering(t *testing.T) {
 		bindings       map[string]string
 		want           string
 	}{
-		{"unfocused empty", false, true, 100, 6, nil, "⌘→ open board · p plan"},
-		{"focused empty", true, true, 100, 6, nil, "j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"focused scrolling", true, false, 100, 6, nil, "j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"narrow", true, false, 12, 6, nil, "←/→ tabs ·"},
-		{"one column", true, false, 3, 6, nil, "←"},
-		{"wide key clipped", true, false, 3, 6, map[string]string{"down": "界"}, "←"},
-		{"literal bracket key", true, false, 100, 6, map[string]string{"reply": "["}, "j/k move · ⏎ expand · [ reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"one interior row", false, false, 100, 3, nil, "⌘→ open board · p plan"},
-		{"rebound focused", true, false, 100, 6, map[string]string{"down": "n", "up": "u", "reply": "a", "dismiss": "z", "toggle": "b"}, "n/u move · ⏎ expand · a reply · z clear · c copy · d defer · D deferred · o decide · b plan · ctrl+q back"},
-		{"rebound unfocused", false, true, 100, 6, map[string]string{"toggle": "b"}, "⌘→ open board · b plan"},
+		{"unfocused empty", false, true, 120, 6, nil, "⌘→ open board · p plan"},
+		{"focused empty", true, true, 120, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"focused scrolling", true, false, 120, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"44 interior columns", true, false, 46, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply"},
+		{"narrow", true, false, 12, 6, nil, "←/→ tabs"},
+		{"one column", true, false, 3, 6, nil, ""},
+		{"wide key exceeds width", true, false, 42, 6, map[string]string{"reply": "界"}, "←/→ tabs · j/k move · ⏎ expand"},
+		{"wide key fits", true, false, 43, 6, map[string]string{"reply": "界"}, "←/→ tabs · j/k move · ⏎ expand · 界 reply"},
+		{"literal bracket key", true, false, 120, 6, map[string]string{"reply": "["}, "←/→ tabs · j/k move · ⏎ expand · [ reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"one interior row", false, false, 120, 3, nil, "⌘→ open board · p plan"},
+		{"rebound focused", true, false, 120, 6, map[string]string{"down": "n", "up": "u", "reply": "a", "dismiss": "z", "toggle": "b"}, "←/→ tabs · n/u move · ⏎ expand · a reply · z clear · c copy · d defer · D deferred · o decide · b plan · ctrl+q back"},
+		{"rebound unfocused", false, true, 120, 6, map[string]string{"toggle": "b"}, "⌘→ open board · b plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := tcell.NewSimulationScreen("UTF-8")
 			testutil.NoError(t, sim.Init())
 			t.Cleanup(sim.Fini)
-			sim.SetSize(110, 10)
+			sim.SetSize(130, 10)
 			keys, warnings := keymap.Build(config.Keybindings{HeraBoard: tc.bindings})
 			testutil.Equal(t, len(warnings), 0)
 			b := newBoardView()
@@ -529,18 +530,15 @@ func TestBoardHintRendering(t *testing.T) {
 			b.draw(sim, 2, 1, tc.width, tc.height, " Board ", tc.focused, keys)
 			sim.Show()
 			var row strings.Builder
-			for x := 3; x < 2+tc.width-1; x++ {
-				r, style, _ := sim.Get(x, tc.height-1)
-				row.WriteString(r)
-				if x-3 < len([]rune(tc.want)) {
+			for x := 3; x < 2+tc.width-1; {
+				r, style, width := sim.Get(x, tc.height-1)
+				if width > 0 && r != " " {
 					testutil.Equal(t, style, boardStyle.Foreground(theme.ColorBoardMuted))
 				}
+				row.WriteString(r)
+				x += max(1, width)
 			}
-			want := tc.want
-			if tc.focused && tc.width > 12 {
-				want = runewidth.Truncate("←/→ tabs · "+tc.want, tc.width-2, "")
-			}
-			testutil.Equal(t, strings.TrimRight(row.String(), " "), strings.TrimRight(want, " "))
+			testutil.Equal(t, strings.TrimRight(row.String(), " "), tc.want)
 			r, _, _ := sim.Get(2+tc.width-1, tc.height-1)
 			testutil.Equal(t, r, "│")
 			r, _, _ = sim.Get(2+tc.width, tc.height-1)

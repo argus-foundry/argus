@@ -505,6 +505,9 @@ type UIConfig struct {
 	ShowIcons        bool   `toml:"show_icons"`
 	CleanupWorktrees *bool  `toml:"cleanup_worktrees,omitempty"`
 	SpinnerStyle     string `toml:"spinner_style"`
+
+	BoardPaletteContext bool `toml:"board_palette_context" json:"-"`
+
 	// DefaultAgentZoom controls the resting agent-view layout: true (the
 	// default) opens single-pane/zoomed with the side panels collapsed; false
 	// opens the 1:3:1 three-pane layout. Ctrl+Z still toggles at runtime.
@@ -620,6 +623,8 @@ func DefaultConfig() Config {
 			SpinnerStyle:      "progress",
 			DefaultAgentZoom:  true,
 			RerenderKeepPlace: true,
+
+			BoardPaletteContext: false,
 		},
 		KB: KBConfig{
 			HTTPPort: 7742,

@@ -20,6 +20,8 @@ type TaskBoard struct {
 	Keys           func() *keymap.Keymap
 	OnStart        func(*db.HeraBoardItem)
 	OnDecide       func()
+
+	ShowPaletteContext bool
 }
 
 func NewTaskBoard() *TaskBoard {
@@ -51,6 +53,7 @@ func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
 	b.view.icons = b.Icons
 	b.view.contextPct = b.ContextPercent
+	b.view.showPaletteContext = b.ShowPaletteContext
 	b.view.startKey, b.view.finishedKey, b.view.deferredKey, b.view.decideKey = "", "", "", ""
 	keys := b.keys()
 	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok && b.OnStart != nil {

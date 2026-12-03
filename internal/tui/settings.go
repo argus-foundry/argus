@@ -58,6 +58,7 @@ const (
 	srTaskBoard
 	srTaskBoardDisplay
 	srAgentChecklist
+	srBoardPaletteContext
 	srVaultPath
 	srUpdateArgus
 	srSourcePath
@@ -375,6 +376,7 @@ type SettingsView struct {
 	taskBoardError      string
 	agentChecklist      bool
 	agentChecklistError string
+	boardPaletteContext bool
 
 	// Default permission mode injected into Claude-style backend commands
 	// (one of config.PermissionModes). Empty falls back to the bypass-active
@@ -513,6 +515,8 @@ type SettingsView struct {
 	OnTasksRailToggle      func(enabled bool)
 	OnTaskBoardToggle      func(enabled bool)
 	OnAgentChecklistToggle func(enabled bool)
+
+	OnBoardPaletteContextToggle func(enabled bool)
 
 	// OnBranchChange fires whenever the active category changes or focus
 	// moves between the left rail and the right pane — i.e. whenever the
@@ -736,6 +740,7 @@ func (sv *SettingsView) Refresh() {
 	sv.taskBoardEnabled = cfg.UI.TaskBoard
 	sv.taskBoardDisplay = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay)
 	sv.agentChecklist = cfg.UI.AgentChecklist
+	sv.boardPaletteContext = cfg.UI.BoardPaletteContext
 
 	// Default permission mode. Fall back to the config default when unset so
 	// the row always reflects what BuildCmd will actually inject.
@@ -1345,6 +1350,11 @@ func (sv *SettingsView) rebuildRows() {
 				label = "Agent checklist: On"
 			}
 			sv.rows = append(sv.rows, settingsRow{kind: srAgentChecklist, label: label, key: "_agent_checklist"})
+			paletteLabel := "Board palette context: Off"
+			if sv.boardPaletteContext {
+				paletteLabel = "Board palette context: On"
+			}
+			sv.rows = append(sv.rows, settingsRow{kind: srBoardPaletteContext, label: paletteLabel, key: "_board_palette_context"})
 		}
 		projectLabel := "Project first: Off"
 		if sv.projectFirst {
@@ -1844,6 +1854,9 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 		case srAgentChecklist:
 			sv.toggleAgentChecklist()
 			return true
+		case srBoardPaletteContext:
+			sv.toggleBoardPaletteContext()
+			return true
 		case srProjectFirst:
 			sv.toggleProjectFirst()
 			return true
@@ -2280,6 +2293,9 @@ func (sv *SettingsView) handleEnter() bool {
 		return true
 	case srAgentChecklist:
 		sv.toggleAgentChecklist()
+		return true
+	case srBoardPaletteContext:
+		sv.toggleBoardPaletteContext()
 		return true
 	case srProjectFirst:
 		sv.toggleProjectFirst()
@@ -3325,6 +3341,8 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		sv.renderTaskBoardDisplay(screen, x, y, w, h)
 	case srAgentChecklist:
 		sv.renderAgentChecklistDetail(screen, x, y, w, h)
+	case srBoardPaletteContext:
+		sv.renderBoardPaletteContext(screen, x, y, w, h)
 	case srProjectFirst:
 		sv.renderProjectFirstDetail(screen, x, y, w, h)
 	case srPermissionMode:
