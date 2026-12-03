@@ -78,7 +78,9 @@ body.panel-open .page-layout { grid-template-columns: var(--rail-width) minmax(0
 #status { margin: 16px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); font-size: 13px; }
 #updates { margin: 16px 0 0; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border: 1px solid var(--accent); border-radius: var(--r); background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; font-weight: 500; }
 #updates[hidden] { display: none; }
-#updates .btn { margin-left: auto; }
+#updates .clear { color: inherit; text-decoration: underline; }
+.resolved-elsewhere h2, .resolved-elsewhere .state { color: var(--ink-2); }
+.resolved-elsewhere .situation { opacity: .72; }
 #main:focus { outline: none; }
 
 /* Rail */
@@ -341,7 +343,7 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 <body>
 <header class="bar"><div class="wrap bar-in"><span class="brand"><span class="brand-mark" aria-hidden="true">A</span><span>Argus</span></span><span class="tally" id="tally" aria-live="polite" data-tip="Responses queued in this browser. Nothing is sent until you submit.">Loading boards…</span><div class="bar-tools"><button class="btn ghost icon-btn help-trigger" id="help-open" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-keys="?">?</button></div></div></header>
 <button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button>
-<div class="page-layout"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><div class="wrap"><p id="status" role="status"></p><p id="updates" hidden><span id="changes">Boards changed since you opened this page.</span> <button class="btn" id="refresh">Refresh</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
+<div class="page-layout"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
 <footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button></div><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
 <dialog id="drawer"><div class="drawer-head"><h2>Coordinators</h2><button class="btn" id="drawer-close">Close</button></div><nav id="phone-nav" aria-label="Choose coordinator"></nav></dialog>
 <div id="selection-toolbar" role="toolbar" aria-label="Annotate selected text" hidden></div><dialog id="annotation-sheet" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">Annotations</h2><button class="btn" id="sheet-close">Close</button></div><div id="sheet-content"></div></dialog>
@@ -493,7 +495,9 @@ globalThis.BoardDecisions = (() => {
   const sessionKey='board-decision-session',draftKey='board-responses';
   let showDeferred=false;
   let panelPinned=false,kbKey='',expandedKey='';
-  let session='',rows=[],records={},selected=0,tab='decision',screen='browse',pending=null,busy=false,expired=false,finished=false,generation=0,polling=false,acceptedSnapshot='';
+  let session='',rows=[],records={},selected=0,tab='decision',screen='browse',busy=false,expired=false,finished=false,generation=0,acceptedSnapshot='';
+  const cardOrder=new Map();
+  let liveConnection=null,streamUp=false,refreshPending=false,refreshing=false,refreshTimer=0,restoringFocus=false;
   const acceptedCounts={answers:0,comments:0,dismissals:0,completions:0,starts:0};
   let submitNotice=null;
   let pendingLaunch=null;
@@ -502,18 +506,27 @@ globalThis.BoardDecisions = (() => {
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn,cls='btn')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
   const fmt=(tag,cls,text)=>{const n=el(tag,cls);L.inline(n,String(text||''),document);return n;};
-  const queued=()=>Object.values(records).filter(r=>r.draft.sent||!r.recovery&&(r.draft.choice||r.draft.action));
-  const attention=r=>!r.item.deferred_at&&!r.recovery&&!r.closed&&!r.unavailable&&r.attention;
+  const queued=()=>Object.values(records).filter(r=>r.draft.sent||!r.closed&&!r.recovery&&(r.draft.choice||r.draft.action));
+  const attention=r=>!r.item.deferred_at&&!r.recovery&&!r.closed&&!r.unavailable&&(r.changed||r.attention);
+  const ready=r=>!!r.draft.sent||!r.changed&&L.valid(r.item,r.draft);
+  const changeLabel='Changed since you answered';
+  function forgetEdit(r){
+    delete r.changed;delete r.previousChoice;
+    r.attention=false;r.status='';
+  }
   function recover(r){
     if(r.draft.sent)return; // An uncertain payload must be reconciled before edits/discard.
-    const d=r.draft,written=!!d.note.trim()||anns(r).length||d.stale?.note?.trim()||d.stale?.annotations?.length;
-    r.recovery=!!written;r.attention=false;r.status='';
+    const d=r.draft,written=d.note.length||anns(r).length||d.stale?.note?.length||d.stale?.annotations?.length;
+    r.recovery=!!written;forgetEdit(r);
     r.draft=written?{...draft(),note:d.note,annotations:anns(r),...(d.stale?{stale:d.stale}:{})}:draft();
   }
   function recoveryText(r){const d=r.draft;return [labelFor(r.role),`#${r.item.id} ${r.item.subject}`,d.note,...anns(r).map(a=>`${a.type}: ${a.quote}\n${a.comment||''}`),d.stale?.note!==d.note?d.stale?.note:'',...(d.stale?.annotations||[]).map(a=>`${a.type}: ${a.quote}\n${a.comment||''}`)].filter(Boolean).join('\n\n');}
-  async function copyText(text){try{await navigator.clipboard.writeText(text);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}}
+  async function copyText(text){
+    try{await navigator.clipboard.writeText(text);}
+    catch{if(!finished){const fallback=$('copy-fallback');fallback.hidden=false;fallback.value=text;fallback.select();}}
+  }
   function renderRecovery(main){
-    for(const r of Object.values(records).filter(r=>r.recovery)){
+    for(const r of Object.values(records).filter(r=>r.recovery&&!r.elsewhere)){
       const detail=el('details','unsent-recovery'),summary=el('summary','','1 unsent note, its item is '+(r.unavailable?'unavailable':'closed'));
       const body=el('div','recovery-body');body.append(el('pre','',recoveryText(r)));
       const actions=el('div','recovery-actions');actions.append(button('Copy unsent note',()=>copyText(recoveryText(r))),button('Discard unsent note',()=>{r.draft=draft();r.recovery=false;persist();render();}));
@@ -556,7 +569,7 @@ globalThis.BoardDecisions = (() => {
     const range=s.getRangeAt(0),parent=n=>n.nodeType===3?n.parentElement:n;
     const start=parent(range.startContainer)?.closest('[data-field]'),end=parent(range.endContainer)?.closest('[data-field]');
     if(!start||!end||start.closest('.decision')!==end.closest('.decision')){toolbar.hidden=true;return;}
-    const r=Object.values(records).find(r=>`decision-${r.item.id}`===start.closest('.decision').id);if(!r||r.draft.sent||r.draft.stale)return;
+    const r=Object.values(records).find(r=>`decision-${r.item.id}`===start.closest('.decision').id);if(!r||r.closed||r.draft.sent||r.draft.stale)return;
     const fields=fieldsFor(r),a=fields.indexOf(start),b=fields.indexOf(end);if(a<0||b<a)return;
     const offset=(field,node,pos)=>{const p=document.createRange();p.selectNodeContents(field);p.setEnd(node,pos);return p.toString().length;};
     const lo=offset(start,range.startContainer,range.startOffset),hi=offset(end,range.endContainer,range.endOffset);
@@ -570,7 +583,7 @@ globalThis.BoardDecisions = (() => {
     toolbar.hidden=false;toolbar.style.left=Math.max(8,Math.min(innerWidth-toolbar.offsetWidth-8,rect.left))+'px';toolbar.style.top=Math.max((v?.offsetTop||0)+8,Math.min((v?.height||innerHeight)+(v?.offsetTop||0)-60,rect.top-48))+'px';
   }
   function saveSelection(type,comment){
-    const pending=composer||selectionDraft,r=records[pending?.record];if(!r||r.draft.sent||busy||expired)return;
+    const pending=composer||selectionDraft,r=records[pending?.record];if(!r||r.closed||r.draft.sent||busy||expired)return;
     if(pending.revision!==r.item.updated_at){
       const old=r.draft.stale;r.draft.stale={revision:pending.revision,note:old?.note||r.draft.note,annotations:[...(old?.annotations||[]),{...pending,type,comment}]};
       composer=null;selectionDraft=null;toolbar.hidden=true;persist();render();message('The item changed. Your feedback is kept in a stale draft; review it before sending.');return;
@@ -627,8 +640,9 @@ globalThis.BoardDecisions = (() => {
       target.append(button('General comment ↗',()=>{if(sheet.open)closeSheet();document.getElementById('note-'+r.item.id)?.focus();},'clear'));
     }
   }
-  function paintHighlights(){
+  function paintHighlights(retained){
     for(const r of Object.values(records)){
+      if(r.changed&&r.draft.sent||retained?.has(key(r.role,r.item.id)))continue;
       const fields=fieldsFor(r),paths=fields.map(fieldKey);
       for(const a of anns(r)){
         const start=paths.indexOf(a.start_path),end=paths.indexOf(a.end_path);if(start<0||end<start)continue;
@@ -652,7 +666,7 @@ globalThis.BoardDecisions = (() => {
   function persist(){storage.save(draftKey,records);storage.save('board-response-counts',acceptedCounts);}
   function message(text){if(!finished&&!expired)$('status').textContent=text;}
   function returnLink(){const a=el('a','btn','Return to Argus');a.href='/';return a;}
-  function expire(){if(finished)return;expired=true;$('status').textContent=new URLSearchParams(location.search).has('role')?'This session expired. Press o in Argus to reopen. Drafts are kept.':'This session expired. Return to Argus to relaunch. Drafts are kept.';if(!$('status').querySelector('a'))$('status').append(' ',returnLink());update();}
+  function expire(){if(finished)return;expired=true;stopWatching();$('updates').hidden=true;$('status').textContent=new URLSearchParams(location.search).has('role')?'This session expired. Press o in Argus to reopen. Drafts are kept.':'This session expired. Return to Argus to relaunch. Drafts are kept.';if(!$('status').querySelector('a'))$('status').append(' ',returnLink());update();}
   async function api(path,method='GET',body){
     const epoch=generation;
     const response=await fetch(path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...(session?{Authorization:`Bearer ${session}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});
@@ -663,7 +677,7 @@ globalThis.BoardDecisions = (() => {
   }
   function update(){
     if(finished)return;
-    const q=queued(),invalid=q.some(r=>!L.valid(r.item,r.draft));
+    const q=queued(),invalid=q.some(r=>!ready(r));
     const boards=new Set(q.map(r=>r.role)).size;
     $('tally').textContent=`${q.length} queued · ${boards} ${boards===1?'board':'boards'}`;$('tally').dataset.queued=String(!!q.length);
     $('submit').disabled=busy||expired||!q.length||invalid;
@@ -671,13 +685,13 @@ globalThis.BoardDecisions = (() => {
     $('submit-close').disabled=$('submit').disabled;
     $('submit').querySelector('.label').textContent=busy?'Sending…':'Submit';
     $('submit-close').querySelector('.label').textContent=busy?'Sending…':'Submit & close';
-    $('queued-description').textContent=invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
+    $('queued-description').textContent=q.some(r=>r.changed&&!r.draft.sent)?'Review changed items before submitting.':invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
   }
   const total=row=>(row.decisions||0)+(row.fyis||0)+(row.actions||0)+(row.todos||0);
   const firstBoard=()=>rows.find(row=>total(row)>0)||rows.find(row=>row.deferred>0);
   const selectableRows=()=>rows.filter(row=>row.role_id===selected||total(row)>0||row.deferred>0);
   // Retry and attention states stay visible even when they still carry a draft.
-  const foldable=r=>!r.recovery&&!r.closed&&!r.unavailable&&!r.draft.sent&&!attention(r)&&L.valid(r.item,r.draft);
+  const foldable=r=>!r.recovery&&!r.closed&&!r.unavailable&&!r.draft.sent&&!r.changed&&!attention(r)&&ready(r);
   const settles=r=>foldable(r)&&(r.item.kind==='decision'?!!r.draft.choice:!['comment','start'].includes(r.draft.action));
   const baseCount=(row,kind)=>showDeferred?Object.values(records).filter(r=>r.role===row.role_id&&!r.closed&&!r.unavailable&&r.item.kind===kind).length:row[{decision:'decisions',fyi:'fyis',action:'actions',todo:'todos'}[kind]]||0;
   const countOf=(row,kind)=>Math.max(0,baseCount(row,kind)-Object.values(records).filter(r=>r.role===row.role_id&&r.item.kind===kind&&(showDeferred||!r.item.deferred_at)&&settles(r)).length);
@@ -754,17 +768,40 @@ globalThis.BoardDecisions = (() => {
     }
     $('drawer-trigger').textContent=`${boardName(rowFor(selected))||'Boards'} ▾`;
   }
+  function selectBoard(role){
+    if(role!==selected){
+      for(const [k,r] of Object.entries(records)){
+        if(!r.elsewhere)continue;
+        if(r.recovery||r.draft.sent)delete r.elsewhere;
+        else delete records[k];
+      }
+      clearNotice();
+      selected=role;persist();
+    }
+  }
   function browse(role,kind){
     if(busy)return;
-    clearNotice();selected=role;tab=kind;kbKey='';expandedKey='';panelPinned=false;
+    clearNotice();selectBoard(role);tab=kind;kbKey='';expandedKey='';panelPinned=false;
     screen='browse';render();window.scrollTo(0,0);
   }
   function visit(role){browse(role,tab);}
   function renderCard(main,r){
-    const i=r.item,d=r.draft,done=L.isCompletion(i.kind),started=!!i.started_at,card=el('section',`decision${i.blocking?' blocking':''}${i.trigger_pending&&!started?' later':''}`);card.id=`decision-${i.id}`;
+    const i=r.item,d=r.draft,done=L.isCompletion(i.kind),started=!!i.started_at&&d.sent?.action!=='start',card=el('section',`decision${i.blocking?' blocking':''}${i.trigger_pending&&!started?' later':''}`);card.id=`decision-${i.id}`;
     const responses=i.kind==='fyi'?['comment','dismiss','comment_and_dismiss']:done&&!started?(i.kind==='todo'?['done','dropped','start']:['done']):[];
     // An item with a complete queued response folds to one line until you open it again.
     const k=key(r.role,i.id);
+    if(r.elsewhere){
+      card.classList.add('resolved-elsewhere');card.dataset.key=k;card.tabIndex=-1;
+      const body=el('div','situation');body.append(L.markup(i.body,document));
+      card.append(el('p','state','Resolved elsewhere'),fmt('h2','',i.subject),body);
+      if(d.note.length||document.activeElement?.id===`note-${i.id}`){
+        const label=el('label','','Unsent note'),text=el('textarea');
+        text.id=`note-${i.id}`;label.htmlFor=text.id;text.defaultValue=d.note;text.readOnly=true;
+        const note=el('div','note');note.append(label,text);card.append(note);
+      }
+      if(r.recovery||d.note.length||anns(r).length||d.stale)card.append(button('Copy unsent note',()=>copyText(recoveryText(r))));
+      main.append(card);return;
+    }
     if(foldable(r)&&expandedKey!==k){
       card.classList.add('collapsed');card.dataset.key=k;card.dataset.queued='true';card.tabIndex=0;
       if(responses.length)card.dataset.responseCount=String(responses.length);
@@ -785,11 +822,11 @@ globalThis.BoardDecisions = (() => {
       main.append(card);return;
     }
     card.dataset.key=k;card.dataset.queued=String(!!(d.choice||d.action));card.tabIndex=-1;
-    const count=el('p','count'),state=el('span','state',started?'Started':attention(r)?'Needs another look':r.status||((d.choice||d.action)?'Queued':i.deferred_at&&!i.read?'Unread':'Open'));state.dataset.s=state.textContent;
+    const count=el('p','count'),state=el('span','state',r.changed?changeLabel:started?'Started':attention(r)?'Needs another look':r.status||((d.choice||d.action)?'Queued':i.deferred_at&&!i.read?'Unread':'Open'));state.dataset.s=state.textContent;
     count.append(el('span','kind',`${KIND_LABEL[i.kind]||'Decision'} #${i.id}`),state);if(i.deferred_at)count.append(el('span','pill later','Deferred'));
     const tools=el('span','card-tools'),defer=button(i.deferred_at?'Restore':'Defer',()=>deferItem(r),'btn ghost');defer.dataset.tip=i.deferred_at?'Bring this item back into the open list':'Park this item. It stays on the board, hidden until you show deferred.';defer.dataset.keys='E';defer.dataset.act='defer';defer.disabled=busy||!!d.sent;tools.append(defer);
     if(!done){const t=button('',()=>{panelPinned=true;openPanel(key(r.role,i.id));},'annotation-trigger');t.append('Annotations ',el('span',`count-badge${anns(r).length?'':' zero'}`,String(anns(r).length)));t.dataset.n=String(anns(r).length);t.dataset.tip='Select text in this item to comment on it or suggest a deletion';t.dataset.keys='A';t.dataset.act='annotate';tools.append(t);}
-    count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation');body.append(done?L.markup(i.body,document):selectable(r,'body',L.markup(i.body,document)));card.append(body);if(attention(r))card.append(el('p','hint item-status',r.status));
+    count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation');body.append(done?L.markup(i.body,document):selectable(r,'body',L.markup(i.body,document)));card.append(body);if(attention(r)&&r.status)card.append(el('p','hint item-status',r.status));
     if(done){
       const meta=el('div','meta');if(i.blocking)meta.append(el('span','pill blocking','Blocking'));
       if(started&&i.trigger)meta.append(el('span','subtle',`Trigger: ${i.trigger}`));
@@ -804,6 +841,8 @@ globalThis.BoardDecisions = (() => {
     }
     card.onpointerdown=e=>{if(!e.target.closest('button,input,textarea')){activeItem=key(r.role,i.id);renderPanel();}};
     const locked=busy||expired||!!d.sent;
+    let confirm=null;
+    const cannotConfirm=()=>locked||!!d.stale||!!(d.choice||d.action)&&!L.valid(i,d);
     const responseHelp=el('p','subtle');
     const responseHint=()=>{
       if(d.action&&d.action!=='comment')return boardWorkTip(r.role,d.action);
@@ -813,9 +852,10 @@ globalThis.BoardDecisions = (() => {
     const changed=()=>{
       clearNotice();r.status='';r.attention=false;card.querySelector('.item-status')?.remove();persist();
       hint.hidden=!L.noteError(i,d);
-      state.textContent=(d.action||d.choice)?'Queued':started?'Started':'Open';state.dataset.s=state.textContent;
-      card.dataset.queued=String(!!(d.action||d.choice));clear.hidden=!(d.action||d.choice);
+      state.textContent=r.changed?changeLabel:(d.action||d.choice)?'Queued':started?'Started':'Open';state.dataset.s=state.textContent;
+      card.dataset.queued=String(!!(d.action||d.choice));clear.hidden=!(r.changed||d.action||d.choice);
       if(queueNote)queueNote.hidden=!!d.action||!d.note.trim();
+      if(confirm)confirm.disabled=cannotConfirm();
       for(const b of card.querySelectorAll('.fyi-actions button'))b.setAttribute('aria-pressed',String(d.action===b.dataset.response));
       if(responses.length)responseHelp.textContent=responseHint();
       drawNav();updateBoardCounts();update();
@@ -831,7 +871,7 @@ globalThis.BoardDecisions = (() => {
         };
         input.type='radio';input.name=`choice-${i.id}`;input.value=o.id;input.setAttribute('aria-label',o.label);input.checked=d.choice===o.id;input.disabled=locked;
         input.onchange=()=>{
-          d.choice=o.id;changed();
+          d.choice=o.id;delete r.previousChoice;card.querySelector('.previous-response')?.remove();changed();
           if(foldable(r))settle(r);
           else if(o.id==='other')text.focus();
         };
@@ -887,7 +927,15 @@ globalThis.BoardDecisions = (() => {
     }
     if(d.stale){const recovery=el('section','annotation-card');recovery.append(el('strong','','Stale draft — review before sending'),el('p','',d.stale.note||''));for(const a of d.stale.annotations||[])recovery.append(el('blockquote','',a.quote),el('p','',a.comment));recovery.append(button('Remove stale draft',()=>{delete d.stale;persist();render();}),button('Copy stale draft',async()=>{const text=JSON.stringify(d.stale,null,2);try{await navigator.clipboard.writeText(text);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}}));card.append(recovery);}
     if(d.sent&&!attention(r))card.append(el('p','hint','Result unconfirmed. Retry this exact response before editing it.'));
-    const clear=button('Clear queued response',()=>clearResponse(r),'clear');clear.disabled=locked;clear.hidden=!(d.choice||d.action);clear.dataset.act='undo';card.append(clear);
+    if(r.changed){
+      if(r.previousChoice&&!i.structured?.options.some(option=>option.id===d.choice)){
+        card.append(el('p','hint previous-response',`Previous response: ${r.previousChoice}. Choose an available option to reconfirm.`));
+      }
+      confirm=button('Reconfirm response',()=>{forgetEdit(r);persist();render();});
+      confirm.disabled=cannotConfirm();
+      card.append(confirm);
+    }
+    const clear=button(r.changed&&!d.choice&&!d.action?'Clear draft':'Clear queued response',()=>clearResponse(r),'clear');clear.disabled=locked;clear.hidden=!(r.changed||d.choice||d.action);clear.dataset.act='undo';card.append(clear);
     const fa=card.querySelector('.fyi-actions');if(fa){const row=el('div','action-row'),help=fa.nextElementSibling;card.querySelector('.note').before(row);row.append(fa);if(help?.classList.contains('subtle'))row.append(help);}
     main.append(card);
   }
@@ -898,27 +946,31 @@ globalThis.BoardDecisions = (() => {
     for(const [role,items]of groups){
       const group=el('section','review-group');group.append(el('h2','',labelFor(role)));
       for(const r of items){
-        const i=r.item,d=r.draft,row=el('section','receipt');row.append(el('strong','',`#${i.id} ${i.subject}`),el('p','subtle',d.choice?i.structured?.options.find(o=>o.id===d.choice)?.label||'Something else':ACTION_LABEL[d.action]||d.action));
+        const i=r.item,d=r.draft,row=el('section','receipt');row.dataset.key=key(role,i.id);row.append(el('strong','',`#${i.id} ${i.subject}`),el('p','subtle',d.choice?r.previousChoice||i.structured?.options.find(o=>o.id===d.choice)?.label||'Something else':ACTION_LABEL[d.action]||d.action));
         if(d.note)row.append(el('p','',d.note));
         for(const a of anns(r)){const entry=el('div','annotation-card');entry.append(el('strong','',a.type==='DELETION'?'Delete suggestion':'Comment'),el('blockquote','',a.quote));if(a.comment)entry.append(el('p','',a.comment));row.append(entry);}
-        const status=r.unavailable||!rowFor(role)?'Coordinator unavailable. Retry to confirm any uncertain response.':r.status||L.noteError(i,d);if(status)row.append(el('p','hint',status));
+        const status=r.unavailable||!rowFor(role)?'Coordinator unavailable. Retry to confirm any uncertain response.':r.changed?changeLabel:r.status||L.noteError(i,d);if(status)row.append(el('p','hint',status));
         const actions=el('div','review-actions');
-        if(rowFor(role)&&!r.unavailable&&!r.closed)actions.append(button('Edit on board',()=>{clearNotice();selected=role;tab=i.kind;screen='browse';render();document.getElementById(`decision-${i.id}`)?.scrollIntoView();}));
-        const clear=button('Clear queued response',()=>{r.draft=draft();r.attention=false;r.status='';persist();render();});clear.disabled=busy||!!d.sent;actions.append(clear);row.append(actions);group.append(row);
+        if(rowFor(role)&&!r.unavailable&&!r.closed)actions.append(button('Edit on board',()=>{clearNotice();selectBoard(role);tab=i.kind;screen='browse';render();document.getElementById(`decision-${i.id}`)?.scrollIntoView();}));
+        const clear=button('Clear queued response',()=>{r.draft=draft();forgetEdit(r);persist();render();});clear.disabled=busy||!!d.sent;actions.append(clear);row.append(actions);group.append(row);
       }main.append(group);
     }
     if(!groups.size)main.append(el('p','subtle','Nothing queued.'));
   }
-  function render(){
-    if(finished)return;toolbar.hidden=true;const main=$('main');main.replaceChildren();drawNav();
+  function render(changed=null){
+    if(finished)return;
+    if(!changed)toolbar.hidden=true;
+    const main=changed?document.createDocumentFragment():$('main');
+    main.replaceChildren();drawNav();
     if(screen==='review')renderReview(main);
     else {
       const row=rowFor(selected),lede=el('section','lede');main.append(lede);
-      if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Return to Argus or refresh when a board is available.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
+      if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Boards with open items will appear here.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
       else {
         lede.append(el('p','eyebrow',row.owner_kind==='task'?'Task':row.coordinator),el('h1','',boardName(row)),el('p','subtle','Pick responses to queue. Anything you leave alone stays open.'));
         const stat=el('div','hero-stat');stat.setAttribute('role','status');lede.append(stat);
-        const byItem=new Map(Object.values(records).filter(r=>r.role===selected&&!r.closed&&!r.unavailable&&(showDeferred||!r.item.deferred_at)&&r.item.kind===tab).map(r=>[r.item,r])),visible=L.order([...byItem.keys()]).map(item=>byItem.get(item));
+        const visible=Object.values(records).filter(r=>r.role===selected&&(!r.closed||r.elsewhere)&&!r.unavailable&&(showDeferred||!r.item.deferred_at)&&r.item.kind===tab);
+        visible.sort((a,b)=>cardOrder.get(key(a.role,a.item.id))-cardOrder.get(key(b.role,b.item.id)));
         const bar=el('div','toolbar'),tabs=el('div','tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Board items');
         for(const kind of L.TABS){
           const b=button('',()=>browse(selected,kind));
@@ -928,55 +980,168 @@ globalThis.BoardDecisions = (() => {
         }
         bar.append(tabs,el('span','spacer'));
         const parked=Object.values(records).filter(r=>r.role===selected&&!r.closed&&!r.unavailable&&r.item.deferred_at).length;const visibility=button(`${showDeferred?'Hide':'Show'} deferred (${parked})`,()=>{showDeferred=!showDeferred;render();},'btn ghost');visibility.setAttribute('aria-pressed',String(showDeferred));visibility.dataset.tip='Deferred items are parked, not answered';visibility.dataset.keys='D';visibility.dataset.act='deferred';bar.append(visibility);
-        if(tab==='decision'&&visible.some(r=>r.item.structured?.recommended&&!r.draft.choice)){const b=button('Take the recommendations',()=>{clearNotice();for(const r of visible)if(!r.draft.choice&&r.item.structured?.recommended&&!r.draft.sent){r.draft.choice=r.item.structured.recommended;r.attention=false;r.status='';}persist();render();});b.disabled=busy;b.dataset.tip='Queue the coordinator’s recommended option on every unanswered decision here';b.dataset.keys='⇧ R';b.dataset.act='take-all';bar.append(b);}
+        const recommendations=visible.filter(r=>!r.closed&&!r.changed&&!r.draft.choice&&r.item.structured?.recommended&&!r.draft.sent);
+        if(tab==='decision'&&recommendations.length){const b=button('Take the recommendations',()=>{clearNotice();for(const r of recommendations){r.draft.choice=r.item.structured.recommended;forgetEdit(r);}persist();render();});b.disabled=busy;b.dataset.tip='Queue the coordinator’s recommended option on every unanswered decision here';b.dataset.keys='⇧ R';b.dataset.act='take-all';bar.append(b);}
         main.append(bar);
         if(submitNotice&&submitNotice.role===selected&&submitNotice.tab===tab){const note=el('section',`submit-note${visible.length?' compact':''}`);note.setAttribute('role','status');note.append(el(visible.length?'strong':'h2','',submitNotice.failed?(submitNotice.sent?'Responses sent to Argus':'Responses need another look'):'Answers sent to Argus'),el('p','subtle',submitNotice.failed?`${submitNotice.sent} sent · ${submitNotice.failed} needs another look`:'Your responses have been sent.'));main.append(note);}
         if(!visible.length&&!submitNotice){const empty=el('section','decision empty-state');empty.append(el('h2','',total(row)?`No open ${TAB_LABEL[tab].toLowerCase()}`:`Nothing open for ${boardName(row)}`),el('p','subtle',total(row)?'Try another tab, or show deferred items.':'This board has nothing waiting on you.'));main.append(empty);}
         for(const r of visible)renderCard(main,r);
       }
     }
-    renderRecovery(main);updateBoardCounts();update();paintHighlights();renderPanel();applyKb(false);
+    renderRecovery(main);
+    const retained=changed?applyLiveLayout(main,changed):null;
+    updateBoardCounts();update();paintHighlights(retained);
+    if(!changed||!composer)renderPanel();
+    applyKb(false);
   }
-  function reconcile(next,paint=true){
-    rows=next.rows;acceptedSnapshot=JSON.stringify(next);
-    const latest=new Map(next.boards.flatMap(b=>b.items.map(item=>[key(b.role,item.id),{...b,item}])));
-    for(const r of Object.values(records)){
+  // Retained cards stay connected so native selection, cursor and composition
+  // survive an arrival elsewhere. Only revised cards need new controls.
+  function applyLiveLayout(next,changed){
+    const main=$('main'),oldCards=new Map(cards().map(card=>[card.dataset.key,card]));
+    const retained=new Set();
+    const children=[...next.children].map(node=>{
+      const old=node.classList.contains('decision')?oldCards.get(node.dataset.key):null;
+      if(!old)return node;
+      if(!changed.has(node.dataset.key)){retained.add(node.dataset.key);return old;}
+      if(old.classList.contains('focused'))node.classList.add('focused');
+      return node;
+    });
+    const keep=new Set(children);
+    for(const child of [...main.children])if(!keep.has(child))child.remove();
+    let cursor=main.firstElementChild;
+    for(const child of children){
+      if(child===cursor)cursor=cursor.nextElementSibling;
+      else main.insertBefore(child,cursor);
+    }
+    return retained;
+  }
+  function preserveView(renderUpdate){
+    const focused=document.activeElement;
+    const root=focused?.closest('[data-role], .decision[data-key], .receipt[data-key], #main, #annotation-panel, #sheet-content');
+    const rootID=root?.id;
+    const role=root?.dataset.role,record=root?.dataset.key,navID=role&&root.parentElement.id;
+    const selector='button, a, input, textarea, [tabindex]';
+    const controls=root?[...root.querySelectorAll(selector)]:[];
+    const index=controls.indexOf(focused);
+    const caret=typeof focused?.selectionStart==='number'?[focused.selectionStart,focused.selectionEnd,focused.selectionDirection]:null;
+    const offsets=[$('rail'),$('drawer'),$('annotation-panel'),$('sheet-content'),document.scrollingElement]
+      .map(node=>[node,node.scrollLeft,node.scrollTop]);
+    renderUpdate();
+    if(focused&&!focused.isConnected){
+      const updatedRoot=rootID?$(rootID):role?$(navID).querySelector(`button[data-role="${role}"]`):record?$('main').querySelector(`.receipt[data-key="${record}"]`):null;
+      const tab=focused.dataset.tab,action=focused.dataset.act,field=focused.dataset.field;
+      const attr=(name,value)=>`[data-${name}="${CSS.escape(value)}"]`;
+      const replacement=(focused.id&&$(focused.id))||(focused===root?updatedRoot:null)
+        ||(tab&&updatedRoot?.querySelector(attr('tab',tab)))
+        ||(action&&updatedRoot?.querySelector(attr('act',action)))
+        ||(field&&updatedRoot?.querySelector(attr('field',field)))
+        ||(focused.type==='radio'&&updatedRoot?.querySelector(`input[value="${CSS.escape(focused.value)}"]`))
+        ||(index>=0&&updatedRoot?.querySelectorAll(selector)[index])||updatedRoot;
+      restoringFocus=true;
+      replacement?.focus({preventScroll:true});
+      restoringFocus=false;
+      if(caret&&typeof replacement?.selectionStart==='number')replacement.setSelectionRange(...caret);
+    }
+    for(const [node,left,top] of offsets)if(node.scrollLeft!==left||node.scrollTop!==top)node.scrollTo({left,top,behavior:'instant'});
+  }
+  const authored=i=>JSON.stringify([i.kind,i.subject,i.body,i.structured,i.command,i.trigger]);
+  function flagLiveEdit(r,revision){
+    const d=r.draft;
+    if(!r.changed){
+      r.previousChoice=r.item.structured?.options.find(option=>option.id===d.choice)?.label;
+      r.changed=true;
+    }
+    if(anns(r).length&&!d.sent){
+      d.stale={revision,note:d.note,annotations:anns(r)};
+      d.annotations=[];
+    }
+  }
+  function saveClosedComposer(k,r){
+    if(composer?.record!==k)return;
+    if(composer.comment.length){
+      const d=r.draft,old=d.stale;
+      d.stale={revision:composer.revision,note:old?.note||d.note,annotations:[...(old?.annotations||[]),composer]};
+    }
+    composer=null;selectionDraft=null;toolbar.hidden=true;
+  }
+  function reconcile(next,{live=false,initial=false,paint=true}={}){
+    const signature=JSON.stringify(next);
+    if(live&&acceptedSnapshot===signature)return;
+    rows=next.rows.filter(row=>!next.unavailable.includes(row.role_id));acceptedSnapshot=signature;
+    const changed=new Set();
+    const latest=new Map(next.boards.flatMap(b=>L.order(b.items||[]).map(item=>[key(b.role,item.id),{...b,item}])));
+    for(const [k,r] of Object.entries(records)){
       if(r.status?.startsWith('Item changed.')){r.attention=true;r.status='Item changed. Review this version and choose your response again.';}
       if(r.status==='invalid'){r.attention=true;r.status='Could not save this response. Check it and try again.';}
-      r.unavailable=!rowFor(r.role)||next.unavailable.includes(r.role);
-      const current=latest.get(key(r.role,r.item.id));
-      if(r.unavailable){recover(r);continue;}
-      if(!current){if(!r.draft.sent){r.closed=true;recover(r);}continue;}
-      if(r.recovery)continue;
-      if(r.item.updated_at!==current.item.updated_at&&!r.draft.sent){r.draft={...draft(),note:r.draft.note,...(anns(r).length?{stale:{revision:r.item.updated_at,note:r.draft.note,annotations:anns(r)}}:r.draft.stale?{stale:r.draft.stale}:{})};r.attention=true;r.status='Item changed. Your note is kept; choose your response again.';}
-      if(!r.draft.sent)r.item=current.item;r.closed=false;
+      const unavailable=!rowFor(r.role)||next.unavailable.includes(r.role);
+      const current=latest.get(k);
+      if(unavailable||!current){
+        if(!r.closed||!!r.unavailable!==unavailable)changed.add(k);
+        saveClosedComposer(k,r);
+        if(!initial&&!unavailable&&!r.closed&&r.role===selected)r.elsewhere=true;
+        if(initial||unavailable)delete r.elsewhere;
+        if(!r.closed||initial||unavailable)recover(r);
+        r.unavailable=unavailable;r.closed=true;
+        continue;
+      }
+      const owner=rowFor(r.role),item=current.item;
+      if(r.closed&&!r.elsewhere&&!r.unavailable&&(r.recovery||r.status&&r.item.updated_at===item.updated_at&&authored(r.item)===authored(item)))continue;
+      if(r.closed||r.unavailable||JSON.stringify(r.item)!==JSON.stringify(item)||r.owner_kind!==owner.owner_kind||r.task_name!==owner.task_name)changed.add(k);
+      const previous=r.item.updated_at;
+      const edited=authored(r.item)!==authored(item);
+      if(edited&&(r.draft.choice||r.draft.action||r.draft.note.length||anns(r).length||composer?.record===k))flagLiveEdit(r,previous);
+      if(!edited&&composer?.record===k&&composer.revision===previous)composer.revision=item.updated_at;
+      if(selectionDraft?.record===k){
+        if(edited&&!composer){toolbar.hidden=true;selectionDraft=null;}
+        else if(!edited&&selectionDraft.revision===previous)selectionDraft.revision=item.updated_at;
+      }
+      r.item=item;r.owner_kind=owner.owner_kind;r.task_name=owner.task_name;
+      r.closed=false;r.unavailable=false;r.recovery=false;delete r.elsewhere;
     }
-    for(const [k,b]of latest){if(!records[k])records[k]={role:b.role,coordinator:b.coordinator,orchestrator:b.orchestrator,owner_kind:b.owner_kind,task_name:b.task_name,item:b.item,draft:draft()};}
-    if(!rowFor(selected))selected=firstBoard()?.role_id||0;
-    persist();pending=null;$('updates').hidden=true;if(paint)render();
+    for(const [k,b] of latest){
+      if(!cardOrder.has(k))cardOrder.set(k,cardOrder.size);
+      if(!records[k])records[k]={role:b.role,coordinator:b.coordinator,orchestrator:b.orchestrator,owner_kind:rowFor(b.role).owner_kind,task_name:rowFor(b.role).task_name,item:b.item,draft:draft()};
+    }
+    if(!rowFor(selected)||next.unavailable.includes(selected))selectBoard(firstBoard()?.role_id||0);
+    persist();
+    if(paint){
+      if(live)preserveView(()=>render(changed));else render();
+    }
+    return changed;
   }
   async function deferItem(r){
-    if(busy||r.draft.sent)return;busy=true;render();
+    if(busy||r.draft.sent)return;busy=true;generation++;render();
     try{const response=await api(base(r.role)+'/'+r.item.id+'/defer','PUT',{deferred:!r.item.deferred_at,expected_updated_at:r.item.updated_at});r.item=response.item;if(r.item.deferred_at){r.draft.choice='';r.draft.action='';}persist();reconcile(await snapshot());}
     catch(e){r.status=e.status===409?'Item changed. Review this version and try again.':'Could not update deferral. Refresh and try again.';r.attention=true;$('summary').textContent=r.status;}
-    finally{busy=false;render();applyPendingLaunch();}
+    finally{busy=false;render();applyPendingLaunch();scheduleRefresh();}
   }
   async function snapshot(){
-    const epoch=generation,nav=await api('/api/hera/board/decision-navigation');const unavailable=[];
+    const epoch=generation;
+    const {roles:rows}=await api('/api/hera/board/decision-navigation');
     if(epoch!==generation)throw Error('Board request superseded');
-    const boards=await Promise.all(nav.roles.map(async row=>{try{return {...await api(base(row.role_id)+'/decide-items?include_deferred=true'),role:row.role_id};}catch(e){if(e.unavailable){unavailable.push(row.role_id);return {role:row.role_id,items:[]};}throw e;}}));
-    return {rows:nav.roles,boards,unavailable};
+    if(!Array.isArray(rows))throw Error('Boards unavailable');
+    const boards=await Promise.all(rows.map(async row=>{
+      try{
+        const board=await api(base(row.role_id)+'/decide-items?include_deferred=true');
+        if(!Array.isArray(board.items))throw Error('Board items unavailable');
+        return {...board,role:row.role_id};
+      }catch(e){
+        if(e.unavailable)return {role:row.role_id,items:[],unavailable:true};
+        throw e;
+      }
+    }));
+    return {rows,boards,unavailable:boards.filter(board=>board.unavailable).map(board=>board.role)};
   }
   function sent(){
-    finished=true;generation++;clearInterval(timer);storage.save('board-response-counts',{answers:0,comments:0,dismissals:0,completions:0,starts:0});
+    finished=true;generation++;stopWatching();storage.save('board-response-counts',{answers:0,comments:0,dismissals:0,completions:0,starts:0});
     try{window.close();}catch{}
     if(window.closed)return;
     const main=el('main','wrap');main.tabIndex=-1;const section=el('section','confirmation');section.append(el('h1','','Actions sent — you can close this tab'),el('p','intro',`${acceptedCounts.answers} answers · ${acceptedCounts.comments} comments · ${acceptedCounts.dismissals} dismissals · ${acceptedCounts.completions} completions`+(acceptedCounts.starts?` · ${acceptedCounts.starts} started`:'')),returnLink());main.append(section);document.body.replaceChildren(main);main.focus();
   }
   async function submit(closeAfter=false){
     if(busy||expired||finished)return;
-    const q=queued();if(!q.length||q.some(r=>!L.valid(r.item,r.draft)))return;
-    busy=true;generation++;pending=null;expandedKey='';$('updates').hidden=true;render();
+    const q=queued();if(!q.length||q.some(r=>!ready(r)))return;
+    busy=true;generation++;expandedKey='';render();
     let failed=false;const roundRole=selected,roundTab=tab;let failureCount=0,roundConfirmed=0;
     for(const group of L.batches(q)){
       const previouslyUncertain=group.records.map(r=>!!r.draft.sent);
@@ -998,12 +1163,12 @@ globalThis.BoardDecisions = (() => {
             if(p.action==='start'){acceptedCounts.starts++;r.item=result.item;}
             else if(L.isCompletion(group.kind)&&p.action!=='comment')acceptedCounts.completions++;else if(group.kind==='decision'&&p.action!=='comment')acceptedCounts.answers++;else{if(p.action!=='dismiss'&&result.outcome!=='already_resolved')acceptedCounts.comments++;if(group.kind==='fyi'&&p.action!=='comment')acceptedCounts.dismissals++;}
             if(!staysOpen){const row=rowFor(r.role);if(row){const field={fyi:'fyis',action:'actions',todo:'todos',decision:'decisions'}[group.kind];row[field]=Math.max(0,(row[field]||0)-1);}}
-            r.draft=draft();r.attention=false;r.recovery=false;r.status=p.action==='start'?'':p.action==='comment'?'Comment sent · still open':p.action==='dropped'?'Dropped':p.action==='done'?'Done':'Accepted';r.closed=!staysOpen;
+            r.draft=draft();forgetEdit(r);r.recovery=false;delete r.elsewhere;r.status=p.action==='start'?'':p.action==='comment'?'Comment sent · still open':p.action==='dropped'?'Dropped':p.action==='done'?'Done':'Accepted';r.closed=!staysOpen;
           }else{
             failed=true;failureCount++;r.attention=true;r.status=result?.outcome==='invalid'?'Could not save this response. Check it and try again.':result?.outcome||'Result unconfirmed. Retry to confirm.';
             if(result&&['conflict','invalid','not_found','already_resolved'].includes(result.outcome)){
               const note=r.draft.note,stale=anns(r).length?{revision:r.item.updated_at,note,annotations:anns(r)}:undefined;r.draft={...r.draft,sent:undefined,action_id:undefined};
-              if(result.outcome==='conflict'){r.item=result.item;r.draft={...draft(),note,...(stale?{stale}:{})};r.status='Item changed. Your note is kept; choose your response again.';}
+              if(result.outcome==='conflict'){r.item=result.item;r.draft={...draft(),note,...(stale?{stale}:{})};forgetEdit(r);r.attention=true;r.status='Item changed. Your note is kept; choose your response again.';}
               else if(result.outcome==='not_found'||result.outcome==='already_resolved'||result.item?.resolved){if(result.item)r.item=result.item;r.closed=true;recover(r);}
             }
           }
@@ -1019,7 +1184,7 @@ globalThis.BoardDecisions = (() => {
     try{const next=await snapshot();reconcile(next);}catch(e){refreshError='Board refresh failed: '+e.message;}
     busy=false;
     submitNotice={role:roundRole,tab:roundTab,sent:roundConfirmed,failed:failureCount};
-    message(refreshError);render();window.scrollTo(0,0);applyPendingLaunch();
+    message(refreshError);render();window.scrollTo(0,0);applyPendingLaunch();scheduleRefresh();
   }
   function closeDrawer(){$('drawer').close();$('drawer-trigger').focus();}
   $('drawer-trigger').onclick=()=>{$('drawer').showModal();};$('drawer-close').onclick=closeDrawer;$('drawer').addEventListener('cancel',e=>{e.preventDefault();closeDrawer();});
@@ -1029,17 +1194,75 @@ globalThis.BoardDecisions = (() => {
   $('main').addEventListener('input',clearNotice);
   $('main').addEventListener('change',clearNotice);
   $('main').addEventListener('click',e=>{if(e.target.closest('.fyi-actions button,.options input,.clear,.annotation-card button')&&!busy)clearNotice();},true);
-  $('review').onclick=()=>{screen='review';render();};$('submit').onclick=()=>submit(false);$('submit-close').onclick=()=>submit(true);$('refresh').onclick=()=>{if(pending&&!busy)reconcile(pending);};
+  $('review').onclick=()=>{screen='review';render();};$('submit').onclick=()=>submit(false);$('submit-close').onclick=()=>submit(true);$('refresh').onclick=()=>location.reload();
   $('copy').onclick=async()=>{
     const text=queued().map(r=>`${labelFor(r.role)}\n#${r.item.id} ${r.item.subject}\n${r.draft.choice||r.draft.action}\n${r.draft.action==='dismiss'?'':r.draft.note}\n${anns(r).map(a=>`${a.type==='DELETION'?'Delete suggestion':'Comment'}: ${a.quote}\n${a.comment}`).join('\n')}`).join('\n\n');
     try{await navigator.clipboard.writeText(text);if(!finished)$('summary').textContent='Responses copied.';}catch{if(finished)return;$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}
   };
-  async function poll(){
-    if(document.hidden||busy||expired||finished||polling)return;
-    const epoch=generation;polling=true;
-    try{const next=await snapshot();if(finished||busy||epoch!==generation)return;if(acceptedSnapshot!==JSON.stringify(next)){pending=next;$('updates').hidden=false;}}
-    catch(e){if(!finished&&epoch===generation)message(e.message);}
-    finally{polling=false;}
+  function scheduleRefresh(){
+    if(!refreshPending||refreshTimer||refreshing||busy||expired||finished||document.hidden)return;
+    refreshTimer=setTimeout(refreshLive,60);
+  }
+  async function refreshLive(){
+    refreshTimer=0;
+    if(busy||expired||finished||document.hidden)return;
+    refreshPending=false;refreshing=true;
+    const epoch=generation,watcher=liveConnection;
+    try{
+      const next=await snapshot();
+      if(expired||finished||watcher!==liveConnection)return;
+      if(busy||epoch!==generation){refreshPending=true;return;}
+      reconcile(next,{live:true});
+      $('updates').hidden=streamUp;
+    }catch{
+      if(!expired&&!finished&&epoch===generation)$('updates').hidden=false;
+    }finally{
+      if(watcher===liveConnection){refreshing=false;scheduleRefresh();}
+    }
+  }
+  function stopWatching(){
+    liveConnection?.abort();liveConnection=null;
+    clearTimeout(refreshTimer);refreshTimer=0;
+    streamUp=false;refreshPending=false;refreshing=false;
+  }
+  async function watchBoards(signal){
+    while(!signal.aborted){
+      const connection=new AbortController(),disconnect=()=>connection.abort();
+      signal.addEventListener('abort',disconnect,{once:true});
+      let watchdog=setTimeout(disconnect,45000);
+      try{
+        const response=await fetch('/api/hera/board/decision-events',{
+          cache:'no-store',headers:{Authorization:`Bearer ${session}`},signal:connection.signal,
+        });
+        if(signal.aborted)return;
+        if(response.status===401){expire();return;}
+        if(!response.ok||!response.body||!response.headers.get('Content-Type')?.startsWith('text/event-stream')){
+          throw Error('Decision stream unavailable');
+        }
+        const reader=response.body.getReader(),decoder=new TextDecoder();
+        let buffer='';
+        try{
+          while(!signal.aborted){
+            const {value,done}=await reader.read();
+            if(done||signal.aborted)break;
+            buffer+=decoder.decode(value,{stream:true});
+            const frames=buffer.split('\n\n');
+            buffer=frames.pop();
+            if(frames.some(frame=>frame.startsWith('event: invalidate\n'))){
+              clearTimeout(watchdog);watchdog=setTimeout(disconnect,45000);
+              streamUp=true;refreshPending=true;scheduleRefresh();
+            }
+          }
+        }finally{reader.releaseLock();}
+      }catch{
+        // The next connection starts with an invalidation to catch up.
+      }finally{
+        clearTimeout(watchdog);signal.removeEventListener('abort',disconnect);
+      }
+      if(signal.aborted)return;
+      streamUp=false;$('updates').hidden=false;
+      await new Promise(resolve=>setTimeout(resolve,2000));
+    }
   }
   // Keyboard layer: one active card (J/K), single-key actions on it, page-wide submit.
   const ACTION_LABEL={done:'Done',dropped:'Dropped',start:'Start it',comment:'Comment',dismiss:'Dismiss',comment_and_dismiss:'Comment and dismiss'};
@@ -1055,7 +1278,7 @@ globalThis.BoardDecisions = (() => {
     applyKb();
   }
   function clearResponse(r){
-    clearNotice();r.draft=draft();expandedKey='';
+    clearNotice();r.draft=draft();forgetEdit(r);expandedKey='';
     persist();render();activeCard()?.focus({preventScroll:true});
   }
   function cards(){return [...document.querySelectorAll('#main .decision[data-key]')];}
@@ -1097,6 +1320,7 @@ globalThis.BoardDecisions = (() => {
     document.addEventListener(event,()=>{pointerFocus=false;},true);
   }
   function trackCard(e){
+    if(restoringFocus)return;
     if(!e.target.closest?.('#main, #rail, .queue'))return;
     const card=e.target.closest('.decision[data-key]');
     // Folding can move the target before the browser delivers its click.
@@ -1154,10 +1378,10 @@ globalThis.BoardDecisions = (() => {
   document.addEventListener('pointerover',e=>{const n=e.target.closest?.('[data-tip]');if(n!==tipFor)n?showTip(n):hideTip();});
   document.addEventListener('focusin',e=>{const n=e.target.closest?.('[data-tip]');n&&e.target.matches(':focus-visible')?showTip(n):hideTip();});
   for(const ev of ['pointerdown','keydown','wheel','focusout'])document.addEventListener(ev,hideTip,true);
-  const timer=setInterval(poll,20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+  document.addEventListener('visibilitychange',scheduleRefresh);
   async function launchDecide({ticket,query},initial=false){
     const previousRole=selected,wasExpired=expired;
-    busy=true;generation++;update();
+    stopWatching();busy=true;generation++;update();
     try{
       let savedSession;
       if(ticket){
@@ -1171,9 +1395,8 @@ globalThis.BoardDecisions = (() => {
       if(!session){expire();render();return;}
       const next=await snapshot(),requestedRole=Number(query.get('role')),focus=Number(query.get('focus'));
       busy=false;
-      selected=next.rows.some(row=>row.role_id===requestedRole)?requestedRole:Number(savedSession.initial_role_id)||0;
-      const changed=acceptedSnapshot!==JSON.stringify(next);
-      if(changed)reconcile(next,false);
+      selectBoard(next.rows.some(row=>row.role_id===requestedRole)?requestedRole:Number(savedSession.initial_role_id)||0);
+      const changed=acceptedSnapshot!==JSON.stringify(next)?reconcile(next,{initial,paint:false}):null;
       const focusItem=records[key(selected,focus)];
       if(initial||selected!==previousRole||(focusItem&&!focusItem.closed)){
         screen='browse';kbKey='';expandedKey='';
@@ -1181,9 +1404,16 @@ globalThis.BoardDecisions = (() => {
         tab=(counts&&countOf(counts,'decision')?'decision':'')||(focused&&focusItem.item.kind)||(counts&&L.TABS.find(kind=>countOf(counts,kind)))||'decision';
         render();
         if(focused&&focusItem.item.kind===tab){const n=$(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}
-      }else if(changed||wasExpired)render();
+      }else if(wasExpired)render();
+      else if(changed)preserveView(()=>render(changed));
     }catch(e){busy=false;if(!initial&&!session)expire();message(e.message);if(initial||expired)render();}
-    finally{busy=false;update();applyPendingLaunch();}
+    finally{
+      busy=false;update();
+      if(pendingLaunch)applyPendingLaunch();
+      else if(session&&!expired&&!finished){
+        liveConnection=new AbortController();void watchBoards(liveConnection.signal);
+      }
+    }
   }
   function applyPendingLaunch(){
     if(busy||!pendingLaunch)return;

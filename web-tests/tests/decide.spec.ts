@@ -1,4 +1,5 @@
-import { test, expect, Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
+import { test, signalBoardChange } from './decide-stream-fixture';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -134,8 +135,7 @@ test('a fully accepted partial round closes a script-opened tab', async ({ page 
   expect(page.isClosed()).toBe(false);
 });
 
-test('an expiring in-flight poll cannot touch controls removed by the sent confirmation', async ({ page }) => {
-  await page.clock.install();
+test('an expiring in-flight live update cannot touch controls removed by the sent confirmation', async ({ page }) => {
   await fixture(page);
   await blockClose(page);
   const errors: string[] = [];
@@ -148,9 +148,9 @@ test('an expiring in-flight poll cannot touch controls removed by the sent confi
     await held;
     await route.fulfill({ status: 401, json: { error: 'expired' } });
   });
-  const polling = page.waitForRequest(`${origin}/api/hera/roles/7/board/decide-items?include_deferred=true`);
-  await page.clock.fastForward(20000);
-  await polling;
+  const reading = page.waitForRequest(`${origin}/api/hera/roles/7/board/decide-items?include_deferred=true`);
+  await signalBoardChange(page);
+  await reading;
   await page.locator('#decision-40 input[value="review"]').click();
   await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();

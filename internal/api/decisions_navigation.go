@@ -108,7 +108,7 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 // decisionSessionRoute is deliberately an exact method/path allowlist. Internal
 // tags are overwritten after credential verification, never trusted from HTTP.
 func decisionSessionRoute(method, path string) bool {
-	if method == http.MethodGet && path == "/api/hera/board/decision-navigation" {
+	if method == http.MethodGet && (path == "/api/hera/board/decision-navigation" || path == "/api/hera/board/decision-events") {
 		return true
 	}
 	parts := strings.Split(path, "/")

@@ -24,6 +24,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/hera/roles/{role_id}/board/decision-link", s.handleDecisionLink)
 	mux.HandleFunc("POST /api/hera/board/decision-link", s.handleAggregateDecisionLink)
 	mux.HandleFunc("GET /api/hera/board/decision-navigation", s.handleDecisionNavigation)
+	mux.HandleFunc("GET /api/hera/board/decision-events", s.handleDecisionEvents)
 	mux.HandleFunc("GET /api/hera/board/decision-counts", s.handleDecisionCounts)
 	mux.HandleFunc("GET /api/hera/roles/{role_id}/board/decide-items", s.handleDecideItems)
 	mux.HandleFunc("POST /api/hera/roles/{role_id}/board/fyi-actions", s.handleFYIActions)

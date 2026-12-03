@@ -70,7 +70,7 @@ func TestDecisionSessionRouteDenylist(t *testing.T) {
 			path := regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(pattern[2], fmt.Sprint(c.ID))
 			// Keep this contract independent of the production allowlist: using
 			// decisionSessionRoute here would hide accidental scope broadening.
-			allowedRead := pattern[1] == "GET" && (path == "/api/hera/board/decision-navigation" || path == base+"decisions" || path == base+"decide-items")
+			allowedRead := pattern[1] == "GET" && (path == "/api/hera/board/decision-navigation" || path == "/api/hera/board/decision-events" || path == base+"decisions" || path == base+"decide-items")
 			allowedWrite := pattern[1] == "POST" && (path == base+"answers" || path == base+"fyi-actions")
 			allowedDefer := pattern[1] == "PUT" && path == base+fmt.Sprint(c.ID)+"/defer"
 			if allowedRead || allowedWrite || allowedDefer {
