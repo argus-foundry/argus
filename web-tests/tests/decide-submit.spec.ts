@@ -52,7 +52,7 @@ test('mixed conflict stays on current tab and reanswer uses new revision',async(
 });
 test('failure on another coordinator marks rail and owning tab',async({page},info)=>{
  await setup(page,[item(11),item(22,'fyi',2)],{22:'conflict'});await choose(page,11);await board(page,2);await page.getByRole('tab',{name:'FYIs, 1 open',exact:true}).click();await page.locator('#note-22').fill('Please keep this');await board(page,1);await page.getByRole('tab',{name:'Decisions, 0 open',exact:true}).click();await page.locator('#submit').click();
- await shot(page,'remote-failure',info.project.name);await expect(page.locator('#main h1')).toHaveText('Current board');await expect(page.locator('#desktop-nav [data-role="2"] .queued-dot')).toHaveCount(1);
+ await shot(page,'remote-failure',info.project.name);await expect(page.locator('#main h1')).toHaveText('Current board');await expect(page.locator('#desktop-nav [data-role="2"] .queued-dot:not(.off)')).toHaveCount(1);
  await board(page,2);await expect(page.getByRole('tab',{name:/FYIs, 1 open/})).toHaveAttribute('data-attention','true');await page.getByRole('tab',{name:/FYIs, 1 open/}).click();await expect(page.locator('#decision-22')).toContainText('Item changed');
 });
 for(const unavailable of [false,true])test('closed drafts preserve written feedback and drop empty choices '+unavailable,async({page},info)=>{
