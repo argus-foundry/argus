@@ -49,7 +49,7 @@ The page SHALL read a launch ticket from the URL fragment, remove it from addres
 
 ### Requirement: Round contents and layout
 
-The page SHALL be one shared two-pane view: a desktop left board nav and one selected board in the main pane. The coordinator portion of the nav SHALL mirror the Hera rail’s visible coordinator membership, canonical parent nesting and traversal order, excluding archived, hidden or nuked coordinators/orchestrators and all plain workers. Only sub-coordinators SHALL appear as children. Rail-induced pinned/kanban ordering SHALL be preserved; kanban section headings/fold controls are an intentional presentation non-goal. The rail SHALL omit boards with zero unresolved items, except for the selected board. Deferred items SHALL count for rail membership so they remain reachable. Empty ancestors of listed boards SHALL appear as nonselectable headers. Listed boards SHALL retain canonical order and show accessible counts for each populated kind. Display filtering SHALL NOT change board authorization.
+The page SHALL be one shared two-pane view: a desktop left board nav and one selected board in the main pane. The coordinator portion of the nav SHALL mirror the Hera rail’s visible coordinator membership, canonical parent nesting and traversal order, excluding archived, hidden or nuked coordinators/orchestrators and all plain workers. Only sub-coordinators SHALL appear as children. Rail-induced pinned/kanban ordering SHALL be preserved; kanban section headings/fold controls are an intentional presentation non-goal. The rail SHALL omit boards with zero unresolved items, except for the selected board. Deferred items SHALL count for rail membership so they remain reachable. Empty ancestors of listed boards SHALL appear as nonselectable headers. Listed boards SHALL retain canonical order and show accessible counts for Decisions, FYIs, Actions and Todos, including zero values. Display filtering SHALL NOT change board authorization.
 
 The main pane SHALL expose Decisions and FYIs tabs showing the selected board’s open counts, never aggregate tab counts. Open cards SHALL be ordered by item ID and resolved items omitted on initial load. An empty selected board SHALL show `Nothing open for <name>` in both tabs except for the transient confirmation after Submit. Both tabs SHALL stay available with zero counts. An allowed board requested by URL or launch ticket SHALL be selected even when empty. Without an explicit selection, the page SHALL select the first board with non-deferred open items, falling back to the first board with deferred items. With no such board the page SHALL show a whole-page empty state. Initial tab SHALL be Decisions unless only FYIs are open; a valid focus SHALL select the item’s tab and scroll/highlight it. Subsequent coordinator changes SHALL preserve the user-selected tab and all drafts/queued actions.
 
@@ -72,7 +72,7 @@ Saved annotations SHALL additionally queue feedback and satisfy comment content 
 #### Scenario: Selected board becomes empty
 
 - **WHEN** the selected board loses its last unresolved item
-- **THEN** it stays selected and listed without counts until the user navigates away
+- **THEN** it stays selected and listed with four muted zeros until the user navigates away
 
 #### Scenario: Refresh changes rail membership
 
@@ -652,4 +652,20 @@ A non-whitespace note typed on an open action or todo SHALL queue a comment when
 
 - **WHEN** the coordinator closes an item with an undelivered work note
 - **THEN** the note survives refresh and reload in the collapsed recovery row, where Aaron can copy or discard it without blocking other responses.
+
+### Requirement: Aligned Decide rail counts
+
+Each selectable coordinator or task board row SHALL end with one compact rounded group containing its Decisions, FYIs, Actions and Todos counts in that order. Hairline dividers SHALL separate the segments. Nonzero counts SHALL retain their category colors and zeros SHALL be dim and neutral. The rail and drawer SHALL show a faint D F A T legend above the roster, aligned to its count columns. Each count SHALL have a tooltip identifying its category. A queued response or needs-attention dot SHALL occupy a fixed slot immediately before the group. The slot SHALL retain its space while the dot is hidden.
+
+The desktop rail SHALL fit common long board names at 1440px, with ellipsis for names that exceed the available space. The selected board SHALL remain readable at 1280px with annotations open.
+
+#### Scenario: Compare coordinator and task counts
+
+- **WHEN** a coordinator and a task have different counts and only one has a queued response
+- **THEN** each category lines up with its legend and equivalent segment on the other row, zero slots are dim, and the dot's visibility does not move the groups
+
+#### Scenario: Read a long board name
+
+- **WHEN** a desktop viewport is 1440px wide
+- **THEN** a name such as `customer-login-analytics` fits before the count group
 

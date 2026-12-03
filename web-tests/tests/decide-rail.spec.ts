@@ -41,6 +41,67 @@ test('task boards have their own group in desktop and phone navigation',async({p
  await expect(page.locator('#phone-nav').getByRole('heading',{name:'Tasks'})).toBeVisible();
 });
 
+test('rail counts and legend align with a reserved attention slot',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});
+ await rail(page,{solo:true});
+ await page.route('**/decision-navigation',route=>route.fulfill({json:{roles:[
+  rows[0],{...rows[1],actions:123},rows[2],{role_id:4,owner_kind:'task',task_name:'Solo rollout',todos:1},
+ ]}}));
+ await page.goto(origin+'/decide#t=launch');
+ const nav=page.locator('#desktop-nav');
+ const parent=nav.locator('button[data-role="1"]');
+ const child=nav.locator('button[data-role="2"]');
+ const task=nav.locator('button[data-role="4"]');
+ const legend=nav.locator('.rail-legend .seg');
+ await expect(legend).toHaveText(['D','F','A','T']);
+ await expect(parent.locator('.row-counts .seg')).toHaveText(['1','0','0','0']);
+ await expect(child.locator('.row-counts .seg')).toHaveText(['0','1','123','0']);
+ await expect(task.locator('.row-counts .seg')).toHaveText(['0','0','0','1']);
+ await expect(nav.locator('[data-role="3"]')).toHaveCount(0);
+ await expect(parent.locator('.seg.fyi')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+ await expect(parent.locator('.seg.fyi')).toHaveCSS('opacity','0.7');
+ await expect(child.locator('.seg.fyi')).toHaveCSS('opacity','1');
+ await parent.locator('.seg.fyi').hover();
+ await expect(page.locator('#tip[data-show="true"]')).toHaveText('0 FYIs');
+
+ const slot=parent.locator('.queued-dot');
+ await expect(slot).toBeHidden();
+ const reserved=await slot.evaluate(dot=>({x:dot.getBoundingClientRect().x,width:dot.getBoundingClientRect().width}));
+ expect(reserved.width).toBeGreaterThan(0);
+ await page.locator('#decision-11 input[value=a]').click();
+ await expect(slot).toBeVisible();
+ expect(await slot.evaluate(dot=>({x:dot.getBoundingClientRect().x,width:dot.getBoundingClientRect().width}))).toEqual(reserved);
+ await expect(child.locator('.queued-dot')).toBeHidden();
+ await expect(parent.locator('.row-counts .seg')).toHaveText(['0','0','0','0']);
+ const columns=await legend.evaluateAll(cells=>cells.map(cell=>cell.getBoundingClientRect().x));
+ expect(reserved.x+reserved.width).toBeLessThan(columns[0]);
+ for(const row of [parent,child,task]){
+  expect(await row.locator('.row-counts .seg').evaluateAll(cells=>cells.map(cell=>cell.getBoundingClientRect().x))).toEqual(columns);
+ }
+});
+
+test('the wider desktop rail fits long board names and leaves room for the board',async({page})=>{
+ const name='# customer-login-analytics-rollout';
+ const taskName='Rollout checklist and release readiness';
+ await page.setViewportSize({width:1440,height:900});
+ await rail(page,{solo:true});
+ await page.route('**/decision-navigation',route=>route.fulfill({json:{roles:[
+  rows[0],{...rows[1],orchestrator:name},{role_id:4,owner_kind:'task',task_name:taskName,decisions:1},
+ ]}}));
+ await page.goto(origin+'/decide#t=launch');
+ const nav=page.locator('#desktop-nav');
+ for(const label of [name,taskName]){
+  const rowName=nav.locator('.row-name').getByText(label,{exact:true});
+  await expect(rowName).toBeVisible();
+  expect(await rowName.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ }
+ await page.setViewportSize({width:1280,height:800});
+ await page.getByRole('button',{name:/Annotations/}).click();
+ await expect(page.locator('#annotation-panel')).toBeVisible();
+ expect((await page.locator('#main').boundingBox())!.width).toBeGreaterThan(560);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
 test('promotion moves a selected task board and preserves its queued draft',async({page})=>{
  let promoted=false;
  await page.setViewportSize({width:1280,height:800});
@@ -85,6 +146,7 @@ test('an explicitly linked empty board stays in the rail until navigation leaves
  await expect(page.locator('#main')).toContainText('Nothing open for Empty');
  const empty=page.locator('#desktop-nav button[data-role="3"]');
  await expect(empty).toHaveAttribute('aria-current','true');
+ await expect(empty.locator('.row-counts .seg')).toHaveText(['0','0','0','0']);
  await page.keyboard.press('Control+ArrowUp');
  await expect(page.locator('#main h1')).toHaveText('Child');
  await expect(empty).toHaveCount(0);

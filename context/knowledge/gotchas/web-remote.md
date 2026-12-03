@@ -365,6 +365,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Decide closed-draft recovery must exclude only definitive closed/unavailable drafts from the queue; frozen uncertain payloads remain immutable and retryable.** Keep written notes and annotation quotes in collapsed recovery even when a bare already_resolved choice/Done can be treated as accepted; that outcome does not prove new written feedback was saved.
 
 - **Decide remaining counts subtract only valid queued closures from the visible snapshot.** Comments keep their item open. Leave incomplete, stale, failed and uncertain responses expanded so note validation and retry remain reachable, and defer folding a response completed by typing until focus leaves the editor or item.
+- **Decide rail count widths come from the whole visible roster.** The legend and every board row use the same segment width, even when one board has wider counts. Hide inactive attention dots with `visibility` so they keep their slot.
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 
 - **Theia must compare the snapshot PID before appending cached scrollback.** The remote TUI retains a retired pane handle during replacement and swaps it to a fresh ring after verifying the new PID.
