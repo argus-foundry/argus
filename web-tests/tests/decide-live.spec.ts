@@ -155,12 +155,6 @@ test.describe('phone touch', () => {
 test('an answer hands focus off and K, the arrows and dots navigate to receipts', async ({ page }, testInfo) => {
   const phone = testInfo.project.use.isMobile;
   if (phone) await page.setViewportSize({ width: 390, height: 844 });
-  const phoneLayout = () => page.evaluate(() => ({
-    toolbarTop: document.querySelector('#main .toolbar')!.getBoundingClientRect().top,
-    progressBottom: document.querySelector('#decide-progress')!.getBoundingClientRect().bottom,
-    scroll: document.querySelector('#board-scroll')!.scrollTop,
-    answering: document.body.hasAttribute('data-answering'),
-  }));
   const firstItem = {
     ...decision(11, 'Choose a release strategy for the desktop workspace'),
     body: 'The release is ready. We can ship it in stages or make it available to everyone at once.',
@@ -190,13 +184,33 @@ test('an answer hands focus off and K, the arrows and dots navigate to receipts'
     const unlocked = page.locator('body:not([data-answering])');
     await expect(progress).toHaveText('Question 1 of 2');
     await expect(next).toHaveClass(/waiting/);
+    // Playwright can observe focus after the transition has already finished.
+    const phoneLayout = phone ? await page.evaluateHandle(() => {
+      const read = () => ({
+        toolbarTop: document.querySelector('#main .toolbar')!.getBoundingClientRect().top,
+        progressBottom: document.querySelector('#decide-progress')!.getBoundingClientRect().bottom,
+        scroll: document.querySelector('#board-scroll')!.scrollTop,
+        answering: document.body.hasAttribute('data-answering'),
+      });
+      return {
+        during: new Promise<ReturnType<typeof read>>(resolve => {
+          const abort = new AbortController();
+          document.addEventListener('focusin', event => {
+            if (!(event.target instanceof HTMLElement) || event.target.id !== 'decision-12') return;
+            abort.abort();
+            queueMicrotask(() => resolve(read()));
+          }, { signal: abort.signal });
+        }),
+        read,
+      };
+    }) : null;
     if (phone) await first.getByText('Roll out in stages', { exact: true }).tap();
     else await first.getByRole('radio', { name: 'Roll out in stages' }).click();
     await expect(next).toBeFocused();
     await expect(next.locator('.next-tag')).toHaveText('Next question · 2 of 2');
     await expect(progress).toHaveText('Question 2 of 2');
-    if (phone) {
-      const during = await phoneLayout();
+    if (phoneLayout) {
+      const during = await phoneLayout.evaluate(layout => layout.during);
       expect(during.answering).toBe(true);
       expect(during.scroll).toBeGreaterThan(0);
       expect(during.toolbarTop).toBeGreaterThanOrEqual(during.progressBottom);
@@ -222,8 +236,8 @@ test('an answer hands focus off and K, the arrows and dots navigate to receipts'
     }
 
     await expect(unlocked).toBeAttached();
-    if (phone) {
-      const settled = await phoneLayout();
+    if (phoneLayout) {
+      const settled = await phoneLayout.evaluate(layout => layout.read());
       expect(settled.scroll).toBeGreaterThan(0);
       expect(settled.toolbarTop).toBeGreaterThanOrEqual(settled.progressBottom);
     }

@@ -155,3 +155,59 @@ jobs:
         with:
           coverage-artifact-name: coverage
           coverage-file-name: coverage.out
+
+  decide-browser:
+    name: Decide browser (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [desktop, phone, api]
+    defaults:
+      run:
+        working-directory: web-tests
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        if: matrix.suite == 'api'
+        with:
+          go-version: '1.26'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web-tests/package-lock.json
+
+      - run: npm ci
+
+      - name: Install browser dependencies
+        env:
+          BROWSERS: ${{ matrix.suite == 'api' && 'chromium webkit' || 'chromium' }}
+        run: npx playwright install --with-deps $BROWSERS
+
+      - name: Build API harness
+        if: matrix.suite == 'api'
+        run: go build ../cmd/argus-test-server
+
+      - name: Run Decide browser tests
+        if: matrix.suite != 'api'
+        env:
+          PROJECT: ${{ matrix.suite }}
+        run: npx playwright test --config playwright.decide-live.config.ts --project "$PROJECT"
+
+      - name: Run Decide against the Go API
+        if: matrix.suite == 'api'
+        env:
+          ARGUS_DECIDE_TEST_SERVER: ./argus-test-server
+        run: npx playwright test --config playwright.decide-api.config.ts
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: decide-browser-${{ matrix.suite }}
+          path: web-tests/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
