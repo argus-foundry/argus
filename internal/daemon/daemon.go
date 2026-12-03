@@ -2319,6 +2319,7 @@ func headlessInputFromMCP(input mcp.TaskCreateInput) HeadlessInput {
 		Name:             input.Name,
 		Prompt:           input.Prompt,
 		Project:          input.Project,
+		Backend:          input.Backend,
 		Model:            input.Model,
 		AutoName:         input.AutoName,
 		BaseBranch:       input.BaseBranch,

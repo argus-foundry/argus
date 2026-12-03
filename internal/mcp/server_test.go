@@ -687,6 +687,7 @@ func testServerWithTasks() (*Server, *mockTaskDB, *mockStopper) {
 			Project:    input.Project,
 			Branch:     "argus/" + input.Name,
 			Prompt:     input.Prompt,
+			Backend:    input.Backend,
 			Model:      input.Model,
 			BaseBranch: input.BaseBranch,
 		}
@@ -808,6 +809,55 @@ func TestTaskCreate_ModelPassthrough(t *testing.T) {
 	created := taskDB.tasks[len(taskDB.tasks)-1]
 	testutil.Equal(t, created.Name, "with-model")
 	testutil.Equal(t, created.Model, "opus") // trimmed by the tool handler
+}
+
+func TestTaskCreate_Backend(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arg     string
+		want    string
+		invalid bool
+	}{
+		{name: "omitted"},
+		{name: "configured name", arg: `,"backend":" codex-work "`, want: "codex-work"},
+		{name: "dynamic", arg: `,"backend":"dynamic"`, want: "dynamic"},
+		{name: "wrong type", arg: `,"backend":false`, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, taskDB, _ := testServerWithTasks()
+			before := len(taskDB.tasks)
+			resp := doRequest(t, s, "tools/call", ToolCallParams{
+				Name:      "task_create",
+				Arguments: json.RawMessage(`{"name":"handoff","prompt":"go","project":"myapp"` + tc.arg + `}`),
+			})
+			testutil.NoError(t, respErr(resp))
+			cr := callResult(t, resp)
+			testutil.Equal(t, cr.IsError, tc.invalid)
+			if tc.invalid {
+				testutil.Equal(t, len(taskDB.tasks), before)
+				testutil.Contains(t, cr.Content[0].Text, "backend")
+				return
+			}
+			testutil.Equal(t, len(taskDB.tasks), before+1)
+			testutil.Equal(t, taskDB.tasks[before].Backend, tc.want)
+		})
+	}
+}
+
+func TestTaskCreate_SchemaDocumentsBackend(t *testing.T) {
+	for _, def := range taskToolDefs {
+		if def.Name == "task_create" {
+			schema := def.InputSchema.(map[string]interface{})
+			props := schema["properties"].(map[string]interface{})
+			backend, ok := props["backend"].(map[string]interface{})
+			testutil.True(t, ok)
+			testutil.Equal(t, backend["type"], "string")
+			testutil.Contains(t, backend["description"].(string), "dynamic")
+			testutil.DeepEqual(t, schema["required"].([]string), []string{"prompt", "project"})
+			return
+		}
+	}
+	t.Fatal("task_create tool is missing")
 }
 
 func TestTaskList(t *testing.T) {
@@ -2861,7 +2911,9 @@ func TestTaskCreate_IdempotencyError(t *testing.T) {
 // orchestrator that restarts mid-loop sets upsert:true to gracefully reuse
 // a task it created on the previous run.
 func TestTaskCreate_UpsertReturnsExisting(t *testing.T) {
-	s, _, _ := testServerWithTasks()
+	s, taskDB, _ := testServerWithTasks()
+	existing := *taskDB.tasks[0]
+	before := len(taskDB.tasks)
 
 	resp := doRequest(t, s, "tools/call", ToolCallParams{
 		Name: "task_create",
@@ -2869,6 +2921,7 @@ func TestTaskCreate_UpsertReturnsExisting(t *testing.T) {
 			"name":"fix-login",
 			"prompt":"reuse",
 			"project":"myapp",
+			"backend":"codex",
 			"upsert":true
 		}`),
 	})
@@ -2878,6 +2931,8 @@ func TestTaskCreate_UpsertReturnsExisting(t *testing.T) {
 	}
 	testutil.Contains(t, cr.Content[0].Text, "Task already exists (upsert)")
 	testutil.Contains(t, cr.Content[0].Text, "abc123")
+	testutil.Equal(t, len(taskDB.tasks), before)
+	testutil.DeepEqual(t, *taskDB.tasks[0], existing)
 }
 
 // TestTaskCreate_AutoNameSkipsIdempotency confirms the auto-name path
