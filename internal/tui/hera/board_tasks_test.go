@@ -8,8 +8,63 @@ import (
 	"github.com/argus-foundry/argus/internal/app/agentview"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/argus/internal/tui/keymap"
 	"github.com/gdamore/tcell/v2"
 )
+
+func TestSoloBoardTasksTab(t *testing.T) {
+	panel := NewTaskBoard()
+	panel.Keys = keymap.DefaultKeymap
+	pending := &db.HeraBoardItem{ID: 2, Kind: "task", Subject: "Pending task", Task: &db.HeraBoardTask{EffectiveState: db.HeraBoardTaskPending}}
+	ready := &db.HeraBoardItem{ID: 3, Kind: "task", Subject: "Ready task", Task: &db.HeraBoardTask{EffectiveState: db.HeraBoardTaskReadyToRelease}}
+	done := &db.HeraBoardItem{ID: 4, Kind: "task", Subject: "Finished task", Resolved: true, Task: &db.HeraBoardTask{EffectiveState: db.HeraBoardTaskDone}}
+	decision := &db.HeraBoardItem{ID: 1, Kind: "decision", Subject: "Choose"}
+	deferred := &db.HeraBoardItem{ID: 5, Kind: "decision", Subject: "Later choice", DeferredAt: new(time.Time)}
+	panel.SetItems([]*db.HeraBoardItem{done, pending, decision, ready, deferred})
+	testutil.Equal(t, panel.Selected(), decision)
+	ids := func() []int64 {
+		var result []int64
+		for _, item := range panel.view.items {
+			result = append(result, item.ID)
+		}
+		return result
+	}
+	showDeferred := tcell.NewEventKey(tcell.KeyRune, 'D', 0)
+	testutil.DeepEqual(t, ids(), []int64{decision.ID})
+	panel.HandleKey(showDeferred)
+	testutil.DeepEqual(t, ids(), []int64{decision.ID, deferred.ID})
+	panel.HandleKey(showDeferred)
+	for range boardTasksTab {
+		panel.HandleKey(tcell.NewEventKey(tcell.KeyRight, 0, 0))
+	}
+	testutil.DeepEqual(t, ids(), []int64{ready.ID, pending.ID})
+	testutil.Equal(t, panel.view.counts(), [5]int{1, 0, 0, 0, 2})
+
+	screen := tcell.NewSimulationScreen("")
+	testutil.NoError(t, screen.Init())
+	t.Cleanup(screen.Fini)
+	for _, tc := range []struct {
+		width int
+		label string
+	}{{80, "Tasks"}, {38, "Tk"}} {
+		t.Run(tc.label, func(t *testing.T) {
+			screen.Clear()
+			panel.view.drawTabs(screen, 0, 0, tc.width)
+			testutil.Contains(t, boardTabRow(screen, 0, 0, tc.width), tc.label)
+		})
+	}
+
+	finished := tcell.NewEventKey(tcell.KeyRune, 'F', 0)
+	panel.HandleKey(finished)
+	testutil.DeepEqual(t, ids(), []int64{ready.ID, pending.ID, done.ID})
+	panel.HandleKey(tcell.NewEventKey(tcell.KeyDown, 0, 0))
+	panel.HandleKey(tcell.NewEventKey(tcell.KeyDown, 0, 0))
+	panel.HandleKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+	testutil.Equal(t, panel.view.expandedID, done.ID)
+	panel.HandleKey(finished)
+	testutil.Equal(t, panel.Selected(), ready)
+	testutil.Equal(t, panel.view.expandedID, int64(0))
+}
 
 func TestBoardTaskOrder(t *testing.T) {
 	item := func(id int64, state string) *db.HeraBoardItem {

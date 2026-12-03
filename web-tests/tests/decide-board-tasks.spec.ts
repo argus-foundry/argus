@@ -36,9 +36,10 @@ const done = { ...task(30, 'Old release', 'done'), resolved: true, resolution_ch
 const dropped = { ...task(31, 'Transferred release', 'pending'), updated_at: '2026-12-02T16:30:00Z',
   resolved: true, resolution_choice: 'dropped', resolution_note: 'Parent owns story #12.' };
 
-async function setup(page: Page, { focus = '', holdHistory = Promise.resolve() } = {}) {
+async function setup(page: Page, { focus = '', holdHistory = Promise.resolve(), solo = false } = {}) {
   const historyRoles: number[] = [];
   const submissions: unknown[] = [];
+  const owner = solo ? { owner_kind: 'task', task_name: 'Solo rollout' } : { orchestrator: 'Pilot', coordinator: 'coord' };
   let tasks = [ready, stale, blocked, deferred];
   let finishedTasks = [dropped, done];
   await page.route('**/*', async route => {
@@ -47,7 +48,7 @@ async function setup(page: Page, { focus = '', holdHistory = Promise.resolve() }
     if (url.pathname.endsWith('/decision-session')) return route.fulfill({ json: { session: 'board-session', initial_role_id: 1 } });
     expect(route.request().headers().authorization).toBe('Bearer board-session');
     if (url.pathname.endsWith('/decision-navigation')) return route.fulfill({ json: { roles: [
-      { role_id: 1, orchestrator: 'Pilot', coordinator: 'coord', decisions: 1, fyis: 0, tasks: tasks.length },
+      { role_id: 1, ...owner, decisions: 1, fyis: 0, tasks: tasks.length },
       { role_id: 2, orchestrator: 'Other board', coordinator: 'coord', decisions: 0, fyis: 1, tasks: 0 },
     ] } });
     if (url.pathname.endsWith('/decide-items')) {
@@ -58,7 +59,7 @@ async function setup(page: Page, { focus = '', holdHistory = Promise.resolve() }
         if (role === 1) await holdHistory;
       }
       const items = role === 1 ? [decision, ...tasks, ...(history ? finishedTasks : [])] : [];
-      return route.fulfill({ json: { items } });
+      return route.fulfill({ json: { ...(role === 1 ? owner : {}), items } });
     }
     if (url.pathname.endsWith('/answers')) {
       const { answers } = route.request().postDataJSON();
@@ -74,6 +75,19 @@ async function setup(page: Page, { focus = '', holdHistory = Promise.resolve() }
     setFinished: (items: typeof finishedTasks) => { finishedTasks = items; },
   };
 }
+
+test('solo boards show only task items in the Tasks tab', async ({ page }) => {
+  await setup(page, { solo: true });
+  await expect(page.getByRole('heading', { name: 'Solo rollout', exact: true })).toBeVisible();
+  const tasksTab = page.getByRole('tab', { name: 'Tasks, 4 open', exact: true });
+  await tasksTab.click();
+  await expect(page.locator('#main .task-list').getByRole('heading')).toHaveText(['Ready to release', 'In progress', 'Blocked', 'Deferred']);
+  await expect(page.getByText('Choose rollout', { exact: true })).toBeHidden();
+  await expect(page.getByText('Old release', { exact: false })).toBeHidden();
+  await page.getByRole('button', { name: 'Show finished' }).click();
+  await expect(page.getByText('Old release', { exact: false })).toBeVisible();
+  await expect(tasksTab).toHaveAttribute('aria-selected', 'true');
+});
 
 test('task launch takes focus on a mixed board and preserves the queued human draft', async ({ page }) => {
   const { submissions, historyRoles } = await setup(page, { focus: '&focus=12' });

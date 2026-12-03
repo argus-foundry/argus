@@ -223,7 +223,7 @@ func boardTaskOwner(tx *sql.Tx, roleID int64) error {
 	var active bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
 		WHERE r.id=? AND r.kind='coordinator' AND r.archived_at IS NULL AND r.nuked_at IS NULL
-		AND o.archived_at IS NULL AND o.nuked_at IS NULL AND o.solo_task_id IS NULL)`, roleID).Scan(&active)
+		AND o.archived_at IS NULL AND o.nuked_at IS NULL)`, roleID).Scan(&active)
 	if err == nil && !active {
 		return ErrHeraBoardInvalid
 	}
@@ -231,62 +231,68 @@ func boardTaskOwner(tx *sql.Tx, roleID int64) error {
 }
 
 func (d *DB) writeHeraBoardTask(roleID, id int64, subject, body string, p HeraBoardMetadataPatch, structure []*HeraBoardStructure) (*HeraBoardItem, bool, error) {
-	if !validBoardText(subject, body) || len(structure) > 0 || p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil {
-		return nil, false, ErrHeraBoardInvalid
-	}
 	var item *HeraBoardItem
 	var changed bool
 	err := d.WithTx(func(tx *sql.Tx) error {
-		if err := boardTaskOwner(tx, roleID); err != nil {
-			return err
-		}
-		now := time.Now()
-		var before *HeraBoardTask
-		if id != 0 {
-			var err error
-			item, err = scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=?`, roleID, id))
-			if err != nil {
-				return err
-			}
-			if item.Kind != HeraBoardKindTask {
-				return ErrHeraBoardInvalid
-			}
-			if item.Resolved {
-				return ErrHeraBoardResolved
-			}
-			before = item.Task
-			now = nextBoardRevision(item.UpdatedAt)
-		}
-		next, observed, err := mergeBoardTask(tx, roleID, before, p.Task, time.Now())
-		if err != nil {
-			return err
-		}
-		if before != nil && reflect.DeepEqual(before.record, next) && item.Subject == subject && item.Body == body {
-			return nil
-		}
-		record, evidence, err := encodeBoardTask(next, observed)
-		if err != nil {
-			return err
-		}
-		if before == nil {
-			res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at,is_read,task_data,task_evidence)
-				VALUES(?,'task',?,?,?,?,1,?,?)`, roleID, subject, body, formatTime(now), formatTime(now), record, evidence)
-			if err != nil {
-				return err
-			}
-			id, err = res.LastInsertId()
-			if err != nil {
-				return err
-			}
-		} else if _, err := tx.Exec(`UPDATE hera_board_items SET subject=?,body=?,updated_at=?,task_data=?,task_evidence=? WHERE id=?`, subject, body, formatTime(now), record, evidence, id); err != nil {
-			return err
-		}
-		changed = true
-		item, err = scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE id=?`, id))
+		var err error
+		item, changed, err = writeBoardTaskTx(tx, roleID, id, subject, body, p, structure)
 		return err
 	})
 	logBoardTask("write", roleID, id, changed && err == nil, err)
 	return item, changed && err == nil, err
+}
+
+func writeBoardTaskTx(tx *sql.Tx, roleID, id int64, subject, body string, p HeraBoardMetadataPatch, structure []*HeraBoardStructure) (*HeraBoardItem, bool, error) {
+	if !validBoardText(subject, body) || len(structure) > 0 || p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil {
+		return nil, false, ErrHeraBoardInvalid
+	}
+	var item *HeraBoardItem
+	if err := boardTaskOwner(tx, roleID); err != nil {
+		return nil, false, err
+	}
+	now := time.Now()
+	var before *HeraBoardTask
+	if id != 0 {
+		var err error
+		item, err = scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=?`, roleID, id))
+		if err != nil {
+			return nil, false, err
+		}
+		if item.Kind != HeraBoardKindTask {
+			return nil, false, ErrHeraBoardInvalid
+		}
+		if item.Resolved {
+			return nil, false, ErrHeraBoardResolved
+		}
+		before = item.Task
+		now = nextBoardRevision(item.UpdatedAt)
+	}
+	next, observed, err := mergeBoardTask(tx, roleID, before, p.Task, time.Now())
+	if err != nil {
+		return nil, false, err
+	}
+	if before != nil && reflect.DeepEqual(before.record, next) && item.Subject == subject && item.Body == body {
+		return item, false, nil
+	}
+	record, evidence, err := encodeBoardTask(next, observed)
+	if err != nil {
+		return nil, false, err
+	}
+	if before == nil {
+		res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at,is_read,task_data,task_evidence)
+			VALUES(?,'task',?,?,?,?,1,?,?)`, roleID, subject, body, formatTime(now), formatTime(now), record, evidence)
+		if err != nil {
+			return nil, false, err
+		}
+		id, err = res.LastInsertId()
+		if err != nil {
+			return nil, false, err
+		}
+	} else if _, err := tx.Exec(`UPDATE hera_board_items SET subject=?,body=?,updated_at=?,task_data=?,task_evidence=? WHERE id=?`, subject, body, formatTime(now), record, evidence, id); err != nil {
+		return nil, false, err
+	}
+	item, err = scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE id=?`, id))
+	return item, err == nil, err
 }
 
 func encodeBoardTask(record boardTaskRecord, observation boardTaskObservation) (string, string, error) {

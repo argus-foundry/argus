@@ -6,7 +6,7 @@ Keep coordinator-curated human decisions and FYIs durable, current and visible a
 ## Requirements
 ### Requirement: Durable coordinator-owned board
 
-The system SHALL store stable numeric-id items owned by coordinator role, with decision/fyi/action/todo/task kind, one-line subject, body, created/updated timestamps, read state, resolved state, resolver and optional resolution note. Agent board tools SHALL authorize a real coordinator binding or the task's own solo board binding as defined by Task-owned board creation. Only a real coordinator binding SHALL authorize posting and updating team-owned Task items. Material edits to human-facing kinds SHALL mark unread and identical edits SHALL preserve read state. Task rows SHALL remain read without acknowledgment and publish their own authored changes.
+The system SHALL store stable numeric-id items owned by coordinator role, with decision/fyi/action/todo/task kind, one-line subject, body, created/updated timestamps, read state, resolved state, resolver and optional resolution note. Agent board tools SHALL authorize a real coordinator binding or the task's own solo board binding for all item kinds as defined by Task-owned board creation. Material edits to human-facing kinds SHALL mark unread and identical edits SHALL preserve read state. Task rows SHALL remain read without acknowledgment and publish their own authored changes.
 
 #### Scenario: Material edit and recycle
 
@@ -532,7 +532,7 @@ Aaron SHALL be able to start an open, unstarted todo via the human board action 
 
 ### Requirement: Task-owned board creation
 
-An active ordinary Argus task with neither a team binding nor a solo board SHALL create its solo orchestrator, coordinator-kind role, live owner binding, and first item atomically on its first valid `hera_board_post`. The board SHALL be unique to the task and share the normal item kinds, metadata, authorization by owner, and board semantics.
+An active ordinary Argus task with neither a team binding nor a solo board SHALL create its solo orchestrator, coordinator-kind role, live owner binding, and first item atomically on its first valid `hera_board_post`, including a `task` item and an explicit `scope=task` post. The board SHALL be unique to the task and share the normal item kinds, metadata, authorization by owner, and board semantics.
 
 #### Scenario: Concurrent first posts
 
@@ -551,7 +551,7 @@ An active ordinary Argus task with neither a team binding nor a solo board SHALL
 
 ### Requirement: Task board lifecycle and recovery
 
-A solo task board SHALL follow its owner's archive, restore, and deletion. Archival SHALL close open decisions, actions, and todos as dropped with a task-archive note, close open FYIs without forwarding, hide the board, and end the binding atomically with task archive. Archive SHALL create no notice for this cleanup. Restoring the task SHALL reactivate the same board with resolved history and earlier committed notices, without reopening items. Deleting or pruning the owner SHALL remove the entire board and its dependent records in the same transaction. These rules also apply after the owner joins a team as a worker or freelancer. On promotion to coordinator, normal coordinator board lifecycle rules SHALL take over.
+A solo task board SHALL follow its owner's archive, restore, and deletion. Archival SHALL close open decisions, actions, todos, and Tasks as dropped with a task-archive note, close open FYIs without forwarding, hide the board, and end the binding atomically with task archive. Archive SHALL create no notice for this cleanup. Restoring the task SHALL reactivate the same board with resolved history and earlier committed notices, without reopening items. Deleting or pruning the owner SHALL remove the entire board and its dependent records in the same transaction. These rules also apply after the owner joins a team as a worker or freelancer. On promotion to coordinator, normal coordinator board lifecycle rules SHALL take over.
 
 #### Scenario: Archive races a board request
 
@@ -593,9 +593,9 @@ The shared terminal board and Decide SHALL expose Start it on eligible task-owne
 
 ### Requirement: Coordinator-owned task lifecycle
 
-A board Task SHALL be owned by the coordinator's role and use the existing numeric board ID, subject and body. The existing board post, update, list and resolve MCP tools SHALL support `task` with the same coordinator scope, including explicit orchestrator disambiguation. Authored open states SHALL be `pending`, `in_progress`, `blocked`, `ready_to_release` and `deferred`. A task resolved Done SHALL have state `done`. Blocked SHALL require exactly one primary reason `aaron`, `external`, `waiting_turn` or `stuck` and a nonblank single-line detail of up to 240 UTF-8 bytes. Leaving Blocked SHALL clear its blocker. Omitted fields SHALL be preserved on update except for this blocker clear. Links SHALL be explicitly clearable. Incompatible fields and conversion into or out of Task SHALL be rejected atomically.
+A board Task SHALL be owned by the coordinator role of a team or the owner role of a solo task board and use the existing numeric board ID, subject and body. The board post, update, list and resolve MCP tools SHALL support `task` in either scope, including explicit orchestrator disambiguation or `scope=task`. Authored open states SHALL be `pending`, `in_progress`, `blocked`, `ready_to_release` and `deferred`. A task resolved Done SHALL have state `done`. Blocked SHALL require exactly one primary reason `aaron`, `external`, `waiting_turn` or `stuck` and a nonblank single-line detail of up to 240 UTF-8 bytes. Leaving Blocked SHALL clear its blocker. Omitted fields SHALL be preserved on update except for this blocker clear. Links SHALL be explicitly clearable. Incompatible fields and conversion into or out of Task SHALL be rejected atomically.
 
-A coordinator SHALL resolve a completed Task as Done, or an abandoned/transferred Task as Dropped with a nonblank note. Both SHALL stay in explicit role-scoped resolved history and leave the open view immediately. Dropped SHALL retain the last authored work state and expose the terminal outcome separately. Resolved Tasks SHALL be immutable. History SHALL preserve identity, links, last evidence and resolution details. Task resolution SHALL never enqueue a human completion notice.
+A board owner SHALL resolve a completed Task as Done, or an abandoned/transferred Task as Dropped with a nonblank note. Both SHALL stay in explicit role-scoped resolved history and leave the open view immediately. Dropped SHALL retain the last authored work state and expose the terminal outcome separately. Resolved Tasks SHALL be immutable. History SHALL preserve identity, links, last evidence and resolution details. Task resolution SHALL never enqueue a human completion notice.
 
 #### Scenario: Update a blocked task
 
@@ -674,7 +674,7 @@ Explicit false, an authored departure from Ready to release, an authored change 
 
 ### Requirement: Quiet task views
 
-A Task SHALL never contribute to unread or attention counts, mailbox badges, automatic board landing, resident board auto-show or needs-input jumps, regardless of state, links or edits. Task rows SHALL support inspection without changing read or response state. Human mutation routes and local board handlers SHALL refuse task acknowledge, defer, clear, answer, annotation and completion. The Tasks tab SHALL show open items in effective-state order Ready to release, In progress, Blocked, Pending, Deferred and then ascending ID. The compact row SHALL show subject, effective state, blocker category and detail for blocked tasks and a short PR/CI signal when linked. Expanded rows SHALL show the complete blocker detail, body, links, evidence and any authored/effective disagreement. Human defer controls SHALL leave coordinator-deferred Tasks visible.
+A Task SHALL never contribute to unread or attention counts, mailbox badges, automatic board landing, resident board auto-show or needs-input jumps, regardless of state, links or edits. Task rows SHALL support inspection without changing read or response state. Human mutation routes and local board handlers SHALL refuse task acknowledge, defer, clear, answer, annotation and completion. Coordinator and solo task boards SHALL expose Decisions, FYIs, Actions, Todos and Tasks in the same order, with the same per-kind filtering and counts. The terminal board SHALL initially select the first tab with visible open items, or Decisions on an empty board. The Tasks tab SHALL show open items in effective-state order Ready to release, In progress, Blocked, Pending, Deferred and then ascending ID. The compact row SHALL show subject, effective state, blocker category and detail for blocked tasks and a short PR/CI signal when linked. Expanded rows SHALL show the complete blocker detail, body, links, evidence and any authored/effective disagreement. Human defer controls SHALL leave coordinator-deferred Tasks visible.
 
 #### Scenario: Task blocked on Aaron without a request
 
@@ -689,7 +689,7 @@ A Task SHALL never contribute to unread or attention counts, mailbox badges, aut
 
 ### Requirement: Finished work in the Tasks tab
 
-The TUI and web Tasks tabs SHALL provide a Show finished toggle, initially off in a fresh session or page. The toggle SHALL append the current coordinator's Done and Dropped tasks after open work in a Finished section ordered by descending resolution timestamp then ascending ID. Finished rows SHALL show the outcome in the compact view and the outcome and any resolution note in the expanded view. The toggle SHALL preserve the open Tasks count, human attention and pending response state. Hiding finished work SHALL clear selection and expansion of hidden rows and move the cursor to an open item if one exists. Finished rows SHALL remain read-only.
+The TUI and web Tasks tabs SHALL provide a Show finished toggle, initially off in a fresh session or page. The toggle SHALL append the selected board's Done and Dropped tasks after open work in a Finished section ordered by descending resolution timestamp then ascending ID. Finished rows SHALL show the outcome in the compact view and the outcome and any resolution note in the expanded view. The toggle SHALL preserve the open Tasks count, human attention and pending response state. Hiding finished work SHALL clear selection and expansion of hidden rows and move the cursor to an open item if one exists. Finished rows SHALL remain read-only.
 
 #### Scenario: Inspect completed and dropped work
 

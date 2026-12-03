@@ -8,7 +8,7 @@
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ╭─ Board ──────────────────────────────────────────────────╮
-│  Decisions 1 FYIs 1 Actions 0 Todos 0 All 2      │
+│  Decisions 1 FYIs 1 Actions 0 Todos 0 Tasks 0      │
 │ Context ▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱ 17%                             │
 │                                                          │
 │ ╭──────────────────────────────────────────────────────╮ │
@@ -43,4 +43,4 @@
 │←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide      │
 ╰──────────────────────────────────────────────────────────╯
 
-Cell styles SHA-256 ceccea7170ea3109d83c849fc469c3a8d2c7057dabbceb2c26c11dc722b84e4b
+Cell styles SHA-256 a00f86d75e8d9d24ead6efdfc9148d45d286bc2da4a2576a161baecd2d3ea2b4

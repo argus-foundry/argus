@@ -17,6 +17,10 @@ func TestTaskBoardLifecycle(t *testing.T) {
 	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 	_, err = d.HeraTaskBoard(task.ID)
 	testutil.ErrorIs(t, err, ErrHeraNotFound)
+	_, err = d.PostHeraTaskBoardItem(task.ID, HeraBoardKindTask, "Missing state", "Details", HeraBoardMetadataPatch{})
+	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
+	_, err = d.HeraTaskBoard(task.ID)
+	testutil.ErrorIs(t, err, ErrHeraNotFound)
 
 	var posts sync.WaitGroup
 	items := make([]*HeraBoardItem, 2)
@@ -33,10 +37,8 @@ func TestTaskBoardLifecycle(t *testing.T) {
 	role := items[0].RoleID
 	testutil.Equal(t, items[1].RoleID, role)
 	patch := HeraBoardMetadataPatch{Task: &HeraBoardTaskPatch{State: new(HeraBoardTaskPending)}}
-	_, err = d.PostHeraBoardItemWithMetadata(role, HeraBoardKindTask, "Coordinator work", "Details", patch)
-	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
-	_, err = d.PostHeraTaskBoardItem(task.ID, HeraBoardKindTask, "Coordinator work", "Details", patch)
-	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
+	work, err := d.PostHeraBoardItemWithMetadata(role, HeraBoardKindTask, "Solo work", "Details", patch)
+	testutil.NoError(t, err)
 	list, err := d.ListHeraOrchestrators(false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(list), 0)
@@ -62,6 +64,12 @@ func TestTaskBoardLifecycle(t *testing.T) {
 	open, err := d.ListHeraBoardItems(role, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(open), 0)
+	history, err := d.ListHeraBoardDecideItems(role, true)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(history), 1)
+	testutil.Equal(t, history[0].ID, work.ID)
+	testutil.Equal(t, history[0].ResolutionChoice, "dropped")
+	testutil.Equal(t, history[0].Task.State, HeraBoardTaskPending)
 	mail, err := d.PendingHeraBoardNotices()
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(mail), 1)

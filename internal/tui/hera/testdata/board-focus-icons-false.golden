@@ -1,5 +1,5 @@
 ╭─ Board ──────────────────────────────────────╮
-│   Dec   1  FYI  1  Act 0 Todo 0 All  2       │
+│   Dec   1  FYI  1  Act 0 Todo 0 Tk 0         │
 │ Context ▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱ 17%                 │
 │                                              │
 │ ╭──────────────────────────────────────────╮ │
@@ -43,4 +43,4 @@
 │←/→ tabs · ↑/↓ move · Enter expand · Palette: │
 ╰──────────────────────────────────────────────╯
 
-Cell styles SHA-256 0f3ed865710ea11b954c7e1713907cd0f06290981b5abf928d5ea019cb6c8965
+Cell styles SHA-256 bcafd531ef2bd3fec9b763df4efad70f9d5f29ad1b60c54afe6d88e11928d465

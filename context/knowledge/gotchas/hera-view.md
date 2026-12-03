@@ -522,4 +522,4 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 
 - **Evidence freshness can expire while SQLite's `data_version` stays stable.** The visible Tasks tab must let a cache deadline trigger its normal model refresh. A daemon evidence write uses the existing cross-connection refresh gate and leaves the author's revision alone.
 
-- **Keep coordinator Task history separate from the shared TUI board's recent human outcomes.** The TUI snapshot includes finished Tasks independently of the bounded human history, and Show finished reveals them only in the coordinator's Tasks tab. Standalone task boards keep their All tab.
+- **Keep Task history separate from the shared TUI board's recent human outcomes.** The TUI snapshot includes finished Tasks independently of the bounded human history. Show finished reveals them in the Tasks tab on coordinator and solo boards.

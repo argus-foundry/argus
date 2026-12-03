@@ -23,7 +23,7 @@ type taskBoardStore interface {
 	PostHeraTaskBoardItem(string, string, string, string, db.HeraBoardMetadataPatch, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
 }
 
-func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox bool) (*callerRoleResult, error) {
+func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox, posting bool) (*callerRoleResult, error) {
 	if scope != "" && (scope != "task" || orchestrator != "") {
 		return nil, fmt.Errorf("scope must be task and cannot be combined with orchestrator")
 	}
@@ -49,7 +49,7 @@ func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox bool)
 		if inbox {
 			return nil, errHeraUnbound
 		}
-		if scope == "task" || task.Archived || task.Kind != "" {
+		if (scope == "task" && !posting) || task.Archived || task.Kind != "" {
 			return nil, db.ErrHeraBoardNotFound
 		}
 		return &callerRoleResult{task: task}, nil
@@ -65,7 +65,7 @@ func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox bool)
 }
 
 func (s *Server) resolveBoardInbox(cwd, orchestrator, scope string) (*callerRoleResult, error) {
-	return s.resolveBoardCaller(cwd, orchestrator, scope, true)
+	return s.resolveBoardCaller(cwd, orchestrator, scope, true, false)
 }
 
 type boardMetadataStore interface {
@@ -74,7 +74,7 @@ type boardMetadataStore interface {
 	ResolveHeraBoardWorkItem(int64, int64, string, string) error
 }
 
-const boardKindGuidance = " Use decision for a choice Aaron needs to make now, fyi for information, action for a step only Aaron can perform (blocking true when stuck now, false for later), todo for an Aaron-owned follow-up or choice to revisit, and task for team-owned work at any stage. Tasks stay quiet even when blocked on Aaron. Post a separate action or decision when he needs to act. Board todos are separate from Things 3 todo_* tools. Actions and todos accept trigger text and trigger_pending. A supplied trigger defaults pending on post; coordinators verify the condition and explicitly set trigger_pending=false. Aaron can defer or restore a decision, FYI, action or todo. Resolve actions as done and todos or tasks as done or dropped. Aaron can select Start it for an open todo. When he does, check the todo and existing work, then carry out the approved work. A dropped Task requires a nonblank note. Omitted outcome defaults to done."
+const boardKindGuidance = " Use decision for a choice Aaron needs to make now, fyi for information, action for a step only Aaron can perform (blocking true when stuck now, false for later), todo for an Aaron-owned follow-up or choice to revisit, and task for work owned by the team or the standalone task at any stage. Tasks stay quiet even when blocked on Aaron. Post a separate action or decision when he needs to act. Board todos are separate from Things 3 todo_* tools. Actions and todos accept trigger text and trigger_pending. A supplied trigger defaults pending on post; coordinators verify the condition and explicitly set trigger_pending=false. Aaron can defer or restore a decision, FYI, action or todo. Resolve actions as done and todos or tasks as done or dropped. Aaron can select Start it for an open todo. When he does, check the todo and existing work, then carry out the approved work. A dropped Task requires a nonblank note. Omitted outcome defaults to done."
 
 // boardBodyGuidance tells coordinators how to author a board body; the TUI
 // renders newlines, bullets, nested bullets, numbered items and **bold**.
@@ -96,7 +96,7 @@ func boardToolDefs() []Tool {
 		case "resolve":
 			required = append(required, "id")
 		}
-		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Human attention board: " + verb + " items owned by your task or coordinator role. A standalone task creates its board on the first successful post. Use scope=task to select a task board separately from a team. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits to human-facing items mark them unread. Coordinator Tasks track team work quietly. update replaces kind, subject and body; list defaults to open items and supports an optional kind filter. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance + boardTaskGuidance, InputSchema: map[string]interface{}{
+		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Human attention board: " + verb + " items owned by your task or coordinator role. A standalone task creates its board on the first successful post. Use scope=task to select a task board separately from a team. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits to human-facing items mark them unread. Tasks track the board owner's work quietly. update replaces kind, subject and body; list defaults to open items and supports an optional kind filter. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance + boardTaskGuidance, InputSchema: map[string]interface{}{
 			"type": "object", "required": required, "properties": map[string]interface{}{
 				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "scope": boardScopeSchema(), "id": map[string]string{"type": "integer"},
 				"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},
@@ -159,7 +159,7 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 			return toolError(id, "invalid task fields")
 		}
 	}
-	caller, err := s.resolveBoardCaller(p.Cwd, p.Orchestrator, p.Scope, false)
+	caller, err := s.resolveBoardCaller(p.Cwd, p.Orchestrator, p.Scope, false, verb == "post")
 	if err != nil {
 		return toolError(id, err.Error())
 	}
