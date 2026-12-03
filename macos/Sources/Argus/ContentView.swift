@@ -80,6 +80,11 @@ struct ContentView: View {
             .padding(.horizontal)
             .padding(.top, 8)
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !app.configFileError.isEmpty {
+                ConfigWarningBanner(loadError: app.configFileError)
+            }
+        }
         .overlay { CommandPaletteOverlay() }
         .animation(.easeOut(duration: 0.12), value: app.palette)
         .sheet(isPresented: $app.isPresentingNewTask) {
@@ -110,5 +115,38 @@ struct ContentView: View {
     private var decideHelp: String {
         guard let counts = app.decisionCounts else { return "Decide: team boards" }
         return "Decide: \(DecideSheet.summary(counts)) across all teams (Next Decision \u{21E7}\u{2318}D)"
+    }
+}
+
+private struct ConfigWarningBanner: View {
+    let loadError: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("config.toml rejected")
+                    .fontWeight(.semibold)
+                Text("Argus is running on defaults with config overrides ignored, so agent commit signing is blocked. Run argus doctor.")
+                ViewThatFits(in: .vertical) {
+                    Text(verbatim: loadError)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        Text(verbatim: loadError)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxHeight: 80, alignment: .topLeading)
+                .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.15))
+        .accessibilityElement(children: .combine)
     }
 }

@@ -119,13 +119,15 @@ final class AppState {
         didSet { preferences.showMenuBarExtra = showMenuBarExtra }
     }
 
-    /// Project + backend names pulled once from `/api/config`, feeding the New
+    /// Project + backend names pulled from `/api/config`, feeding the New
     /// Task sheet's pickers.
     private(set) var projectNames: [String] = []
     private(set) var backendNames: [String] = []
     /// The daemon's configured default backend name (`Defaults.Backend`), used
     /// to label the New Task sheet's "use default" backend option.
     private(set) var defaultBackendName: String = ""
+    private(set) var configFileError = ""
+    private var configRefreshID: UUID?
     /// Accounts from `GET /api/accounts`; the New Task sheet shows its picker
     /// only when more than one supports the selected backend.
     private(set) var accounts: [Account] = []
@@ -423,9 +425,14 @@ final class AppState {
         teardownTerminalControllers()
         eventSession = EventsStreamSession()
         do {
-            client = try makeClient()
+            let newClient = try makeClient()
+            if client?.config != newClient.config {
+                configFileError = ""
+            }
+            client = newClient
         } catch {
             client = nil
+            configFileError = ""
             connection = .error(Self.describe(error))
             return
         }
@@ -479,6 +486,7 @@ final class AppState {
     /// Cancels the event stream, any in-flight snapshot, and the fallback poll.
     /// Called on reconnect and can be used at teardown.
     func stop() {
+        configRefreshID = nil
         eventStreamTask?.cancel()
         eventStreamTask = nil
         snapshotTask?.cancel()
@@ -1695,22 +1703,40 @@ final class AppState {
             while !_Concurrency.Task.isCancelled {
                 try? await _Concurrency.Task.sleep(for: self.fallbackPollInterval)
                 if _Concurrency.Task.isCancelled { break }
+                async let config = self.refreshConfig()
                 await self.refreshOnce()
+                _ = await config
             }
         }
     }
 
-    /// Pulls project + backend names from `/api/config` once per connect.
+    /// Refreshes the config snapshot on connect, manual reload, and fallback polls.
     /// The daemon marshals its Go `config.Config` with field names verbatim, so
     /// the keys are PascalCase (`Projects`, `Backends`).
-    private func loadConfigNames() async {
-        guard let client else { return }
-        guard let cfg = try? await client.config() else { return }
+    private func refreshConfig() async -> Bool {
+        guard let client else { return false }
+        let refreshID = UUID()
+        configRefreshID = refreshID
+        guard let cfg = try? await client.config() else {
+            Self.log.debug("[config] warning refresh failed")
+            return false
+        }
+        guard configRefreshID == refreshID, !_Concurrency.Task.isCancelled else { return false }
+        let loadError = cfg.configFileError
+        if configFileError != loadError {
+            Self.log.info("[config] warning visible: \(!loadError.isEmpty)")
+            configFileError = loadError
+        }
         projectNames = cfg["Projects"]?.objectValue?.keys.sorted() ?? []
         backendNames = cfg["Backends"]?.objectValue?.keys.sorted() ?? []
         if let backend = cfg["Defaults"]?["Backend"]?.stringValue {
             defaultBackendName = backend
         }
+        return true
+    }
+
+    private func loadConfigNames() async {
+        guard let client, await refreshConfig() else { return }
         accounts = (try? await client.accounts()) ?? []
         if let list = try? await client.backends() {
             backendInfos = Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
