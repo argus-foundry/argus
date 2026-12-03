@@ -18,29 +18,43 @@ import (
 
 func TestWtDiscardTimeout(t *testing.T) {
 	t.Parallel()
-	h, rec := newTestHub(t)
 	repo := wtRepo(t)
-	_, err := h.status(context.Background(), "t", repo, gitutil.Options{})
-	testutil.NoError(t, err)
-	<-h.entries["t"].watchReady
-	<-h.entries["t"].refresh("")
-	h.coldTimeout = 10 * time.Millisecond
-	started, release := make(chan struct{}), make(chan struct{})
+	h, rec := newTestHub(t)
+	h.budget = &wtWatchBudget{limit: wtMaxWatches}
+	// Queue the follow-up explicitly so filesystem timing can't affect this test.
+	h.newWatcher = func() (wtWatcher, error) { return &wtFakeWatcher{}, nil }
+	blockFetch, release := make(chan struct{}), make(chan struct{})
 	h.fetch = func(string, string, gitutil.Options) gitutil.GitStatusRefreshMsg {
-		close(started)
-		<-release
+		select {
+		case <-blockFetch:
+			<-release
+		default:
+		}
 		return gitutil.GitStatusRefreshMsg{}
 	}
-	h.publishDiscard("t", repo, gitutil.Options{}, []string{"f.txt"})
-	<-started
-	_, p := rec.next(t)
+	_, err := h.status(context.Background(), "t", repo, gitutil.Options{})
+	if err != nil {
+		t.Fatalf("warm worktree status: %v", err)
+	}
 	e := h.entries["t"]
+	<-e.watchReady
+	<-e.refresh("")
+	h.coldTimeout = 10 * time.Millisecond
+	close(blockFetch)
+	h.publishDiscard("t", repo, gitutil.Options{}, []string{"f.txt"})
 	e.mu.Lock()
 	stale := e.snapshotLocked().stale
-	done := e.inflight
+	inflight := e.inflight
 	e.mu.Unlock()
-	close(release)
-	<-done
+	done := e.refresh("filesystem")
+	defer func() {
+		close(release)
+		<-done
+	}()
+	testutil.NotNil(t, inflight)
+	testutil.Equal[<-chan struct{}](t, done, inflight)
+	_, p := rec.next(t)
+	testutil.Equal(t, p["reason"], "discard")
 	testutil.Equal(t, p["revision"], nil)
 	testutil.Equal(t, stale, true)
 }
