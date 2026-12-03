@@ -1,4 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>Decide · Argus</title>
+<link rel="stylesheet" href="/vendor/local-paths.css">
 <style>
 /* Aurora decision board */
 :root {
@@ -363,6 +364,7 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 <div><span>Submit &amp; close</span><span><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↵</kbd></span></div><div><span>This list</span><span><kbd>?</kbd></span></div>
 </div></dialog>
 <div id="tip" role="tooltip" aria-hidden="true"></div>
+<script src="/vendor/local-paths.js"></script>
 <script id="decision-logic">
 globalThis.BoardDecisions = (() => {
   function draftKey(role,item) { return `board-decision:${role}:${item.id}:${item.updated_at}`; }
@@ -397,7 +399,11 @@ globalThis.BoardDecisions = (() => {
     if(!win.closed)confirm(answers.length);
     return true;
   }
-  function links(parent,text,doc) {
+  function links(parent,text,doc,localPaths) {
+    const appendPlain=value=>{
+      if(localPaths&&globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(parent,value,doc);
+      else parent.append(doc.createTextNode(value));
+    };
     let at=0;
     for(const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
       let url=match[0];
@@ -408,25 +414,25 @@ globalThis.BoardDecisions = (() => {
         if(/[.,!?:;]/.test(end) || (open && url.split(end).length>url.split(open).length))url=url.slice(0,-1);else break;
       }
       try {const parsed=new URL(url);if(!['http:','https:'].includes(parsed.protocol) || !parsed.hostname)continue;}catch{continue;}
-      parent.append(doc.createTextNode(text.slice(at,match.index)));
+      appendPlain(text.slice(at,match.index));
       const link=doc.createElement('a');link.textContent=url;
       link.setAttribute('href',url);link.setAttribute('target','_blank');link.setAttribute('rel','noopener noreferrer');parent.append(link);
       at=match.index+url.length;
     }
-    parent.append(doc.createTextNode(text.slice(at)));
+    appendPlain(text.slice(at));
   }
-  function inline(parent,text,doc) {
+  function inline(parent,text,doc,localPaths) {
     let at=0;
     for (const match of text.matchAll(/(`[^`]+`|\*\*[^*]+\*\*)/g)) {
-      links(parent,text.slice(at,match.index),doc);
+      links(parent,text.slice(at,match.index),doc,localPaths);
       const bold=match[0].startsWith('**'),node=doc.createElement(bold ? 'strong':'code');
       const content=match[0].slice(bold?2:1,bold?-2:-1);
-      if(bold)inline(node,content,doc);else node.textContent=content;
+      if(bold)inline(node,content,doc,localPaths);else node.textContent=content;
       parent.append(node);at=match.index+match[0].length;
     }
-    links(parent,text.slice(at),doc);
+    links(parent,text.slice(at),doc,localPaths);
   }
-  function markup(text,doc) {
+  function markup(text,doc,localPaths) {
     const root=doc.createElement('div');let lists=[],paragraph=null,blocks=0;
     for (const line of String(text || '').split('\n')) {
       if (!line.trim()) {lists=[];paragraph=null;continue;}
@@ -438,9 +444,9 @@ globalThis.BoardDecisions = (() => {
         if(!lists.length||lists.at(-1).depth<depth){const node=doc.createElement(tag),parent=lists.at(-1)?.lastItem||root;parent.append(node);lists.push({depth,tag,node});}
         const current=lists.at(-1),list=current.node;
         if(blocks++)list.append(doc.createTextNode('\n'));
-        const li=doc.createElement('li');inline(li,bullet[3],doc);list.append(li);current.lastItem=li;paragraph=null;
+        const li=doc.createElement('li');inline(li,bullet[3],doc,localPaths);list.append(li);current.lastItem=li;paragraph=null;
       } else {
-        lists=[];if (!paragraph) {paragraph=doc.createElement('p');if(blocks++)root.append(doc.createTextNode('\n'));root.append(paragraph);} else paragraph.append(doc.createTextNode(' '));inline(paragraph,line,doc);
+        lists=[];if (!paragraph) {paragraph=doc.createElement('p');if(blocks++)root.append(doc.createTextNode('\n'));root.append(paragraph);} else paragraph.append(doc.createTextNode(' '));inline(paragraph,line,doc,localPaths);
       }
     }
     return root;
@@ -505,7 +511,8 @@ globalThis.BoardDecisions = (() => {
   const key=(role,id)=>`${role}:${id}`,base=role=>`/api/hera/roles/${role}/board`;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn,cls='btn')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
-  const fmt=(tag,cls,text)=>{const n=el(tag,cls);L.inline(n,String(text||''),document);return n;};
+  const fmt=(tag,cls,text,localPaths)=>{const n=el(tag,cls);L.inline(n,String(text||''),document,localPaths);return n;};
+  const pathText=(tag,text)=>{const n=el(tag);if(globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(n,text);else n.textContent=text||'';return n;};
   const queued=()=>Object.values(records).filter(r=>r.draft.sent||!r.closed&&!r.recovery&&(r.draft.choice||r.draft.action));
   const attention=r=>!r.item.deferred_at&&!r.recovery&&!r.closed&&!r.unavailable&&(r.changed||r.attention);
   const ready=r=>!!r.draft.sent||!r.changed&&L.valid(r.item,r.draft);
@@ -528,7 +535,7 @@ globalThis.BoardDecisions = (() => {
   function renderRecovery(main){
     for(const r of Object.values(records).filter(r=>r.recovery&&!r.elsewhere)){
       const detail=el('details','unsent-recovery'),summary=el('summary','','1 unsent note, its item is '+(r.unavailable?'unavailable':'closed'));
-      const body=el('div','recovery-body');body.append(el('pre','',recoveryText(r)));
+      const body=el('div','recovery-body');body.append(pathText('pre',recoveryText(r)));
       const actions=el('div','recovery-actions');actions.append(button('Copy unsent note',()=>copyText(recoveryText(r))),button('Discard unsent note',()=>{r.draft=draft();r.recovery=false;persist();render();}));
       body.append(actions);detail.append(summary,body);main.append(detail);
     }
@@ -619,7 +626,7 @@ globalThis.BoardDecisions = (() => {
       const locked=busy||expired||!!r.draft.sent;
       for(const a of sortedAnnotations(r)){
         const card=el('section','annotation-card'+(activeAnnotation===a.annotation_id?' selected':''));card.tabIndex=0;card.setAttribute('aria-label',`${a.type==='DELETION'?'Delete suggestion':'Comment'}: ${a.quote}`);
-        card.append(el('strong',a.type==='DELETION'?'delete-label':'comment-label',a.type==='DELETION'?'Delete suggestion':'Comment'),el('blockquote','',a.quote));if(a.comment)card.append(el('p','',a.comment));
+        card.append(el('strong',a.type==='DELETION'?'delete-label':'comment-label',a.type==='DELETION'?'Delete suggestion':'Comment'),el('blockquote','',a.quote));if(a.comment)card.append(pathText('p',a.comment));
         const controls=el('div','actions');if(a.type==='COMMENT'){const b=button('Edit',()=>chooseAnnotation(r,a,true),'clear');b.disabled=locked;controls.append(b);}
         const remove=button('Remove',()=>{
           clearNotice();r.draft.annotations=anns(r).filter(v=>v.annotation_id!==a.annotation_id);
@@ -628,7 +635,7 @@ globalThis.BoardDecisions = (() => {
           }
           composer=null;persist();render();
         },'clear');remove.disabled=locked;controls.append(remove);card.append(controls);
-        card.onclick=e=>{if(!e.target.closest('button'))chooseAnnotation(r,a);};card.onkeydown=e=>{if(e.target===card&&['Enter',' '].includes(e.key)){e.preventDefault();chooseAnnotation(r,a);}};target.append(card);
+        card.onclick=e=>{if(!e.target.closest('a,button'))chooseAnnotation(r,a);};card.onkeydown=e=>{if(e.target===card&&['Enter',' '].includes(e.key)){e.preventDefault();chooseAnnotation(r,a);}};target.append(card);
       }
       if(!anns(r).length)target.append(el('p','subtle','No annotations yet. Select a phrase to get started.'));
       if(composer?.record===activeItem){
@@ -661,7 +668,7 @@ globalThis.BoardDecisions = (() => {
   document.addEventListener('click',e=>{if(e.target.closest('[data-field] a')&&getSelection()?.toString().trim())e.preventDefault();});
   toolbar.onpointerdown=e=>e.preventDefault();
   $('sheet-close').onclick=closeSheet;sheet.addEventListener('cancel',e=>{e.preventDefault();closeSheet();});
-  sheet.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const nodes=[...sheet.querySelectorAll('button,textarea,[tabindex="0"]')].filter(n=>!n.disabled),first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
+  sheet.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const nodes=[...sheet.querySelectorAll('a[href],button,textarea,[tabindex="0"]')].filter(n=>!n.disabled),first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')toolbar.hidden=true;});
   function persist(){storage.save(draftKey,records);storage.save('board-response-counts',acceptedCounts);}
   function message(text){if(!finished&&!expired)$('status').textContent=text;}
@@ -792,7 +799,7 @@ globalThis.BoardDecisions = (() => {
     const k=key(r.role,i.id);
     if(r.elsewhere){
       card.classList.add('resolved-elsewhere');card.dataset.key=k;card.tabIndex=-1;
-      const body=el('div','situation');body.append(L.markup(i.body,document));
+      const body=el('div','situation');body.append(L.markup(i.body,document,true));
       card.append(el('p','state','Resolved elsewhere'),fmt('h2','',i.subject),body);
       if(d.note.length||document.activeElement?.id===`note-${i.id}`){
         const label=el('label','','Unsent note'),text=el('textarea');
@@ -826,7 +833,7 @@ globalThis.BoardDecisions = (() => {
     count.append(el('span','kind',`${KIND_LABEL[i.kind]||'Decision'} #${i.id}`),state);if(i.deferred_at)count.append(el('span','pill later','Deferred'));
     const tools=el('span','card-tools'),defer=button(i.deferred_at?'Restore':'Defer',()=>deferItem(r),'btn ghost');defer.dataset.tip=i.deferred_at?'Bring this item back into the open list':'Park this item. It stays on the board, hidden until you show deferred.';defer.dataset.keys='E';defer.dataset.act='defer';defer.disabled=busy||!!d.sent;tools.append(defer);
     if(!done){const t=button('',()=>{panelPinned=true;openPanel(key(r.role,i.id));},'annotation-trigger');t.append('Annotations ',el('span',`count-badge${anns(r).length?'':' zero'}`,String(anns(r).length)));t.dataset.n=String(anns(r).length);t.dataset.tip='Select text in this item to comment on it or suggest a deletion';t.dataset.keys='A';t.dataset.act='annotate';tools.append(t);}
-    count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation');body.append(done?L.markup(i.body,document):selectable(r,'body',L.markup(i.body,document)));card.append(body);if(attention(r)&&r.status)card.append(el('p','hint item-status',r.status));
+    count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation'),bodyMarkup=L.markup(i.body,document,true);body.append(done?bodyMarkup:selectable(r,'body',bodyMarkup));card.append(body);if(attention(r)&&r.status)card.append(el('p','hint item-status',r.status));
     if(done){
       const meta=el('div','meta');if(i.blocking)meta.append(el('span','pill blocking','Blocking'));
       if(started&&i.trigger)meta.append(el('span','subtle',`Trigger: ${i.trigger}`));
@@ -866,7 +873,7 @@ globalThis.BoardDecisions = (() => {
         const label=el('div',`opt${o.id==='other'?' other':''}${o.id===i.structured.recommended?' recommended':''}`),input=el('input');
         label.dataset.choice=String(n+1);
         label.onclick=e=>{
-          if(locked||e.target===input||e.target.closest('a,mark')||getSelection()?.toString().trim())return;
+          if(locked||e.target===input||e.target.closest('a,button,mark')||getSelection()?.toString().trim())return;
           input.click();
         };
         input.type='radio';input.name=`choice-${i.id}`;input.value=o.id;input.setAttribute('aria-label',o.label);input.checked=d.choice===o.id;input.disabled=locked;
@@ -875,15 +882,16 @@ globalThis.BoardDecisions = (() => {
           if(foldable(r))settle(r);
           else if(o.id==='other')text.focus();
         };
-        const ob=el('div','opt-body'),head=el('div','opt-head');head.append(o.id==='other'?el('span','opt-label',o.label):selectable(r,`options.${o.id}.label`,fmt('span','opt-label',o.label)));ob.append(head);
-        if(o.summary)ob.append(selectable(r,`options.${o.id}.summary`,fmt('div','',o.summary)));for(const [k,v]of [['Upside',o.upside],['Downside',o.downside]])if(v){const trade=el('div','trade');trade.append(el('span',k==='Upside'?'k up':'k down',k),selectable(r,`options.${o.id}.${k.toLowerCase()}`,fmt('span','',v)));ob.append(trade);}
+        const ob=el('div','opt-body'),head=el('div','opt-head');head.append(o.id==='other'?el('span','opt-label',o.label):selectable(r,`options.${o.id}.label`,fmt('span','opt-label',o.label,true)));ob.append(head);
+        if(o.summary)ob.append(selectable(r,`options.${o.id}.summary`,fmt('div','',o.summary,true)));for(const [k,v]of [['Upside',o.upside],['Downside',o.downside]])if(v){const trade=el('div','trade');trade.append(el('span',k==='Upside'?'k up':'k down',k),selectable(r,`options.${o.id}.${k.toLowerCase()}`,fmt('span','',v,true)));ob.append(trade);}
 
-        if(o.id===i.structured.recommended&&i.structured.reason){const why=el('div','why');why.append(el('span','',`Why the ${boardAgent(r.role)} recommends it: `),selectable(r,'reason',fmt('span','',i.structured.reason)));ob.append(why);}
+        if(o.id===i.structured.recommended&&i.structured.reason){const why=el('div','why');why.append(el('span','',`Why the ${boardAgent(r.role)} recommends it: `),selectable(r,'reason',fmt('span','',i.structured.reason,true)));ob.append(why);}
         const k=el('span','kbd opt-key',String(n+1));k.setAttribute('aria-hidden','true');k.dataset.tip=`Press ${n+1} to pick this option`;
         const side=el('span','opt-side');if(o.id===i.structured.recommended)side.append(el('span','pill rec-pill','Recommended'));side.append(k);label.append(input,ob,side);options.append(label);
       }
       card.append(options);
     }
+    if(i.resolution_note)card.append(pathText('p',i.resolution_note));
     const note=el('div','note'),label=el('label','',done?'Note (optional)':i.kind==='decision'&&!i.structured?'General comment / your answer (required)':'General comment'+(i.structured?' (required for Something else)':'')),text=el('textarea');text.id=`note-${i.id}`;label.htmlFor=text.id;text.value=d.note;text.disabled=locked;text.maxLength=4096;
     const noteAction=()=>d.note.trim()?'comment':'';
     text.oninput=()=>{
@@ -925,7 +933,7 @@ globalThis.BoardDecisions = (() => {
       }
       responseHelp.textContent=responseHint();card.append(actions,responseHelp);
     }
-    if(d.stale){const recovery=el('section','annotation-card');recovery.append(el('strong','','Stale draft — review before sending'),el('p','',d.stale.note||''));for(const a of d.stale.annotations||[])recovery.append(el('blockquote','',a.quote),el('p','',a.comment));recovery.append(button('Remove stale draft',()=>{delete d.stale;persist();render();}),button('Copy stale draft',async()=>{const text=JSON.stringify(d.stale,null,2);try{await navigator.clipboard.writeText(text);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}}));card.append(recovery);}
+    if(d.stale){const recovery=el('section','annotation-card');recovery.append(el('strong','','Stale draft — review before sending'),pathText('p',d.stale.note));for(const a of d.stale.annotations||[])recovery.append(el('blockquote','',a.quote),pathText('p',a.comment));recovery.append(button('Remove stale draft',()=>{delete d.stale;persist();render();}),button('Copy stale draft',async()=>{const text=JSON.stringify(d.stale,null,2);try{await navigator.clipboard.writeText(text);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}}));card.append(recovery);}
     if(d.sent&&!attention(r))card.append(el('p','hint','Result unconfirmed. Retry this exact response before editing it.'));
     if(r.changed){
       if(r.previousChoice&&!i.structured?.options.some(option=>option.id===d.choice)){
@@ -947,8 +955,9 @@ globalThis.BoardDecisions = (() => {
       const group=el('section','review-group');group.append(el('h2','',labelFor(role)));
       for(const r of items){
         const i=r.item,d=r.draft,row=el('section','receipt');row.dataset.key=key(role,i.id);row.append(el('strong','',`#${i.id} ${i.subject}`),el('p','subtle',d.choice?r.previousChoice||i.structured?.options.find(o=>o.id===d.choice)?.label||'Something else':ACTION_LABEL[d.action]||d.action));
-        if(d.note)row.append(el('p','',d.note));
-        for(const a of anns(r)){const entry=el('div','annotation-card');entry.append(el('strong','',a.type==='DELETION'?'Delete suggestion':'Comment'),el('blockquote','',a.quote));if(a.comment)entry.append(el('p','',a.comment));row.append(entry);}
+        if(d.note)row.append(pathText('p',d.note));
+        if(i.resolution_note)row.append(pathText('p',i.resolution_note));
+        for(const a of anns(r)){const entry=el('div','annotation-card');entry.append(el('strong','',a.type==='DELETION'?'Delete suggestion':'Comment'),el('blockquote','',a.quote));if(a.comment)entry.append(pathText('p',a.comment));row.append(entry);}
         const status=r.unavailable||!rowFor(role)?'Coordinator unavailable. Retry to confirm any uncertain response.':r.changed?changeLabel:r.status||L.noteError(i,d);if(status)row.append(el('p','hint',status));
         const actions=el('div','review-actions');
         if(rowFor(role)&&!r.unavailable&&!r.closed)actions.append(button('Edit on board',()=>{clearNotice();selectBoard(role);tab=i.kind;screen='browse';render();document.getElementById(`decision-${i.id}`)?.scrollIntoView();}));
@@ -1334,7 +1343,7 @@ globalThis.BoardDecisions = (() => {
   help.addEventListener('click',e=>{if(e.target===help)help.close();});
   document.addEventListener('keydown',e=>{
     if(e.defaultPrevented||e.isComposing||finished)return;
-    if($('drawer').open||sheet.open)return;
+    if($('drawer').open||sheet.open||document.querySelector('.local-path-copy[open]'))return;
     if(e.key==='?'&&!L.editable(e.target)){e.preventDefault();help.open?help.close():help.showModal();return;}
     if(help.open)return;
     const mod=e.metaKey||e.ctrlKey;
