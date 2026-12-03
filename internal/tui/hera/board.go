@@ -40,6 +40,8 @@ type boardView struct {
 	rect         widget.InnerRect
 	edges        []boardEdge
 	phase        int
+
+	showPaletteContext bool
 }
 
 func newBoardView() *boardView { return &boardView{} }
@@ -540,6 +542,9 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 			dismiss, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDismiss)
 			hints = []string{reply.String() + " approve once", dismiss.String() + " deny", "⏎ expand", "PgUp/PgDn scroll"}
 		}
+	}
+	if b.showPaletteContext {
+		hints = append(hints, "Palette: Decide")
 	}
 	drawBoardHints(screen, inner.X, inner.Y+inner.H-1, inner.W, hints)
 	inner.H--

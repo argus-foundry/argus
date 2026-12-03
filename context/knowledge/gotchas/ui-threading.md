@@ -88,6 +88,8 @@ For tcell v2.13.x:
 
 ## Widget painting
 
+- **Append the optional task-board palette label after the regular footer hints.** The renderer fits complete hints in terminal cells, including each separator. The label must have the lowest priority so toggling it cannot displace a control.
+
 - **The agent Workspace artifact folder is a virtual tail, not a Git path.** Keep its selection separate from the Git cursor so a manifest entry with the same filename cannot reach diff or worktree actions. Fence background manifest results by view binding, not just task ID: leaving and returning to the same task can overlap two reads.
 
 - **Every widget that uses `DrawBorderedPanel` inherits an interior blank-fill.** `DrawBorderedPanel` calls `FillArea` on the inner rect with `(' ', StyleDefault)` before drawing the border. Defense-in-depth on top of `tview.Clear()`'s screen-wide blank.

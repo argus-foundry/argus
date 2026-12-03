@@ -4,7 +4,7 @@ The narrow TUI board footer cuts off its palette context label and can leave oth
 
 ## What changes
 
-- Remove the palette context label from TUI board footers.
+- Hide the task board's palette context label by default, with a persisted option to show it in Appearance settings.
 - Keep only the leading hints that fit in full, in their existing order.
 
 ## Capabilities

@@ -1463,6 +1463,7 @@ Registered repos, keyed by name. The DB projects table is the primary source; en
 | `task_board` | bool | `true` | Enable the Tasks board panel. Toggle live under Appearance → Task board. |
 | `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board display. |
 | `agent_checklist` | bool | `false` | Show the active Claude Code or Codex plan in the local TUI. Toggle it under Appearance → Agent checklist. |
+| `board_palette_context` | bool | `false` | Show the task board's palette context label when space allows. Toggle it under Appearance → Board palette context. |
 | `cross_tab_arrows` | bool | `false` | Opt-in. One continuous `Cmd+Left`/`Cmd+Right` chain: Resident rail ⇄ resident conversation ⇄ worker pane (when shown) ⇄ Tasks list / agent view (unzoomed or zoomed) ⇄ Projects rail ⇄ coordinator pane ⇄ agent pane ⇄ Settings left pane ⇄ Settings right pane. Entering from the left lands on the leftmost pane, from the right on the rightmost. Never fires while a modal, filter / inline edit has focus, or while a Projects or resident pane is fullscreen. |
 | `theme` | string | `"default"` | ⚠️ Color theme name. Only `default` exists today and nothing reads this yet — reserved for a future theming layer. |
 | `show_elapsed` | bool | `true` | ⚠️ Reserved — show elapsed time on task rows. Not yet consumed. |
