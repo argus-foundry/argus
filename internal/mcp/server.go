@@ -47,6 +47,7 @@ type TaskCreateInput struct {
 	Name     string
 	Prompt   string
 	Project  string
+	Backend  string // optional configured name or "dynamic"
 	AutoName bool
 
 	// Model overrides the backend's default model for this task's agent
@@ -733,6 +734,7 @@ Idempotency: when ` + "`name`" + ` is supplied (not auto-generated from prompt) 
 				"name":             map[string]interface{}{"type": "string", "description": "Task name (used for branch/worktree naming). Auto-generated from prompt if omitted; idempotency check is skipped for auto-generated names."},
 				"prompt":           map[string]interface{}{"type": "string", "description": "Instructions for the agent"},
 				"project":          map[string]interface{}{"type": "string", "description": "Project name (must exist in Argus config)"},
+				"backend":          map[string]interface{}{"type": "string", "description": "Optional. Configured backend name, or 'dynamic' to use dynamic routing. Omit or leave empty to use normal task routing."},
 				"base_branch":      map[string]interface{}{"type": "string", "description": "Optional. Start point for the new worktree's branch (e.g. 'argus/parent-task'). Resolves to origin/<ref> / upstream/<ref> if no local match. Empty = project default (master/main)."},
 				"model":            map[string]interface{}{"type": "string", "description": "Optional. Model override for the agent session (e.g. 'sonnet', 'opus', 'gpt-6.2-sol', or a provider-qualified 'anthropic/claude-opus-4-5'). Delivered through the backend's supported mechanism: --model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode (which takes provider/model ids). Empty = the backend's configured default."},
 				"upsert":           map[string]interface{}{"type": "boolean", "description": "Optional. If true and a non-archived task with the same (name, project) exists, return that task instead of erroring."},
@@ -1914,6 +1916,7 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 		Name       string `json:"name"`
 		Prompt     string `json:"prompt"`
 		Project    string `json:"project"`
+		Backend    string `json:"backend"`
 		BaseBranch string `json:"base_branch"`
 		Model      string `json:"model"`
 		Upsert     bool   `json:"upsert"`
@@ -1923,7 +1926,9 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 
 		SandboxOverride string `json:"sandbox_override"`
 	}
-	json.Unmarshal(args, &p) //nolint:errcheck
+	if err := json.Unmarshal(args, &p); err != nil {
+		return toolError(id, fmt.Sprintf("invalid task_create arguments: %v", err))
+	}
 
 	if p.Project == "" {
 		return toolError(id, "project is required")
@@ -2004,11 +2009,13 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 		s.createMu.Unlock()
 	}()
 
-	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, sandboxOverride, sandboxCaller)
+	backend := strings.TrimSpace(p.Backend)
+	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q backend=%q sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, backend, sandboxOverride, sandboxCaller)
 	task, err := s.createTask(TaskCreateInput{
 		Name:             name,
 		Prompt:           p.Prompt,
 		Project:          p.Project,
+		Backend:          backend,
 		AutoName:         autoName,
 		Model:            strings.TrimSpace(p.Model),
 		BaseBranch:       strings.TrimSpace(p.BaseBranch),

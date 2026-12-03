@@ -162,6 +162,8 @@
 
 ## MCP Task Tools
 
+- **A handoff backend override still inherits the caller's pinned account.** If that account cannot run the chosen backend, task creation fails. Keep the handoff and surface the error so the user can correct the selection.
+
 - **MCP task tools use the same `TaskCreator` injection pattern as the API.** `SetTaskManager()` wires in the creator, querier, and stopper after construction — the same circular-import-avoidance pattern. Task tools only appear in `tools/list` when `taskMgmtEnabled()` confirms all three deps are non-nil.
 - **MCP `task_create` is rate-limited to 5 concurrent calls.** `maxConcurrentCreates` prevents unbounded process spawning from a misbehaving MCP client. Each HeadlessCreateTask creates a worktree + PTY process.
 - **MCP `task_stop` must NOT pre-check DB status before calling `Stop()`.** TOCTOU race: the process can exit between the status read and the Stop() call, causing confusing errors. Let the stopper determine whether the session is alive.
