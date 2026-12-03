@@ -97,6 +97,11 @@ func TestBoardTasksMigrationPreservesActionTodoHistory(t *testing.T) {
 	todo, err := d.PostHeraBoardItem(c.ID, "todo", "later", "body")
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, todo.ID, "dropped", "No longer needed"))
+	started, err := d.PostHeraBoardItem(c.ID, "todo", "Approved work", "body")
+	testutil.NoError(t, err)
+	result, err := d.FYIHeraBoardItems(c.ID, []HeraBoardFYIAction{{ActionID: "start-before-migration", ItemID: started.ID, ExpectedUpdatedAt: started.UpdatedAt, Action: "start"}})
+	testutil.NoError(t, err)
+	testutil.Equal(t, result[0].Outcome, "started")
 	before, err := d.ListHeraBoardItems(c.ID, true)
 	testutil.NoError(t, err)
 	ctx := context.Background()
@@ -113,7 +118,7 @@ func TestBoardTasksMigrationPreservesActionTodoHistory(t *testing.T) {
 	_, err = conn.ExecContext(ctx, `ALTER TABLE hera_board_previous DROP COLUMN task_data;
 		ALTER TABLE hera_board_previous DROP COLUMN task_evidence;`)
 	testutil.NoError(t, err)
-	const oldCols = `id,role_id,kind,subject,body,created_at,updated_at,is_read,resolved,resolved_by,resolution_note,structured,resolution_choice,blocking,trigger,trigger_pending,command,deferred_at`
+	const oldCols = `id,role_id,kind,subject,body,created_at,updated_at,is_read,resolved,resolved_by,resolution_note,structured,resolution_choice,blocking,trigger,trigger_pending,command,deferred_at,started_at`
 	_, err = conn.ExecContext(ctx, `INSERT INTO hera_board_previous(`+oldCols+`) SELECT `+oldCols+` FROM hera_board_items;
 		DROP TABLE hera_board_items; ALTER TABLE hera_board_previous RENAME TO hera_board_items;`)
 	testutil.NoError(t, err)
@@ -129,6 +134,7 @@ func TestBoardTasksMigrationPreservesActionTodoHistory(t *testing.T) {
 		testutil.DeepEqual(t, after, before)
 		testutil.Equal(t, after[0].ID, open.ID)
 		testutil.Equal(t, after[1].ResolutionNote, "No longer needed")
+		testutil.Equal(t, *after[2].StartedAt, *result[0].Item.StartedAt)
 		testutil.NoError(t, d.Close())
 	}
 }

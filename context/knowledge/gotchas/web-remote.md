@@ -356,7 +356,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
-- **Keyboard shortcuts stay Decisions/FYIs only; swipe walks all five tabs.** `navigate` maps ⌘/Ctrl ←/→ to decision/fyi, while `adjacent()` moves one tab without wrapping. Tabs use `flex-wrap` to fit phone widths.
+- **Keep the Tasks column in the same count grid as the other kinds.** The rail and drawer derive their segment widths from all visible boards. Phone swipes traverse adjacent tabs without wrapping. Keyboard tab cycling uses the existing count-aware navigation.
 
 - **Decide number keys invoke the active card’s response button by its display position.** A folded response can reopen before invoking its button. Text editing handles number keys first, so a digit in a note remains text.
 
@@ -364,7 +364,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **A command/step is only ever `textContent` in a `<pre>` plus a Copy button.** Nothing is executed, linkified or parsed; clipboard failure falls back to the shared `#copy-fallback` textarea.
 - **Nav rows may lack `actions`/`todos`/`tasks` against an older daemon.** Default omitted counts to zero to keep badges readable.
 
-- **Decide keeps Tasks out of response records and draft storage.** Evidence may change without a revision bump, and a task-only board contributes zero to human attention. Render the daemon's effective state and freshness labels, and request finished history only for the selected coordinator while Show finished is on. Discard an in-flight history result after its scope is superseded.
+- **Decide keeps Tasks out of response records and draft storage.** Evidence can change without a revision bump, so include it in authenticated snapshot comparison. Request finished history for the selected coordinator when Show finished is on or a scoped launch target is absent from open items. Reject superseded history results and deduplicate against the accepted open snapshot.
 
 - **Decide closed-draft recovery must exclude only definitive closed/unavailable drafts from the queue; frozen uncertain payloads remain immutable and retryable.** Keep written notes and annotation quotes in collapsed recovery even when a bare already_resolved choice/Done can be treated as accepted; that outcome does not prove new written feedback was saved.
 

@@ -115,8 +115,12 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 		})
 		return contents
 	}
+	tabCount := func(contents string) string {
+		withoutPillCaps := strings.NewReplacer("\ue0b6", " ", "\ue0b4", " ").Replace(contents)
+		return strings.Join(strings.Fields(withoutPillCaps), " ")
+	}
 	press(tcell.KeyRune, 'p')
-	testutil.Contains(t, screen(), "Tasks 1")
+	testutil.Contains(t, tabCount(screen()), "Tasks 1")
 	testutil.Contains(t, screen(), "Blocked / Aaron")
 	testutil.Contains(t, screen(), "V show finished")
 	testutil.False(t, strings.Contains(screen(), "Older story"))
@@ -147,7 +151,7 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	press(tcell.KeyRune, 'V')
 	press(tcell.KeyDown, 0)
 	press(tcell.KeyEnter, 0)
-	testutil.Contains(t, screen(), "Tasks 1")
+	testutil.Contains(t, tabCount(screen()), "Tasks 1")
 	testutil.Contains(t, screen(), "Finished")
 	testutil.Contains(t, screen(), "Dropped")
 	testutil.Contains(t, screen(), "Transferred to the platform team")
@@ -165,7 +169,7 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	sim.SetSize(104, 42)
 	press(tcell.KeyRune, 'F')
 	narrow := screen()
-	testutil.True(t, strings.Contains(narrow, "Tk 1") || strings.Contains(narrow, "Tasks 1"))
+	testutil.True(t, strings.Contains(tabCount(narrow), "Tk 1") || strings.Contains(tabCount(narrow), "Tasks 1"))
 	testutil.Contains(t, narrow, "Roll out")
 	sim.SetSize(180, 52)
 

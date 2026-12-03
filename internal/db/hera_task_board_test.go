@@ -32,6 +32,11 @@ func TestTaskBoardLifecycle(t *testing.T) {
 	}
 	role := items[0].RoleID
 	testutil.Equal(t, items[1].RoleID, role)
+	patch := HeraBoardMetadataPatch{Task: &HeraBoardTaskPatch{State: new(HeraBoardTaskPending)}}
+	_, err = d.PostHeraBoardItemWithMetadata(role, HeraBoardKindTask, "Coordinator work", "Details", patch)
+	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
+	_, err = d.PostHeraTaskBoardItem(task.ID, HeraBoardKindTask, "Coordinator work", "Details", patch)
+	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 	list, err := d.ListHeraOrchestrators(false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(list), 0)

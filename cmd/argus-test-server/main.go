@@ -216,7 +216,9 @@ func main() {
 		})
 	}
 	resetMux.HandleFunc("POST /test/reset", func(w http.ResponseWriter, r *http.Request) {
-		runner.StopAll()
+		for _, id := range runner.Running() {
+			_ = runner.Stop(id)
+		}
 		// Wait for cleanup so the new task ID doesn't collide.
 		time.Sleep(100 * time.Millisecond)
 		ts, _ := d.Tasks()

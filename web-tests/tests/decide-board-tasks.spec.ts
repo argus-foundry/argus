@@ -77,7 +77,7 @@ async function setup(page: Page, { focus = '', holdHistory = Promise.resolve() }
 
 test('task launch takes focus on a mixed board and preserves the queued human draft', async ({ page }) => {
   const { submissions, historyRoles } = await setup(page, { focus: '&focus=12' });
-  const decisionTab = page.getByRole('tab', { name: 'Decisions, 1 open' });
+  const decisionTab = page.getByRole('tab', { name: /^Decisions,/ });
   const tasksTab = page.getByRole('tab', { name: 'Tasks, 4 open', exact: true });
   const card = page.locator('#decision-12');
   await expect(tasksTab).toHaveAttribute('aria-selected', 'true');

@@ -517,3 +517,9 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 - **Board kind counts must use the current deferred-visibility filter while attention always excludes deferred items.** `d` uses human REST with the displayed authored revision; `D` only changes the local filter, preserving full snapshots so hidden items can be restored. “Later” names trigger-pending work; “deferred” names the human flag.
 - **Rail envelope and ctrl+g eligibility must share `BoardAttention`, including ready/blocking actions, decisions and FYIs; read, resolved, deferred, todo and trigger-pending items stay quiet.** `BoardJumpable` feeds `RoleView.BoardJump` for counts, fold reveal, excursion identities and exact header/bridge landing; never restore the old `row.role != nil` exclusion or decision-only predicate. macOS Shift+Cmd+J still uses session needs-input only (`mac-board-attention-hopper`); web has no equivalent hopper (`web-board-attention-hopper`).
 - **A solo task board is a role for board delivery and a task for lifecycle.** Team lookups exclude its orchestrator. Promotion carries the board role ID forward so Decide drafts, receipts, and doorbells remain valid. Archive closes board work in the task transaction without forwarding it into a team.
+
+## Coordinator board Task evidence
+
+- **Evidence freshness can expire while SQLite's `data_version` stays stable.** The visible Tasks tab must let a cache deadline trigger its normal model refresh. A daemon evidence write uses the existing cross-connection refresh gate and leaves the author's revision alone.
+
+- **Keep coordinator Task history separate from the shared TUI board's recent human outcomes.** The TUI snapshot includes finished Tasks independently of the bounded human history, and Show finished reveals them only in the coordinator's Tasks tab. Standalone task boards keep their All tab.

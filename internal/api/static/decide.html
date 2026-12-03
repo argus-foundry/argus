@@ -841,10 +841,11 @@ globalThis.BoardDecisions = (() => {
   }
   function renderTasks(main){
     const toggle=button('Show finished',()=>{
-      if(showFinished)for(const id of expandedTasks){
-        if(!taskBoards.get(selected)?.some(item=>item.id===id))expandedTasks.delete(id);
+      if(showFinished){
+        const openIDs=new Set([...taskBoards.values()].flat().map(item=>item.id));
+        for(const id of expandedTasks)if(!openIDs.has(id))expandedTasks.delete(id);
+        if(!openIDs.has(focusedTask))focusedTask=0;
       }
-      if(showFinished&&!taskBoards.get(selected)?.some(item=>item.id===focusedTask))focusedTask=0;
       showFinished=!showFinished;taskHistory=null;render();$('show-finished').focus({preventScroll:true});
     });
     toggle.id='show-finished';toggle.disabled=expired;toggle.setAttribute('aria-pressed',String(showFinished));
@@ -1261,7 +1262,7 @@ globalThis.BoardDecisions = (() => {
     if(k==='e')return click(c.querySelector('[data-act="defer"]'));
     if(k==='a'){if(document.body.classList.contains('panel-open')){e.preventDefault();hideAnnotationPanel();}else click(c.querySelector('[data-act="annotate"]'));return;}
     if(k==='x')return click(c.querySelector('.fold-undo, [data-act="undo"]:not([hidden])'));
-    if(k==='Enter'&&c.classList.contains('collapsed')){e.preventDefault();c.click();return;}
+    if(k==='Enter'&&c.classList.contains('collapsed')&&!e.target.closest?.('button,summary,a,[role="tab"]')){e.preventDefault();c.click();return;}
     if(k==='c')return click(c.querySelector('.command .btn'));
   });
   // Tooltips: one floating element fed by data-tip (text) and data-keys (shortcut).
