@@ -333,7 +333,10 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 /* Responsive */
 @media (max-width: 1100px) { .page-layout { --annotation-width: 270px; } .board-column > .wrap { padding-inline: 20px; } }
 @media (max-width: 850px) {
-  .page-layout, body.panel-open .page-layout { display: block; }
+  :root { padding-block-end: 0; }
+  body:has(#board-scroll) { display: flex; flex-direction: column; height: calc(100dvh - env(safe-area-inset-top, 0px)); }
+  .bar, .queue { position: static; flex: none; }
+  .page-layout, body.panel-open .page-layout { display: block; flex: 1; min-height: 0; overflow: auto; overscroll-behavior-y: contain; }
   #rail, #annotation-panel { display: none !important; }
   .phone-trigger { display: flex; justify-content: space-between; width: calc(100% - 24px); margin: 10px 12px 0; }
   .board-column > .wrap, .wrap { padding-inline: 12px; }
@@ -365,7 +368,7 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 @media (max-width: 600px) {
   body:has(.decide-progress:not([hidden])) { --bar-h: 88px; }
   .bar:has(.decide-progress:not([hidden])) { background: #0c0b16; }
-  body:has(.decide-progress:not([hidden])) .toolbar { position: sticky; top: calc(var(--bar-h) + env(safe-area-inset-top, 0px)); }
+  body:has(.decide-progress:not([hidden])) .toolbar { position: sticky; top: 0; background: #0c0b16; }
   .bar-in:has(.decide-progress:not([hidden])) { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: 46px 1fr; gap: 0 10px; }
   .bar-in .tally { justify-self: start; }
   .bar-tools { grid-column: 3; grid-row: 1; }
@@ -387,8 +390,7 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
   <div id="decide-dots" class="progress-dots"></div>
 </nav>
 <div class="bar-tools"><button class="btn ghost icon-btn help-trigger" id="help-open" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-keys="?">?</button></div></div></header>
-<button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button>
-<div class="page-layout"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
+<div class="page-layout" id="board-scroll"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
 <footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button></div><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
 <dialog id="drawer"><div class="drawer-head"><h2>Coordinators</h2><button class="btn" id="drawer-close">Close</button></div><nav id="phone-nav" aria-label="Choose coordinator"></nav></dialog>
 <div id="selection-toolbar" role="toolbar" aria-label="Annotate selected text" hidden></div><dialog id="annotation-sheet" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">Annotations</h2><button class="btn" id="sheet-close">Close</button></div><div id="sheet-content"></div></dialog>
@@ -560,6 +562,8 @@ globalThis.BoardDecisions = (() => {
   const key=(role,id)=>`${role}:${id}`,base=role=>`/api/hera/roles/${role}/board`;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn,cls='btn')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
+  const phoneLayout=matchMedia('(max-width: 850px)');
+  const boardScroller=()=>phoneLayout.matches?$('board-scroll'):document.scrollingElement;
   const fmt=(tag,cls,text,localPaths)=>{const n=el(tag,cls);L.inline(n,String(text||''),document,localPaths);return n;};
   const pathText=(tag,text)=>{const n=el(tag);if(globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(n,text);else n.textContent=text||'';return n;};
   const queued=()=>Object.values(records).filter(r=>r.draft.sent||!r.closed&&!r.recovery&&(r.draft.choice||r.draft.action));
@@ -843,7 +847,7 @@ globalThis.BoardDecisions = (() => {
     if(busy||answering)return;
     clearArrival();
     clearNotice();selectBoard(role);tab=kind;kbKey='';expandedKey='';panelPinned=false;
-    screen='browse';render();window.scrollTo(0,0);
+    screen='browse';render();boardScroller().scrollTo(0,0);
   }
   function visit(role){browse(role,tab);}
   function renderCard(main,r){
@@ -1093,7 +1097,7 @@ globalThis.BoardDecisions = (() => {
     const controls=root?[...root.querySelectorAll(selector)]:[];
     const index=controls.indexOf(focused);
     const caret=typeof focused?.selectionStart==='number'?[focused.selectionStart,focused.selectionEnd,focused.selectionDirection]:null;
-    const offsets=[$('rail'),$('drawer'),$('annotation-panel'),$('sheet-content'),document.scrollingElement]
+    const offsets=[$('rail'),$('drawer'),$('annotation-panel'),$('sheet-content'),boardScroller()]
       .map(node=>[node,node.scrollLeft,node.scrollTop]);
     renderUpdate();
     if(focused&&!focused.isConnected){
@@ -1254,7 +1258,7 @@ globalThis.BoardDecisions = (() => {
     try{const next=await snapshot();reconcile(next);}catch(e){refreshError='Board refresh failed: '+e.message;}
     busy=false;
     submitNotice={role:roundRole,tab:roundTab,sent:roundConfirmed,failed:failureCount};
-    message(refreshError);render();window.scrollTo(0,0);applyPendingLaunch();scheduleRefresh();
+    message(refreshError);render();boardScroller().scrollTo(0,0);applyPendingLaunch();scheduleRefresh();
   }
   function closeDrawer(){$('drawer').close();$('drawer-trigger').focus();}
   $('drawer-trigger').onclick=()=>{$('drawer').showModal();};$('drawer-close').onclick=closeDrawer;$('drawer').addEventListener('cancel',e=>{e.preventDefault();closeDrawer();});
@@ -1532,7 +1536,8 @@ globalThis.BoardDecisions = (() => {
     const stickyHeight=toolbar&&getComputedStyle(toolbar).position==='sticky'?toolbar.offsetHeight:0;
     const obstruction=document.querySelector('.bar').getBoundingClientRect().bottom+stickyHeight;
     const margin=Math.max(parseFloat(getComputedStyle(card).scrollMarginTop)+12,obstruction+headroom+16);
-    if(top<margin||top>innerHeight*.45)window.scrollTo({top:scrollY+top-margin,behavior:'instant'});
+    const scroller=boardScroller();
+    if(top<margin||top>innerHeight*.45)scroller.scrollTo({top:scroller.scrollTop+top-margin,behavior:'instant'});
     paintArrival(card,true);
   }
   function moveKb(dx){

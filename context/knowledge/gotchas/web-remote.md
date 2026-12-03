@@ -356,6 +356,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Refold Decide cards after the click.** Refolding on pointer-down or focus-in can shift the scrolled page before the browser dispatches the click.
 
+- **Keep the phone Decide submit bar outside the board scroll area.** A sticky footer over the document can intercept a tap even after the browser scrolls a choice into the viewport. Board navigation and live updates must use the same scroll container as the cards.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
 - **Decide number keys invoke the active card’s response button by its display position.** A folded response can reopen before invoking its button. Text editing handles number keys first, so a digit in a note remains text.
