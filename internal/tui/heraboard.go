@@ -110,7 +110,7 @@ func (a *App) mutateHeraBoard(d *db.DB, roleID, itemID int64, updatedAt time.Tim
 	})
 }
 
-// completeHeraBoardItem resolves an action (done) or todo (done/dropped)
+// completeHeraBoardItem starts a todo or resolves a work item
 // through the shared batch path at the revision the operator saw. It runs off
 // the UI thread; command text is never logged.
 func (a *App) completeHeraBoardItem(d *db.DB, item *db.HeraBoardItem, outcome string) {
@@ -132,6 +132,9 @@ func (a *App) completeHeraBoardItem(d *db.DB, item *db.HeraBoardItem, outcome st
 			a.statusbar.SetError("Board update failed: " + err.Error())
 		case result == "resolved":
 			a.statusbar.SetInfo(fmt.Sprintf("#%d marked %s", item.ID, outcome))
+			a.heraPage.Refresh()
+		case result == "started":
+			a.statusbar.SetInfo(fmt.Sprintf("#%d started · agent notified", item.ID))
 			a.heraPage.Refresh()
 		case result == "conflict":
 			a.statusbar.SetError(fmt.Sprintf("#%d changed; review it and try again", item.ID))

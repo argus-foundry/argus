@@ -223,7 +223,7 @@ func boardTaskOwner(tx *sql.Tx, roleID int64) error {
 	var active bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
 		WHERE r.id=? AND r.kind='coordinator' AND r.archived_at IS NULL AND r.nuked_at IS NULL
-		AND o.archived_at IS NULL AND o.nuked_at IS NULL)`, roleID).Scan(&active)
+		AND o.archived_at IS NULL AND o.nuked_at IS NULL AND o.solo_task_id IS NULL)`, roleID).Scan(&active)
 	if err == nil && !active {
 		return ErrHeraBoardInvalid
 	}

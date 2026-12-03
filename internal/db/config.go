@@ -95,6 +95,7 @@ func (d *DB) Config() config.Config {
 		// Keybindings are NOT DB-backed: they live in keymap defaults +
 		// config.toml overrides only (the old keybindings.* rows were dropped).
 		{"ui.theme", &cfg.UI.Theme},
+		{"ui.task_board_display", &cfg.UI.TaskBoardDisplay},
 		{"ui.spinner", &cfg.UI.SpinnerStyle},
 	}
 	for _, f := range stringFields {

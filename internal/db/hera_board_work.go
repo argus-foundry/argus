@@ -107,16 +107,29 @@ func boardWorkOutcome(kind, outcome string) bool {
 	return kind == "action" && outcome == "done" || kind == "todo" && (outcome == "done" || outcome == "dropped")
 }
 
-func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, note string) error {
+func boardHumanWorkAction(kind, action string) bool {
+	return boardWorkOutcome(kind, action) || kind == "todo" && action == "start" || action == "comment"
+}
+
+func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, note string, sentAt time.Time) error {
 	tldr := fmt.Sprintf("Aaron (board) %s %s #%d", outcome, i.Kind, i.ID)
 	if i.ResolvedBy == "agent" {
 		tldr = fmt.Sprintf("Coordinator %s board %s #%d", outcome, i.Kind, i.ID)
 	}
+	switch outcome {
+	case "start":
+		tldr = fmt.Sprintf("Aaron said start todo #%d", i.ID)
+	case "comment":
+		tldr = fmt.Sprintf("Aaron (board) commented on %s #%d", i.Kind, i.ID)
+	}
 	body := tldr + ": " + i.Subject
+	if outcome == "comment" {
+		body += " (still open)"
+	}
 	if note != "" {
 		body += "\n\n" + note
 	}
-	_, err := tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(i.UpdatedAt), HeraDeliveryPending)
+	_, err := tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(sentAt), HeraDeliveryPending)
 	return err
 }
 
@@ -151,7 +164,7 @@ func (d *DB) ResolveHeraBoardWorkItem(roleID, id int64, outcome, note string) er
 		if err != nil {
 			return err
 		}
-		if err = writeBoardWorkNotice(tx, roleID, i, outcome, note); err != nil {
+		if err = writeBoardWorkNotice(tx, roleID, i, outcome, note, i.UpdatedAt); err != nil {
 			return err
 		}
 		changed = true

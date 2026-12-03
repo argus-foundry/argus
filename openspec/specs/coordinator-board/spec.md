@@ -6,7 +6,7 @@ Keep coordinator-curated human decisions and FYIs durable, current and visible a
 ## Requirements
 ### Requirement: Durable coordinator-owned board
 
-The system SHALL store stable numeric-id items owned by coordinator role, with decision/fyi/action/todo kind, one-line subject, body, created/updated timestamps, read state, resolved state, resolver and optional resolution note. Only a coordinator binding SHALL authorize agent post/update/resolve/list tools. Material edits SHALL mark unread; identical edits SHALL preserve read state.
+The system SHALL store stable numeric-id items owned by coordinator role, with decision/fyi/action/todo kind, one-line subject, body, created/updated timestamps, read state, resolved state, resolver and optional resolution note. Agent board tools SHALL authorize a real coordinator binding or the task's own solo board binding as defined by Task-owned board creation. Material edits SHALL mark unread; identical edits SHALL preserve read state.
 
 #### Scenario: Material edit and recycle
 
@@ -407,7 +407,7 @@ The board SHALL order unresolved blocking actions first, existing decisions/FYIs
 
 ### Requirement: Durable action and board todo completion
 
-An action SHALL resolve as `done` with optional note. A board todo SHALL resolve as `done` or `dropped` with optional note. Resolution SHALL store outcome in resolution_choice, resolver and note, atomically enqueue a durable coordinator notice and publish an event only after commit. Human operations SHALL require expected revision, use idempotent action receipts and reject incompatible outcomes/kinds. Agent resolution SHALL default to done for these kinds and accept an explicit dropped outcome only for board todos. Read/acknowledgment SHALL NOT complete either kind, and no UI SHALL execute commands. Existing decision/FYI resolution and notice semantics SHALL remain unchanged.
+An action SHALL resolve as `done` with optional note. A board todo SHALL resolve as `done` or `dropped` with optional note. Before start either Aaron or its coordinator can resolve it. After start its coordinator owns final resolution. Resolution SHALL store outcome in resolution_choice, resolver and note, atomically enqueue a durable coordinator notice and publish an event only after commit. Human operations SHALL require expected revision, use idempotent action receipts and reject incompatible outcomes/kinds. Agent resolution SHALL default to done for these kinds and accept an explicit dropped outcome only for board todos. Read/acknowledgment SHALL NOT complete either kind, and no UI SHALL execute commands. Existing decision/FYI resolution and notice semantics SHALL remain unchanged.
 
 #### Scenario: Human completion survives delivery loss
 
@@ -426,7 +426,7 @@ An action SHALL resolve as `done` with optional note. A board todo SHALL resolve
 
 ### Requirement: Action and board todo controls
 
-The TUI and SPA board SHALL label all four kinds and show action blocking state, trigger/readiness and exact copyable step. The TUI SHALL provide a rebindable universal clear action (hera_board.dismiss, default x): dismiss FYIs and decisions, resolve actions and board todos as done, and retain the resident approval review-and-deny flow. No separate hera_board.done action SHALL exist. The default d binding SHALL defer or restore the selected item and D SHALL show or hide deferred entries. Dropping a board todo SHALL remain available on the web Decide page. A copy action SHALL copy the exact command/step. Optional completion notes SHALL be available in the browser completion UI. Keymap help and Reference documentation SHALL describe the new controls. Coordinator orientation, board tools and builtin Hera/remind-me guidance SHALL distinguish human steps, future team work, choices and FYIs, including explicit trigger updates and the Things naming distinction. New operations SHALL log success, failure and skipped/stale work without command contents.
+The TUI and SPA board SHALL label all four kinds and show action blocking state, trigger/readiness and exact copyable step. The TUI SHALL provide a rebindable universal clear action (hera_board.dismiss, default x): dismiss FYIs and decisions, resolve actions and board todos as done, and retain the resident approval review-and-deny flow. No separate hera_board.done action SHALL exist. The default d binding SHALL defer or restore the selected item and D SHALL show or hide deferred entries. The focused TUI board SHALL expose a rebindable Start it action (default s) on unstarted todos and indicate the started state. Dropping an unstarted board todo SHALL remain available on the web Decide page. A copy action SHALL copy the exact command/step. Optional completion notes SHALL be available in the browser completion UI. Keymap help and Reference documentation SHALL describe the new controls. Coordinator orientation, board tools and builtin Hera/remind-me guidance SHALL distinguish human steps, future team work, choices and FYIs, including explicit trigger updates and the Things naming distinction. New operations SHALL log success, failure and skipped/stale work without command contents.
 
 #### Scenario: One-key done
 
@@ -507,3 +507,83 @@ Deferring an item in Decide SHALL clear its queued answer or action while preser
 
 - **WHEN** Aaron queues Done or an answer and then defers that item in Decide
 - **THEN** the item stays open and leaves the response queue while its written feedback is retained
+
+### Requirement: Durable board todo start
+
+Aaron SHALL be able to start an open, unstarted todo via the human board action batch using `action: "start"` and an optional note. The action SHALL record `started_at`, advance `updated_at`, and atomically store a `started` action receipt and a durable notice to the owning coordinator through the board completion feedback path. It SHALL publish the normal board update after commit. The todo SHALL remain open, quiet and listable with its started timestamp until resolved. Existing deferral and trigger metadata SHALL be preserved. Coordinators SHALL be able to identify started work in board recovery and SHALL finalize it as done or dropped. A started todo's kind SHALL remain todo.
+
+#### Scenario: Approve work
+
+- **WHEN** Aaron starts a todo at the current revision
+- **THEN** the board displays it as Started and the owning coordinator's inbox contains “Aaron said start todo #N”
+
+#### Scenario: Retry and close
+
+- **WHEN** the identical start action is retried after the coordinator marks it done or dropped
+- **THEN** its original receipt is returned without a second start notice or reopening the item
+
+#### Scenario: Reject invalid or stale start
+
+- **WHEN** the action targets a non-todo, a stale revision, or a todo already started or resolved
+- **THEN** it cannot create a new approval or notice
+
+### Requirement: Task-owned board creation
+
+An active ordinary Argus task with neither a team binding nor a solo board SHALL create its solo orchestrator, coordinator-kind role, live owner binding, and first item atomically on its first valid `hera_board_post`. The board SHALL be unique to the task and share the normal item kinds, metadata, authorization by owner, and board semantics.
+
+#### Scenario: Concurrent first posts
+
+- **WHEN** two valid posts race from the same eligible task
+- **THEN** both items belong to the same single task board and live binding
+
+#### Scenario: Calls before creation
+
+- **WHEN** an eligible task with no board lists, updates, resolves, or makes an invalid post
+- **THEN** list returns empty, update/resolve report item-not-found, an invalid post reports validation failure, and no board is created
+
+#### Scenario: No fallback for team tools or targets
+
+- **WHEN** a worker or freelancer lacking a task board calls a board tool, or a caller explicitly targets a nonexistent orchestrator
+- **THEN** the existing failure behavior applies and the call creates no board
+
+### Requirement: Task board lifecycle and recovery
+
+A solo task board SHALL follow its owner's archive, restore, and deletion. Archival SHALL close open decisions, actions, and todos as dropped with a task-archive note, close open FYIs without forwarding, hide the board, and end the binding atomically with task archive. Archive SHALL create no notice for this cleanup. Restoring the task SHALL reactivate the same board with resolved history and earlier committed notices, without reopening items. Deleting or pruning the owner SHALL remove the entire board and its dependent records in the same transaction. These rules also apply after the owner joins a team as a worker or freelancer. On promotion to coordinator, normal coordinator board lifecycle rules SHALL take over.
+
+#### Scenario: Archive races a board request
+
+- **WHEN** a solo board request races the archive of its owner
+- **THEN** the request either commits before archive or is rejected after archive, leaving no open items after archive and creating no post-archive notice
+
+#### Scenario: Restore archived task
+
+- **WHEN** an archived task is restored
+- **THEN** its board has the same identity, resolved items and receipts, and previous committed notices are available again
+
+#### Scenario: Hard deletion
+
+- **WHEN** the task is deleted directly or pruned
+- **THEN** no solo orchestrator, role, binding, board item, notice, or dependent receipt survives
+
+#### Scenario: Recovery
+
+- **WHEN** the agent recovers an active task with an existing solo board
+- **THEN** board recovery includes open item IDs and subjects without marking anything read and gives task-specific guidance
+
+### Requirement: Shared terminal board presentation
+
+The TUI SHALL render task and coordinator boards through the same terminal component. An expanded coordinator board SHALL share the right rail below coordinator details. An open board SHALL remain beside the coordinator terminal in focus mode when the expanded and focus display preference is enabled and the terminal has room. The component SHALL use cell-rendered rounded borders, gradient chips, and an animated border and tinted ring for the selected card. Context meters SHALL use gradient cells where context data is available. Pill caps SHALL have a plain-cell fallback. The closed-rail status chip SHALL show the board attention count. New task board actions SHALL be discoverable without assigning default shortcuts. Existing coordinator controls and Decide response handling SHALL remain available.
+
+#### Scenario: Open either board in the TUI
+
+- **WHEN** Aaron opens a task or coordinator board in the expanded layout
+- **THEN** the same board component appears below the corresponding details in the right rail, with colors and borders rendered in terminal cells
+
+### Requirement: Task board todo approval
+
+The shared terminal board and Decide SHALL expose Start it on eligible task-owned todos using the durable board todo start contract. The terminal task board SHALL honor the existing Hera board Start it binding while focused. Approval SHALL notify the owning task agent, preserve the todo as open with its started timestamp, and allow the owner to close the todo as done or dropped.
+
+#### Scenario: Start task-owned work
+
+- **WHEN** Aaron starts an eligible todo from the task's terminal board or Decide
+- **THEN** the same todo displays as Started and the owning task agent receives the durable notice

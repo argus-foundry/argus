@@ -349,16 +349,27 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Both Decide submit buttons use the same frozen payload and action ID.** Submit refreshes in place with inline receipts; Submit & close alone attempts closing after all actions are confirmed. Uncertain responses keep annotation removal/edit locked until the exact payload is reconciled.
 
 - **A closed-item feedback rejection is independent of sibling revision conflicts.** Replay receipts first; new feedback on an agent-resolved item remains invalid and includes the closed item so Decide can explain that the response was not saved. Conflict resets clear the response selection, so whole-draft invalidity must never be reported as a missing note; validate the note separately and retain immutable payloads for uncertain retries.
-- **Decide action/todo cards (add-board-action-todo-kinds) reuse the FYI batch path, not the decision one.** `BoardDecisions.endpoint(kind)` sends every non-decision kind to `/fyi-actions` with `action:'done'|'dropped'` plus a client-generated `action_id` that is retried verbatim from `draft.sent`; batches stay split per role+kind so a failed todo batch never blocks actions.
+
+- **Decide action and todo notes use the same receipt and pending notice transaction as work actions.** A note-only response sends `comment` through `/fyi-actions` and keeps the item revision unchanged. Reconfirm a note after a revision conflict. A fresh comment rejected on closure keeps its note in the copyable recovery row.
+
+- **Refold Decide cards after the click.** Refolding on pointer-down or focus-in can shift the scrolled page before the browser dispatches the click.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
 - **Keyboard shortcuts stay Decisions/FYIs only; swipe walks all five tabs.** `navigate` maps ⌘/Ctrl ←/→ to decision/fyi, while `adjacent()` moves one tab without wrapping. Tabs use `flex-wrap` to fit phone widths.
+
+- **Decide number keys invoke the active card’s response button by its display position.** A folded response can reopen before invoking its button. Text editing handles number keys first, so a digit in a note remains text.
+
+- **An implicit FYI Comment stays queued while either its note or an annotation remains.** Explicit Comment still requires feedback. Typing in an unsaved annotation composer leaves the queue unchanged.
 - **A command/step is only ever `textContent` in a `<pre>` plus a Copy button.** Nothing is executed, linkified or parsed; clipboard failure falls back to the shared `#copy-fallback` textarea.
 - **Nav rows may lack `actions`/`todos`/`tasks` against an older daemon.** Default omitted counts to zero to keep badges readable.
 
 - **Decide keeps Tasks out of response records and draft storage.** Evidence may change without a revision bump, and a task-only board contributes zero to human attention. Render the daemon's effective state and freshness labels, and request finished history only for the selected coordinator while Show finished is on. Discard an in-flight history result after its scope is superseded.
 
 - **Decide closed-draft recovery must exclude only definitive closed/unavailable drafts from the queue; frozen uncertain payloads remain immutable and retryable.** Keep written notes and annotation quotes in collapsed recovery even when a bare already_resolved choice/Done can be treated as accepted; that outcome does not prove new written feedback was saved.
+
+- **Decide remaining counts subtract only valid queued closures from the visible snapshot.** Comments keep their item open. Leave incomplete, stale, failed and uncertain responses expanded so note validation and retry remain reachable, and defer folding a response completed by typing until focus leaves the editor or item.
+- **Decide rail count widths come from the whole visible roster.** The legend and every board row use the same segment width, even when one board has wider counts. Hide inactive attention dots with `visibility` so they keep their slot.
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 
 - **Theia must compare the snapshot PID before appending cached scrollback.** The remote TUI retains a retired pane handle during replacement and swaps it to a fresh ring after verifying the new PID.

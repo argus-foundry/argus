@@ -35,6 +35,8 @@ type StatusBar struct {
 	errMsg    string
 	infoMsg   string
 	activeTab Tab
+	// BoardIndicator supplies the active view's attention count and icon preference.
+	BoardIndicator func() (count int, icons bool)
 
 	// configWarning is a persistent (no TTL) warning shown in place of the
 	// default counts, below any transient notice. The app sets it while
@@ -360,6 +362,19 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	}
 
 	// Draw left text
+	var chip string
+	var chipIcons bool
+	if sb.BoardIndicator != nil {
+		count, icons := sb.BoardIndicator()
+		if count > 0 {
+			chip = fmt.Sprintf("◆ board %d", count)
+			chipIcons = icons
+		}
+	}
+	chipWidth := 0
+	if chip != "" {
+		chipWidth = len([]rune(chip)) + 3
+	}
 	leftStyle := theme.StyleStatusBar
 	if sb.errMsg != "" || (sb.infoMsg == "" && sb.configWarning != "") {
 		leftStyle = tcell.StyleDefault.Background(theme.ColorStatusBG).Foreground(theme.ColorError)
@@ -368,11 +383,14 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	}
 	col := x
 	for _, r := range left {
-		if col >= x+width {
+		if col >= x+width-chipWidth {
 			break
 		}
 		screen.SetContent(col, y, r, nil, leftStyle)
 		col++
+	}
+	if chipWidth > 0 && chipWidth <= width {
+		col += 1 + DrawBoardChip(screen, col+1, y, chip, chipIcons, theme.ColorStatusBG)
 	}
 
 	// Right side: keybinding hints
@@ -434,7 +452,7 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	// the longer four-status summary leaves less room for key hints. Drop
 	// whole intermediate hints instead of clipping a label mid-word.
 	hintWidth := func(h hint) int { return len([]rune(h.key)) + 1 + len([]rune(h.label)) }
-	available := width - len([]rune(left))
+	available := x + width - col
 	allWidth := 1 // trailing space
 	for i, h := range hints {
 		allWidth += hintWidth(h)

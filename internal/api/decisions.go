@@ -310,6 +310,10 @@ func (s *Server) handleDecisionAnswers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results, err := s.db.AnswerHeraBoardItems(role, p.Answers)
+	if errors.Is(err, db.ErrHeraBoardNotFound) {
+		writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
+		return
+	}
 	if err != nil {
 		uxlog.Log("[decide] answers failed role=%d", role)
 		writeErr(w, 500, "answers unavailable", nil)

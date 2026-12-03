@@ -94,6 +94,13 @@ func TestDecisionCountsAndEmptyLaunch(t *testing.T) {
 	for _, body := range []string{"null", "[]", `{"role_id":9}`, "{} {}"} {
 		testutil.Equal(t, decideCall(t, s, "POST", "/api/hera/board/decision-link", body, "test-token").Code, 400)
 	}
+	w = decideCall(t, s, "POST", "/api/hera/board/decision-link", "", "test-token")
+	testutil.Equal(t, w.Code, 200)
+	var emptyLink struct{ Ticket string }
+	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &emptyLink))
+	w = decideCall(t, s, "POST", "/api/hera/board/decision-session", fmt.Sprintf(`{"ticket":%q}`, emptyLink.Ticket), "")
+	testutil.Equal(t, w.Code, 200)
+	testutil.Contains(t, w.Body.String(), `"initial_role_id":null`)
 	testutil.NoError(t, d.ArchiveHeraRole(c.ID))
 	// Remove the fixture's second coordinator too, leaving a permitted empty roster.
 	roles, err := d.ListHeraRoles(c.OrchestratorID, false)

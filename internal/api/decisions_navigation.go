@@ -13,11 +13,26 @@ import (
 )
 
 func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
+	// Read solo owners first. A role promoted between the reads then appears
+	// on both sides of the snapshot, where it can be deduplicated by ID.
+	tasks, err := s.db.ListHeraTaskBoardOwners()
+	if err != nil {
+		return nil, err
+	}
 	m, err := heramodel.BuildModel(s.db, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	rows := m.BoardNavigation()
+	teams := make(map[int64]bool, len(rows))
+	for _, row := range rows {
+		teams[row.RoleID] = true
+	}
+	for _, task := range tasks {
+		if !teams[task.RoleID] {
+			rows = append(rows, heramodel.BoardCoordinator{RoleID: task.RoleID, OwnerKind: "task", TaskName: task.Name})
+		}
+	}
 	counts, err := s.db.HeraBoardOpenCounts()
 	if err != nil {
 		return nil, err
@@ -195,5 +210,15 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 	})
 	uxlog.Log("[board] Decide read role=%d decisions=%d fyis=%d tasks=%d rows=%d include_finished=%t finished=%d stale_pr=%d unavailable_pr=%d", role, decisions, fyis, tasks, len(items), includeFinished, finished, stale, unavailable)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "deferred_count": deferred, "items": items})
+	out := map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "deferred_count": deferred, "items": items}
+	if orch.SoloTaskID != "" {
+		task, err := s.db.Get(orch.SoloTaskID)
+		if err != nil || task.Archived {
+			writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
+			return
+		}
+		out["owner_kind"], out["task_name"] = "task", task.Name
+		out["orchestrator"], out["coordinator"] = "", ""
+	}
+	writeJSON(w, 200, out)
 }

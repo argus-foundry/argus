@@ -39,6 +39,7 @@ type HeraBoardItem struct {
 	UpdatedAt        time.Time           `json:"updated_at"`
 	Read             bool                `json:"read"`
 	DeferredAt       *time.Time          `json:"deferred_at"`
+	StartedAt        *time.Time          `json:"started_at,omitempty"`
 	Resolved         bool                `json:"resolved"`
 	ResolvedBy       string              `json:"resolved_by"`
 	ResolutionNote   string              `json:"resolution_note"`
@@ -49,7 +50,7 @@ type HeraBoardItem struct {
 	ApprovalState string `json:"approval_state,omitempty"`
 }
 
-const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at, task_data, task_evidence`
+const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at, started_at, task_data, task_evidence`
 
 func validBoardContent(kind, subject, body string) bool {
 	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && validBoardText(subject, body)
@@ -62,8 +63,8 @@ func validBoardText(subject, body string) bool {
 func scanBoard(s rowScanner) (*HeraBoardItem, error) {
 	var i HeraBoardItem
 	var created, updated, structured, task, evidence string
-	var deferred sql.NullString
-	err := s.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved, &i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger, &i.TriggerPending, &i.Command, &deferred, &task, &evidence)
+	var deferred, started sql.NullString
+	err := s.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved, &i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger, &i.TriggerPending, &i.Command, &deferred, &started, &task, &evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrHeraBoardNotFound
 	}
@@ -78,6 +79,10 @@ func scanBoard(s rowScanner) (*HeraBoardItem, error) {
 	if deferred.Valid {
 		t := parseTime(deferred.String)
 		i.DeferredAt = &t
+	}
+	if started.Valid {
+		t := parseTime(started.String)
+		i.StartedAt = &t
 	}
 	i.CreatedAt = parseTime(created)
 	i.UpdatedAt = parseTime(updated)
@@ -108,6 +113,17 @@ func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch H
 		i, _, err := d.writeHeraBoardTask(roleID, 0, subject, body, patch, structure)
 		return i, err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return insertHeraBoardItem(d.conn, roleID, kind, subject, body, patch, structure...)
+}
+
+type boardInserter interface {
+	execer
+	rowQuerier
+}
+
+func insertHeraBoardItem(q boardInserter, roleID int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
 	if patch.Task != nil || !validBoardContent(kind, subject, body) {
 		return nil, ErrHeraBoardInvalid
 	}
@@ -119,10 +135,8 @@ func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch H
 	if err != nil {
 		return nil, err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	now := formatTime(time.Now())
-	res, err := d.conn.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,structured,created_at,updated_at,blocking,trigger,trigger_pending,command)
+	res, err := q.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,structured,created_at,updated_at,blocking,trigger,trigger_pending,command)
  SELECT id,?,?,?,?,?,?,?,?,?,? FROM hera_roles WHERE id=? AND kind='coordinator' AND archived_at IS NULL`, kind, subject, body, raw, now, now, m.Blocking, m.Trigger, m.TriggerPending, m.Command, roleID)
 	if err != nil {
 		return nil, err
@@ -139,7 +153,7 @@ func (d *DB) postHeraBoardItem(roleID int64, kind, subject, body string, patch H
 		return nil, err
 	}
 	uxlog.Log("[board] posted role=%d item=%d kind=%s", roleID, id, kind)
-	return scanBoard(d.conn.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE id=?`, id))
+	return scanBoard(q.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE id=?`, id))
 }
 
 // PostOrRefreshHeraBoardItem is for repeating system notices: when the role
@@ -205,6 +219,9 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 	}
 	next := before.Structured
 	if kind != before.Kind {
+		if before.StartedAt != nil {
+			return nil, false, ErrHeraBoardInvalid
+		}
 		next = nil
 	}
 	if len(structure) > 0 {
@@ -506,7 +523,7 @@ func (d *DB) resolveHeraBoardItem(roleID, id int64, by, note, expected string) (
 	if work {
 		i.UpdatedAt = parseTime(now)
 		i.ResolvedBy = by
-		if err = writeBoardWorkNotice(tx, roleID, i, choice, note); err != nil {
+		if err = writeBoardWorkNotice(tx, roleID, i, choice, note, i.UpdatedAt); err != nil {
 			return false, err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/tui/theme"
+	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/gdamore/tcell/v2"
 )
@@ -147,6 +148,17 @@ func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 			}
 		}
 		ends[i] = len(cells)
+		if b.aurora {
+			for n := starts[i]; n < ends[i]; n++ {
+				if cells[n].style == badge {
+					cells[n].style = badge.Background(widget.Aurora(n - starts[i]))
+				}
+			}
+			if b.icons && i == b.tab {
+				cells[starts[i]] = cell{'\ue0b6', theme.StyleNormal.Foreground(widget.Aurora(0))}
+				cells[ends[i]-1] = cell{'\ue0b4', theme.StyleNormal.Foreground(widget.Aurora(ends[i] - starts[i] - 1))}
+			}
+		}
 	}
 	// Keep whole neighboring tabs so the window has no orphan separators.
 	first, last := b.tab, b.tab

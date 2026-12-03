@@ -117,6 +117,15 @@ func (s *Service) Deliver(msg *db.HeraMessage) {
 	// body instead of acting on the tldr alone; the "[hera from " prefix must stay
 	// (internal/notify matches on it).
 	doorbellLine := fmt.Sprintf("[hera from %s] msg #%d — %s · read: hera_inbox", msg.SenderName(fromRoleName), msg.ID, msg.Tldr)
+	if fromRoleID == toRoleID && msg.SenderName(fromRoleName) == "Aaron (board)" {
+		if boards, ok := s.store.(interface {
+			HeraTaskBoard(string) (*db.HeraBinding, error)
+		}); ok {
+			if board, err := boards.HeraTaskBoard(binding.ArgusTaskID); err == nil && board.RoleID == toRoleID {
+				doorbellLine += " scope=task"
+			}
+		}
+	}
 	if fromRoleID == toRoleID && strings.HasPrefix(msg.Body, "[argus] ") {
 		doorbellLine = fmt.Sprintf("[argus] %s · read: hera_inbox", msg.Tldr)
 	}

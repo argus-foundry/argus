@@ -6,7 +6,7 @@ Let a human answer a coordinator’s open board decisions as one round on a daem
 ## Requirements
 ### Requirement: Daemon-served decision page
 
-The daemon SHALL serve a standalone page at `GET /decide` from its REST server, without authentication because the page shell contains no data, listed as an exact path in the auth middleware's skip list. The page SHALL make no request to any host other than the daemon that served it. It SHALL render all text with text nodes (never `innerHTML`), supporting paragraphs, `- ` and `1. ` lists, paired `**bold**` spans and backtick code spans in situation text. It SHALL be usable at phone width and in light and dark themes.
+The daemon SHALL serve a standalone page at `GET /decide` from its REST server, without authentication because the page shell contains no data, listed as an exact path in the auth middleware's skip list. The page SHALL make no request to any host other than the daemon that served it. It SHALL render all text with text nodes (never `innerHTML`), supporting paragraphs, `- ` and `1. ` lists, paired `**bold**` spans and backtick code spans in situation text. It SHALL be usable at phone width.
 
 #### Scenario: Shell without data
 
@@ -25,7 +25,7 @@ The daemon SHALL serve a standalone page at `GET /decide` from its REST server, 
 
 ### Requirement: Scoped launch and session
 
-The page SHALL read a launch ticket from the URL fragment, remove it from address bar/history with history.replaceState before any network request, exchange it once for a decision session and store the session only in sessionStorage. A new ticket SHALL supersede old stored context. TUI and phone SHALL receive the same rail-board session class: eight-hour absolute lifetime and access limited to board navigation and permitted board read/answer/FYI action endpoints for currently rail-visible coordinators. A TUI role URL parameter SHALL choose initial selection, never restrict or grant authorization. The server SHALL recheck current rail visibility on every request; hidden, archived, nuked and non-coordinator targets SHALL be denied. The page SHALL NOT read the PWA device credential. On expired/missing/rejected sessions it SHALL preserve drafts and Copy responses, offering Return to Argus for phone launches or press-o relaunch guidance for TUI launches. Neither ticket nor session SHALL appear in query strings, localStorage or logs.
+The page SHALL read a launch ticket from the URL fragment, remove it from address bar/history with history.replaceState before any network request, exchange it once for a decision session and store the session only in sessionStorage. A new ticket SHALL supersede old stored context. TUI and phone SHALL receive the same rail-board session class: eight-hour absolute lifetime and access limited to board navigation and permitted board read/answer/FYI action endpoints for currently Decide-visible boards. A TUI role URL parameter SHALL choose initial selection, never restrict or grant authorization. The server SHALL recheck current board visibility on every request; hidden, archived, nuked, deleted, and non-board targets SHALL be denied. The page SHALL NOT read the PWA device credential. On expired/missing/rejected sessions it SHALL preserve drafts and Copy responses, offering Return to Argus for phone launches or press-o relaunch guidance for TUI launches. Neither ticket nor session SHALL appear in query strings, localStorage or logs.
 
 #### Scenario: Fragment removed
 
@@ -49,30 +49,35 @@ The page SHALL read a launch ticket from the URL fragment, remove it from addres
 
 ### Requirement: Round contents and layout
 
-The page SHALL be one shared two-pane view: a desktop left coordinator nav and one selected coordinator’s board in the main pane. The nav SHALL mirror the Hera rail’s visible coordinator membership, canonical parent nesting and traversal order, excluding archived, hidden or nuked coordinators/orchestrators and all plain workers. Only sub-coordinators SHALL appear as children. Rail-induced pinned/kanban ordering SHALL be preserved; kanban section headings/fold controls are an intentional presentation non-goal. Every visible coordinator SHALL remain listed when empty, shown greyed out with no count labels and still selectable. Non-empty rows SHALL show small open decision and FYI counts, with accessible kind labels. The selection indicator SHALL remain distinct on greyed rows. Item counts SHALL NOT reorder or remove coordinators.
+The page SHALL be one shared two-pane view: a desktop left board nav and one selected board in the main pane. The coordinator portion of the nav SHALL mirror the Hera rail’s visible coordinator membership, canonical parent nesting and traversal order, excluding archived, hidden or nuked coordinators/orchestrators and all plain workers. Only sub-coordinators SHALL appear as children. Rail-induced pinned/kanban ordering SHALL be preserved; kanban section headings/fold controls are an intentional presentation non-goal. The rail SHALL omit boards with zero unresolved items, except for the selected board. Deferred items SHALL count for rail membership so they remain reachable. Empty ancestors of listed boards SHALL appear as nonselectable headers. Listed boards SHALL retain canonical order and show accessible counts for Decisions, FYIs, Actions and Todos, including zero values. Display filtering SHALL NOT change board authorization.
 
-The main pane SHALL expose Decisions and FYIs tabs showing the selected board’s open counts, never aggregate tab counts. Open cards SHALL be ordered by item ID and resolved items omitted on initial load. An empty selected coordinator SHALL show `Nothing open for <name>` in both tabs except for the transient confirmation after Submit. Both tabs SHALL stay available with zero counts. TUI launch SHALL select the requested visible coordinator even when empty; phone launch SHALL select the first non-empty coordinator in nav order, or the first row if all are empty. With no visible coordinators the page SHALL show a whole-page empty state. Initial tab SHALL be Decisions unless only FYIs are open; a valid focus SHALL select the item’s tab and scroll/highlight it. Subsequent coordinator changes SHALL preserve the user-selected tab and all drafts/queued actions.
+The main pane SHALL expose Decisions and FYIs tabs showing the selected board’s open counts, never aggregate tab counts. Open cards SHALL be ordered by item ID and resolved items omitted on initial load. An empty selected board SHALL show `Nothing open for <name>` in both tabs except for the transient confirmation after Submit. Both tabs SHALL stay available with zero counts. An allowed board requested by URL or launch ticket SHALL be selected even when empty. Without an explicit selection, the page SHALL select the first board with non-deferred open items, falling back to the first board with deferred items. With no such board the page SHALL show a whole-page empty state. Initial tab SHALL be Decisions unless only FYIs are open; a valid focus SHALL select the item’s tab and scroll/highlight it. Subsequent coordinator changes SHALL preserve the user-selected tab and all drafts/queued actions.
 
-A structured decision SHALL render its subject as question, body as situation, selectable option cards with label, summary, Upside and Downside rows, Recommended pill/reason, dashed Something else card and optional note. A plain decision SHALL show subject, body and required note. The Decisions tab SHALL retain the sticky `N of M decided` tally and jump segments, and a take-recommendations button selecting only recommended undecided decisions on the selected board. FYIs SHALL render subject/body with the same safe text/link renderer, comment field and exclusive Comment, Dismiss, or Comment and dismiss pending action. Typing alone SHALL NOT queue an FYI action. Comment actions SHALL require non-whitespace notes. One persistent Review queued control and two submission controls, Submit and Submit & close, SHALL cover all queued actions across boards and tabs. Submission SHALL require at least one queued action and valid required notes for every queued card, including hidden tabs and unselected boards.
+A structured decision SHALL render its subject as question, body as situation, selectable option cards with label, summary, Upside and Downside rows, Recommended pill/reason, dashed Something else card and optional note. A plain decision SHALL show subject, body and required note. The Decisions tab SHALL offer a take-recommendations button selecting only recommended undecided decisions on the selected board. FYIs SHALL render subject/body with the same safe text/link renderer, comment field and exclusive Comment, Dismiss, or Comment and dismiss pending action. A non-whitespace general comment SHALL queue Comment when no FYI action is selected. Clearing the note SHALL unqueue an implicit Comment when no annotations remain. Comment actions SHALL require a non-whitespace note or a saved annotation. One persistent Review queued control and two submission controls, Submit and Submit & close, SHALL cover all queued actions across boards and tabs. Submission SHALL require at least one queued action and valid required notes for every queued card, including hidden tabs and unselected boards.
 
-Review queued SHALL be explicit, contain only actually queued responses grouped by coordinator, and use left-aligned content, one status line per item and small left-aligned action buttons. The footer SHALL omit cumulative confirmed counts, use correct singular board/coordinator labels, and disable submission when nothing is queued.
+Review queued SHALL be explicit, contain only actually queued responses grouped by board owner, and use left-aligned content, one status line per item and small left-aligned action buttons. The footer SHALL omit cumulative confirmed counts, use correct singular board/coordinator labels, and disable submission when nothing is queued.
 
-Saved annotations SHALL additionally queue feedback and satisfy comment content as defined by Queued annotation feedback; the original typing-only and answer-note rules remain for unsaved text and answers. FYI Dismiss with saved annotations SHALL be visibly Comment and dismiss. Annotation-only decision comments SHALL use the same global review/submit controls.
+Saved annotations SHALL additionally queue feedback and satisfy comment content as defined by Queued annotation feedback; typing in an unsaved annotation composer alone does not queue feedback, and answer-note rules still apply. FYI Dismiss with saved annotations SHALL be visibly Comment and dismiss. Annotation-only decision comments SHALL use the same global review/submit controls.
 
 #### Scenario: Membership mirrors the rail
 
 - **WHEN** Hera shows visible coordinators, a hidden coordinator, an archived coordinator and plain workers
-- **THEN** the page lists exactly the visible coordinators in the rail’s order and no hidden/archived coordinator or worker
+- **THEN** the page lists eligible coordinators in rail order subject to the open item filter and excludes hidden/archived coordinators and worker roles
 
 #### Scenario: Nested sub-coordinator
 
 - **WHEN** a visible coordinator owns a sub-coordinator plus plain workers
 - **THEN** the sub-coordinator is indented beneath its canonical parent and workers are absent
 
-#### Scenario: Greyed empty row
+#### Scenario: Selected board becomes empty
 
-- **WHEN** a coordinator has no open decisions or FYIs, including after its last item is dismissed
-- **THEN** its nav row stays in place, greyed with no counts and still selectable, and either tab shows `Nothing open for <name>` outside the transient submit confirmation
+- **WHEN** the selected board loses its last unresolved item
+- **THEN** it stays selected and listed with four muted zeros until the user navigates away
+
+#### Scenario: Refresh changes rail membership
+
+- **WHEN** a refresh reveals a board's first unresolved item or the resolution of its last one
+- **THEN** the board appears or disappears in canonical order, subject to the selected-board and ancestor-header rules
 
 #### Scenario: Entry selection
 
@@ -96,12 +101,17 @@ Saved annotations SHALL additionally queue feedback and satisfy comment content 
 
 #### Scenario: Empty roster
 
-- **WHEN** no coordinator is visible under rail rules
-- **THEN** the page shows a no-coordinators empty state without inventing a selectable board
+- **WHEN** no coordinator or task board is visible
+- **THEN** the page shows an empty state without inventing a selectable board
+
+#### Scenario: FYI note queues a comment
+
+- **WHEN** Aaron enters a non-whitespace general comment on an FYI with no selected action
+- **THEN** the page queues Comment, includes it in Review queued and Copy responses, and leaves the FYI open after submission. Clearing the note unqueues the implicit comment when there are no annotations.
 
 ### Requirement: Partial submit and per-item results
 
-Submit SHALL snapshot only explicitly queued answers and FYI actions across all tabs/coordinators, including each item's loaded `expected_updated_at`, and SHALL leave all unqueued items untouched. FYI actions SHALL carry stable action IDs and immutable payloads retained on uncertain outcomes and reload; the page SHALL reconcile an uncertain result before allowing payload edits and SHALL generate a new ID for a revised action after a definitive conflict/invalid result. The page SHALL partition requests by owning role and endpoint in batches of at most 16, prevent concurrent duplicate submits and match every submitted action to a result. When every submitted action succeeds, Submit SHALL keep the page open and refresh boards/counts, while Submit & close SHALL finish even if untouched items remain open. Both controls SHALL use the same immutable payloads, action IDs and uncertain-result recovery, and be disabled under the same conditions. Confirmed queued drafts SHALL clear. Submit SHALL remain on the selected coordinator and tab, refresh rail/tab counts and show a calm Answers sent to Argus confirmation, compact above remaining cards or alone in an empty tab. The note SHALL disappear on navigation or the next edit. A partial result SHALL show one short sent/needs-attention count; failures SHALL appear only on their own board cards, with rail and tab attention markers for failures elsewhere. No submit SHALL automatically open Review queued or advance coordinator. Otherwise it SHALL stay open and apply results per card: resolved decisions and dismissed FYIs disappear from their open tabs; accepted comments remain open but their queued action/draft is cleared and marked sent; conflicts replace current content, preserve note text, clear the pending choice/action and flag the edit; already_resolved/not_found cards are marked closed; invalid cards show an error. A comment-only action or undelivered written note against an already-resolved item SHALL need attention and remain recoverable rather than count as delivered. Confirmed actions SHALL NOT be resubmitted during retry of failed or unconfirmed work. The page SHALL report accepted action counts and remaining failures, never overall success on a partial failure.
+Submit SHALL snapshot only queued responses across all tabs/coordinators, including each item's loaded `expected_updated_at`, and SHALL leave all unqueued items untouched. FYI actions SHALL carry stable action IDs and immutable payloads retained on uncertain outcomes and reload; the page SHALL reconcile an uncertain result before allowing payload edits and SHALL generate a new ID for a revised action after a definitive conflict/invalid result. The page SHALL partition requests by owning role and endpoint in batches of at most 16, prevent concurrent duplicate submits and match every submitted action to a result. When every submitted action succeeds, Submit SHALL keep the page open and refresh boards/counts, while Submit & close SHALL finish even if untouched items remain open. Both controls SHALL use the same immutable payloads, action IDs and uncertain-result recovery, and be disabled under the same conditions. Confirmed queued drafts SHALL clear. Submit SHALL remain on the selected coordinator and tab, refresh rail/tab counts and show a calm Answers sent to Argus confirmation, compact above remaining cards or alone in an empty tab. The note SHALL disappear on navigation or the next edit. A partial result SHALL show one short sent/needs-attention count; failures SHALL appear only on their own board cards, with rail and tab attention markers for failures elsewhere. No submit SHALL automatically open Review queued or advance coordinator. Otherwise it SHALL stay open and apply results per card: resolved decisions and dismissed FYIs disappear from their open tabs; accepted comments remain open but their queued action/draft is cleared and marked sent; conflicts replace current content, preserve note text, clear the pending choice/action and flag the edit; already_resolved/not_found cards are marked closed; invalid cards show an error. A comment-only action or undelivered written note against an already-resolved item SHALL need attention and remain recoverable rather than count as delivered. Confirmed actions SHALL NOT be resubmitted during retry of failed or unconfirmed work. The page SHALL report accepted action counts and remaining failures, never overall success on a partial failure.
 
 Snapshots and immutable retries SHALL include annotations and required decision response action IDs. Decision comment outcomes SHALL accept commented, clear confirmed feedback and leave the item open. Fresh feedback rejected on closed items SHALL retain drafts for attention; already_resolved SHALL NOT confirm undelivered annotations. Conflicts SHALL keep all original types, ranges, quotes/comments in recoverable stale drafts and require reanchoring or removal before requeue.
 
@@ -156,7 +166,7 @@ Each resolved answer SHALL set the item `resolved`, `resolved_by` to `human`, `r
 
 ### Requirement: One summary message to the coordinator
 
-When an answer-route submission resolves at least one decision or accepts at least one new decision comment, the system SHALL write exactly one self-addressed coordinator message atomically with those resolutions, delivered through the board-notice outbox and shown as `Aaron (board)`. It SHALL list resolved decisions in ID order with ID, subject, chosen option label (marking recommendation or Something else), note or none, and that coordinator's remaining open IDs of both kinds. It SHALL state each answer is already resolved and each comment-only decision remains open. A submission accepting neither resolutions nor new comments SHALL write no message and SHALL NOT also write the human-dismissal dropped notice. Full answer notes up to 4 KiB SHALL remain on each item; summaries SHALL fit 64 KiB by evenly budgeting notes and ending shortened notes with `… [truncated — full note on board item #N; hera_board_list include_resolved=true]`. Notes within budget SHALL remain untouched. FYI batches SHALL follow the separate durable FYI comment contract, producing at most one FYI summary per owning coordinator and no message for dismiss-only batches. No summary SHALL include another coordinator's board. All notices SHALL remain pending durably when no binding exists and deliver once a binding exists.
+When an answer-route submission resolves at least one decision or accepts at least one new decision comment, the system SHALL write exactly one self-addressed board owner message atomically with those resolutions, delivered through the board-notice outbox and shown as `Aaron (board)`. It SHALL list resolved decisions in ID order with ID, subject, chosen option label (marking recommendation or Something else), note or none, and that board owner's remaining open IDs of both kinds. It SHALL state each answer is already resolved and each comment-only decision remains open. A submission accepting neither resolutions nor new comments SHALL write no message and SHALL NOT also write the human-dismissal dropped notice. Full answer notes up to 4 KiB SHALL remain on each item; summaries SHALL fit 64 KiB by evenly budgeting notes and ending shortened notes with `… [truncated — full note on board item #N; hera_board_list include_resolved=true]`. Notes within budget SHALL remain untouched. FYI batches SHALL follow the separate durable FYI comment contract, producing at most one FYI summary per board owner and no message for dismiss-only batches. No summary SHALL include another owner's board. All notices SHALL remain pending durably when no eligible live binding exists and deliver once one exists.
 
 #### Scenario: One message for an answer round
 
@@ -192,7 +202,7 @@ The existing summary SHALL include annotation type, quoted selection and comment
 
 ### Requirement: Live change awareness and drafts
 
-While visible and unfinished the page SHALL poll scoped navigation metadata and mixed-item endpoints every 20 seconds. Changes SHALL produce a Refresh banner without replacing editing cards or drafts. Accepted refresh SHALL reconcile the visible rail tree using the canonical visibility/order policy; server-side visibility revocation SHALL take effect even before refresh. Drafts for closed or unavailable items SHALL never block submission: choice-only drafts SHALL be dropped; notes/annotations SHALL remain in one collapsed recovery line per item with Copy and Discard. Frozen uncertain payloads SHALL remain immutable until reconciled. A submit SHALL refuse writes to those boards with a clear hidden/archived/unavailable message while still submitting queued actions for other authorized coordinators. Refused batches SHALL prevent overall success/close for that submit and retain written feedback recoverably. Selection SHALL stay on the same role if still visible, otherwise move to the first non-empty remaining row (or first row when all empty). Drafts SHALL persist in `localStorage` keyed by role, item ID and item revision, containing decision choice/note or FYI pending action/note/action ID; no credentials SHALL be stored there. Explicit refresh after a coordinator revision SHALL clear the queued choice/action while preserving written notes; conflict results SHALL retain note text as described in partial results. Unrevised drafts SHALL survive reload, tab changes and session expiry. While unfinished, Copy responses SHALL copy or expose selectable plain text for all queued decisions/FYIs across tabs, labeled by coordinator and action.
+While visible and unfinished the page SHALL poll scoped navigation metadata and mixed-item endpoints every 20 seconds. Changes SHALL produce a Refresh banner without replacing editing cards or drafts. Accepted refresh SHALL reconcile the visible rail tree using the canonical visibility/order policy; server-side visibility revocation SHALL take effect even before refresh. Drafts for closed or unavailable items SHALL never block submission: choice-only drafts SHALL be dropped; notes/annotations SHALL remain in one collapsed recovery line per item with Copy and Discard. Frozen uncertain payloads SHALL remain immutable until reconciled. A submit SHALL refuse writes to those boards with a clear hidden/archived/unavailable message while still submitting queued actions for other authorized coordinators. Refused batches SHALL prevent overall success/close for that submit and retain written feedback recoverably. Selection SHALL stay on the same role if still authorized, otherwise move to the first remaining board with non-deferred open items or the first with deferred items. With neither, the page SHALL have no selection. Drafts SHALL persist in `localStorage` keyed by role, item ID and item revision, containing decision choice/note or FYI pending action/note/action ID; no credentials SHALL be stored there. Explicit refresh after a coordinator revision SHALL clear the queued choice/action while preserving written notes; conflict results SHALL retain note text as described in partial results. Unrevised drafts SHALL survive reload, tab changes and session expiry. While unfinished, Copy responses SHALL copy or expose selectable plain text for all queued decisions/FYIs across tabs, labeled by coordinator and action.
 
 For annotation-bearing drafts, an accepted refresh after revision SHALL retain the prior note/annotations as a recoverable stale draft instead of discarding them. It SHALL clear the queued choice/action and require explicit reanchoring or removal before submit. Frozen uncertain payloads SHALL never be discarded or changed by refresh.
 
@@ -224,25 +234,6 @@ Launch, exchange, count fetch, mixed-item read, answer and FYI action paths SHAL
 
 - **WHEN** a PWA token mints a ticket and a session submits comments
 - **THEN** no credential, comment or body appears in logs
-
-### Requirement: Remembered decision page appearance
-
-The page SHALL expose a visible, labeled Light / Dark / System control. System SHALL be the default and follow prefers-color-scheme, including system changes while open. A valid stored preference SHALL apply before first paint and persist across decision pages using localStorage. Every theme storage read and write, including access to the storage object, SHALL be guarded by try/catch; unavailable storage SHALL NOT prevent rendering or changing appearance. The theme key SHALL contain only a validated theme value and SHALL never contain ticket or session data.
-
-#### Scenario: Remembered appearance
-
-- **WHEN** the user selects Dark and later opens another decision page
-- **THEN** it renders dark from first paint and its control shows Dark
-
-#### Scenario: Storage unavailable
-
-- **WHEN** accessing, reading or writing localStorage throws
-- **THEN** the page still renders, defaults to System without a readable preference, and permits temporary Light or Dark selection
-
-#### Scenario: System follows the browser
-
-- **WHEN** System is selected and the browser color scheme changes
-- **THEN** the page follows that scheme without a reload
 
 ### Requirement: Safe decision reference links
 
@@ -315,17 +306,17 @@ Dismiss SHALL resolve an FYI by human without coordinator notice. Comment SHALL 
 
 ### Requirement: Rail keyboard navigation and text editing exemption
 
-Outside editable/form controls, Cmd+Up/Down SHALL select the previous/next coordinator in depth-first nav order, including greyed rows and nested sub-coordinators, clamping at the ends. Cmd+Left SHALL select Decisions and Cmd+Right SHALL select FYIs. Ctrl+Up/Down/Left/Right SHALL be equivalent desktop aliases. Additional Alt/Shift modifiers and active IME composition SHALL not trigger navigation. Events originating in input, textarea, select, contenteditable or textbox-role controls or their descendants SHALL retain native editing behavior with no interception or prevented default. Handled navigation SHALL prevent default browser scrolling/history actions. Coordinator/tab changes SHALL preserve all drafts and queued actions.
+Outside editable/form controls, Cmd+Up/Down SHALL select the previous/next selectable board in rail order, skip context headers and omitted empty boards, and clamp at the ends. Cmd+Left/Right and `[ ]` SHALL cycle through the board's non-empty tabs in either direction, skipping tabs with zero remaining items and wrapping at the ends. Ctrl+Up/Down/Left/Right SHALL be equivalent desktop aliases. Additional Alt/Shift modifiers and active IME composition SHALL not trigger navigation. Events originating in input, textarea, select, contenteditable or textbox-role controls or their descendants SHALL retain native editing behavior with no interception or prevented default. Handled navigation SHALL prevent default browser scrolling/history actions. Coordinator/tab changes SHALL preserve all drafts and queued actions.
 
-#### Scenario: Traverse empty and nested boards
+#### Scenario: Traverse the filtered rail
 
-- **WHEN** Cmd+Down advances from a parent to its empty sub-coordinator and then the next coordinator
-- **THEN** each row is selected in rail order, including the greyed sub-coordinator, without losing drafts
+- **WHEN** Cmd+Down advances from a board past an empty context header or omitted empty board
+- **THEN** the next selectable board is selected without losing drafts
 
 #### Scenario: Cross-platform tab shortcuts
 
 - **WHEN** Ctrl+Right is pressed outside editable controls, followed by Ctrl+Left
-- **THEN** FYIs then Decisions are selected just as with Cmd+Right/Left
+- **THEN** the next non-empty tab is selected, then navigation returns to the previous non-empty tab
 
 #### Scenario: Text field exemption
 
@@ -334,7 +325,7 @@ Outside editable/form controls, Cmd+Up/Down SHALL select the previous/next coord
 
 ### Requirement: Phone coordinator drawer
 
-At phone width the left rail SHALL collapse into a top coordinator trigger and modal drawer containing the same ordered/nested coordinator tree, greyed selectable empty rows and labeled kind counts. Choosing a row SHALL select its board and close the drawer without losing drafts. Close/Escape SHALL dismiss the drawer; focus SHALL be trapped while open and restored to the trigger on close. A visible Decisions/FYIs tab bar SHALL always work; horizontal swipes on non-interactive main-pane background SHALL switch to the adjacent tab without intercepting text editing, option interactions or vertical scrolling. Phone operation SHALL require no keyboard shortcuts.
+At phone width the left rail SHALL collapse into a top coordinator trigger and modal drawer containing the same filtered, ordered board roster and context headers with labeled kind counts. Choosing a row SHALL select its board and close the drawer without losing drafts. Close/Escape SHALL dismiss the drawer; focus SHALL be trapped while open and restored to the trigger on close. A visible Decisions/FYIs tab bar SHALL always work; horizontal swipes on non-interactive main-pane background SHALL switch to the adjacent tab without intercepting text editing, option interactions or vertical scrolling. Phone operation SHALL require no keyboard shortcuts.
 
 #### Scenario: Phone tree matches desktop
 
@@ -401,7 +392,7 @@ A nonempty valid mouse, touch or keyboard selection SHALL expose a small floatin
 
 ### Requirement: Annotation sidebar and phone sheet
 
-The page SHALL show an annotations panel for the current item in a desktop right column and a modal bottom sheet/drawer at phone width. Interacting with item content or its Annotations control SHALL select the current item. The panel SHALL list annotations in document order by start offset, end offset and creation order, with type, quoted selection and any comment. Entry activation SHALL scroll to and flash its highlight for two seconds. Highlight activation SHALL select the corresponding entry for editing/removal. Comments SHALL expose Edit, Save, Cancel and Remove; Delete suggestions SHALL expose Remove. The existing note SHALL be labeled General comment and remain the single whole-item feedback/required-answer-note store. It SHALL retain prior answer validation and explicit FYI queue semantics. The sheet SHALL have a labeled title, Close/Escape, focus trap/restoration and controls of at least 40px. Text selection on touch SHALL preserve native long-press/drag handles until the toolbar action captures the range; controls SHALL remain reachable with the on-screen keyboard. Keyboard users SHALL be able to select text normally or invoke Annotate/Enter from a focused passage as a whole-passage selection fallback, then reach the toolbar with Tab. Editing shortcuts SHALL not override text entry. Normal unselected link activation SHALL follow its URL; selection/annotation/highlight gestures SHALL neither follow links nor toggle radio choices, and SHALL not trigger tab swipes.
+The page SHALL show an annotations panel for the current item in a desktop right column and a modal bottom sheet/drawer at phone width. Interacting with item content or its Annotations control SHALL select the current item. The desktop panel SHALL open when explicitly requested, when the current item has annotations, or when selection or editing is active. The panel SHALL list annotations in document order by start offset, end offset and creation order, with type, quoted selection and any comment. Entry activation SHALL scroll to and flash its highlight for two seconds. Highlight activation SHALL select the corresponding entry for editing/removal. Comments SHALL expose Edit, Save, Cancel and Remove; Delete suggestions SHALL expose Remove. The existing note SHALL be labeled General comment and remain the single whole-item feedback/required-answer-note store. It SHALL retain prior answer validation and the FYI note queue rules. The sheet SHALL have a labeled title, Close/Escape, focus trap/restoration and controls of at least 40px. Text selection on touch SHALL preserve native long-press/drag handles until the toolbar action captures the range; controls SHALL remain reachable with the on-screen keyboard. Keyboard users SHALL be able to select text normally or invoke Annotate/Enter from a focused passage as a whole-passage selection fallback, then reach the toolbar with Tab. Editing shortcuts SHALL not override text entry. Normal unselected link activation SHALL follow its URL; selection/annotation/highlight gestures SHALL neither follow links nor toggle radio choices, and SHALL not trigger tab swipes.
 
 #### Scenario: Panel and highlight navigation
 
@@ -430,7 +421,7 @@ The page SHALL show an annotations panel for the current item in a desktop right
 
 ### Requirement: Queued annotation feedback
 
-Saving a valid Comment or Delete annotation SHALL queue the item in the existing global response queue; typing in a composer alone SHALL NOT queue feedback. Review queued and Copy responses SHALL list every annotation beneath its owning coordinator/item with type, quoted selection and any comment, and explicitly identify Delete as a suggestion. A decision with annotations and no chosen answer SHALL queue Comment and remain open after acceptance, including a deletion-only response with no note. Option answers SHALL carry annotations; Something else and plain answers SHALL still require their general answer note. On FYIs, the first annotation SHALL default an unset action to Comment, and Dismiss plus annotations SHALL visibly become Comment and dismiss. Removing the last annotation SHALL unqueue an implicit annotation-only comment unless an explicit valid note comment remains. Both Submit and Submit & close SHALL send queued feedback across all boards/tabs through the same submission path.
+Saving a valid Comment or Delete annotation SHALL queue the item in the existing global response queue; typing in a composer alone SHALL NOT queue feedback. Review queued and Copy responses SHALL list every annotation beneath its owning coordinator/item with type, quoted selection and any comment, and explicitly identify Delete as a suggestion. A decision with annotations and no chosen answer SHALL queue Comment and remain open after acceptance, including a deletion-only response with no note. Option answers SHALL carry annotations; Something else and plain answers SHALL still require their general answer note. On FYIs, the first annotation SHALL default an unset action to Comment, and Dismiss plus annotations SHALL visibly become Comment and dismiss. Removing the last annotation SHALL unqueue an implicit annotation-only comment unless an explicit valid note comment remains. An FYI with an implicit Comment SHALL also stay queued when a non-whitespace general note remains. Both Submit and Submit & close SHALL send queued feedback across all boards/tabs through the same submission path.
 
 #### Scenario: Deletion-only feedback
 
@@ -488,7 +479,7 @@ Annotations SHALL persist in the same guarded localStorage response records as n
 
 ### Requirement: Action and board todo parity in Decide
 
-The SPA board, shared Decide rail and standalone /decide page SHALL expose Actions and Todos alongside Decisions and FYIs, with per-kind counts and all-kind launch focus. Pending items and board todos SHALL remain accessible without contributing to human-attention badges. The common priority order SHALL apply within each filtered view. New cards SHALL show trigger/readiness, action blocking state and an exact copy control for command/step text. Action controls SHALL offer Done; board todo controls SHALL offer Done and Dropped; optional note SHALL never be required. The page SHALL NOT execute stored steps. The existing decision/FYI shortcuts SHALL retain their behavior; every tab SHALL be accessible by visible controls, normal keyboard focus and adjacent-tab phone swipes.
+The SPA board, shared Decide rail and standalone /decide page SHALL expose Actions and Todos alongside Decisions and FYIs, with per-kind counts and all-kind launch focus. Pending items and board todos SHALL remain accessible without contributing to human-attention badges. The common priority order SHALL apply within each filtered view. New cards SHALL show trigger/readiness, action blocking state and an exact copy control for command/step text. Action controls SHALL offer Done; unstarted board todo controls SHALL offer Done, Dropped and Start it; optional note SHALL never be required. The page SHALL NOT execute stored steps. The existing decision/FYI shortcuts SHALL retain their behavior; every tab SHALL be accessible by visible controls, normal keyboard focus and adjacent-tab phone swipes.
 
 #### Scenario: Open action from the TUI
 
@@ -502,7 +493,7 @@ The SPA board, shared Decide rail and standalone /decide page SHALL expose Actio
 
 ### Requirement: Receipt-safe completion through the shared queue
 
-Done/Dropped actions SHALL use the existing global response queue, review/copy summary, guarded draft persistence, per-item revision checks, role-batched submissions and durable receipts. Failed or uncertain submissions SHALL retain drafts and retry the identical action ID and frozen payload. Accepted completions SHALL clear only confirmed drafts and count toward Submit & close completion. A stale revision SHALL preserve notes while requiring explicit reconfirmation. Existing decision answers, FYI comments/dismissal and annotation behavior SHALL remain unchanged; annotation creation for the new kinds is outside this change.
+Done, Dropped and Start it actions SHALL use the existing global response queue, review/copy summary, guarded draft persistence, per-item revision checks, role-batched submissions and durable receipts. Failed or uncertain submissions SHALL retain drafts and retry the identical action ID and frozen payload. Accepted actions SHALL clear only confirmed drafts and count toward Submit & close completion. A started todo SHALL stay visible as Started with its open count until coordinator resolution. A stale revision SHALL preserve notes while requiring explicit reconfirmation. Existing decision answers, FYI comments/dismissal and annotation behavior SHALL remain unchanged; annotation creation for the new kinds is outside this change.
 
 #### Scenario: Mixed round
 
@@ -518,6 +509,11 @@ Done/Dropped actions SHALL use the existing global response queue, review/copy s
 
 - **WHEN** the coordinator changes an action's step after Aaron queues Done
 - **THEN** submission reports conflict, preserves the optional note and requires confirmation of the new revision
+
+#### Scenario: Start a todo
+
+- **WHEN** Aaron queues Start it on a todo and submits
+- **THEN** the confirmed draft clears and the todo stays visible as Started without another response control
 
 ### Requirement: Accurate partial response feedback
 
@@ -562,4 +558,114 @@ Decide SHALL explain a result containing an already-resolved item as closed feed
 
 - **WHEN** an action/todo is marked read, reordered, or only trigger_pending changes after Done is queued
 - **THEN** its authored revision stays stable and Done is accepted with unchanged receipt fingerprint/replay semantics; an authored step edit still conflicts
+
+### Requirement: Aurora decision page appearance
+
+The page SHALL use the dark Aurora palette regardless of browser or saved theme preferences. The board SHALL use frost-effect surfaces, pill tabs, a gradient headline and live remaining/queued counters. The focused card SHALL use a rotating violet-to-cyan border, and the ambient aurora and border animations SHALL stop under reduced motion. A recommended option SHALL show a pastel-blue border and reason box, with the Recommended pill next to the number key, including at phone width.
+
+#### Scenario: Reduced motion and light system preference
+
+- **WHEN** the browser prefers a light theme and reduced motion
+- **THEN** the page remains dark and both animations are stopped
+
+### Requirement: Fold complete queued responses
+
+The page SHALL fold a complete queued response to a row showing the item number, readable subject and queued response, including at phone width. Clicking the row or pressing Enter on the focused or active row SHALL reopen it. Moving to another item, tab or coordinator SHALL fold it again. Undo and the X shortcut SHALL clear the queued response. An invalid, stale, unconfirmed or failed response SHALL remain expanded for editing or retry.
+
+#### Scenario: Queue and reopen a complete option
+
+- **WHEN** the user moves to a decision with J and picks an option with its number key
+- **THEN** the card folds immediately and Enter on that row reopens it for editing
+
+#### Scenario: Move away and undo
+
+- **WHEN** the user moves away from a reopened response and later undoes it
+- **THEN** the row folds on departure, then expands and is removed from the queue on undo
+
+### Requirement: Live remaining counts
+
+Before submit, the hero, tabs and coordinator rail SHALL subtract each complete queued response that closes an item. A choice, Done, Dropped, Dismiss, or Comment and dismiss SHALL reduce the applicable count. Comment-only feedback and incomplete responses SHALL leave the count unchanged. Undo SHALL restore the count. The queue counter SHALL report queued responses on the selected board.
+
+#### Scenario: Closing response and comment in one round
+
+- **WHEN** the user queues an answer on Decisions and a standalone comment on FYIs
+- **THEN** the Decisions tab and rail count drop immediately and the FYI count stays unchanged
+
+### Requirement: Keyboard shortcut sheet and card controls
+
+The page SHALL offer the shortcut sheet through the question-mark key and a visible help button, with action and key tooltips. J/K SHALL move the active card, 1–9 SHALL select an option or operate the numbered response button on the active card, R SHALL take the active recommendation and Shift+R SHALL take recommendations in the visible Decisions tab. N and Escape SHALL enter and leave the note, E SHALL defer or restore, A SHALL toggle annotations, D SHALL toggle deferred visibility, X SHALL undo, C SHALL copy the step and V SHALL review the queue. Cmd/Ctrl+Enter SHALL submit, and adding Shift SHALL submit and close. Editable fields and open dialogs SHALL keep their applicable native or local controls.
+
+#### Scenario: Shortcut discovery and editing
+
+- **WHEN** the user opens the shortcut sheet and later types a shortcut letter while editing a note
+- **THEN** the sheet lists the supported actions and typing changes the note without navigating the board
+
+#### Scenario: Number keys on response cards
+
+- **WHEN** an FYI, action, or todo card is active
+- **THEN** its response buttons show numbered key chips in display order, and pressing the matching number operates the button like a click. FYIs use 1 for Comment, 2 for Dismiss and 3 for Comment and dismiss. Actions use 1 for Done. Unstarted todos use 1 for Done, 2 for Dropped and 3 for Start it. Numbers entered in a note SHALL remain text. Escape SHALL leave the note and restore the card shortcuts.
+
+### Requirement: Task boards in Decide
+
+Decide SHALL list active task-owned boards in a flat Tasks group after the coordinator rows on desktop and in the phone drawer. The heading SHALL be omitted when no task board is visible. Task rows and board headings SHALL show the current task name. They SHALL retain the existing per-kind counts, selection, drafts, queue, board controls, and attention rules. The navigation and mixed item responses SHALL identify task owners explicitly while retaining the role ID as the board key.
+
+#### Scenario: Mixed team and task boards
+
+- **WHEN** coordinator boards and task boards are visible
+- **THEN** coordinators keep rail order and nesting, with task boards under Tasks in task-name order with a stable task-ID tie-breaker
+
+#### Scenario: Task-only entry and attention
+
+- **WHEN** the only board belongs to a task with an open decision, FYI, or ready action
+- **THEN** Decide selects it and the shared attention total includes those items under the same rules as coordinator items
+
+#### Scenario: Board owner renamed
+
+- **WHEN** a visible task is renamed after posting an item
+- **THEN** its current name appears when the page refreshes and its unsent drafts remain keyed to the same board
+
+#### Scenario: Board owner becomes a coordinator
+
+- **WHEN** a task with a selected board and a queued Decide draft successfully becomes a coordinator
+- **THEN** the board moves from Tasks to the coordinator rows under the new team name, and selection and the queued draft remain attached to the same role and item IDs
+
+#### Scenario: Archive invalidates an open page
+
+- **WHEN** a task is archived or deleted while its board is selected
+- **THEN** the board leaves the visible navigation and attention totals, and direct board access is denied under the existing session rules
+
+#### Scenario: Solo answer reaches the agent
+
+- **WHEN** Aaron answers a decision on a solo board
+- **THEN** the task's existing Hera doorbell points to its task-scoped inbox, and that inbox contains the durable reply labelled `Aaron (board)`
+
+### Requirement: Note-only feedback on work items
+
+A non-whitespace note typed on an open action or todo SHALL queue a comment when no work action is selected. It SHALL appear in review and copy, count as one queued response, and leave the open count unchanged. The page SHALL submit comment-only feedback through the owning role's receipt-backed endpoint. Explicit Done, Dropped and Start it selections SHALL carry their notes under the existing work action semantics. Revisions SHALL preserve the note and require reconfirmation before sending.
+
+#### Scenario: Submit a note by itself
+
+- **WHEN** Aaron types instructions on an action or todo without selecting a work action
+- **THEN** Submit enables, Copy responses includes the instructions, and the board owner receives them while the item stays open.
+
+#### Scenario: Recover a note after closure
+
+- **WHEN** the coordinator closes an item with an undelivered work note
+- **THEN** the note survives refresh and reload in the collapsed recovery row, where Aaron can copy or discard it without blocking other responses.
+
+### Requirement: Aligned Decide rail counts
+
+Each selectable coordinator or task board row SHALL end with one compact rounded group containing its Decisions, FYIs, Actions and Todos counts in that order. Hairline dividers SHALL separate the segments. Nonzero counts SHALL retain their category colors and zeros SHALL be dim and neutral. The rail and drawer SHALL show a faint D F A T legend above the roster, aligned to its count columns. Each count SHALL have a tooltip identifying its category. A queued response or needs-attention dot SHALL occupy a fixed slot immediately before the group. The slot SHALL retain its space while the dot is hidden.
+
+The desktop rail SHALL fit common long board names at 1440px, with ellipsis for names that exceed the available space. The selected board SHALL remain readable at 1280px with annotations open.
+
+#### Scenario: Compare coordinator and task counts
+
+- **WHEN** a coordinator and a task have different counts and only one has a queued response
+- **THEN** each category lines up with its legend and equivalent segment on the other row, zero slots are dim, and the dot's visibility does not move the groups
+
+#### Scenario: Read a long board name
+
+- **WHEN** a desktop viewport is 1440px wide
+- **THEN** a name such as `customer-login-analytics` fits before the count group
 

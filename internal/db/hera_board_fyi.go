@@ -136,8 +136,11 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 		return nil, ErrHeraBoardInvalid
 	}
 	results := make([]HeraBoardFYIResult, 0, len(actions))
-	var resolved []int64
+	var resolved, started []int64
 	err := d.WithTx(func(tx *sql.Tx) error {
+		if err := guardArchivedTaskBoard(tx, roleID); err != nil {
+			return err
+		}
 		var comments []*HeraBoardFYIActionReceipt
 		for _, a := range actions {
 			a.ExpectedUpdatedAt = a.ExpectedUpdatedAt.UTC()
@@ -177,9 +180,9 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 			case i.Kind != "fyi" && i.Kind != "action" && i.Kind != "todo":
 				r.Outcome = "not_found"
 			case a.ExpectedUpdatedAt.IsZero():
-			case i.Kind != "fyi" && (!boardWorkOutcome(i.Kind, a.Action) || len(a.Annotations) > 0 || a.Choice != ""):
+			case i.Kind != "fyi" && (!boardHumanWorkAction(i.Kind, a.Action) || len(a.Annotations) > 0 || a.Choice != ""):
 			case i.Kind == "fyi" && a.Action != "dismiss" && a.Action != "comment" && a.Action != "comment_and_dismiss":
-			case i.Kind == "fyi" && a.Action != "dismiss" && strings.TrimSpace(a.Note) == "" && len(a.Annotations) == 0:
+			case (a.Action == "comment" || a.Action == "comment_and_dismiss") && strings.TrimSpace(a.Note) == "" && len(a.Annotations) == 0:
 			case i.Kind == "fyi" && a.Action == "dismiss" && len(a.Annotations) > 0:
 			case i.Resolved:
 				if i.Kind != "fyi" && i.ResolutionChoice != a.Action {
@@ -192,6 +195,8 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 				}
 			case !i.UpdatedAt.Equal(a.ExpectedUpdatedAt):
 				r.Outcome, r.Item = "conflict", i
+			case i.StartedAt != nil && a.Action != "comment":
+				r.Item = i
 			default:
 				var valid bool
 				a.Annotations, r.AnnotationOutcomes, valid = validateBoardAnnotations(i, a.Annotations)
@@ -199,13 +204,19 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 					results = append(results, r)
 					continue
 				}
-				now := time.Now().UTC()
+				now := nextBoardRevision(i.UpdatedAt)
 				r.Outcome = "commented"
-				if a.Action != "comment" {
-					// Always advance the revision, including under a coarse/frozen clock.
-					if !now.After(i.UpdatedAt) {
-						now = i.UpdatedAt.Add(time.Nanosecond)
+				switch a.Action {
+				case "comment":
+				case "start":
+					_, err = tx.Exec(`UPDATE hera_board_items SET started_at=?,updated_at=? WHERE role_id=? AND id=?`, formatTime(now), formatTime(now), roleID, a.ItemID)
+					if err != nil {
+						return err
 					}
+					i.StartedAt, i.UpdatedAt = &now, now
+					r.Outcome = "started"
+					started = append(started, i.ID)
+				default:
 					choice := ""
 					if i.Kind != "fyi" {
 						choice = a.Action
@@ -229,7 +240,7 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 					return err
 				}
 				if i.Kind != "fyi" {
-					if err = writeBoardWorkNotice(tx, roleID, i, a.Action, a.Note); err != nil {
+					if err = writeBoardWorkNotice(tx, roleID, i, a.Action, a.Note, now); err != nil {
 						return err
 					}
 				} else if a.Action != "dismiss" {
@@ -252,6 +263,9 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 	}
 	for _, id := range resolved {
 		d.emitBoardChanged(roleID, id, "resolved")
+	}
+	for _, id := range started {
+		d.emitBoardChanged(roleID, id, "updated")
 	}
 	return results, nil
 }

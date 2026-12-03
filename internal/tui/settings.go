@@ -55,6 +55,7 @@ const (
 	srCrossTabArrows
 	srProjectFirst
 	srTasksRail
+	srTaskBoardDisplay
 	srVaultPath
 	srUpdateArgus
 	srSourcePath
@@ -367,6 +368,8 @@ type SettingsView struct {
 	projectFirstError string
 	tasksRail         bool
 	tasksRailError    string
+	taskBoardDisplay  int
+	taskBoardError    string
 
 	// Default permission mode injected into Claude-style backend commands
 	// (one of config.PermissionModes). Empty falls back to the bypass-active
@@ -723,6 +726,7 @@ func (sv *SettingsView) Refresh() {
 	sv.crossTabArrows = cfg.UI.CrossTabArrows
 	sv.projectFirst = cfg.UI.ProjectFirst
 	sv.tasksRail = cfg.UI.TasksRail
+	sv.taskBoardDisplay = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay)
 
 	// Default permission mode. Fall back to the config default when unset so
 	// the row always reflects what BuildCmd will actually inject.
@@ -1320,6 +1324,7 @@ func (sv *SettingsView) rebuildRows() {
 			railLabel = "Persistent task rail: On"
 		}
 		sv.rows = append(sv.rows, settingsRow{kind: srTasksRail, label: railLabel, key: "_tasks_rail"})
+		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoardDisplay, label: "Task board: " + taskBoardDisplayLabels[sv.taskBoardDisplay], key: "_task_board_display"})
 		projectLabel := "Project first: Off"
 		if sv.projectFirst {
 			projectLabel = "Project first: On"
@@ -1809,6 +1814,9 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 		case srTasksRail:
 			sv.toggleTasksRail()
 			return true
+		case srTaskBoardDisplay:
+			sv.cycleTaskBoardDisplay()
+			return true
 		case srProjectFirst:
 			sv.toggleProjectFirst()
 			return true
@@ -2236,6 +2244,9 @@ func (sv *SettingsView) handleEnter() bool {
 		return true
 	case srTasksRail:
 		sv.toggleTasksRail()
+		return true
+	case srTaskBoardDisplay:
+		sv.cycleTaskBoardDisplay()
 		return true
 	case srProjectFirst:
 		sv.toggleProjectFirst()
@@ -3275,6 +3286,8 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		sv.renderCrossTabArrowsDetail(screen, x, y, w, h)
 	case srTasksRail:
 		sv.renderTasksRailDetail(screen, x, y, w, h)
+	case srTaskBoardDisplay:
+		sv.renderTaskBoardDisplay(screen, x, y, w, h)
 	case srProjectFirst:
 		sv.renderProjectFirstDetail(screen, x, y, w, h)
 	case srPermissionMode:

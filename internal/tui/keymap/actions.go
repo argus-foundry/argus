@@ -71,6 +71,8 @@ const (
 	ActAgentArtifacts Action = "agent.artifacts"
 	ActAgentSession   Action = "agent.session"
 	ActAgentOpenPR    Action = "agent.open_pr"
+	ActAgentTaskBoard Action = "agent.task_board"
+	ActAgentDecide    Action = "agent.task_decide"
 	ActAgentZoom      Action = "agent.zoom"
 	ActAgentCopy      Action = "agent.copy"
 	// ActAgentRerender (resize-without-restart) runs the size-drift kick on
@@ -159,6 +161,7 @@ const (
 	ActBoardToggle       Action = "hera_board.toggle"
 	ActBoardReply        Action = "hera_board.reply"
 	ActBoardDismiss      Action = "hera_board.dismiss"
+	ActBoardStart        Action = "hera_board.start"
 	ActBoardDefer        Action = "hera_board.defer"
 	ActBoardShowDeferred Action = "hera_board.show_deferred"
 	ActBoardShowFinished Action = "hera_board.show_finished"
@@ -168,6 +171,10 @@ const (
 	ActBoardTabPrev      Action = "hera_board.tab_prev"
 	ActBoardTabNext      Action = "hera_board.tab_next"
 )
+
+func optionalAgentBoardAction(ctx Context, act Action) bool {
+	return ctx == CtxAgent && (act == ActAgentTaskBoard || act == ActAgentDecide)
+}
 
 // defaultSpecs is THE source of truth for argus's built-in bindings, mirroring
 // the historical hardcoded literals. config.Keybindings carries overrides only.
@@ -222,7 +229,7 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActHeraAdopt: "J", ActHeraNewCoord: "n", ActHeraClear: "c",
 		ActHeraCleanup: "C", ActHeraInbox: "i", ActHeraMoveAccount: ">",
 	},
-	CtxHeraBoard: {ActBoardDecide: "o", ActBoardToggle: "p", ActBoardReply: "r", ActBoardDismiss: "x", ActBoardDefer: "d", ActBoardShowDeferred: "D", ActBoardShowFinished: "F", ActBoardDown: "j", ActBoardUp: "k", ActBoardCopy: "c", ActBoardTabPrev: "left", ActBoardTabNext: "right"},
+	CtxHeraBoard: {ActBoardDecide: "o", ActBoardToggle: "p", ActBoardReply: "r", ActBoardDismiss: "x", ActBoardStart: "s", ActBoardDefer: "d", ActBoardShowDeferred: "D", ActBoardShowFinished: "F", ActBoardDown: "j", ActBoardUp: "k", ActBoardCopy: "c", ActBoardTabPrev: "left", ActBoardTabNext: "right"},
 }
 
 // actionLabels are the human-readable descriptions used in the help overlay.
@@ -246,8 +253,10 @@ var actionLabels = map[Action]string{
 	ActAgentLinks: "link picker", ActAgentSession: "switch Claude session",
 	ActAgentArtifacts: "view task artifacts",
 	ActAgentOpenPR:    "open PR", ActAgentZoom: "toggle single-pane (zoom)", ActAgentCopy: "copy staged text",
-	ActAgentRerender: "re-render (twice to force)",
-	ActAgentPaneLeft: "focus pane left", ActAgentPaneRight: "focus pane right",
+	ActAgentTaskBoard: "toggle task board",
+	ActAgentDecide:    "open task board in Decide",
+	ActAgentRerender:  "re-render (twice to force)",
+	ActAgentPaneLeft:  "focus pane left", ActAgentPaneRight: "focus pane right",
 	ActAgentTaskPrev: "previous task", ActAgentTaskNext: "next task",
 	ActAgentScrollUp: "scroll up", ActAgentScrollDown: "scroll down",
 	ActAgentScrollPgUp: "scroll page up", ActAgentScrollPgDn: "scroll page down", ActAgentScrollEnd: "scroll to bottom",
@@ -280,6 +289,7 @@ var actionLabels = map[Action]string{
 	ActBoardShowDeferred: "show / hide deferred items",
 	ActBoardShowFinished: "show / hide finished tasks (Tasks tab)",
 	ActBoardDismiss:      "clear (dismiss FYI · done action/todo · deny call)",
+	ActBoardStart:        "start selected todo",
 	ActBoardDown:         "next board item",
 	ActBoardUp:           "previous board item",
 	ActBoardCopy:         "copy action command / step",
@@ -355,7 +365,7 @@ var contextOrder = map[Context][]Action{
 	CtxHeraRail: {ActHeraSpawn, ActHeraNewCoord, ActHeraRename, ActHeraArchive, ActHeraPin,
 		ActHeraStatAdv, ActHeraStatRev, ActHeraKanbanAdv, ActHeraKanbanRev, ActHeraAdopt, ActHeraClear,
 		ActHeraCleanup, ActHeraInbox, ActHeraMoveAccount, ActHeraDelete},
-	CtxHeraBoard: {ActBoardDecide, ActBoardToggle, ActBoardReply, ActBoardDismiss, ActBoardDefer, ActBoardShowDeferred, ActBoardShowFinished, ActBoardCopy, ActBoardTabPrev, ActBoardTabNext, ActBoardDown, ActBoardUp},
+	CtxHeraBoard: {ActBoardDecide, ActBoardToggle, ActBoardReply, ActBoardDismiss, ActBoardStart, ActBoardDefer, ActBoardShowDeferred, ActBoardShowFinished, ActBoardCopy, ActBoardTabPrev, ActBoardTabNext, ActBoardDown, ActBoardUp},
 }
 
 // ResidentAccess classifies a Projects-rail action for the resident tab.

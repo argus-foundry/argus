@@ -24,7 +24,7 @@ test('any kind can be deferred, shown unread and restored without submitting a q
  for(const [n,kind]of ['Decisions','FYIs','Actions','Todos'].entries()){
   await page.getByRole('tab',{name:new RegExp(`^${kind},`)}).click();
   const card=page.locator(`#decision-${n+1}`);await expect(card).toBeVisible();
-  if(n===2){await card.getByRole('button',{name:'Done',exact:true}).click();await expect(page.locator('#submit')).toBeEnabled();}
+  if(n===2){await card.getByRole('button',{name:'Done',exact:true}).click();await expect(page.locator('#submit')).toBeEnabled();await card.locator('.fold-subject').click();}
   await card.getByRole('button',{name:'Defer',exact:true}).click();
   await expect(card).toHaveCount(0);await expect(page.getByRole('button',{name:'Show deferred (1)',exact:true})).toBeVisible();await expect(page.locator('#submit')).toBeDisabled();
   await page.getByRole('button',{name:'Show deferred (1)',exact:true}).click();await expect(card).toContainText('Deferred');

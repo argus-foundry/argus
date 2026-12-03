@@ -136,7 +136,7 @@ func Build(kb config.Keybindings) (*Keymap, []Warning) {
 				continue
 			}
 			act := Action(string(ctx) + "." + id)
-			if _, known := defaultSpecs[ctx][act]; !known {
+			if _, known := defaultSpecs[ctx][act]; !known && !optionalAgentBoardAction(ctx, act) {
 				// Unknown action id — ignore silently (forward-compatible, like
 				// the lenient TOML overlay).
 				continue
@@ -150,11 +150,15 @@ func Build(kb config.Keybindings) (*Keymap, []Warning) {
 				warns = append(warns, Warning{ctx, act, fmt.Sprintf("%q %s (keeping default)", spec, msg)})
 				continue
 			}
-			cur := km.fwd[ctx][act]
-			delete(used, cur)
+			cur, hadBinding := km.fwd[ctx][act]
+			if hadBinding {
+				delete(used, cur)
+			}
 			if other, taken := used[b]; taken {
 				warns = append(warns, Warning{ctx, act, fmt.Sprintf("%q conflicts with %s (keeping default)", spec, other)})
-				used[cur] = act // restore the default we tentatively removed
+				if hadBinding {
+					used[cur] = act // restore the default we tentatively removed
+				}
 				continue
 			}
 			km.fwd[ctx][act] = b

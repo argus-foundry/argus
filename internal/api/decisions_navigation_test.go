@@ -8,8 +8,30 @@ import (
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestDecideTaskBoards(t *testing.T) {
+	s, d, _, _, _ := boardRESTFixture(t)
+	task := &model.Task{ID: "solo", Name: "Solo rollout"}
+	testutil.NoError(t, d.Add(task))
+	item, err := d.PostHeraTaskBoardItem(task.ID, "decision", "Choose", "Context", db.HeraBoardMetadataPatch{})
+	testutil.NoError(t, err)
+	rows, err := s.decisionNavigation()
+	testutil.NoError(t, err)
+	testutil.Equal(t, rows[len(rows)-1].RoleID, item.RoleID)
+	testutil.Equal(t, rows[len(rows)-1].TaskName, task.Name)
+	testutil.Equal(t, rows[len(rows)-1].Decisions, 1)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", fmt.Sprintf("/api/hera/roles/%d/archive", item.RoleID), nil)
+	s.routes().ServeHTTP(rr, req)
+	testutil.Equal(t, rr.Code, 404)
+	testutil.NoError(t, d.SetArchived(task.ID, true))
+	visible, err := s.decisionVisible(item.RoleID)
+	testutil.NoError(t, err)
+	testutil.False(t, visible)
+}
 
 func TestRailBoardSessionAndPhoneLaunch(t *testing.T) {
 	s, d, c, _, _ := boardRESTFixture(t)

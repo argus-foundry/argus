@@ -31,6 +31,10 @@ type boardView struct {
 	offset       int
 	expandedID   int64
 	followCursor bool
+	aurora       bool
+	icons        bool
+	contextPct   int
+	startKey     string // task view's configured Start it binding
 	rect         widget.InnerRect
 }
 
@@ -234,6 +238,20 @@ func (p *HeraPage) boardTitle() string {
 	return fmt.Sprintf(" Plan · Board (%d) ", unread)
 }
 
+func (p *HeraPage) ClosedBoardAttention() int {
+	if !p.detailsMode || p.board.rect.W > 0 {
+		return 0
+	}
+	n := 0
+	for _, item := range p.board.sourceItems() {
+		if !item.Resolved && item.DeferredAt == nil &&
+			(item.Kind == "decision" || item.Kind == "fyi" || (item.Kind == "action" && !item.TriggerPending)) {
+			n++
+		}
+	}
+	return n
+}
+
 func (b *boardView) hint(keys *keymap.Keymap, focused bool) string {
 	label := func(act keymap.Action) string {
 		binding, _ := keys.BindingFor(keymap.CtxHeraBoard, act)
@@ -269,7 +287,16 @@ type boardLine struct {
 	boldRunes      []bool
 	// tone colors a header: "blocking" stands out, "quiet" dims deferred work.
 	tone string
+	card boardCardLine
 }
+
+type boardCardLine uint8
+
+const (
+	cardTop boardCardLine = iota + 1
+	cardBody
+	cardBottom
+)
 
 // boardBold removes only paired, nonempty bold markers. Other syntax stays literal.
 func boardBold(s string) (string, []bool) {
@@ -383,7 +410,10 @@ func (l boardLine) draw(screen tcell.Screen, x, y, width int, focused bool) {
 		case boardToneQuiet:
 			base = theme.StyleDimmed
 		}
-		style := base.Bold(l.bold || (index < len(l.boldRunes) && l.boldRunes[index])).Reverse(l.selected && focused)
+		style := base.Bold(l.bold || (index < len(l.boldRunes) && l.boldRunes[index])).Reverse(l.selected && focused && l.card == 0)
+		if l.card == cardBody {
+			style = style.Background(tcell.NewHexColor(0x232039))
+		}
 		if w > 0 {
 			screen.SetContent(x+col, y, runes[0], runes[1:], style)
 		}
@@ -433,8 +463,18 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		return
 	}
 	// Reserve the footer before layout and scrolling, including empty boards.
-	hintText := b.hint(keys, focused)
-	if item := b.selected(); focused && item != nil && item.ResidentApproval {
+	hintText := "←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide"
+	startKey := b.startKey
+	if keys != nil {
+		hintText = b.hint(keys, focused)
+		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok {
+			startKey = binding.String()
+		}
+	}
+	if focused && startKey != "" && todoCanStart(b.selected()) {
+		hintText = startKey + " Start it · " + hintText
+	}
+	if item := b.selected(); keys != nil && focused && item != nil && item.ResidentApproval {
 		if item.ApprovalState != "" && item.ApprovalState != db.ApprovalPending {
 			hintText = approvalStatusLine(item) + " · ⏎ expand · PgUp/PgDn scroll"
 		} else {
@@ -453,6 +493,19 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	b.drawTabs(screen, inner.X, inner.Y, inner.W)
 	inner.Y++
 	inner.H--
+	if b.aurora && b.contextPct > 0 && inner.W >= 24 && inner.H >= 3 {
+		widget.DrawText(screen, inner.X, inner.Y, 8, "Context ", theme.StyleDimmed)
+		for col := range 10 {
+			r, color := '▱', theme.ColorDimmed
+			if col*10 < b.contextPct {
+				r, color = '▰', widget.Aurora(col*2)
+			}
+			screen.SetContent(inner.X+8+col, inner.Y, r, nil, theme.StyleNormal.Foreground(color))
+		}
+		widget.DrawText(screen, inner.X+19, inner.Y, inner.W-19, fmt.Sprintf("%d%%", b.contextPct), theme.StyleDimmed)
+		inner.Y++
+		inner.H--
+	}
 	if inner.H == 0 {
 		b.offset = 0
 		return
@@ -476,6 +529,12 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 				b.offset = groupStart
 			}
 		}
+		card := i.Task == nil && b.aurora && selected && inner.W >= 16 && inner.H >= 3
+		width := inner.W
+		if card {
+			width -= 2
+			lines = append(lines, boardLine{card: cardTop})
+		}
 		marker := "▸"
 		if b.expandedID == i.ID {
 			marker = "▾"
@@ -487,7 +546,7 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		unread := ""
 		if !i.Read {
 			unread = " •"
-			if inner.W == 1 {
+			if width == 1 {
 				unread = "•"
 			}
 		}
@@ -496,13 +555,13 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		tone := boardTone(i)
 		if b.expandedID == i.ID {
 			// Leave room for a wide subject rune even in very narrow panels.
-			prefix = runewidth.Truncate(prefix, max(0, inner.W-runewidth.StringWidth(unread)-2), "")
+			prefix = runewidth.Truncate(prefix, max(0, width-runewidth.StringWidth(unread)-2), "")
 			indent := strings.Repeat(" ", runewidth.StringWidth(prefix))
-			markerOnly := unread != "" && inner.W-runewidth.StringWidth(unread) < 2
-			wrapWidth := max(1, inner.W-len(indent)-runewidth.StringWidth(unread))
+			markerOnly := unread != "" && width-runewidth.StringWidth(unread) < 2
+			wrapWidth := max(1, width-len(indent)-runewidth.StringWidth(unread))
 			if markerOnly {
 				lines = append(lines, boardLine{text: unread, bold: true, selected: selected, tone: tone})
-				wrapWidth = inner.W
+				wrapWidth = width
 			}
 			for n, wrapped := range widget.WrapPreservingLines(subject, wrapWidth) {
 				header := indent + wrapped
@@ -512,17 +571,23 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 				lines = append(lines, boardLine{text: header, bold: true, selected: selected && n == 0 && !markerOnly, tone: tone})
 			}
 			if i.ResidentApproval {
-				lines = append(lines, approvalBodyLines(i.Body, inner.W)...)
+				lines = append(lines, approvalBodyLines(i.Body, width)...)
 			} else {
-				lines = append(lines, boardBodyLines(boardItemBody(i), inner.W)...)
-				lines = append(lines, boardMetaLines(i, inner.W)...)
+				lines = append(lines, boardBodyLines(boardItemBody(i), width)...)
+				lines = append(lines, boardMetaLines(i, width)...)
 			}
 		} else {
-			header := runewidth.Truncate(prefix+subject, max(0, inner.W-runewidth.StringWidth(unread)), "…") + unread
-			if inner.W <= runewidth.StringWidth(unread) {
+			header := runewidth.Truncate(prefix+subject, max(0, width-runewidth.StringWidth(unread)), "…") + unread
+			if width <= runewidth.StringWidth(unread) {
 				header = unread
 			}
 			lines = append(lines, boardLine{text: header, bold: true, selected: selected, tone: tone})
+		}
+		if card {
+			for j := selectedStart + 1; j < len(lines); j++ {
+				lines[j].card = cardBody
+			}
+			lines = append(lines, boardLine{card: cardBottom})
 		}
 	}
 	if len(lines) == 0 {
@@ -547,9 +612,47 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		b.followCursor = false
 	}
 	b.offset = max(0, min(b.offset, max(0, len(lines)-inner.H)))
+	phase := int(time.Now().UnixMilli() / 160 % 30)
 	for n := b.offset; n < len(lines) && n-b.offset < inner.H; n++ {
-		lines[n].draw(screen, inner.X, inner.Y+n-b.offset, inner.W, focused)
+		row := inner.Y + n - b.offset
+		if lines[n].card != 0 {
+			lines[n].drawCard(screen, inner.X, row, inner.W, phase+n, focused)
+		} else {
+			lines[n].draw(screen, inner.X, row, inner.W, focused)
+		}
 	}
+}
+
+func todoCanStart(item *db.HeraBoardItem) bool {
+	return item != nil && item.Kind == "todo" && !item.Resolved && item.StartedAt == nil
+}
+
+func (l boardLine) drawCard(screen tcell.Screen, x, y, width, phase int, focused bool) {
+	left, fill, right := '│', ' ', '│'
+	switch l.card {
+	case cardTop:
+		left, fill, right = '╭', '─', '╮'
+	case cardBottom:
+		left, fill, right = '╰', '─', '╯'
+	}
+	for col := range width {
+		r := fill
+		switch col {
+		case 0:
+			r = left
+		case width - 1:
+			r = right
+		}
+		screen.SetContent(x+col, y, r, nil, theme.StyleNormal.Foreground(widget.Aurora(phase+col)).Background(tcell.NewHexColor(0x232039)))
+	}
+	if l.card == cardBody {
+		l.draw(screen, x+1, y, width-2, focused)
+	}
+}
+
+func (b *boardView) scroll(delta int) {
+	b.offset += delta
+	b.followCursor = false
 }
 
 func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMouse) bool {
@@ -559,15 +662,14 @@ func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMous
 	}
 	switch action {
 	case tview.MouseScrollDown:
-		b.offset += 3
+		b.scroll(3)
 	case tview.MouseScrollUp:
-		b.offset -= 3
+		b.scroll(-3)
 	default:
 		return false
 	}
 	// Draw clamps against freshly wrapped content. Explicit scrolling must not
 	// snap back to a header merely because cursor follow was pending.
-	b.followCursor = false
 	return true
 }
 
@@ -661,6 +763,8 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 			} else {
 				p.replyToBoard(i)
 			}
+		case act == keymap.ActBoardStart:
+			p.completeBoardItem(i, "start")
 		case act == keymap.ActBoardDismiss:
 			switch {
 			case i.Kind == db.HeraBoardKindTask:
@@ -775,6 +879,11 @@ const (
 // (trigger-pending) work so the state is readable without expanding the row.
 func boardKindLabel(i *db.HeraBoardItem) string {
 	switch {
+	case i.StartedAt != nil && !i.Resolved:
+		if i.DeferredAt != nil {
+			return "todo started · deferred"
+		}
+		return "todo started"
 	case i.DeferredAt != nil:
 		return i.Kind + " deferred"
 	case i.Kind == "action" && i.Blocking:
@@ -810,7 +919,11 @@ func boardMetaLines(i *db.HeraBoardItem, width int) []boardLine {
 		if i.TriggerPending {
 			state = "later"
 		}
-		lines = append(lines, boardBodyLines(fmt.Sprintf("**Trigger (%s):** %s", state, t), width)...)
+		label := fmt.Sprintf("Trigger (%s)", state)
+		if i.StartedAt != nil {
+			label = "Trigger"
+		}
+		lines = append(lines, boardBodyLines(fmt.Sprintf("**%s:** %s", label, t), width)...)
 	}
 	if i.Command != "" {
 		lines = append(lines, boardLine{text: "  Step:", bold: true})
@@ -825,10 +938,20 @@ func (p *HeraPage) info(msg string) {
 	}
 }
 
-// completeBoardItem requests Done for the selected action/todo at its
+// completeBoardItem requests a work action for the selected item at its
 // visible revision. Pending items stay completable: Aaron
 // may finish deferred work early.
 func (p *HeraPage) completeBoardItem(i *db.HeraBoardItem, outcome string) {
+	if outcome == "start" && (i.Kind != "todo" || i.Resolved) {
+		uxlog.Log("[board] start skipped item=%d kind=%s: not an open todo", i.ID, i.Kind)
+		p.info("Start it applies to open todos")
+		return
+	}
+	if i.StartedAt != nil {
+		uxlog.Log("[board] work action skipped item=%d outcome=%s: todo already started", i.ID, outcome)
+		p.info("Todo already started. The coordinator will close it.")
+		return
+	}
 	if (i.Kind != "action" && i.Kind != "todo") || i.Resolved {
 		uxlog.Log("[board] complete skipped item=%d kind=%s: not an open action/todo", i.ID, i.Kind)
 		p.info("Done applies to open actions and todos")

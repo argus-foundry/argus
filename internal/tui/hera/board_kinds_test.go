@@ -3,6 +3,7 @@ package hera
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -63,12 +64,22 @@ func TestBoardRenderKindsAndMetadata(t *testing.T) {
 	testutil.Contains(t, strings.Join(rows, "\n"), "Trigger (later): after 1.42 ships")
 }
 
+func TestBoardRenderStartedTodo(t *testing.T) {
+	now := time.Now()
+	todo := &db.HeraBoardItem{ID: 2, Kind: "todo", StartedAt: &now, Trigger: "after release", TriggerPending: true}
+	b := &boardView{items: []*db.HeraBoardItem{todo}, expandedID: todo.ID}
+	_, rows := drawBoardRows(t, b, 80, 12)
+	testutil.Contains(t, strings.Join(rows, "\n"), "[todo started] #2")
+	testutil.Contains(t, strings.Join(rows, "\n"), "Trigger: after release")
+}
+
 func TestBoardClearCopyKeys(t *testing.T) {
 	press := func(p *HeraPage, r rune) { p.handleBoardKey(tcell.NewEventKey(tcell.KeyRune, r, 0), nil) }
 	type call struct {
 		ID      int64
 		Outcome string
 	}
+	now := time.Now()
 	for _, tc := range []struct {
 		name    string
 		item    *db.HeraBoardItem
@@ -79,6 +90,10 @@ func TestBoardClearCopyKeys(t *testing.T) {
 	}{
 		{"clear action", &db.HeraBoardItem{ID: 3, Kind: "action"}, 'x', &call{3, "done"}, "", false},
 		{"clear todo", &db.HeraBoardItem{ID: 2, Kind: "todo"}, 'x', &call{2, "done"}, "", false},
+		{"start todo", &db.HeraBoardItem{ID: 2, Kind: "todo"}, 's', &call{2, "start"}, "", false},
+		{"start action refused", &db.HeraBoardItem{ID: 3, Kind: "action"}, 's', nil, "Start it applies to open todos", false},
+		{"already started", &db.HeraBoardItem{ID: 2, Kind: "todo", StartedAt: &now}, 's', nil, "Todo already started", false},
+		{"coordinator closes started todo", &db.HeraBoardItem{ID: 2, Kind: "todo", StartedAt: &now}, 'x', nil, "The coordinator will close it", false},
 		{"clear deferred action", &db.HeraBoardItem{ID: 3, Kind: "action", TriggerPending: true}, 'x', &call{3, "done"}, "", false},
 		{"clear decision", &db.HeraBoardItem{ID: 1, Kind: "decision"}, 'x', nil, "", true},
 		{"clear fyi", &db.HeraBoardItem{ID: 5, Kind: "fyi"}, 'x', nil, "", true},

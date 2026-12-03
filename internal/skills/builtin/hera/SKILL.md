@@ -26,6 +26,8 @@ Use `decision` for a choice Aaron needs to make now, `fyi` for information, `act
 
 Use `kind=task` to track team-owned work at every stage, including Pending and Deferred. Keep `task.state` current, name the primary blocker when blocked, and link a role, plan node or PR when applicable. A Task stays quiet even if Aaron is the blocker. Post a separate Action or Decision when he needs to act. Use `hera_board_list(kind="task")` after reclaim or recycle to recover the full list. Check the effective state and evidence before releasing, and resolve Done after confirming the outcome and any tracked PR merge. Resolve Dropped with a note that names the reason or receiving owner and item. Settle or explicitly transfer open Actions, Todos and Tasks before normal sub-coordinator archive.
 
+Aaron can select **Start it** on a Todo. On the durable “Aaron said start todo #N” notice, check the Todo and existing work, carry out the approved work, and resolve it when settled. Use `hera_board_list(kind="todo")` and `started_at` to recover approved work.
+
 Board feedback includes COMMENT and DELETION annotations with quoted text and comments: address every annotation. DELETION is a suggestion, never an applied board edit; comment-only decisions remain open. Retrieve full shortened feedback at authenticated `GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id}` through the API proxy (master/device only, never a page session). This receipt route includes decision responses as well as FYIs and action/todo completion receipts. Keep settled follow-up reflected on the board.
 
 ## 1. When this applies (and when it does NOT)

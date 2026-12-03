@@ -41,3 +41,39 @@ func (sv *SettingsView) renderTasksRailDetail(screen tcell.Screen, x, y, w, h in
 		widget.DrawText(screen, x, y+i, w, line, style)
 	}
 }
+
+func (sv *SettingsView) cycleTaskBoardDisplay() {
+	values := [...]string{"on-demand", "expanded", "all"}
+	next := (sv.taskBoardDisplay + 1) % len(values)
+	if err := sv.database.SetConfigValue("ui.task_board_display", values[next]); err != nil {
+		sv.taskBoardError = "Could not save: " + err.Error()
+		uxlog.Log("[board] display preference failed: %v", err)
+		return
+	}
+	sv.taskBoardDisplay = taskBoardDisplayIndex(sv.database.Config().UI.TaskBoardDisplay)
+	sv.taskBoardError = ""
+	sv.rebuildRows()
+	uxlog.Log("[board] display preference=%s", values[sv.taskBoardDisplay])
+}
+
+func (sv *SettingsView) renderTaskBoardDisplay(screen tcell.Screen, x, y, w, h int) {
+	lines := []string{
+		"Task board display",
+		"",
+		"On demand — open it from the command palette.",
+		"Expanded view — show it below Git and Files.",
+		"Expanded and focus views — keep it visible in focus mode.",
+		"",
+		"Enter cycles the preference.",
+	}
+	if sv.taskBoardError != "" {
+		lines = append(lines, sv.taskBoardError)
+	}
+	for i, line := range lines[:min(h, len(lines))] {
+		style := theme.StyleDimmed
+		if i == 0 {
+			style = theme.StyleTitle
+		}
+		widget.DrawText(screen, x, y+i, w, line, style)
+	}
+}
