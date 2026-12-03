@@ -16,6 +16,11 @@ Decide SHALL honor an explicit Task launch focus with the owning coordinator, Ta
 - **THEN** Done and Dropped rows appear with readable outcomes and expandable notes
 - **AND** disabling Show finished hides them and leaves the queued response intact
 
+#### Scenario: Open a finished Task from the TUI
+
+- **WHEN** Aaron follows a board launch focused on a finished Task
+- **THEN** Decide retrieves finished Tasks for the owning coordinator, opens Tasks with Show finished enabled, and expands and focuses the selected row
+
 ## MODIFIED Requirements
 
 ### Requirement: Action and board todo parity in Decide

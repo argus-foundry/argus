@@ -197,3 +197,23 @@ test('a late history result stays within its coordinator scope', async ({ page }
   await expect(page.locator('#task-history')).toHaveText('No finished tasks.');
   expect(historyRoles).toEqual([1, 2]);
 });
+
+test('a finished Task launch enables scoped history and focuses the requested row', async ({ page }) => {
+  const { historyRoles } = await setup(page);
+  await page.locator('input[value="pilot"]').check();
+  await page.locator('#note-11').fill('Preserve this note.');
+
+  await page.goto(`${origin}/decide?role=1&focus=31#t=launch`);
+  const card = page.locator('#task-history #decision-31');
+  const toggle = page.getByRole('button', { name: 'Show finished' });
+  await expect(page.getByRole('tab', { name: 'Tasks, 4 open', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(card).toHaveClass(/focused/);
+  await expect(card.locator('summary')).toBeFocused();
+  await expect(card.locator('.task-detail')).toBeVisible();
+  await expect(card.locator('.task-detail')).toContainText('Parent owns story #12.');
+  await expect(page.locator('#tally')).toContainText('1 queued');
+  expect(historyRoles).toEqual([1]);
+  await page.getByRole('tab', { name: 'Decisions, 1 open' }).click();
+  await expect(page.locator('#note-11')).toHaveValue('Preserve this note.');
+});

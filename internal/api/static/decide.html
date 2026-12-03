@@ -603,14 +603,18 @@ globalThis.BoardDecisions = (() => {
     const {items,error}=taskHistory;
     region.replaceChildren(items?.length?taskGroup('Finished',items):el('p','subtle',error||(items?'No finished tasks.':'Loading finished tasks…')));
   }
+  async function readTaskHistory(role,openItems){
+    const board=await api(base(role)+'/decide-items?include_finished_tasks=true');
+    // A completion may arrive in history before the operator accepts the new open snapshot.
+    const openIDs=new Set(openItems.map(item=>item.id));
+    return board.items.filter(item=>item.kind==='task'&&item.resolved&&!openIDs.has(item.id));
+  }
   async function loadTaskHistory(role){
     const request={role};taskHistory=request;renderTaskHistory();
     try{
-      const board=await api(base(role)+'/decide-items?include_finished_tasks=true');
+      const items=await readTaskHistory(role,taskBoards.get(role));
       if(taskHistory!==request||finished||expired)return;
-      // A completion may arrive in history before the operator accepts the new open snapshot.
-      const openIDs=new Set(taskBoards.get(role).map(item=>item.id));
-      request.items=board.items.filter(item=>item.kind==='task'&&item.resolved&&!openIDs.has(item.id));
+      request.items=items;
     }catch{
       if(taskHistory!==request||finished||expired)return;
       request.error='Finished tasks unavailable. Toggle Show finished to retry.';
@@ -855,10 +859,20 @@ globalThis.BoardDecisions = (() => {
     else{let savedSession;try{savedSession=JSON.parse(sessionStorage.getItem(sessionKey));}catch{}session=savedSession?.session||'';selected=Number(savedSession?.initial_role_id)||0;}
     if(!session){expire();render();return;}
     const epoch=generation,next=await snapshot();if(finished||epoch!==generation)return;
+    const launchBoard=next.boards.find(board=>board.role===selected);
+    let launchHistory=null;
+    if(focus>0&&selected===Number(query.get('role'))&&launchBoard&&!next.unavailable.includes(selected)&&!launchBoard.items.some(item=>item.id===focus)){
+      try{
+        const items=await readTaskHistory(selected,launchBoard.items);
+        if(items.some(item=>item.id===focus))launchHistory={role:selected,items};
+      }catch(e){if(expired)throw e;}
+    }
+    if(finished||epoch!==generation)return;
     reconcile(next);const initial=Object.values(records).find(r=>r.role===selected&&r.item.id===focus&&!r.closed);
-    const counts=rowFor(selected),task=taskBoards.get(selected)?.find(item=>item.id===focus);
+    const counts=rowFor(selected),task=taskBoards.get(selected)?.find(item=>item.id===focus)||launchHistory?.items.find(item=>item.id===focus);
     tab=task?'task':(counts&&countOf(counts,'decision')?'decision':'')||initial?.item.kind||(counts&&L.TABS.find(k=>countOf(counts,k)))||'decision';
     if(task){focusedTask=task.id;expandedTasks.add(task.id);}
+    if(launchHistory){showFinished=true;taskHistory=launchHistory;}
     render();
     if(task){$(`task-summary-${focus}`)?.focus({preventScroll:true});$(`decision-${focus}`)?.scrollIntoView({block:'nearest'});}
     else if(initial&&initial.item.kind===tab){const n=document.getElementById(`decision-${focus}`);n?.classList.add('focused');n?.scrollIntoView();}
