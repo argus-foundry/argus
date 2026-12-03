@@ -1,6 +1,6 @@
 import {expect,Page} from '@playwright/test';
 import {resolve} from 'node:path';
-import { test, serveDecideShell } from './decide-stream-fixture';
+import { queueAction, test, serveDecideShell } from './decide-stream-fixture';
 
 const command='echo  "keep **literal**"\nOpen the Settings panel';
 
@@ -69,10 +69,10 @@ test('action and todo notes queue feedback without reducing open counts',async({
  await page.getByRole('tab',{name:'Todos, 1 open',exact:true}).click();
  await page.locator('#note-12').fill('Check release timing');
  await expect(page.locator('#tally')).toHaveText('2 queued · 1 board');
- await page.locator('#review').click();
+ await queueAction(page, 'review');
  await expect(page.locator('.receipt')).toHaveCount(2);
  await expect(page.locator('.receipt').first()).toContainText('Comment');
- await page.locator('#copy').click();
+ await queueAction(page, 'copy');
  const copied=await page.evaluate(()=>(globalThis as any).copiedStep);
  expect(copied).toContain('#11 Unlock the host\ncomment\nDraft a note for #ai-helpdesk');
  expect(copied).toContain('#12 Team follow-up\ncomment\nCheck release timing');
@@ -185,7 +185,7 @@ test('Start it carries the note and a started todo still accepts feedback',async
  await expect(page.locator('#decision-12 .state')).toHaveText('Started');
  await expect(page.getByRole('button',{name:'Done',exact:true})).toHaveCount(0);
  await page.locator('#note-12').fill('Check the first result with me');
- await page.locator('#submit-close').click();
+ await queueAction(page, 'submit-close');
  await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  await expect(page.locator('.confirmation')).toContainText('1 comments');
  await expect(page.locator('.confirmation')).toContainText('0 completions · 1 started');
@@ -209,10 +209,10 @@ test('action exact copy and todo dropped share the response queue on desktop and
  await expect(page.locator('#decision-12')).toContainText('Waiting for: after release');
  await page.locator('#note-12').fill('No longer needed');
  await page.getByRole('button',{name:'Dropped',exact:true}).click();
- await page.locator('#review').click();
+ await queueAction(page, 'review');
  await expect(page.locator('#main')).toContainText('Done');
  await expect(page.locator('#main')).toContainText('Dropped');
- await page.locator('#submit-close').click();
+ await queueAction(page, 'submit-close');
  await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  expect(sends.map(a=>({action:a.action,note:a.note}))).toEqual([{action:'done',note:'Host unlocked'},{action:'dropped',note:'No longer needed'}]);
  expect(sends.every(a=>a.action_id&&a.expected_updated_at&&!a.annotations)).toBe(true);
@@ -228,7 +228,7 @@ test('uncertain action completion stays frozen over reload and replays identical
  await page.reload();
  await expect(page.locator('#note-11')).toBeDisabled();
  await expect(page.getByRole('button',{name:'Done',exact:true})).toBeDisabled();
- state.setFailure(false);await page.locator('#submit-close').click();
+ state.setFailure(false);await queueAction(page, 'submit-close');
  await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  expect(state.sends).toHaveLength(2);expect(state.sends[1]).toEqual(state.sends[0]);
 });

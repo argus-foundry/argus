@@ -277,6 +277,7 @@ textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3
 .queue .actions { grid-column: 2; grid-row: 1 / span 2; gap: 6px; flex-wrap: nowrap; }
 .queue .btn.primary { min-width: 120px; }
 .queue .btn .kbd { background: transparent; border-color: currentColor; color: inherit; opacity: .7; height: 16px; font-size: 10px; }
+#queue-more, #queue-empty { display: none; }
 #copy-fallback { grid-column: 1 / -1; font: 12px/1.5 var(--mono); min-height: 10rem; }
 
 /* Annotations */
@@ -368,6 +369,21 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
   .keys { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
+  .queue { padding: 6px 12px max(6px, env(safe-area-inset-bottom, 0px)); }
+  .queue-inner { padding-inline: 0; }
+  .queue .actions { flex-wrap: nowrap; }
+  .queue .btn { min-height: 44px; }
+  .queue-status:empty { display: none; }
+  #summary { margin: 0; color: var(--muted); }
+  #queue-empty { display: block; }
+  #queue-more { display: inline-flex; min-width: 44px; font-size: 22px; -webkit-tap-highlight-color: transparent; }
+  #queue-sheet { position: fixed; inset: auto 0 0; margin: auto 0 0; width: 100%; max-width: none; max-height: 80dvh; padding: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: #100e1e; }
+  .queue-sheet-content { display: grid; gap: 10px; padding: 14px 12px max(14px, env(safe-area-inset-bottom, 0px)); }
+  #queue-sheet-actions { display: grid; gap: 6px; }
+  #queue-sheet .btn { justify-content: flex-start; min-height: 44px; }
+  #queue-sheet #copy { background: rgba(255,255,255,.05); border-color: var(--line-strong); color: var(--ink); }
+  #queue-sheet #copy:hover { background: var(--hover); }
+  #queue-sheet #queued-description { margin: 0; font-size: 12.5px; }
   body:has(.decide-progress:not([hidden])) { --bar-h: 88px; }
   .bar:has(.decide-progress:not([hidden])) { background: #0c0b16; }
   body:has(.decide-progress:not([hidden])) .toolbar { position: sticky; top: 0; background: #0c0b16; }
@@ -403,7 +419,8 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 </nav>
 <div class="bar-tools"><button class="btn ghost icon-btn help-trigger" id="help-open" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-keys="?">?</button></div></div></header>
 <div class="page-layout" id="board-scroll"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
-<footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button></div><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
+<footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions" id="queue-actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button><button class="btn" id="queue-more" type="button" aria-label="More queue actions" aria-haspopup="dialog" aria-controls="queue-sheet" aria-expanded="false" hidden>⋯</button></div><p id="queue-empty" hidden>Nothing queued</p><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
+<dialog id="queue-sheet" aria-label="Queue actions" aria-describedby="queued-description"><div class="queue-sheet-content"><div id="queue-sheet-actions"></div></div></dialog>
 <dialog id="drawer"><div class="drawer-head"><h2>Coordinators</h2><button class="btn" id="drawer-close">Close</button></div><nav id="phone-nav" aria-label="Choose coordinator"></nav></dialog>
 <div id="selection-toolbar" role="toolbar" aria-label="Annotate selected text" hidden></div><dialog id="annotation-sheet" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">Annotations</h2><button class="btn" id="sheet-close">Close</button></div><div id="sheet-content"></div></dialog>
 <dialog id="shortcuts" aria-labelledby="shortcuts-title"><div class="sheet-head"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button class="btn ghost" id="shortcuts-close">Close</button></div><div class="keys">
@@ -577,6 +594,8 @@ globalThis.BoardDecisions = (() => {
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn,cls='btn')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
   const phoneLayout=matchMedia('(max-width: 850px)');
+  const compactQueue=matchMedia('(max-width: 600px)');
+  const queueMore=$('queue-more'),queueSheet=$('queue-sheet');
   const boardScroller=()=>phoneLayout.matches?$('board-scroll'):document.scrollingElement;
   const fmt=(tag,cls,text,localPaths)=>{const n=el(tag,cls);L.inline(n,String(text||''),document,localPaths);return n;};
   const pathText=(tag,text)=>{const n=el(tag);if(globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(n,text);else n.textContent=text||'';return n;};
@@ -758,9 +777,16 @@ globalThis.BoardDecisions = (() => {
     $('review').disabled=busy||answering;
     $('copy').disabled=answering;
     $('submit-close').disabled=$('submit').disabled;
-    $('submit').querySelector('.label').textContent=busy?'Sending…':'Submit';
+    const compact=compactQueue.matches,empty=!q.length;
+    $('submit').querySelector('.label').textContent=busy?'Sending…':compact?`Submit (${q.length})`:'Submit';
     $('submit-close').querySelector('.label').textContent=busy?'Sending…':'Submit & close';
     $('queued-description').textContent=q.some(r=>r.changed&&!r.draft.sent)?'Review changed items before submitting.':invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
+    $('submit').hidden=compact&&empty;
+    $('queue-empty').hidden=!compact||!empty;
+    $('queue-actions').hidden=compact&&empty;
+    queueMore.hidden=!compact||empty;
+    queueMore.disabled=answering;
+    if(queueMore.hidden)closeQueueSheet();
   }
   const total=row=>(row.decisions||0)+(row.fyis||0)+(row.actions||0)+(row.todos||0);
   const firstBoard=()=>rows.find(row=>total(row)>0)||rows.find(row=>row.deferred>0)||rows.find(row=>row.tasks>0);
@@ -1408,8 +1434,41 @@ globalThis.BoardDecisions = (() => {
   $('main').addEventListener('input',clearNotice);
   $('main').addEventListener('change',clearNotice);
   $('main').addEventListener('click',e=>{if(e.target.closest('.fyi-actions button,.options input,.clear,.annotation-card button')&&!busy)clearNotice();},true);
-  $('review').onclick=()=>{screen='review';render();};$('submit').onclick=()=>submit(false);$('submit-close').onclick=()=>submit(true);$('refresh').onclick=()=>location.reload();
+  function layoutQueue(){
+    if(finished)return;
+    const description=$('queued-description'),summary=$('summary');
+    const copy=$('copy'),review=$('review'),submitClose=$('submit-close');
+    if(compactQueue.matches){
+      $('queue-sheet-actions').append(review,copy,submitClose);
+      queueSheet.querySelector('.queue-sheet-content').append(description);
+      $('main').before(summary);
+    }else{
+      $('queue-actions').prepend(copy,review,submitClose);
+      $('queue').querySelector('.queue-status').append(description,summary);
+    }
+    update();
+  }
+  function closeQueueSheet(){
+    if(!queueSheet.open)return;
+    queueSheet.close();
+    queueMore.setAttribute('aria-expanded','false');
+    (queueMore.hidden?$('main'):queueMore).focus({preventScroll:true});
+  }
+  queueMore.onclick=()=>{
+    queueSheet.showModal();
+    queueMore.setAttribute('aria-expanded','true');
+    $('queue-sheet-actions').querySelector('button:not(:disabled)')?.focus();
+  };
+  queueSheet.addEventListener('click',e=>{if(e.target===queueSheet)closeQueueSheet();});
+  queueSheet.addEventListener('cancel',e=>{e.preventDefault();closeQueueSheet();});
+  compactQueue.addEventListener('change',layoutQueue);
+  if(compactQueue.matches)layoutQueue();
+  $('review').onclick=()=>{closeQueueSheet();screen='review';render();};
+  $('submit').onclick=()=>submit(false);
+  $('submit-close').onclick=()=>{closeQueueSheet();submit(true);};
+  $('refresh').onclick=()=>location.reload();
   $('copy').onclick=async()=>{
+    closeQueueSheet();
     const text=queued().map(r=>`${labelFor(r.role)}\n#${r.item.id} ${r.item.subject}\n${r.draft.choice||r.draft.action}\n${r.draft.action==='dismiss'?'':r.draft.note}\n${anns(r).map(a=>`${a.type==='DELETION'?'Delete suggestion':'Comment'}: ${a.quote}\n${a.comment}`).join('\n')}`).join('\n\n');
     try{await navigator.clipboard.writeText(text);if(!finished)$('summary').textContent='Responses copied.';}catch{if(finished)return;$('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();}
   };
@@ -1731,7 +1790,7 @@ globalThis.BoardDecisions = (() => {
   help.addEventListener('click',e=>{if(e.target===help)help.close();});
   document.addEventListener('keydown',e=>{
     if(e.defaultPrevented||e.isComposing||finished)return;
-    if($('drawer').open||sheet.open||document.querySelector('.local-path-copy[open]'))return;
+    if($('drawer').open||sheet.open||queueSheet.open||document.querySelector('.local-path-copy[open]'))return;
     if(e.key==='?'&&!L.editable(e.target)){e.preventDefault();help.open?help.close():help.showModal();return;}
     if(help.open)return;
     const mod=e.metaKey||e.ctrlKey;

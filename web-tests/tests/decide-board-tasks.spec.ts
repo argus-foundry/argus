@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { signalBoardChange, test } from './decide-stream-fixture';
+import { queueAction, signalBoardChange, test } from './decide-stream-fixture';
 
 const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
 const origin = 'http://decide.test';
@@ -119,7 +119,7 @@ test('task launch takes focus on a mixed board and preserves the queued human dr
   await page.reload();
   await expect(tasksTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#tally')).toContainText('1 queued');
-  await page.getByRole('button', { name: 'Review queued' }).click();
+  await queueAction(page, 'review');
   await expect(page.locator('#main .receipt')).toHaveCount(1);
   await expect(page.locator('#main .receipt')).toContainText('Start with two stores.');
   await page.getByRole('button', { name: 'Keep reviewing boards' }).click();
@@ -131,7 +131,7 @@ test('task launch takes focus on a mixed board and preserves the queued human dr
   await expect(tasksTab).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Show finished' })).toBeFocused();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.locator('#submit').click();
   await expect.poll(() => submissions).toEqual([{ item_id: 11, expected_updated_at: 'r1', action: 'answer', choice: 'pilot', note: 'Start with two stores.' }]);
   await expect(page.locator('.submit-note')).toContainText('Answers sent to Argus');
 });

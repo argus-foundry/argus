@@ -49,3 +49,16 @@ export async function signalBoardChange(page: Page) {
   await page.waitForFunction(() => typeof (window as any).signalBoardChange === 'function');
   await page.evaluate(() => (window as any).signalBoardChange());
 }
+
+export async function queueAction(page: Page, action: 'review' | 'copy' | 'submit-close') {
+  const compact = await page.evaluate(() => matchMedia('(max-width: 600px)').matches);
+  const touch = test.info().project.use.hasTouch;
+  if (compact) {
+    const more = page.getByRole('button', { name: 'More queue actions' });
+    if (touch) await more.tap();
+    else await more.click();
+  }
+  const button = page.locator('#' + action);
+  if (touch) await button.tap();
+  else await button.click();
+}

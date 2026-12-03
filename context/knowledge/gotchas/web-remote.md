@@ -358,6 +358,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Keep the phone Decide submit bar outside the board scroll area.** A sticky footer over the document can intercept a tap even after the browser scrolls a choice into the viewport. Board navigation and live updates must use the same scroll container as the cards.
 
+- **Let the phone board flex to the footer's rendered height.** The queue can switch between a single line and a row of touch targets while the board remains open. A fixed inset can cover options or waste space.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
 - **Keep the Tasks column in the same count grid as the other kinds.** The rail and drawer derive their segment widths from all visible boards. Phone swipes traverse adjacent tabs without wrapping. Keyboard tab cycling uses the existing count-aware navigation.
