@@ -252,7 +252,7 @@ func (p *HeraPage) ClosedBoardAttention() int {
 	return n
 }
 
-func (b *boardView) hint(keys *keymap.Keymap, focused bool) string {
+func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 	label := func(act keymap.Action) string {
 		binding, _ := keys.BindingFor(keymap.CtxHeraBoard, act)
 		if binding.String() == "left" {
@@ -264,21 +264,45 @@ func (b *boardView) hint(keys *keymap.Keymap, focused bool) string {
 		return binding.String()
 	}
 	if !focused {
-		return "⌘→ open board · " + label(keymap.ActBoardToggle) + " plan"
+		return []string{"⌘→ open board", label(keymap.ActBoardToggle) + " plan"}
 	}
-	start := fmt.Sprintf("%s/%s tabs · %s/%s move · ⏎ expand · %s reply",
-		label(keymap.ActBoardTabPrev), label(keymap.ActBoardTabNext), label(keymap.ActBoardDown), label(keymap.ActBoardUp), label(keymap.ActBoardReply))
-	end := fmt.Sprintf(" · %s decide · %s plan · ctrl+q back", label(keymap.ActBoardDecide), label(keymap.ActBoardToggle))
+	hints := []string{
+		label(keymap.ActBoardTabPrev) + "/" + label(keymap.ActBoardTabNext) + " tabs",
+		label(keymap.ActBoardDown) + "/" + label(keymap.ActBoardUp) + " move",
+		"⏎ expand",
+		label(keymap.ActBoardReply) + " reply",
+	}
 	if b.isTasksTab() {
 		verb := "show finished"
 		if b.showFinished {
 			verb = "hide finished"
 		}
-		return start + " · " + label(keymap.ActBoardShowFinished) + " " + verb + end
+		hints = append(hints, label(keymap.ActBoardShowFinished)+" "+verb)
+	} else {
+		hints = append(hints,
+			label(keymap.ActBoardDismiss)+" clear",
+			label(keymap.ActBoardCopy)+" copy",
+			label(keymap.ActBoardDefer)+" defer",
+			label(keymap.ActBoardShowDeferred)+" deferred",
+		)
 	}
-	return start + fmt.Sprintf(" · %s clear · %s copy · %s defer · %s deferred",
-		label(keymap.ActBoardDismiss), label(keymap.ActBoardCopy),
-		label(keymap.ActBoardDefer), label(keymap.ActBoardShowDeferred)) + end
+	return append(hints, label(keymap.ActBoardDecide)+" decide", label(keymap.ActBoardToggle)+" plan", "ctrl+q back")
+}
+
+func drawBoardHints(screen tcell.Screen, x, y, width int, hints []string) {
+	style := boardStyle.Foreground(theme.ColorBoardMuted)
+	for i, hint := range hints {
+		if i > 0 {
+			hint = " · " + hint
+		}
+		cells := uniseg.StringWidth(hint)
+		if cells > width {
+			break
+		}
+		screen.PutStrStyled(x, y, hint, style)
+		x += cells
+		width -= cells
+	}
 }
 
 type boardLine struct {
@@ -486,13 +510,13 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		return
 	}
 	// Reserve the footer before layout and scrolling, including empty boards.
-	hintText := "←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide"
+	hints := []string{"←/→ tabs", "↑/↓ move", "Enter expand"}
 	if focused && b.decideKey != "" {
-		hintText = b.decideKey + " decide · ←/→ tabs · ↑/↓ move · ⏎ expand"
+		hints = []string{b.decideKey + " decide", "←/→ tabs", "↑/↓ move", "⏎ expand"}
 	}
 	startKey := b.startKey
 	if keys != nil {
-		hintText = b.hint(keys, focused)
+		hints = b.hints(keys, focused)
 		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok {
 			startKey = binding.String()
 		}
@@ -501,24 +525,23 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		if b.showFinished {
 			verb = "hide finished"
 		}
-		hintText = b.finishedKey + " " + verb + " · " + hintText
+		hints = append([]string{b.finishedKey + " " + verb}, hints...)
 	} else if focused && b.deferredKey != "" && !b.isTasksTab() {
-		hintText = b.deferredKey + " deferred · " + hintText
+		hints = append([]string{b.deferredKey + " deferred"}, hints...)
 	}
 	if focused && startKey != "" && todoCanStart(b.selected()) {
-		hintText = startKey + " Start it · " + hintText
+		hints = append([]string{startKey + " Start it"}, hints...)
 	}
 	if item := b.selected(); keys != nil && focused && item != nil && item.ResidentApproval {
 		if item.ApprovalState != "" && item.ApprovalState != db.ApprovalPending {
-			hintText = approvalStatusLine(item) + " · ⏎ expand · PgUp/PgDn scroll"
+			hints = []string{approvalStatusLine(item), "⏎ expand", "PgUp/PgDn scroll"}
 		} else {
 			reply, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardReply)
 			dismiss, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDismiss)
-			hintText = fmt.Sprintf("%s approve once · %s deny · ⏎ expand · PgUp/PgDn scroll", reply.String(), dismiss.String())
+			hints = []string{reply.String() + " approve once", dismiss.String() + " deny", "⏎ expand", "PgUp/PgDn scroll"}
 		}
 	}
-	hint := runewidth.Truncate(hintText, inner.W, "")
-	widget.DrawText(screen, inner.X, inner.Y+inner.H-1, inner.W, hint, boardStyle.Foreground(theme.ColorBoardMuted))
+	drawBoardHints(screen, inner.X, inner.Y+inner.H-1, inner.W, hints)
 	inner.H--
 	if inner.H == 0 {
 		b.offset = 0

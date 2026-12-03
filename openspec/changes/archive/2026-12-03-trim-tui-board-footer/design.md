@@ -1,0 +1,16 @@
+## Context
+
+The shared board renderer truncates a preformatted footer to the interior width. The task board fallback includes a palette context label.
+
+## Goals / non-goals
+
+- Display whole hints in both focused and unfocused board footers.
+- Preserve the app-wide command palette and the direct board shortcut to Decide.
+
+## Decisions
+
+Compose the footer from ordered, complete hints. Measure each addition in terminal cells, counting the separator, and stop at the first hint that does not fit.
+
+## Risks / trade-offs
+
+Some controls fall off the footer as the pane narrows. Help continues to list their bindings.
