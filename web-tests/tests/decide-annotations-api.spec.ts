@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { queueAction } from './decide-stream-fixture';
 const headers={Authorization:'Bearer test-token'};
 
 test('a committed PR observation reaches the open Tasks tab', async ({ page, request }) => {
@@ -53,7 +54,7 @@ test('real mixed submit accepts unchanged FYIs across two coordinators and retri
   const item=changed[n];await expect(page.locator('#note-'+item.id)).toHaveValue('Feedback '+item.id);
   await page.locator('#decision-'+item.id).getByRole('button',{name:'Comment',exact:true}).click();
  }
- await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
+ await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  expect(posts).toHaveLength(4);
  expect(posts.slice(2).flat().map(a=>a.item_id)).toEqual(changed.map(i=>i.id));
  for(let n=0;n<boards.length;n++){
@@ -79,5 +80,5 @@ test('real isolated API validates browser anchors, retains full receipts and lea
  await card.locator('[data-field="body"]').focus();await page.keyboard.press('Enter');await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();const firstResponse=page.waitForResponse(r=>r.url().endsWith('/answers')&&r.request().method()==='POST');await page.locator('#submit').click();const response=await firstResponse;expect(response.status()).toBe(200);const result=(await response.json()).results[0];expect(result.outcome).toBe('commented');await expect(card).toBeVisible();await expect(page.locator('.submit-note')).toContainText('Answers sent to Argus');await expect(page.locator('.receipt')).toHaveCount(0);
  const receipt=await (await request.get(base+'/fyi-actions/'+result.action_id,{headers})).json();expect(receipt.annotations[0].quote).toBe('Hello bold 😀\nFirst bullet\nNested detail');expect(receipt.annotations[0].type).toBe('DELETION');expect(receipt.annotations[0].start_offset).toBe(0);expect(receipt.item.resolved).toBe(false);
  const replay=await request.post(base+'/answers',{headers,data:response.request().postDataJSON()});expect((await replay.json()).results[0].outcome).toBe('commented');
- await card.locator('input[value="a"]').click();await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');const remaining=await (await request.get(base+'/decide-items',{headers})).json();expect(remaining.items.some((i:any)=>i.id===item.id)).toBe(false);
+ await card.locator('input[value="a"]').click();await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');const remaining=await (await request.get(base+'/decide-items',{headers})).json();expect(remaining.items.some((i:any)=>i.id===item.id)).toBe(false);
 });

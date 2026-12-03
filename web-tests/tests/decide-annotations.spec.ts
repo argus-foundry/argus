@@ -1,5 +1,5 @@
 import {expect,Page} from '@playwright/test';
-import { test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
+import { queueAction, test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -32,21 +32,21 @@ test('cross-node comment, overlapping delete, independent removal and phone shee
 });
 test('annotation-only Submit keeps page and decision open, clears drafts and shows receipt',async({page})=>{
  const sends=await setup(page);await select(page,0,20);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();
- await page.getByRole('button',{name:'Submit',exact:true}).click();await expect(page.locator('.submit-note')).toContainText('Answers sent to Argus');await expect(page.locator('.receipt')).toHaveCount(0);await expect(page.locator('#decision-11')).toBeVisible();await expect(page.locator('#tally')).toContainText('0 queued');
+ await page.locator('#submit').click();await expect(page.locator('.submit-note')).toContainText('Answers sent to Argus');await expect(page.locator('.receipt')).toHaveCount(0);await expect(page.locator('#decision-11')).toBeVisible();await expect(page.locator('#tally')).toContainText('0 queued');
  expect(sends[0].action).toBe('comment');expect(sends[0].choice).toBe('');expect(sends[0].annotations[0].type).toBe('DELETION');expect(sends[0].annotations[0].selected_text_hash).toBe(createHash('sha256').update('Hello bold and plain').digest('hex'));expect(await page.evaluate(()=>(globalThis as any).attemptedClose)).toBeUndefined();
- await page.locator('input[value="a"]').click();await page.getByRole('button',{name:'Submit',exact:true}).click();await expect(page.locator('#decision-11')).toHaveCount(0);await expect(page.getByRole('tab',{name:'Decisions, 0 open'})).toBeVisible();
+ await page.locator('input[value="a"]').click();await page.locator('#submit').click();await expect(page.locator('#decision-11')).toHaveCount(0);await expect(page.getByRole('tab',{name:'Decisions, 0 open'})).toBeVisible();
 });
 test('Submit & close shares annotated payload path and confirms all accepted actions',async({page})=>{
- const sends=await setup(page);await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await page.getByRole('button',{name:'Submit & close',exact:true}).click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(sends[0].annotations).toHaveLength(1);expect(await page.evaluate(()=>(globalThis as any).attemptedClose)).toBe(true);
+ const sends=await setup(page);await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(sends[0].annotations).toHaveLength(1);expect(await page.evaluate(()=>(globalThis as any).attemptedClose)).toBe(true);
 });
 
 test('cross-paragraph range, keyboard fallback, option isolation and native links',async({page})=>{
  const sends=await setup(page);await page.locator('[data-field="body"]').focus();await page.keyboard.press('Enter');await expect(page.locator('#selection-toolbar button').first()).toBeFocused();await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();
- await page.getByRole('button',{name:'Submit',exact:true}).click();await expect(page.locator('.submit-note')).toContainText('Answers sent to Argus');await expect(page.locator('.receipt')).toHaveCount(0);
+ await page.locator('#submit').click();await expect(page.locator('.submit-note')).toContainText('Answers sent to Argus');await expect(page.locator('.receipt')).toHaveCount(0);
  expect(sends[0].annotations[0].selected_text_hash).toBe(createHash('sha256').update('Hello bold and plain text.\nFirst bullet\nNested detail https://example.com').digest('hex'));
  await expect(page.locator('#note-11')).toBeEnabled();
  await page.locator('[data-field="options.a.summary"]').evaluate(field=>{const r=document.createRange();r.selectNodeContents(field);getSelection()!.removeAllRanges();getSelection()!.addRange(r);field.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));});await expect(page.locator('#selection-toolbar')).toBeVisible();await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await expect(page.locator('input:checked')).toHaveCount(0);
- await page.getByRole('button',{name:'Submit',exact:true}).click();await expect.poll(()=>sends.length).toBe(2);expect(sends[1].annotations[0].start_path).toBe('options.a.summary');
+ await page.locator('#submit').click();await expect.poll(()=>sends.length).toBe(2);expect(sends[1].annotations[0].start_path).toBe('options.a.summary');
  const link=page.locator('[data-field="body"] a');await page.route('https://example.com/',r=>r.fulfill({body:'Linked page'}));const popup=page.waitForEvent('popup');await link.click();await (await popup).close();
 });
 test('comment edit preserves ID and limits retain composer text; remove last annotation unqueues',async({page})=>{
@@ -59,7 +59,7 @@ test('comment edit preserves ID and limits retain composer text; remove last ann
 test('annotated uncertain payload is frozen across reload and either submit control retries exactly',async({page})=>{
  await setup(page);let calls:any[]=[];let fail=true;await page.route('**/board/answers',async route=>{const a=route.request().postDataJSON().answers;calls.push(a);if(fail)return route.abort();return route.fulfill({json:{results:a.map((v:any)=>({item_id:v.item_id,action_id:v.action_id,outcome:'commented'}))}});});
  await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await page.locator('#submit').click();await expect(page.locator('.submit-note')).toContainText('0 sent · 1 needs another look');await expect(page.getByRole('button',{name:'Clear queued response',exact:true})).toBeDisabled();
- await page.reload();await expect(page.locator('#note-11')).toBeDisabled();await page.locator('#decision-11 .annotation-trigger').click();await expect(panel(page).getByRole('button',{name:'Remove'})).toBeDisabled();if(page.viewportSize()!.width<851)await page.locator('#sheet-close').click();fail=false;await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(calls).toHaveLength(2);expect(calls[1]).toEqual(calls[0]);
+ await page.reload();await expect(page.locator('#note-11')).toBeDisabled();await page.locator('#decision-11 .annotation-trigger').click();await expect(panel(page).getByRole('button',{name:'Remove'})).toBeDisabled();if(page.viewportSize()!.width<851)await page.locator('#sheet-close').click();fail=false;await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(calls).toHaveLength(2);expect(calls[1]).toEqual(calls[0]);
 });
 test('revision conflicts retain recoverable stale annotations and block resubmission',async({page})=>{
  await setup(page);const revised={id:11,kind:'decision',updated_at:'new-revision',subject:'Revised',body:'Changed text'};await page.route('**/board/answers',route=>{const a=route.request().postDataJSON().answers[0];return route.fulfill({json:{results:[{item_id:a.item_id,action_id:a.action_id,outcome:'conflict',item:revised}]}});});await page.route('**/decide-items*',route=>route.fulfill({json:{items:[revised]}}));
@@ -110,7 +110,7 @@ test('an FYI note remains queued when the last annotation is removed',async({pag
 
 test('FYI annotations convert dismiss visibly and plain decision comments retain open semantics',async({page})=>{
  const sends=await setup(page,{kind:'fyi',structured:null});await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await page.locator('#decision-11').getByRole('button',{name:'Dismiss',exact:true}).click();await expect(page.locator('#decision-11 .fold-answer')).toContainText('Comment and dismiss');
- let action:any;await page.route('**/board/fyi-actions',route=>{action=route.request().postDataJSON().actions[0];return route.fulfill({json:{results:[{item_id:action.item_id,action_id:action.action_id,outcome:'resolved'}]}});});await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(action.annotations).toHaveLength(1);expect(action.action).toBe('comment_and_dismiss');
+ let action:any;await page.route('**/board/fyi-actions',route=>{action=route.request().postDataJSON().actions[0];return route.fulfill({json:{results:[{item_id:action.item_id,action_id:action.action_id,outcome:'resolved'}]}});});await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');expect(action.annotations).toHaveLength(1);expect(action.action).toBe('comment_and_dismiss');
  await setup(page,{structured:null});await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Delete',exact:true}).click();await page.locator('#note-11').fill('General feedback, keep this open');const response=page.waitForResponse(r=>r.url().endsWith('/answers'));await page.locator('#submit').click();const payload=(await response).request().postDataJSON().answers[0];expect(payload.action).toBe('comment');expect(payload.choice).toBe('');await expect(page.locator('#decision-11')).toBeVisible();expect(sends).toHaveLength(0);
 });
 
@@ -137,5 +137,5 @@ test('touch selection settles into the toolbar without switching tabs or stealin
 test('closed annotation feedback stays recoverable with exact quote and comment',async({page})=>{
  await setup(page);await select(page,0,5);await page.locator('#selection-toolbar').getByRole('button',{name:'Comment',exact:true}).click();await panel(page).getByRole('textbox',{name:'Comment',exact:true}).fill('Keep this range note');await panel(page).getByRole('button',{name:'Save comment'}).click();if(page.viewportSize()!.width<851)await page.locator('#sheet-close').click();
  await page.route('**/board/answers',route=>{const a=route.request().postDataJSON().answers[0];return route.fulfill({json:{results:[{item_id:11,action_id:a.action_id,outcome:'invalid',item:{id:11,kind:'decision',resolved:true}}]}});});
- await page.locator('#submit-close').click();await expect(page.locator('summary')).toContainText('1 unsent note');await expect(page.locator('.unsent-recovery')).not.toHaveAttribute('open','');await expect(page.locator('#submit')).toBeDisabled();await page.locator('summary').click();await expect(page.locator('.recovery-body')).toContainText('Hello');await expect(page.locator('.recovery-body')).toContainText('Keep this range note');await page.reload();await page.locator('summary').click();await expect(page.locator('.recovery-body')).toContainText('Keep this range note');
+ await queueAction(page, 'submit-close');await expect(page.locator('summary')).toContainText('1 unsent note');await expect(page.locator('.unsent-recovery')).not.toHaveAttribute('open','');await expect(page.locator('#submit')).toBeDisabled();await page.locator('summary').click();await expect(page.locator('.recovery-body')).toContainText('Hello');await expect(page.locator('.recovery-body')).toContainText('Keep this range note');await page.reload();await page.locator('summary').click();await expect(page.locator('.recovery-body')).toContainText('Keep this range note');
 });

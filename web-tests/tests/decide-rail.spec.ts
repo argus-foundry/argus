@@ -1,5 +1,5 @@
 import {expect,Page} from '@playwright/test';
-import { test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
+import { queueAction, test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
@@ -194,11 +194,11 @@ test('phone drawer traps focus, restores trigger and preserves queued decisions 
  await expect(page.locator('#drawer')).not.toBeVisible();
  await page.getByRole('tab',{name:'FYIs, 1 open'}).click();await page.locator('#note-22').fill('Thanks');
  await expect(page.locator('#tally')).toContainText('2 queued');
- await page.getByRole('button',{name:'Review queued',exact:true}).click();
+ await queueAction(page, 'review');
  await expect(page.locator('#main')).toContainText('Parent / coord');await expect(page.locator('#main')).toContainText('Child / coord');
  await expect(page.locator('#main')).toContainText('Thanks');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await page.getByRole('button',{name:'Submit & close',exact:true}).click();
+ await queueAction(page, 'submit-close');
  await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  await expect(page.locator('main')).toContainText('1 answers · 1 comments · 0 dismissals');
  await expect(page.getByRole('link',{name:'Return to Argus'})).toHaveAttribute('href','/');
@@ -209,13 +209,13 @@ test('network uncertainty survives reload with stable ID and immutable payload; 
  await page.locator('#decision-11 input[value=a]').click();await expect(page.locator('body')).not.toHaveAttribute('data-answering','');
  await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.locator('#note-22').fill('Do this once');
- await page.getByRole('button',{name:'Submit & close',exact:true}).click();await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
+ await queueAction(page, 'submit-close');await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
  await expect(page.locator('#confirmed')).toHaveCount(0);
  const first=sends.find(s=>s.path.endsWith('/fyi-actions')).body.actions[0];
  await page.reload();await expect(page.locator('#main h1')).toHaveText('Parent');
  await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await expect(page.locator('#note-22')).toBeDisabled();
- await page.getByRole('button',{name:'Submit & close',exact:true}).click();
+ await queueAction(page, 'submit-close');
  await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  await expect(page.locator('main')).toContainText('1 answers · 1 comments · 0 dismissals');
  expect(sends.filter(s=>s.path.endsWith('/answers'))).toHaveLength(1);
@@ -227,7 +227,7 @@ for(const mode of ['hidden','missing'])test(`${mode} board result prevents full 
  const sends=await rail(page,{hidden:mode==='hidden',omitResult:mode==='missing'});await page.goto(origin+'/decide#t=launch');
  await page.locator('#decision-11 input[value=a]').click();await expect(page.locator('body')).not.toHaveAttribute('data-answering','');
  await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
- await page.getByRole('button',{name:'Dismiss',exact:true}).click();await page.getByRole('button',{name:'Submit & close',exact:true}).click();
+ await page.getByRole('button',{name:'Dismiss',exact:true}).click();await queueAction(page, 'submit-close');
  await expect(page.locator('#main h1')).toHaveText('Child');
  await expect(page.locator('.submit-note')).toContainText('1 sent · 1 needs another look');
  await expect(page.locator('#tally')).toContainText(mode==='hidden'?'0 queued':'1 queued');
@@ -282,7 +282,7 @@ test('accepted comment stays open and is cleared when another FYI action fails',
  await page.route('**/roles/2/board/fyi-actions',route=>{const {actions}=route.request().postDataJSON();return route.fulfill({json:{results:actions.map((a:any)=>({action_id:a.action_id,item_id:a.item_id,outcome:a.item_id===22?'commented':'invalid'}))}});});
  await page.goto(origin+'/decide#t=launch');await expect(page.locator('#decision-11')).toBeVisible();await page.locator('#main').focus();await page.keyboard.press('Control+ArrowDown');await page.keyboard.press('Control+ArrowRight');
  await page.locator('#note-22').fill('Accepted once');
- await page.locator('#decision-23').getByRole('button',{name:'Dismiss',exact:true}).click();await page.getByRole('button',{name:'Submit & close',exact:true}).click();
+ await page.locator('#decision-23').getByRole('button',{name:'Dismiss',exact:true}).click();await queueAction(page, 'submit-close');
  await expect(page.locator('#tally')).toContainText('1 queued');await expect(page.locator('#main')).not.toContainText('Accepted once');
  await expect(page.locator('#decision-22')).toContainText('Comment sent · still open');await expect(page.locator('#note-22')).toHaveValue('');
  await expect(page.locator('#decision-22 button[aria-pressed=true]')).toHaveCount(0);
@@ -305,7 +305,7 @@ test('live updates retain removed-board drafts as unavailable',async({page})=>{
  await expect(page.locator('#tally')).toContainText('1 queued');
  removed=true;await signalBoardChange(page);
  await expect(page.locator('#decision-22')).toHaveCount(0);
- await page.getByRole('button',{name:'Review queued',exact:true}).click();
+ await page.locator('#main').press('v');
  await expect(page.locator('summary')).toContainText('1 unsent note, its item is unavailable');await page.locator('summary').click();await expect(page.locator('.unsent-recovery')).toContainText('Keep across refresh');
  await expect(page.locator('#tally')).toContainText('0 queued');
 });
@@ -316,7 +316,7 @@ test('FYI-only initial selection and explicit focus select FYIs; required commen
  await page.getByRole('button',{name:'Comment',exact:true}).click();await expect(page.locator('#submit')).toBeDisabled();
  await page.locator('#main').focus();await page.keyboard.press('Control+ArrowUp');await page.keyboard.press('Control+ArrowLeft');
  await expect(page.locator('#decision-11')).toBeVisible();await expect(page.locator('#submit')).toBeDisabled();
- await page.getByRole('button',{name:'Review queued',exact:true}).click();await expect(page.locator('#main')).toContainText('Required note missing');
+ await queueAction(page, 'review');await expect(page.locator('#main')).toContainText('Required note missing');
 });
 
 test('deep-linked item marker stays inside its card and clear of the tab hint',async({page},testInfo)=>{
@@ -335,9 +335,9 @@ test('visibility refusal cannot unlock a previously uncertain comment before rec
  await page.locator('#submit').click();await expect(page.locator('#main h1')).toHaveText('Child');
  const original=sends[0].body.actions[0],retries:any[]=[];let hidden=true;
  await page.route('**/roles/2/board/fyi-actions',route=>{const {actions}=route.request().postDataJSON();retries.push(actions[0]);return hidden?route.fulfill({status:403,json:{error:'Coordinator hidden'}}):route.fulfill({json:{results:[{action_id:actions[0].action_id,item_id:22,outcome:'commented'}]}});});
- await page.locator('#submit').click();await expect(page.locator('.submit-note')).toContainText('0 sent · 1 needs another look');await page.locator('#review').click();await expect(page.locator('#main')).toContainText('Coordinator hidden');
+ await page.locator('#submit').click();await expect(page.locator('.submit-note')).toContainText('0 sent · 1 needs another look');await queueAction(page, 'review');await expect(page.locator('#main')).toContainText('Coordinator hidden');
  await expect(page.getByRole('button',{name:'Clear queued response',exact:true})).toBeDisabled();
- hidden=false;await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
+ hidden=false;await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  expect(retries).toEqual([original,original]);
 });
 
@@ -402,7 +402,7 @@ test('partial submit accepts unchanged items across coordinators and retries onl
   const id=role*100+2;await expect(page.locator('#note-'+id)).toHaveValue('Preserved note '+id);
   await page.locator('#decision-'+id).getByRole('button',{name:'Comment',exact:true}).click();
  }
- await page.locator('#submit-close').click();await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
+ await queueAction(page, 'submit-close');await expect(page.locator('h1')).toHaveText('Actions sent — you can close this tab');
  expect(sends.slice(2).map(s=>s.actions.map((a:any)=>a.item_id))).toEqual([[102],[202]]);
  for(let n=0;n<2;n++){
   expect(sends[n+2].actions[0].action_id).not.toBe(sends[n].actions[1].action_id);

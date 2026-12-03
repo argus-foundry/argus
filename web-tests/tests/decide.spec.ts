@@ -1,5 +1,5 @@
 import { expect, Page } from '@playwright/test';
-import { test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
+import { queueAction, test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
 
 const origin = 'http://decide.test';
 const item = {
@@ -102,7 +102,7 @@ for (const outcome of ['resolved', 'already_resolved']) {
     await blockClose(page);
     await page.goto(`${origin}/decide?role=7#t=launch-secret`);
     await page.locator('#decision-40 input[value="review"]').click();
-    await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
+    await queueAction(page, 'submit-close');
     await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();
     await expect(page.locator('main')).toContainText('1 answers · 0 comments · 0 dismissals');
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
@@ -126,7 +126,7 @@ test('a fully accepted partial round closes a script-opened tab', async ({ page 
   await popup.goto(`${origin}/decide?role=7#t=launch-secret`);
   await popup.locator('#decision-40 input[value="review"]').click();
   const closed = popup.waitForEvent('close');
-  await popup.getByRole('button', { name: 'Submit & close', exact: true }).click();
+  await queueAction(popup, 'submit-close');
   await closed;
   expect(popup.isClosed()).toBe(true);
   expect(page.isClosed()).toBe(false);
@@ -149,7 +149,7 @@ test('an expiring in-flight live update cannot touch controls removed by the sen
   await signalBoardChange(page);
   await reading;
   await page.locator('#decision-40 input[value="review"]').click();
-  await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
+  await queueAction(page, 'submit-close');
   await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();
   await page.evaluate(() => {
     (globalThis as any).lateControlLookups = [];
@@ -175,8 +175,8 @@ test('a pending copy cannot touch controls removed by the sent confirmation', as
   });
   await page.goto(`${origin}/decide?role=7#t=launch-secret`);
   await page.locator('#decision-40 input[value="review"]').click();
-  await page.getByRole('button', { name: 'Copy responses', exact: true }).click();
-  await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
+  await queueAction(page, 'copy');
+  await queueAction(page, 'submit-close');
   await expect(page.getByRole('heading', { name: 'Actions sent — you can close this tab' })).toBeVisible();
   const lookups = await page.evaluate(async () => {
     const accessed: string[] = [], original = document.getElementById.bind(document);
@@ -196,7 +196,7 @@ for (const outcome of ['conflict', 'invalid', 'not_found', 'request_failed']) {
     await page.locator('#note-40').fill('Keep this note');
     await page.locator('#decision-40 input[value="review"]').click();
     const response = page.waitForResponse(`${origin}/api/hera/roles/7/board/answers`);
-    await page.getByRole('button', { name: 'Submit & close', exact: true }).click();
+    await queueAction(page, 'submit-close');
     await response;
     await expect(page.locator('.submit-note')).toContainText('0 sent · 1 needs another look');
     if(outcome==='not_found'){await expect(page.locator('summary')).toContainText('1 unsent note');await page.locator('summary').click();await expect(page.locator('.unsent-recovery')).toContainText('Keep this note');}
