@@ -663,7 +663,9 @@ type App struct {
 	committedCols    map[string]uint16
 	committedColsPID map[string]int
 
-	// ptySyncLoopGen supersedes a stale startAgentPTYSyncLoop goroutine on a fast leave-and-return; see gotchas/ui-threading.md (fix-redraw-loop-leak).
+	// PTY loops read the UI's published task and their generation under mu.
+	// The generation supersedes stale loops on a fast leave-and-return.
+	ptySyncTaskID  string
 	ptySyncLoopGen map[string]uint64
 
 	// Worktree root for orphan sweep (default: ~/.argus/worktrees/).
@@ -1332,6 +1334,10 @@ func (a *App) afterDraw(screen tcell.Screen) {
 	}
 	a.reconcilePluginViewSize()
 	a.publishInitialPTYLayout(screen)
+	// Publish visibility after UI transitions and layout-driven focus changes.
+	a.mu.Lock()
+	a.ptySyncTaskID = a.viewedTaskForPTYSync()
+	a.mu.Unlock()
 	if a.repaint != nil {
 		a.boardAnimation.setVisible(a.boardVisible() || a.checklistCanAnimate(), a.repaint.wakeBoard)
 	}
@@ -8191,13 +8197,13 @@ func (a *App) sessionStartFailed(taskID string, err error) {
 	}
 }
 
-// startAgentPTYSyncLoop applies pending PTY sizes off the UI goroutine every
-// 200ms while this task is viewed. Output repainting has its own pump.
-// Self-terminates when the session exits,
-// the user leaves the agent view, or ptySyncLoopGen supersedes it for the same task.
+// startAgentPTYSyncLoop starts on the UI goroutine and applies pending PTY
+// sizes in the background every 200ms while this task is viewed. It stops when
+// the session exits, the user leaves, or a newer loop supersedes it.
 func (a *App) startAgentPTYSyncLoop(taskID string, sess agent.SessionHandle) {
 	uxlog.Log("[tui] startAgentPTYSyncLoop: taskID=%s", taskID)
 	a.mu.Lock()
+	a.ptySyncTaskID = a.viewedTaskForPTYSync()
 	a.ptySyncLoopGen[taskID]++
 	myGen := a.ptySyncLoopGen[taskID]
 	a.mu.Unlock()
@@ -8225,13 +8231,19 @@ func (a *App) startAgentPTYSyncLoop(taskID string, sess agent.SessionHandle) {
 	}()
 }
 
+// viewedTaskForPTYSync samples the UI-owned mode on the UI goroutine, with mu held.
+func (a *App) viewedTaskForPTYSync() string {
+	if a.mode == modeAgent || a.tasksRailViewing {
+		return a.agentState.TaskID
+	}
+	return ""
+}
+
 // ptySyncLoopShouldExit reports whether this generation's PTY sync loop must stop.
 func (a *App) ptySyncLoopShouldExit(taskID string, myGen uint64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	stillViewing := (a.mode == modeAgent || a.tasksRailViewing) && a.agentState.TaskID == taskID
-	superseded := a.ptySyncLoopGen[taskID] != myGen
-	return !stillViewing || superseded
+	return a.ptySyncTaskID != taskID || a.ptySyncLoopGen[taskID] != myGen
 }
 
 func (a *App) closeNewTaskForm() {
@@ -9658,7 +9670,9 @@ func (a *App) deleteTask(t *model.Task) {
 	delete(a.pendingRerenderRestart, t.ID)
 	delete(a.committedCols, t.ID)
 	delete(a.committedColsPID, t.ID)
+	a.mu.Lock()
 	delete(a.ptySyncLoopGen, t.ID) // also self-terminates any still-live loop: a missing key reads back as 0, which myGen (starts at 1) can never match
+	a.mu.Unlock()
 	a.refreshTasksLocal()
 
 	// Clean up worktree and branch in background — git operations can take seconds.
