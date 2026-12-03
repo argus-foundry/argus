@@ -317,7 +317,9 @@ const (
 	// create and schedule validation reject it).
 	// 64: fresh Pi launches default to Sonnet and only explicitly selected
 	// Ollama models block on local warmup (default-pi-to-sonnet).
-	SupervisorSpawnSurface = 64
+	// 65: materialized Hera skills guide coordinators to track team work as
+	// board Tasks and reserve board Todos for Aaron-owned stories.
+	SupervisorSpawnSurface = 65
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -667,7 +669,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "71ae482ed185d67b1e15cfb144261bd3c2f5fd94f4de034ba17950c3eae8c1be"
+	SpawnSurfaceDigest  = "3f3e4558f44cbbe77b13cfd707dca88b162591011926fcf76c3cc6f14a514ef7"
 	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
 )
 

@@ -63,3 +63,28 @@ func TestBoardTaskTools(t *testing.T) {
 	testutil.Equal(t, rows[0].Task.State, db.HeraBoardTaskDone)
 	testutil.Equal(t, rows[0].Task.PRURL, "")
 }
+
+func TestCoordinatorJoinAndStatusRestoreBoardTasks(t *testing.T) {
+	s, d := testHeraServer(t)
+	owner := seedCoordinator(t, s, d, "own", "/wt/own")
+	binding, err := d.HeraLiveBindingByTask(owner.ID)
+	testutil.NoError(t, err)
+	item, err := d.PostHeraBoardItemWithMetadata(binding.RoleID, db.HeraBoardKindTask, "Record launch", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+		State: new(db.HeraBoardTaskPending),
+	}})
+	testutil.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		call func(interface{}, json.RawMessage) *Response
+	}{
+		{"join", s.toolHeraJoin},
+		{"status", s.toolHeraStatus},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := callResult(t, tc.call(1, json.RawMessage(`{"cwd":"/wt/own","status":"working"}`)))
+			testutil.False(t, res.IsError)
+			testutil.Contains(t, res.Content[0].Text, "## Tasks (1 open, 0 omitted)")
+			testutil.Contains(t, res.Content[0].Text, fmt.Sprintf(`#%d [pending] "Record launch"`, item.ID))
+		})
+	}
+}

@@ -180,7 +180,9 @@ func mergeBoardTask(tx *sql.Tx, roleID int64, before *HeraBoardTask, p *HeraBoar
 // Read the bound task's recorded PR inside the authoring/settlement transaction
 // so a newly linked PR cannot slip past the Done or override checks before the
 // next evidence poll. Keep a prior discovery when the record is unavailable.
-func readBoardTaskDerivedPR(tx *sql.Tx, work *HeraBoardTaskWorkLink) (string, error) {
+func readBoardTaskDerivedPR(tx interface {
+	QueryRow(string, ...any) *sql.Row
+}, work *HeraBoardTaskWorkLink) (string, error) {
 	if work == nil {
 		return "", nil
 	}

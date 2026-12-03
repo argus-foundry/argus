@@ -246,6 +246,8 @@ type Daemon struct {
 	prBatchFetch func(ctx context.Context, repo string, branches map[string]string) (map[string]gitutil.PRResult, int, error)
 	// prURLFetch resolves one manually linked PR by url; tests swap it.
 	prURLFetch func(ctx context.Context, url string) (gitutil.PRResult, error)
+	// prEvidenceFetch resolves exact PR identities for linked board work.
+	prEvidenceFetch func(context.Context, []string) (map[string]gitutil.PREvidence, error)
 
 	// prResolveRepo resolves a worktree's default GitHub repo ("owner/name") the
 	// way gh would target it — the fallback when a task has no cached pr/url to
@@ -384,6 +386,7 @@ func New(database *db.DB) *Daemon {
 
 		prBatchFetch:      gitutil.FetchPRStatesBatch,
 		prURLFetch:        gitutil.FetchPRByURL,
+		prEvidenceFetch:   gitutil.FetchPREvidence,
 		prResolveRepo:     gitutil.ResolveDefaultRepo,
 		prAliasCap:        prDefaultAliasCap,
 		prDisableFlagPath: filepath.Join(db.DataDir(), prPollDisableFlag),
@@ -1302,22 +1305,26 @@ func (d *Daemon) runPRPoller() {
 	ticker := time.NewTicker(prPollInterval)
 	defer ticker.Stop()
 
-	// Derive a cancelable context so a tick already running pollPRStatesOnce
-	// (which issues one `gh api graphql` query per repo group, each with its own
-	// timeout) aborts immediately on shutdown instead of letting those queries
-	// run to their timeout. cancel() fires both on the d.done branch and on return.
+	// Also cancel a tick already inside a GitHub request on shutdown.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go func() {
+		select {
+		case <-d.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 
 	for {
 		select {
 		case <-d.done:
-			cancel()
 			return
 		case <-ticker.C:
 			d.pollCycle++
 			d.pollPRStatesOnce(ctx)
 			d.pollManualPRsOnce(ctx)
+			d.pollBoardTaskEvidence(ctx)
 		}
 	}
 }

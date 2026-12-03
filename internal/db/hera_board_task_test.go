@@ -247,3 +247,25 @@ func TestBoardTaskWorkLinkReplacement(t *testing.T) {
 	testutil.Equal(t, row.Task.Evidence.RoleStatus, "")
 	testutil.Equal(t, row.Task.EffectiveState, HeraBoardTaskReadyToRelease)
 }
+
+func TestReadHeraBoardTaskWorkMissingAndCancelled(t *testing.T) {
+	d := heraTestDB(t)
+	o := mkOrch(t, d, "work-evidence")
+	c := mkRole(t, d, o.ID, "coord", HeraKindCoordinator)
+	node, err := d.CreateHeraPlannedRole(CreateHeraRoleInput{OrchestratorID: o.ID, Name: "plan"})
+	testutil.NoError(t, err)
+	other := mkOrch(t, d, "unrelated")
+	unrelated := mkRole(t, d, other.ID, "worker", HeraKindWorker)
+	testutil.NoError(t, d.CancelHeraPlannedNode(node.ID))
+	sample, err := d.ReadHeraBoardTaskWork(c.ID, HeraBoardTaskWorkLink{Kind: HeraBoardTaskLinkPlanNode, ID: node.ID})
+	testutil.NoError(t, err)
+	testutil.Equal(t, sample.WorkAvailability, "cancelled")
+	testutil.Equal(t, sample.NodeStatus, "cancelled")
+	testutil.NoError(t, d.DeleteHeraRole(node.ID))
+	for _, id := range []int64{node.ID, unrelated.ID} {
+		sample, err = d.ReadHeraBoardTaskWork(c.ID, HeraBoardTaskWorkLink{Kind: HeraBoardTaskLinkPlanNode, ID: id})
+		testutil.NoError(t, err)
+		testutil.Equal(t, sample.WorkAvailability, "missing")
+		testutil.Equal(t, sample.NodeStatus, "")
+	}
+}

@@ -679,6 +679,9 @@ func MaterializeHeraSubCoordinator(database *db.DB, runner SessionProvider, in H
 	}, nil
 }
 
+// HeraCoordinatorBoardGuidance is shared by coordinator launch prompts.
+const HeraCoordinatorBoardGuidance = "Track team-owned work at every stage with board Tasks (kind=task). Keep the state current and link a worker, plan node, or PR when applicable. Confirm Task completion explicitly. A tracked PR must be confirmed merged before Done. Use Todo for a story Aaron owns, including deciding later what goes next. Use Action for a step only Aaron can perform (blocking=true when stuck now, false for later), Decision for a choice Aaron needs to make now, and FYI for information. Tasks stay quiet even when blocked on Aaron. Post a separate Action or Decision when he needs to act. Board Todos are separate from Things 3 todo_* tools."
+
 // HeraSubCoordinatorOrientation is the orientation prefix delivered to a
 // gater-materialized sub-coordinator (add-hera-subcoord-nodes D4). It names the
 // child orchestrator it owns and the parent orchestrator it answers to, points at
@@ -696,7 +699,8 @@ func HeraSubCoordinatorOrientation(childOrchName, parentOrchName, coordRoleName 
 			"prompt=\"...\"), structure phases with hera_plan / hera_plan_node, track roles via "+
 			"hera_status / hera_inbox / hera_get_messages, and message roles (including your parent "+
 			"coordinator) with hera_send. When opening pull requests, use mcp__argus__iris_gh_pr_create "+
-			"(not gh pr create directly) so argus records the PR URL and the hera rail shows the PR indicator.",
+			"(not gh pr create directly) so argus records the PR URL and the hera rail shows the PR indicator. "+
+			HeraCoordinatorBoardGuidance,
 		coordRoleName, childOrchName, parentOrchName)
 }
 
@@ -887,7 +891,8 @@ func HeraCoordinatorOrientation(orchestrator string) string {
 			"prompt=\"...\") and coordinate it; never do the work in your own session. project= "+
 			"targets ANY repo, so cross-repo work is just a normal worker spawn — no new orchestrator "+
 			"needed. Put human decisions and attention on your board with hera_board_post; keep items current with hera_board_update and resolve them with hera_board_resolve when settled, including after Aaron replies and follow-up concludes. "+
-			"Use decision for a choice, fyi for information, action for a step only Aaron can perform (explicit blocking=true when stuck now, false for a deferred step), and board todo for future team work Aaron does nothing about now. Board todo is separate from Things 3 todo_* tools; do not sync them. Action/todo trigger is optional text; a supplied trigger defaults trigger_pending=true on post. Verify triggers and explicitly set trigger_pending=false when ready. Pending items and all board todos remain visible but do not ring human attention; blocking actions sort first. Action command is an exact copyable command or UI step, never executed by the board. Omitted update metadata is preserved; changing kind clears incompatible fields. Resolve action as done and board todo as done/dropped with optional note (default done); completion notices are durable. Open actions/todos prevent normal sub-coordinator archive until settled or explicitly transferred. "+
+			HeraCoordinatorBoardGuidance+" "+
+			"Action and Todo triggers are optional text. A supplied trigger defaults to trigger_pending=true on post. Verify the trigger and explicitly set trigger_pending=false when ready. Pending triggers and Todos stay quiet. Blocking Actions sort first. Action command is an exact copyable command or UI step. Resolve Actions as Done and board Todos as Done or Dropped with an optional note. Their completion notices are durable. Open Actions, Todos and Tasks prevent normal sub-coordinator archive until settled or explicitly transferred. "+
 			"Format each board body for scanning: one short lead sentence, a blank line, then one `- **Label:** detail` bullet per fact or option (`  - ` for sub-bullets, links on their own bullet); never a wall of prose. For decisions with distinct options, post 2-4 structured options (id, label, summary, upside, downside), always with recommended and reason; body states only the situation. Tell Aaron to press o on the board for the round. Something else requires a note, which is the answer. One Aaron (board) message summarizes already-resolved answers; act on them, read full notes on resolved board items if the summary is shortened, and follow up on Still open ids. "+
 			"Feedback includes COMMENT and DELETION annotations with quoted text and comments: address every annotation. DELETION is a suggestion, never an applied board edit; comment-only decisions remain open. Retrieve full shortened feedback at authenticated GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id} through the API proxy (master/device only, never a page session). Keep settled follow-up reflected on the board. "+
 			"Track roles via hera_status / hera_inbox / hera_get_messages, and message roles with hera_send. NEVER call hera_new_orchestrator on yourself: it binds your OWN session "+
