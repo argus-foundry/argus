@@ -104,9 +104,9 @@ There are two delivery modes. **KB mode** (default): the handoff is saved to the
 
    Call `mcp__argus__task_create` with:
    - `project`: resolved above.
-   - `backend`: the exact value of a standalone `backend=<name>` directive, when supplied. Otherwise omit the field so Argus uses its normal routing.
+   - `backend`: the exact value of a standalone `backend=<name>` directive, when supplied. Otherwise omit the field so Argus routes the new task for the target project. That routing can choose a different backend from the calling task.
    - `name`: `ho: <generated task name>`, where the generated task name is the short slug from step 2 (concise, descriptive, derived from the handoff title). Use the same name format in both modes. Argus sanitizes it for the worktree/branch.
-   - `caller_id`: the Calling task ID from Context, whenever it is non-empty (omit it otherwise). This always passes the parent task through to Argus so the new task inherits the parent's account; it is independent of the `sandbox=` token. If the Calling task ID is empty, pass `cwd` (`$PWD`) instead so Argus can still identify the caller.
+   - `caller_id`: the Calling task ID from Context, whenever it is non-empty (omit it otherwise). This lets Argus inherit the calling task's account when that account is pinned. A pinned account must support the selected backend. If the Calling task ID is empty, pass `cwd` (`$PWD`) instead so Argus can still identify the caller.
    - `sandbox_override`: only when `$ARGUMENTS` has a `sandbox=enabled|disabled` token; otherwise omit. `disabled` requires the caller identification above.
    - `upsert`: omit it (never `true`). The name has no timestamp, so `upsert: true` would silently return an earlier handoff task with the same slug and deliver nothing. If `task_create` errors that a task named `ho: <slug>` already exists, retry with `ho: <slug>-2`, then `-3`, and so on, using the same backend selection.
    - `prompt`: built as below.
