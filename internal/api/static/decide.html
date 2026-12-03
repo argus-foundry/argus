@@ -355,7 +355,7 @@ globalThis.BoardDecisions = (() => {
   function draftKey(role,item) { return `board-decision:${role}:${item.id}:${item.updated_at}`; }
   function noteError(item,draft) {
     if(typeof draft?.note!=='string'||new TextEncoder().encode(draft.note).length>4096)return 'Required note missing or too long. Edit this response.';
-    const required=item.kind==='decision'?(draft.choice==='other'||(!draft.choice&&draft.action==='comment')):item.kind==='fyi'&&['comment','comment_and_dismiss'].includes(draft.action);
+    const required=item.kind==='decision'?(draft.choice==='other'||(!draft.choice&&draft.action==='comment')):draft.action==='comment'||draft.action==='comment_and_dismiss';
     if(required&&!draft.note.trim()&&(draft.choice==='other'||!(draft.annotations||[]).length))return 'Required note missing or too long. Edit this response.';
     return '';
   }
@@ -364,7 +364,7 @@ globalThis.BoardDecisions = (() => {
     const a=draft.annotations||[];if(!Array.isArray(a))return false;
     if(draft.stale||a.length>20||a.some(v=>!v||!['COMMENT','DELETION'].includes(v.type)||typeof v.comment!=='string'||new TextEncoder().encode(v.comment).length>4096||(v.type==='COMMENT'&&!v.comment.trim())))return false;
     if(item.kind==='decision'&&!draft.choice&&draft.action==='comment')return !!draft.note.trim()||!!a.length;
-    if(item.kind==='action'||item.kind==='todo')return !item.started_at&&!a.length&&(item.kind==='todo'?['done','dropped','start']:['done']).includes(draft.action);
+    if(isCompletion(item.kind))return !a.length&&(draft.action==='comment'?!!draft.note.trim():!item.started_at&&(item.kind==='todo'?['done','dropped','start']:['done']).includes(draft.action));
     if(item.kind==='fyi')return ['comment','dismiss','comment_and_dismiss'].includes(draft.action)&&(draft.action==='dismiss'?!a.length:(!!draft.note.trim()||!!a.length));
     if (draft.choice === 'other') return !!draft.note.trim();
     return !!item.structured?.options.some(option => option.id === draft.choice);
@@ -756,12 +756,8 @@ globalThis.BoardDecisions = (() => {
       }
     }
     card.onpointerdown=e=>{if(!e.target.closest('button,input,textarea')){activeItem=key(r.role,i.id);renderPanel();}};
-    if(started){
-      if(d.note.trim())card.append(el('p','subtle','Unsent note'),el('p','',d.note),button('Copy unsent note',()=>copyText(d.note)));
-      main.append(card);return;
-    }
     const locked=busy||expired||!!d.sent;
-    const changed=()=>{clearNotice();r.status='';r.attention=false;card.querySelector('.item-status')?.remove();persist();hint.hidden=!L.noteError(i,d);state.textContent=(d.action||d.choice)?'Queued':'Open';state.dataset.s=state.textContent;card.dataset.queued=String(!!(d.action||d.choice));clear.hidden=!(d.action||d.choice);drawNav();updateBoardCounts();update();};
+    const changed=()=>{clearNotice();r.status='';r.attention=false;card.querySelector('.item-status')?.remove();persist();hint.hidden=!L.noteError(i,d);state.textContent=(d.action||d.choice)?'Queued':started?'Started':'Open';state.dataset.s=state.textContent;card.dataset.queued=String(!!(d.action||d.choice));clear.hidden=!(d.action||d.choice);if(queueNote)queueNote.hidden=!!d.action||!d.note.trim();drawNav();updateBoardCounts();update();};
     if(i.kind==='decision'&&i.structured){
       const options=el('fieldset','options');options.setAttribute('aria-label',i.subject);
       for(const [n,o] of [...i.structured.options,{id:'other',label:'Something else'}].entries()){
@@ -786,15 +782,26 @@ globalThis.BoardDecisions = (() => {
       }
       card.append(options);
     }
-    const note=el('div','note'),label=el('label','',done?'Note (optional)':i.kind==='decision'&&!i.structured?'General comment / your answer (required)':'General comment'+(i.structured?' (required for Something else)':'')),text=el('textarea');text.id=`note-${i.id}`;label.htmlFor=text.id;text.value=d.note;text.disabled=locked;text.maxLength=4096;text.oninput=()=>{expandedKey=k;d.note=text.value;if(i.kind==='decision'&&!i.structured&&d.action!=='comment')d.choice=d.note.trim()?'other':'';changed();};note.append(label,text);card.append(note);
+    const note=el('div','note'),label=el('label','',done?'Note (optional)':i.kind==='decision'&&!i.structured?'General comment / your answer (required)':'General comment'+(i.structured?' (required for Something else)':'')),text=el('textarea');text.id=`note-${i.id}`;label.htmlFor=text.id;text.value=d.note;text.disabled=locked;text.maxLength=4096;
+    const noteAction=()=>d.note.trim()?'comment':'';
+    text.oninput=()=>{
+      expandedKey=k;d.note=text.value;
+      if(done&&(!d.action||d.action==='comment'))d.action=noteAction();
+      if(i.kind==='decision'&&!i.structured&&d.action!=='comment')d.choice=d.note.trim()?'other':'';
+      changed();
+    };
+    note.append(label,text);card.append(note);
+    const queueNote=done?button('Queue note',()=>{d.action=noteAction();changed();if(foldable(r))settle(r);}):null;
+    if(queueNote){queueNote.hidden=!!d.action||!d.note.trim();queueNote.disabled=locked;card.append(queueNote);}
     const hint=el('p','hint','Add a note to send this response (up to 4 KiB).');hint.hidden=!L.noteError(i,d);hint.setAttribute('role','alert');card.append(hint);
     if(i.kind==='decision'&&!i.structured&&d.action==='comment'){const answer=button('Use general comment as answer',()=>{d.choice='other';d.action='';delete d.implicit;persist();render();});answer.disabled=locked;card.append(answer);}
-    if(done){
+    if(done&&!started){
       const actions=el('div','fyi-actions');
       for(const action of (i.kind==='todo'?['done','dropped','start']:['done'])){
-        const b=button(ACTION_LABEL[action],()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?'':action;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=boardWorkTip(r.role,action);actions.append(b);
+        const b=button(ACTION_LABEL[action],()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?noteAction():action;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=boardWorkTip(r.role,action);actions.append(b);
       }
-      card.append(actions,el('p','subtle',boardWorkTip(r.role,d.action)||'Nothing is run or sent until you choose and submit.'));
+      const help=d.action&&d.action!=='comment'?boardWorkTip(r.role,d.action):`Submit a note to send feedback to the ${boardAgent(r.role)} and keep this open.`;
+      card.append(actions,el('p','subtle',help));
     }
     if(i.kind==='fyi'){
       const actions=el('div','fyi-actions');
@@ -913,7 +920,7 @@ globalThis.BoardDecisions = (() => {
             roundConfirmed++;
             const staysOpen=p.action==='comment'||p.action==='start';
             if(p.action==='start'){acceptedCounts.starts++;r.item=result.item;}
-            else if(L.isCompletion(group.kind))acceptedCounts.completions++;else if(group.kind==='decision'&&p.action!=='comment')acceptedCounts.answers++;else{if(p.action!=='dismiss'&&result.outcome!=='already_resolved')acceptedCounts.comments++;if(group.kind==='fyi'&&p.action!=='comment')acceptedCounts.dismissals++;}
+            else if(L.isCompletion(group.kind)&&p.action!=='comment')acceptedCounts.completions++;else if(group.kind==='decision'&&p.action!=='comment')acceptedCounts.answers++;else{if(p.action!=='dismiss'&&result.outcome!=='already_resolved')acceptedCounts.comments++;if(group.kind==='fyi'&&p.action!=='comment')acceptedCounts.dismissals++;}
             if(!staysOpen){const row=rowFor(r.role);if(row){const field={fyi:'fyis',action:'actions',todo:'todos',decision:'decisions'}[group.kind];row[field]=Math.max(0,(row[field]||0)-1);}}
             r.draft=draft();r.attention=false;r.recovery=false;r.status=p.action==='start'?'':p.action==='comment'?'Comment sent · still open':p.action==='dropped'?'Dropped':p.action==='done'?'Done':'Accepted';r.closed=!staysOpen;
           }else{
@@ -989,8 +996,8 @@ globalThis.BoardDecisions = (() => {
     const newCard=document.createDocumentFragment();
     renderCard(newCard,r);card.replaceWith(newCard);
   }
-  function activateCard(key){
-    if(expandedKey&&expandedKey!==key)refold();
+  function activateCard(key,fold=true){
+    if(fold&&expandedKey&&expandedKey!==key)refold();
     for(const c of cards())if(c.dataset.key!==key)c.classList.remove('focused');
     kbKey=key;applyKb(false);
   }
@@ -1008,13 +1015,19 @@ globalThis.BoardDecisions = (() => {
     $('annotation-panel').hidden=true;
     document.body.classList.remove('panel-open');
   }
+  let pointerFocus=false;
+  document.addEventListener('pointerdown',()=>{pointerFocus=true;},true);
+  for(const event of ['click','pointercancel','keydown']){
+    document.addEventListener(event,()=>{pointerFocus=false;},true);
+  }
   function trackCard(e){
     if(!e.target.closest?.('#main, #rail, .queue'))return;
     const card=e.target.closest('.decision[data-key]');
-    if(card)activateCard(card.dataset.key);
-    else if(expandedKey&&e.target.closest('button, [role="tab"]')){refold();applyKb(false);}
+    // Folding can move the target before the browser delivers its click.
+    if(card)activateCard(card.dataset.key,!pointerFocus);
+    else if(!pointerFocus&&expandedKey&&e.target.closest('button, [role="tab"]')){refold();applyKb(false);}
   }
-  document.addEventListener('pointerdown',trackCard,true);
+  document.addEventListener('click',trackCard);
   document.addEventListener('focusin',trackCard);
   const help=$('shortcuts');
   $('help-open').onclick=()=>help.showModal();$('shortcuts-close').onclick=()=>help.close();

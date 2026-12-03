@@ -349,7 +349,11 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Both Decide submit buttons use the same frozen payload and action ID.** Submit refreshes in place with inline receipts; Submit & close alone attempts closing after all actions are confirmed. Uncertain responses keep annotation removal/edit locked until the exact payload is reconciled.
 
 - **A closed-item feedback rejection is independent of sibling revision conflicts.** Replay receipts first; new feedback on an agent-resolved item remains invalid and includes the closed item so Decide can explain that the response was not saved. Conflict resets clear the response selection, so whole-draft invalidity must never be reported as a missing note; validate the note separately and retain immutable payloads for uncertain retries.
-- **Decide action/todo cards (add-board-action-todo-kinds) reuse the FYI batch path, not the decision one.** `BoardDecisions.endpoint(kind)` sends every non-decision kind to `/fyi-actions` with `action:'done'|'dropped'` plus a client-generated `action_id` that is retried verbatim from `draft.sent`; batches stay split per role+kind so a failed todo batch never blocks actions.
+
+- **Decide action and todo notes use the same receipt and pending notice transaction as work actions.** A note-only response sends `comment` through `/fyi-actions` and keeps the item revision unchanged. Reconfirm a note after a revision conflict. A fresh comment rejected on closure keeps its note in the copyable recovery row.
+
+- **Refold Decide cards after the click.** Refolding on pointer-down or focus-in can shift the scrolled page before the browser dispatches the click.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
 - **Keyboard shortcuts stay Decisions/FYIs only; swipe walks all four tabs.** `navigate` still maps ⌘/Ctrl ←/→ to decision/fyi to keep existing behavior, while `adjacent()` moves one tab without wrapping. Tabs use `flex-wrap` so four labels never overflow at phone width.

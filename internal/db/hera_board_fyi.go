@@ -181,7 +181,7 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 			case a.ExpectedUpdatedAt.IsZero():
 			case i.Kind != "fyi" && (!boardHumanWorkAction(i.Kind, a.Action) || len(a.Annotations) > 0 || a.Choice != ""):
 			case i.Kind == "fyi" && a.Action != "dismiss" && a.Action != "comment" && a.Action != "comment_and_dismiss":
-			case i.Kind == "fyi" && a.Action != "dismiss" && strings.TrimSpace(a.Note) == "" && len(a.Annotations) == 0:
+			case (a.Action == "comment" || a.Action == "comment_and_dismiss") && strings.TrimSpace(a.Note) == "" && len(a.Annotations) == 0:
 			case i.Kind == "fyi" && a.Action == "dismiss" && len(a.Annotations) > 0:
 			case i.Resolved:
 				if i.Kind != "fyi" && i.ResolutionChoice != a.Action {
@@ -194,7 +194,7 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 				}
 			case !i.UpdatedAt.Equal(a.ExpectedUpdatedAt):
 				r.Outcome, r.Item = "conflict", i
-			case i.StartedAt != nil:
+			case i.StartedAt != nil && a.Action != "comment":
 				r.Item = i
 			default:
 				var valid bool
@@ -239,7 +239,7 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 					return err
 				}
 				if i.Kind != "fyi" {
-					if err = writeBoardWorkNotice(tx, roleID, i, a.Action, a.Note); err != nil {
+					if err = writeBoardWorkNotice(tx, roleID, i, a.Action, a.Note, now); err != nil {
 						return err
 					}
 				} else if a.Action != "dismiss" {
