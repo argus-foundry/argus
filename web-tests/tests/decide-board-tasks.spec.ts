@@ -215,3 +215,15 @@ test('a finished launch selects and expands the requested task', async ({ page }
   await expect(page.locator('#decision-31')).not.toHaveAttribute('open', '');
   await expect(summary).not.toHaveAttribute('aria-current', 'true');
 });
+
+test('a native relaunch focuses finished Tasks in the existing Decide tab', async ({ page }) => {
+  await setup(page);
+  await page.locator('#note-11').fill('Keep the rollout note.');
+  await page.evaluate(() => { document.documentElement.dataset.sameDocument = 'yes'; });
+  const launch = new URLSearchParams({ launch: 'role=1&focus=31', t: 'renew' });
+  await page.goto(`${page.url()}#${launch}`);
+  await expect(page.locator('#decision-31 summary')).toBeFocused();
+  await expect(page.locator('html')).toHaveAttribute('data-same-document', 'yes');
+  await page.getByRole('tab', { name: /^Decisions,/ }).click();
+  await expect(page.locator('#note-11')).toHaveValue('Keep the rollout note.');
+});

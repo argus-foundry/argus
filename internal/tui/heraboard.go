@@ -9,8 +9,11 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/decidelaunch"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
+
+var decideOpener = func(url string) error { return decidelaunch.Open(url, browserOpener) }
 
 // openBoardDecisions runs entirely off the UI thread; its caller queues only
 // the final status. Never pass the credential URL through openURL, which logs it.
@@ -48,7 +51,7 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 		uxlog.Log("[board] browser invalid link role=%d", roleID)
 		return "Could not open decisions"
 	}
-	if err = browserOpener(client.baseURL + link.Path + "#t=" + link.Ticket); err != nil {
+	if err = decideOpener(client.baseURL + link.Path + "#t=" + link.Ticket); err != nil {
 		uxlog.Log("[board] browser launch failed role=%d", roleID)
 		return "Could not launch the browser"
 	}

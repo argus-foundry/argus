@@ -292,7 +292,7 @@ When a **worker** is selected the details region shows its live agent terminal. 
 | --- | --- |
 | `p` | Toggle plan / board (rail or details focused) |
 | `←` / `→` | Previous / next board kind tab (clamped). Decisions, FYIs, Actions, Todos, Tasks. Counts include visible open items, including coordinator-deferred Tasks. The TUI remembers each coordinator's tab for the session. Rebind with `[keybindings.hera_board] tab_prev` / `tab_next` |
-| `o` | Open the common Decide rail page with this coordinator preselected, including empty and FYI-only boards. Use the active card’s number keys to choose an option or toggle a response. Select body or option text for Copy, Delete suggestion or Comment. Review queued sends with Submit (continue) or Submit & close. Requires the local REST API. Rebind with `[keybindings.hera_board] decide`. |
+| `o` | Open the common Decide rail page with this coordinator preselected, including empty and FYI-only boards. On macOS, reuse an existing Decide tab in Safari or a compatible Chromium-based default browser when available. Use the active card’s number keys to choose an option or toggle a response. Select body or option text for Copy, Delete suggestion or Comment. Review queued sends with Submit (continue) or Submit & close. Requires the local REST API. Rebind with `[keybindings.hera_board] decide`. |
 | `Cmd+→` | Follow the focus ladder into the right details / board pane |
 | `↑` / `↓` / `j` / `k` | Select previous / next item |
 | `Enter` | Expand / collapse. Expanding an item marks it read on Decisions, FYIs, Actions and Todos. |
