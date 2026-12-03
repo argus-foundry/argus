@@ -1,15 +1,14 @@
 import {expect,Page} from '@playwright/test';
-import { test, signalBoardChange } from './decide-stream-fixture';
+import { test, serveDecideShell, signalBoardChange } from './decide-stream-fixture';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
-const shell=readFileSync(resolve(__dirname,'../../internal/api/static/decide.html'),'utf8');
 async function setup(page:Page,override:any={}){
  const sends:any[]=[];let resolved=false;
  const item={id:11,kind:'decision',updated_at:'2026-11-20T00:00:00Z',subject:'Choose a path',body:'Hello **bold** and plain text.\n\n- First bullet\n- Nested detail https://example.com',structured:{options:[{id:'a',label:'Path A',summary:'Shared option text',upside:'Faster',downside:'More risk'}],recommended:'a',reason:'Worth the risk'},...override};
  await page.addInitScript(()=>{window.close=()=>{(globalThis as any).attemptedClose=true;};});
  await page.route('**/*',async route=>{const path=new URL(route.request().url()).pathname;
- if(path==='/decide')return route.fulfill({contentType:'text/html',body:shell});
+ if(path==='/decide')return serveDecideShell(route);
  if(path.endsWith('decision-session'))return route.fulfill({json:{session:'test-session',initial_role_id:1}});
  if(path.endsWith('decision-navigation'))return route.fulfill({json:{roles:[{role_id:1,orchestrator:'Test',coordinator:'coord',decisions:resolved||item.kind==='fyi'?0:1,fyis:!resolved&&item.kind==='fyi'?1:0}]}});
  if(path.endsWith('decide-items'))return route.fulfill({json:{items:resolved?[]:[item]}});
