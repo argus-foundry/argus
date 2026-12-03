@@ -55,8 +55,12 @@ func BoardSummary(store any, role *db.HeraRole) string {
 	b.WriteString("\nHuman board: put decisions and attention here; keep items current and resolve when settled.\n")
 	b.WriteString(boardAnnotationRecovery)
 	b.WriteString("Use decision for choices, fyi for information, action for Aaron-only steps (explicit blocking true now or false for later), and board todo for future team work. Action/todo triggers are explicit text with trigger_pending; verify and update readiness yourself. Pending items and all board todos stay quiet. Action command is copyable data, never executed. Resolve action done; board todo done/dropped. Board todo is separate from Things 3 todo_* tools. Open actions/todos prevent normal sub-coordinator archive.\n")
+	b.WriteString("On ‘Aaron said start todo #N’, check the todo and existing work, dispatch the approved work, then resolve it done or dropped when settled. Started todos remain open until resolved.\n")
 	for _, i := range items {
 		fmt.Fprintf(&b, "- #%d [%s] %s\n", i.ID, i.Kind, i.Subject)
+		if i.StartedAt != nil {
+			b.WriteString("  - Started by Aaron\n")
+		}
 		if i.Kind == "action" || i.Kind == "todo" {
 			fmt.Fprintf(&b, "  - Blocking: %v; trigger pending: %v; trigger: %s\n", i.Blocking, i.TriggerPending, i.Trigger)
 		}

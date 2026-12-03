@@ -376,6 +376,10 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	}
 	// Reserve the footer before layout and scrolling, including empty boards.
 	hintText := boardHint(keys, focused)
+	if i := b.selected(); focused && i != nil && i.Kind == "todo" && !i.Resolved && i.StartedAt == nil {
+		binding, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart)
+		hintText = binding.String() + " Start it · " + hintText
+	}
 	if item := b.selected(); focused && item != nil && item.ResidentApproval {
 		if item.ApprovalState != "" && item.ApprovalState != db.ApprovalPending {
 			hintText = approvalStatusLine(item) + " · ⏎ expand · PgUp/PgDn scroll"
@@ -567,6 +571,8 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 			} else {
 				p.replyToBoard(i)
 			}
+		case act == keymap.ActBoardStart:
+			p.completeBoardItem(i, "start")
 		case act == keymap.ActBoardDismiss:
 			switch {
 			case i.ResidentApproval:
@@ -679,6 +685,11 @@ const (
 // (trigger-pending) work so the state is readable without expanding the row.
 func boardKindLabel(i *db.HeraBoardItem) string {
 	switch {
+	case i.StartedAt != nil && !i.Resolved:
+		if i.DeferredAt != nil {
+			return "todo started · deferred"
+		}
+		return "todo started"
 	case i.DeferredAt != nil:
 		return i.Kind + " deferred"
 	case i.Kind == "action" && i.Blocking:
@@ -714,7 +725,11 @@ func boardMetaLines(i *db.HeraBoardItem, width int) []boardLine {
 		if i.TriggerPending {
 			state = "later"
 		}
-		lines = append(lines, boardBodyLines(fmt.Sprintf("**Trigger (%s):** %s", state, t), width)...)
+		label := fmt.Sprintf("Trigger (%s)", state)
+		if i.StartedAt != nil {
+			label = "Trigger"
+		}
+		lines = append(lines, boardBodyLines(fmt.Sprintf("**%s:** %s", label, t), width)...)
 	}
 	if i.Command != "" {
 		lines = append(lines, boardLine{text: "  Step:", bold: true})
@@ -729,10 +744,20 @@ func (p *HeraPage) info(msg string) {
 	}
 }
 
-// completeBoardItem requests Done for the selected action/todo at its
+// completeBoardItem requests a work action for the selected item at its
 // visible revision. Pending items stay completable: Aaron
 // may finish deferred work early.
 func (p *HeraPage) completeBoardItem(i *db.HeraBoardItem, outcome string) {
+	if outcome == "start" && (i.Kind != "todo" || i.Resolved) {
+		uxlog.Log("[board] start skipped item=%d kind=%s: not an open todo", i.ID, i.Kind)
+		p.info("Start it applies to open todos")
+		return
+	}
+	if i.StartedAt != nil {
+		uxlog.Log("[board] work action skipped item=%d outcome=%s: todo already started", i.ID, outcome)
+		p.info("Todo already started. The coordinator will close it.")
+		return
+	}
 	if (i.Kind != "action" && i.Kind != "todo") || i.Resolved {
 		uxlog.Log("[board] complete skipped item=%d kind=%s: not an open action/todo", i.ID, i.Kind)
 		p.info("Done applies to open actions and todos")

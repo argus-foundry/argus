@@ -58,3 +58,24 @@ func TestBoardWorkHTTPCountsAndCompletion(t *testing.T) {
 	linkBody := fmt.Sprintf(`{"focus_item_id":%d}`, newAction.ID)
 	testutil.Equal(t, decideCall(t, s, "POST", base+"/decision-link", linkBody, "test-token").Code, 200)
 }
+
+func TestBoardTodoStartHTTP(t *testing.T) {
+	s, d, c, _, _ := boardRESTFixture(t)
+	todo, err := d.PostHeraBoardItem(c.ID, "todo", "team work", "body")
+	testutil.NoError(t, err)
+	session, _, err := s.decisions.mint(c.ID, true)
+	testutil.NoError(t, err)
+	base := fmt.Sprintf("/api/hera/roles/%d/board", c.ID)
+	raw, err := json.Marshal(map[string]any{"actions": []db.HeraBoardFYIAction{
+		{ActionID: "todo-start", ItemID: todo.ID, ExpectedUpdatedAt: todo.UpdatedAt, Action: "start"},
+	}})
+	testutil.NoError(t, err)
+	w := decideCall(t, s, "POST", base+"/fyi-actions", string(raw), session)
+	testutil.Equal(t, w.Code, 200)
+	testutil.Contains(t, w.Body.String(), `"outcome":"started"`)
+	w = decideCall(t, s, "GET", base+"/decide-items", "", session)
+	testutil.Equal(t, w.Code, 200)
+	testutil.Contains(t, w.Body.String(), `"started_at":"`)
+	testutil.Contains(t, w.Body.String(), `"todos":1`)
+	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
+}

@@ -135,6 +135,7 @@ section.decision[data-queued="true"]::after { content: ""; position: absolute; t
 .state[data-s="Queued"] { background: var(--accent-soft); color: #ddd6fe; }
 .state[data-s="Needs another look"] { background: var(--warn-bg); color: var(--warn); }
 .state[data-s="Accepted"], .state[data-s="Done"], .state[data-s="Dropped"] { background: var(--ok-bg); color: var(--ok); }
+.state[data-s="Started"] { background: var(--accent-soft); color: var(--accent-ink); }
 section.decision[data-done="true"] .state { color: var(--ok); }
 .card-tools { margin-left: auto; display: inline-flex; gap: 2px; align-items: center; }
 .card-tools .btn { min-height: 28px; padding: 0 9px; font-size: 12.5px; }
@@ -362,7 +363,7 @@ globalThis.BoardDecisions = (() => {
     const a=draft.annotations||[];if(!Array.isArray(a))return false;
     if(draft.stale||a.length>20||a.some(v=>!v||!['COMMENT','DELETION'].includes(v.type)||typeof v.comment!=='string'||new TextEncoder().encode(v.comment).length>4096||(v.type==='COMMENT'&&!v.comment.trim())))return false;
     if(item.kind==='decision'&&!draft.choice&&draft.action==='comment')return !!draft.note.trim()||!!a.length;
-    if(item.kind==='action'||item.kind==='todo')return !a.length&&(item.kind==='todo'?['done','dropped']:['done']).includes(draft.action);
+    if(item.kind==='action'||item.kind==='todo')return !item.started_at&&!a.length&&(item.kind==='todo'?['done','dropped','start']:['done']).includes(draft.action);
     if(item.kind==='fyi')return ['comment','dismiss','comment_and_dismiss'].includes(draft.action)&&(draft.action==='dismiss'?!a.length:(!!draft.note.trim()||!!a.length));
     if (draft.choice === 'other') return !!draft.note.trim();
     return !!item.structured?.options.some(option => option.id === draft.choice);
@@ -435,10 +436,10 @@ globalThis.BoardDecisions = (() => {
     for(const record of records){const key=record.role+':'+record.item.kind;let group=groups.get(key);if(!group){group=[];groups.set(key,group);}group.push(record);}
     return [...groups.values()].flatMap(group=>{const out=[];for(let n=0;n<group.length;n+=16)out.push({role:group[0].role,kind:group[0].item.kind,records:group.slice(n,n+16)});return out;});
   }
-  function accepted(kind,sent,result){return !!result&&sent.item_id===result.item_id&&(!sent.action_id||sent.action_id===result.action_id)&&(sent.action==='comment'?result.outcome==='commented':sent.annotations?.length?result.outcome==='resolved':['resolved','already_resolved'].includes(result.outcome));}
+  function accepted(kind,sent,result){return !!result&&sent.item_id===result.item_id&&(!sent.action_id||sent.action_id===result.action_id)&&(sent.action==='start'?kind==='todo'&&result.outcome==='started'&&!!result.item?.started_at:sent.action==='comment'?result.outcome==='commented':sent.annotations?.length?result.outcome==='resolved':['resolved','already_resolved'].includes(result.outcome));}
   const TABS=['decision','fyi','action','todo'];
   const isCompletion=kind=>kind==='action'||kind==='todo';
-  // Everything except decisions posts to the batched fyi-actions path (action_id + done/dropped).
+  // Everything except decisions posts to the batched fyi-actions path.
   const endpoint=kind=>kind==='decision'?'/answers':'/fyi-actions';
   // Bands: 0 blocking actions, 1 decisions/FYIs/ready non-blocking actions, 2 pending items and todos. Ascending id inside a band.
   function band(item){if(item.kind==='todo'||item.trigger_pending)return 2;return item.kind==='action'&&item.blocking?0:1;}
@@ -474,7 +475,7 @@ globalThis.BoardDecisions = (() => {
   let showDeferred=false;
   let panelPinned=false,kbKey='',expandedKey='';
   let session='',rows=[],records={},selected=0,tab='decision',screen='browse',pending=null,busy=false,expired=false,finished=false,generation=0,polling=false,acceptedSnapshot='';
-  const acceptedCounts={answers:0,comments:0,dismissals:0,completions:0};
+  const acceptedCounts={answers:0,comments:0,dismissals:0,completions:0,starts:0};
   let submitNotice=null;
   function clearNotice(){submitNotice=null;document.querySelector('.submit-note')?.remove();}
   const key=(role,id)=>`${role}:${id}`,base=role=>`/api/hera/roles/${role}/board`;
@@ -645,7 +646,7 @@ globalThis.BoardDecisions = (() => {
   const total=row=>(row.decisions||0)+(row.fyis||0)+(row.actions||0)+(row.todos||0);
   // Retry and attention states stay visible even when they still carry a draft.
   const foldable=r=>!r.recovery&&!r.closed&&!r.unavailable&&!r.draft.sent&&!attention(r)&&L.valid(r.item,r.draft);
-  const settles=r=>foldable(r)&&(r.item.kind==='decision'?!!r.draft.choice:r.draft.action!=='comment');
+  const settles=r=>foldable(r)&&(r.item.kind==='decision'?!!r.draft.choice:!['comment','start'].includes(r.draft.action));
   const baseCount=(row,kind)=>showDeferred?Object.values(records).filter(r=>r.role===row.role_id&&!r.closed&&!r.unavailable&&r.item.kind===kind).length:row[{decision:'decisions',fyi:'fyis',action:'actions',todo:'todos'}[kind]]||0;
   const countOf=(row,kind)=>Math.max(0,baseCount(row,kind)-Object.values(records).filter(r=>r.role===row.role_id&&r.item.kind===kind&&(showDeferred||!r.item.deferred_at)&&settles(r)).length);
   const liveTotal=row=>L.TABS.reduce((n,k)=>n+countOf(row,k),0);
@@ -694,13 +695,13 @@ globalThis.BoardDecisions = (() => {
   }
   function visit(role){browse(role,tab);}
   function renderCard(main,r){
-    const i=r.item,d=r.draft,done=L.isCompletion(i.kind),card=el('section',`decision${i.blocking?' blocking':''}${i.trigger_pending?' later':''}`);card.id=`decision-${i.id}`;
+    const i=r.item,d=r.draft,done=L.isCompletion(i.kind),started=!!i.started_at,card=el('section',`decision${i.blocking?' blocking':''}${i.trigger_pending&&!started?' later':''}`);card.id=`decision-${i.id}`;
     // An item with a complete queued response folds to one line until you open it again.
     const k=key(r.role,i.id);
     if(foldable(r)&&expandedKey!==k){
       card.classList.add('collapsed');card.dataset.key=k;card.dataset.queued='true';card.tabIndex=0;
       card.dataset.tip='Queued. Click or press Enter to change it.';card.dataset.keys='↵';
-      const answer=d.choice?(d.choice==='other'?'Something else':i.structured?.options.find(o=>o.id===d.choice)?.label||'Answer'):{done:'Done',dropped:'Dropped',comment:'Comment',dismiss:'Dismiss',comment_and_dismiss:'Comment and dismiss'}[d.action]||d.action;
+      const answer=d.choice?(d.choice==='other'?'Something else':i.structured?.options.find(o=>o.id===d.choice)?.label||'Answer'):ACTION_LABEL[d.action]||d.action;
       const open=()=>{
         activateCard(k);expandedKey=k;render();
         const opened=document.getElementById(card.id);
@@ -716,14 +717,15 @@ globalThis.BoardDecisions = (() => {
       main.append(card);return;
     }
     card.dataset.key=k;card.dataset.queued=String(!!(d.choice||d.action));card.tabIndex=-1;
-    const count=el('p','count'),state=el('span','state',attention(r)?'Needs another look':r.status||((d.choice||d.action)?'Queued':i.deferred_at&&!i.read?'Unread':'Open'));state.dataset.s=state.textContent;
+    const count=el('p','count'),state=el('span','state',started?'Started':attention(r)?'Needs another look':r.status||((d.choice||d.action)?'Queued':i.deferred_at&&!i.read?'Unread':'Open'));state.dataset.s=state.textContent;
     count.append(el('span','kind',`${KIND_LABEL[i.kind]||'Decision'} #${i.id}`),state);if(i.deferred_at)count.append(el('span','pill later','Deferred'));
     const tools=el('span','card-tools'),defer=button(i.deferred_at?'Restore':'Defer',()=>deferItem(r),'btn ghost');defer.dataset.tip=i.deferred_at?'Bring this item back into the open list':'Park this item. It stays on the board, hidden until you show deferred.';defer.dataset.keys='E';defer.dataset.act='defer';defer.disabled=busy||!!d.sent;tools.append(defer);
     if(!done){const t=button('',()=>{panelPinned=true;openPanel(key(r.role,i.id));},'annotation-trigger');t.append('Annotations ',el('span',`count-badge${anns(r).length?'':' zero'}`,String(anns(r).length)));t.dataset.n=String(anns(r).length);t.dataset.tip='Select text in this item to comment on it or suggest a deletion';t.dataset.keys='A';t.dataset.act='annotate';tools.append(t);}
     count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation');body.append(done?L.markup(i.body,document):selectable(r,'body',L.markup(i.body,document)));card.append(body);if(attention(r))card.append(el('p','hint item-status',r.status));
     if(done){
       const meta=el('div','meta');if(i.blocking)meta.append(el('span','pill blocking','Blocking'));
-      if(i.trigger_pending)meta.append(el('span','pill later','Later'),el('span','subtle',`Waiting for: ${i.trigger}`));else if(i.trigger)meta.append(el('span','pill later','Ready'),el('span','subtle',`Trigger: ${i.trigger}`));
+      if(started&&i.trigger)meta.append(el('span','subtle',`Trigger: ${i.trigger}`));
+      else if(i.trigger_pending)meta.append(el('span','pill later','Later'),el('span','subtle',`Waiting for: ${i.trigger}`));else if(i.trigger)meta.append(el('span','pill later','Ready'),el('span','subtle',`Trigger: ${i.trigger}`));
       if(meta.children.length)card.append(meta);
       if(i.command){
         const cmd=el('div','command'),pre=el('pre');pre.textContent=i.command;pre.tabIndex=0;pre.setAttribute('aria-label','Step to run (not executed by this page)');
@@ -733,6 +735,10 @@ globalThis.BoardDecisions = (() => {
       }
     }
     card.onpointerdown=e=>{if(!e.target.closest('button,input,textarea')){activeItem=key(r.role,i.id);renderPanel();}};
+    if(started){
+      if(d.note.trim())card.append(el('p','subtle','Unsent note'),el('p','',d.note),button('Copy unsent note',()=>copyText(d.note)));
+      main.append(card);return;
+    }
     const locked=busy||expired||!!d.sent;
     const changed=()=>{clearNotice();r.status='';r.attention=false;card.querySelector('.item-status')?.remove();persist();hint.hidden=!L.noteError(i,d);state.textContent=(d.action||d.choice)?'Queued':'Open';state.dataset.s=state.textContent;card.dataset.queued=String(!!(d.action||d.choice));clear.hidden=!(d.action||d.choice);drawNav();updateBoardCounts();update();};
     if(i.kind==='decision'&&i.structured){
@@ -764,10 +770,10 @@ globalThis.BoardDecisions = (() => {
     if(i.kind==='decision'&&!i.structured&&d.action==='comment'){const answer=button('Use general comment as answer',()=>{d.choice='other';d.action='';delete d.implicit;persist();render();});answer.disabled=locked;card.append(answer);}
     if(done){
       const actions=el('div','fyi-actions');
-      for(const [action,name]of (i.kind==='todo'?[['done','Done'],['dropped','Dropped']]:[['done','Done']])){
-        const b=button(name,()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?'':action;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=TIPS[action];actions.append(b);
+      for(const action of (i.kind==='todo'?['done','dropped','start']:['done'])){
+        const b=button(ACTION_LABEL[action],()=>{clearNotice();r.attention=false;r.status='';d.action=d.action===action?'':action;delete d.action_id;persist();if(foldable(r))settle(r);else render();});b.disabled=locked;b.setAttribute('aria-pressed',String(d.action===action));b.dataset.choice=String(actions.children.length+1);b.dataset.keys=b.dataset.choice;b.dataset.tip=TIPS[action];actions.append(b);
       }
-      card.append(actions,el('p','subtle',d.action==='done'?'Mark done. The coordinator is notified.':d.action==='dropped'?'Drop this todo. The coordinator is notified.':'Nothing is run or sent until you choose and submit.'));
+      card.append(actions,el('p','subtle',TIPS[d.action]||'Nothing is run or sent until you choose and submit.'));
     }
     if(i.kind==='fyi'){
       const actions=el('div','fyi-actions');
@@ -789,7 +795,7 @@ globalThis.BoardDecisions = (() => {
     for(const [role,items]of groups){
       const group=el('section','review-group');group.append(el('h2','',labelFor(role)));
       for(const r of items){
-        const i=r.item,d=r.draft,row=el('section','receipt');row.append(el('strong','',`#${i.id} ${i.subject}`),el('p','subtle',d.choice?i.structured?.options.find(o=>o.id===d.choice)?.label||'Something else':({done:'Done',dropped:'Dropped',comment:'Comment',dismiss:'Dismiss',comment_and_dismiss:'Comment and dismiss'}[d.action]||d.action)));
+        const i=r.item,d=r.draft,row=el('section','receipt');row.append(el('strong','',`#${i.id} ${i.subject}`),el('p','subtle',d.choice?i.structured?.options.find(o=>o.id===d.choice)?.label||'Something else':ACTION_LABEL[d.action]||d.action));
         if(d.note)row.append(el('p','',d.note));
         for(const a of anns(r)){const entry=el('div','annotation-card');entry.append(el('strong','',a.type==='DELETION'?'Delete suggestion':'Comment'),el('blockquote','',a.quote));if(a.comment)entry.append(el('p','',a.comment));row.append(entry);}
         const status=r.unavailable||!rowFor(role)?'Coordinator unavailable. Retry to confirm any uncertain response.':r.status||L.noteError(i,d);if(status)row.append(el('p','hint',status));
@@ -858,10 +864,10 @@ globalThis.BoardDecisions = (() => {
     return {rows:nav.roles,boards,unavailable};
   }
   function sent(){
-    finished=true;generation++;clearInterval(timer);storage.save('board-response-counts',{answers:0,comments:0,dismissals:0,completions:0});
+    finished=true;generation++;clearInterval(timer);storage.save('board-response-counts',{answers:0,comments:0,dismissals:0,completions:0,starts:0});
     try{window.close();}catch{}
     if(window.closed)return;
-    const main=el('main','wrap');main.tabIndex=-1;const section=el('section','confirmation');section.append(el('h1','','Actions sent — you can close this tab'),el('p','intro',`${acceptedCounts.answers} answers · ${acceptedCounts.comments} comments · ${acceptedCounts.dismissals} dismissals · ${acceptedCounts.completions} completions`),returnLink());main.append(section);document.body.replaceChildren(main);main.focus();
+    const main=el('main','wrap');main.tabIndex=-1;const section=el('section','confirmation');section.append(el('h1','','Actions sent — you can close this tab'),el('p','intro',`${acceptedCounts.answers} answers · ${acceptedCounts.comments} comments · ${acceptedCounts.dismissals} dismissals · ${acceptedCounts.completions} completions`+(acceptedCounts.starts?` · ${acceptedCounts.starts} started`:'')),returnLink());main.append(section);document.body.replaceChildren(main);main.focus();
   }
   async function submit(closeAfter=false){
     if(busy||expired||finished)return;
@@ -884,9 +890,11 @@ globalThis.BoardDecisions = (() => {
           const r=group.records[n],p=payload[n];const matches=Array.isArray(response.results)&&response.results.length===payload.length?response.results.filter(v=>v.item_id===p.item_id&&(!p.action_id||v.action_id===p.action_id)):[];const result=matches.length===1?matches[0]:null;
           if(L.accepted(group.kind,p,result)&&!(result.outcome==='already_resolved'&&(r.draft.note.trim()||anns(r).length||r.draft.stale))){
             roundConfirmed++;
-            if(L.isCompletion(group.kind))acceptedCounts.completions++;else if(group.kind==='decision'&&p.action!=='comment')acceptedCounts.answers++;else{if(p.action!=='dismiss'&&result.outcome!=='already_resolved')acceptedCounts.comments++;if(group.kind==='fyi'&&p.action!=='comment')acceptedCounts.dismissals++;}
-            if(!(p.action==='comment')){const row=rowFor(r.role);if(row){const field={fyi:'fyis',action:'actions',todo:'todos',decision:'decisions'}[group.kind];row[field]=Math.max(0,(row[field]||0)-1);}}
-            r.draft=draft();r.attention=false;r.recovery=false;r.status=p.action==='comment'?'Comment sent · still open':p.action==='dropped'?'Dropped':p.action==='done'?'Done':'Accepted';r.closed=p.action!=='comment';
+            const staysOpen=p.action==='comment'||p.action==='start';
+            if(p.action==='start'){acceptedCounts.starts++;r.item=result.item;}
+            else if(L.isCompletion(group.kind))acceptedCounts.completions++;else if(group.kind==='decision'&&p.action!=='comment')acceptedCounts.answers++;else{if(p.action!=='dismiss'&&result.outcome!=='already_resolved')acceptedCounts.comments++;if(group.kind==='fyi'&&p.action!=='comment')acceptedCounts.dismissals++;}
+            if(!staysOpen){const row=rowFor(r.role);if(row){const field={fyi:'fyis',action:'actions',todo:'todos',decision:'decisions'}[group.kind];row[field]=Math.max(0,(row[field]||0)-1);}}
+            r.draft=draft();r.attention=false;r.recovery=false;r.status=p.action==='start'?'':p.action==='comment'?'Comment sent · still open':p.action==='dropped'?'Dropped':p.action==='done'?'Done':'Accepted';r.closed=!staysOpen;
           }else{
             failed=true;failureCount++;r.attention=true;r.status=result?.outcome==='invalid'?'Could not save this response. Check it and try again.':result?.outcome||'Result unconfirmed. Retry to confirm.';
             if(result&&['conflict','invalid','not_found','already_resolved'].includes(result.outcome)){
@@ -930,8 +938,9 @@ globalThis.BoardDecisions = (() => {
     finally{polling=false;}
   }
   // Keyboard layer: one active card (J/K), single-key actions on it, page-wide submit.
-  const TIPS={done:'Mark done. The coordinator is notified.',dropped:'Drop this todo. The coordinator is notified.',comment:'Send your note. The FYI stays open.',dismiss:'Close silently. No message is sent.',comment_and_dismiss:'Send your note and close the FYI'};
-  const TAB_TIPS={decision:'Choices the coordinator needs from you',fyi:'Updates to acknowledge, comment on or dismiss',action:'Steps for you to run, then mark done',todo:'Reminders to finish or drop'};
+  const ACTION_LABEL={done:'Done',dropped:'Dropped',start:'Start it',comment:'Comment',dismiss:'Dismiss',comment_and_dismiss:'Comment and dismiss'};
+  const TIPS={done:'Mark done. The coordinator is notified.',dropped:'Drop this todo. The coordinator is notified.',start:'Tell the coordinator to start this todo. It stays open.',comment:'Send your note. The FYI stays open.',dismiss:'Close silently. No message is sent.',comment_and_dismiss:'Send your note and close the FYI'};
+  const TAB_TIPS={decision:'Choices the coordinator needs from you',fyi:'Updates to acknowledge, comment on or dismiss',action:'Steps for you to run, then mark done',todo:'Team work to start, finish or drop'};
   // After a response is queued, fold its card and select the next unanswered one.
   function settle(r){
     const k=key(r.role,r.item.id),list=cards(),at=list.findIndex(c=>c.dataset.key===k);
