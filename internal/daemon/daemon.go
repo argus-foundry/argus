@@ -1643,8 +1643,12 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 	var boardErr error
 	if d.boardDataDir != "" {
+		var trustedOrigins []string
+		if cfg.Board.Backend == "takk" && cfg.Board.URL == "" && cfg.API.Enabled {
+			trustedOrigins = api.TakkDecideOrigins(cfg.API.HTTPPort)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		d.boardHost, err = startBoard(ctx, cfg.Board, d.boardDataDir)
+		d.boardHost, err = startBoard(ctx, cfg.Board, d.boardDataDir, trustedOrigins...)
 		cancel()
 		if err != nil {
 			slog.Warn("[board] embedded Takk unavailable", "err", err)
@@ -2015,6 +2019,15 @@ func (d *Daemon) Serve(sockPath string) error {
 				})
 			}, pushMgr)
 			apiSrv.SetBoardStore(d.board)
+			if cfg.Board.Backend == "takk" {
+				endpoint := cfg.Board.URL
+				if d.boardHost != nil {
+					endpoint = d.boardHost.endpoint.URL
+				}
+				if err := apiSrv.SetTakkDecide(endpoint); err != nil {
+					slog.Error("[decide] configure Takk proxy", "err", err)
+				}
+			}
 			apiSrv.SetScheduler(sch)
 			apiSrv.SetClipboard(d.clipboard)
 			apiSrv.SetResidentPermissionHook(func(id string) bool {

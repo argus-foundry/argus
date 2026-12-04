@@ -45,9 +45,13 @@ type TaskCreator func(name, prompt, project, backend, taskModel, sandboxOverride
 
 // Server is the HTTP REST API server.
 type Server struct {
-	decisions decisionStore
-	db        *db.DB
-	board     board.Store
+	decisions       decisionStore
+	db              *db.DB
+	board           board.Store
+	takkDecide      bool
+	takkDecideProxy http.Handler
+	takkDecideError string
+	takkNavigation  *takkDecideNavigation
 
 	// Archive guard seams (SetArchiveGuard): the same verdict inputs hera_archive uses.
 	archiveRunner  hera.ArchiveRunner
@@ -296,27 +300,9 @@ func New(database *db.DB, runner agent.SessionRunner, token string, creator Task
 	return srv
 }
 
-// ListenAndServe starts the HTTP server on the given port.
-// Tries port, then port+1 through port+8 if the port is in use.
-// Returns the actual port used.
-//
-// Binds to 127.0.0.1 plus the Tailscale CGNAT address (when present) — never
-// to 0.0.0.0. This keeps the API reachable over Tailscale and via local tools
-// (including `tailscale serve` TLS termination forwarding to localhost) while
-// refusing connections from untrusted LANs like hotel/cafe WiFi. If Tailscale
-// is not running the API still comes up on localhost only; remote PWA access
-// is disabled until Tailscale is back.
-func (s *Server) ListenAndServe(port int) (int, error) {
-	// Begin sampling host load on the collector's own ticker; handleSystemMetrics
-	// serves the cached snapshot. Started here (not in New) so unit tests that
-	// drive handlers directly via routes() don't spin up a real-syscall sampler.
-	// Stopped in Shutdown.
-	if s.metrics != nil {
-		s.metrics.Start()
-	}
-
+// httpHandler serves Argus routes and delegates the Takk browser routes.
+func (s *Server) httpHandler() http.Handler {
 	mux := s.routes()
-	s.resumeDeleteJobs()
 
 	// Auth middleware skips the dashboard route (GET /) and /vendor/ static
 	// assets so the page can load and prompt for the token. All /api/* routes
@@ -334,13 +320,24 @@ func (s *Server) ListenAndServe(port int) (int, error) {
 	))
 
 	// Add CORS headers for mobile browser access over Tailscale.
-	handler = corsMiddleware(handler)
+	return s.takkDecideMiddleware(corsMiddleware(handler))
+}
+
+// ListenAndServe starts HTTP on loopback and, when available, Tailscale.
+// Tries the requested port and up to eight higher ports.
+func (s *Server) ListenAndServe(port int) (int, error) {
+	// Begin sampling on the collector's ticker only when serving HTTP.
+	if s.metrics != nil {
+		s.metrics.Start()
+	}
+	s.resumeDeleteJobs()
+	handler := s.httpHandler()
 
 	// Localhost is required: the daemon must be reachable at least over
 	// loopback for `tailscale serve` TLS termination and local tooling.
 	// If even loopback fails to bind across the retry window, surface the
 	// error — there is nothing useful we can do without a listener.
-	localLn, actualPort, err := bindWithRetry("127.0.0.1", port, 9)
+	localLn, actualPort, err := bindWithRetry("127.0.0.1", port, apiPortAttempts)
 	if err != nil {
 		return 0, err
 	}
@@ -441,6 +438,9 @@ func (s *Server) rehydratePluginSections() {
 // Shutdown gracefully stops the HTTP server and signals background goroutines
 // (idle watcher) to exit.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.takkNavigation != nil && s.takkNavigation.observer != nil {
+		defer s.takkNavigation.observer.Close() //nolint:errcheck // observer teardown
+	}
 	deleteErr := s.stopDeleteJobs(ctx)
 	// Signal goroutines first so they don't race with DB close downstream.
 	select {

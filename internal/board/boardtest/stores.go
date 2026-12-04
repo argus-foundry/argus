@@ -35,23 +35,24 @@ func Open(t *testing.T, database *db.DB, backend string) board.Store {
 	return store
 }
 
-func Takk(t *testing.T, database *db.DB) (board.Store, *httptest.Server) {
-	return embeddedTakk(t, database, false, nil)
+func Takk(t *testing.T, database *db.DB, trustedOrigins ...string) (board.Store, *httptest.Server) {
+	return embeddedTakk(t, database, false, nil, trustedOrigins)
 }
 
 // TakkForTUI publishes the daemon's discovery files in a disposable home.
 // wrap can observe or temporarily fail HTTP requests in integration tests.
 func TakkForTUI(t testing.TB, database *db.DB, wrap func(http.Handler) http.Handler) board.Store {
 	t.Helper()
-	store, _ := embeddedTakk(t, database, true, wrap)
+	store, _ := embeddedTakk(t, database, true, wrap, nil)
 	return store
 }
 
-func embeddedTakk(t testing.TB, database *db.DB, discovery bool, wrap func(http.Handler) http.Handler) (board.Store, *httptest.Server) {
+func embeddedTakk(t testing.TB, database *db.DB, discovery bool, wrap func(http.Handler) http.Handler, origins []string) (board.Store, *httptest.Server) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	embedded, err := embed.New(t.Context(), embed.Options{
 		DataDir: t.TempDir(), Settings: embed.Settings{AllowOverride: true},
+		TrustedOrigins: origins, TrustForwardedHeaders: len(origins) != 0,
 	})
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, embedded.Close()) })

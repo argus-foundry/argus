@@ -1030,6 +1030,7 @@ func (s *Server) setArchive(w http.ResponseWriter, r *http.Request, archived boo
 	if pending, perr := s.db.GraduationPendingErr(id); archived && perr == nil && !pending {
 		switch out, res := hera.ArchiveTaskGuard(hera.ArchiveWithBoard(s.db, s.board), s.archiveRunner, s.archiveGit, s.archiveHandoff, id, body.Force, body.Reason); out {
 		case hera.GuardArchived:
+			s.refreshDecideAfterArchive()
 			writeJSON(w, http.StatusOK, map[string]any{"archived": true, "kind": string(res.Kind)})
 			return
 		case hera.GuardRefused:
@@ -1044,6 +1045,7 @@ func (s *Server) setArchive(w http.ResponseWriter, r *http.Request, archived boo
 				writeErr(w, http.StatusConflict, res.Reason, nil)
 				return
 			}
+			s.refreshDecideAfterArchive()
 			writeJSON(w, http.StatusOK, map[string]any{"archived": false})
 			return
 		}
@@ -1069,6 +1071,7 @@ func (s *Server) setArchive(w http.ResponseWriter, r *http.Request, archived boo
 			log.Printf("api: archive cleared %d message(s) for id=%s", n, id)
 		}
 	}
+	s.refreshDecideAfterArchive()
 	writeJSON(w, http.StatusOK, map[string]any{"archived": archived})
 }
 

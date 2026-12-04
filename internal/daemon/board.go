@@ -66,7 +66,7 @@ func (d *Daemon) EnableBoardService() {
 	d.boardDataDir = takkconn.DataDir()
 }
 
-func startBoard(ctx context.Context, cfg config.BoardConfig, dir string) (*boardHost, error) {
+func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trustedOrigins ...string) (*boardHost, error) {
 	if cfg.URL != "" {
 		slog.Info("[board] external endpoint configured, skipping embedded listener")
 		return nil, nil
@@ -77,7 +77,10 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string) (*board
 		return nil, fmt.Errorf("listen: %w", err)
 	}
 	// Argus's administrator creates boards for coordinator roles explicitly.
-	takk, err := embed.New(ctx, embed.Options{DataDir: dir, Settings: embed.Settings{AllowOverride: true}})
+	takk, err := embed.New(ctx, embed.Options{
+		DataDir: dir, Settings: embed.Settings{AllowOverride: true},
+		TrustedOrigins: trustedOrigins, TrustForwardedHeaders: len(trustedOrigins) != 0,
+	})
 	if err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("open Takk: %w", err)

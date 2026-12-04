@@ -6371,6 +6371,7 @@ function renderHeraRole(role) {
     '<span class="hera-role-dot ' + escAttr(dotCls) + '"></span>' +
     '<span class="hera-kind">' + esc(role.kind) + '</span>' +
     '<span class="hera-role-name">' + esc(role.name) + '</span>' +
+    (role.board_unavailable ? '<span class="hera-tag">Board unavailable</span>' : '') +
     task +
     '<button type="button" class="hera-menu-btn" aria-label="Role actions" onclick="event.stopPropagation();openHeraMenu(\'role\',' + Number(role.role_id) + ')">⋯</button>' +
     '</div>';
@@ -8338,7 +8339,20 @@ async function refreshDecideCounts(){
 async function openDecide(){
   if(decideLaunching)return;decideLaunching=true;
   const entry=document.getElementById('decide-entry-button');entry.disabled=true;
-  try{const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();const url=new URL(data.path,location.origin);if(data.path!=='/decide'||url.origin!==location.origin||!data.ticket)throw Error();location.assign(data.path+'#t='+encodeURIComponent(data.ticket));}
+  try{
+    const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok){
+      if(['board_unavailable','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
+      throw Error();
+    }
+    if(data.url?.startsWith('/decide#ticket=')){
+      const url=new URL(data.url,location.origin);
+      if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){location.assign(url);return;}
+    }
+    if(data.path!=='/decide'||!data.ticket)throw Error();
+    location.assign(data.path+'#t='+encodeURIComponent(data.ticket));
+  }
   catch{showToast('Could not open Decide. Check your connection and retry.');}
   finally{decideLaunching=false;entry.disabled=false;}
 }

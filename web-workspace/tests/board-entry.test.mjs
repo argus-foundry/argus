@@ -4,15 +4,74 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const html=readFileSync(new URL('../../internal/api/static/index.html',import.meta.url),'utf8');
-test('phone Decide launch uses authenticated API headers and current same-origin context',async()=>{
- const calls=[],badge={textContent:''},entry={disabled:false},location={origin:'https://argus.test',assign:url=>calls.push(url)};
- const context={URL,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({path:'/decide',ticket:'ticket',total:3})};}};
+function decideEntry() {
+ const calls=[],badge={textContent:''},entry={disabled:false},location={origin:'https://argus.test',assign:url=>calls.push(String(url))};
+ const context={URL,URLSearchParams,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({path:'/decide',ticket:'ticket',total:3})};}};
  const script=html.match(/\/\* Decide entry \*\/([\s\S]*?)\/\* End Decide entry \*\//)?.[1];assert.ok(script);
  vm.runInNewContext(script,context);
+ return {calls,badge,entry,context};
+}
+
+test('phone Decide launch uses authenticated API headers and current same-origin context',async()=>{
+ const {calls,badge,entry,context}=decideEntry();
  await context.refreshDecideCounts();assert.equal(badge.textContent,'3');
  await context.openDecide();assert.equal(calls.at(-1),'/decide#t=ticket');
  assert.equal(calls[1].path,'/api/hera/board/decision-link');assert.equal(calls[1].opts.method,'POST');
  context.api=async()=>({ok:false});await context.refreshDecideCounts();assert.equal(badge.textContent,'?');
  await context.openDecide();assert.match(calls.at(-1),/retry/i);assert.equal(entry.disabled,false);
  context.api=async()=>({ok:true,json:async()=>({path:'https://evil.test',ticket:'x'})});await context.openDecide();assert.match(calls.at(-1),/retry/i);
+});
+
+test('Decide opens the Takk fragment URL on the current origin',async()=>{
+ const {calls,context}=decideEntry();
+ context.api=async()=>({ok:true,json:async()=>({url:'/decide#ticket=takk-ticket&board=4'})});
+ await context.openDecide();
+ assert.deepEqual(calls,['https://argus.test/decide#ticket=takk-ticket&board=4']);
+});
+
+for (const [code,error] of [['board_unavailable','Board unavailable'],['no_boards','No visible boards']]) {
+ test('Decide shows the server message for '+code,async()=>{
+  const {calls,entry,context}=decideEntry();
+  context.api=async()=>({ok:false,json:async()=>({code,error})});
+  await context.openDecide();
+  assert.deepEqual(calls,[error]);
+  assert.equal(entry.disabled,false);
+ });
+}
+
+test('Hera marks unavailable board attention on the rail',()=>{
+ const source=html.slice(html.indexOf('function renderHeraRole('),html.indexOf('// --- Settings tab:'));
+ const context={esc:String,escAttr:String};
+ vm.runInNewContext(source,context);
+ const role={role_id:1,kind:'coordinator',name:'coord',board_unread:0};
+ assert.match(context.renderHeraRole({...role,board_unavailable:true}),/Board unavailable/);
+ assert.doesNotMatch(context.renderHeraRole(role),/Board unavailable/);
+});
+
+test('the service worker bypasses Decide and uses the new shell cache',async()=>{
+ const source=readFileSync(new URL('../../internal/api/static/sw.js',import.meta.url),'utf8');
+ const handlers=new Map(),origin='https://argus.test';
+ const cached={};
+ let opened,assets;
+ const caches={
+  open:async name=>{opened=name;return {addAll:async paths=>{assets=paths;}};},
+  match:async()=>cached,
+ };
+ const self={location:{origin},addEventListener:(name,handler)=>handlers.set(name,handler),skipWaiting:()=>{}};
+ vm.runInNewContext(source,{self,caches,URL,fetch:async()=>({ok:false})});
+ let installed;
+ handlers.get('install')({waitUntil:promise=>{installed=promise;}});
+ await installed;
+ assert.ok(Number(opened.match(/^argus-shell-v(\d+)$/)?.[1])>=136);
+ assert.ok(assets.includes('/'));
+ assert.equal(assets.some(path=>path.startsWith('/decide')),false);
+ const fetchResponse=path=>{
+  let response;
+  handlers.get('fetch')({request:{method:'GET',url:origin+path},respondWith:promise=>{response=promise;}});
+  return response;
+ };
+ for (const path of ['/decide?board=1','/decide/','/decide/app.js','/decide/style.css','/api/v1/boards']) {
+  assert.equal(fetchResponse(path),undefined,path);
+ }
+ assert.equal(await fetchResponse('/'),cached);
 });

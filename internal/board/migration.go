@@ -14,7 +14,7 @@ import (
 // PrepareLegacyBoards reuses the normal board mapping and provisions hidden
 // historical owners (including archived coordinators) for the import.
 func (s *takkStore) PrepareLegacyBoards(ctx context.Context, owners []db.LegacyBoardOwner, navigation []heramodel.BoardCoordinator) (map[int64]client.Board, error) {
-	if err := s.syncNavigation(ctx, navigation); err != nil {
+	if err := s.syncNavigation(ctx, navigation, true); err != nil {
 		return nil, err
 	}
 	unlock, err := s.lockMapping(ctx)

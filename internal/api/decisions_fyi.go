@@ -39,6 +39,10 @@ func (s *Server) handleAggregateDecisionLink(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	if s.takkDecide {
+		s.mintTakkDecisionLink(w, r, 0, 0)
+		return
+	}
 	rows, err := s.decisionNavigation()
 	if err != nil {
 		uxlog.Log("[decide] aggregate launch failed")

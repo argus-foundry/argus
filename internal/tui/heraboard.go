@@ -36,7 +36,7 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 		uxlog.Log("[board] browser client unavailable role=%d", roleID)
 		return "Turn the API on in Settings to answer decisions in the browser"
 	}
-	var link struct{ Path, Ticket string }
+	var link struct{ URL, Path, Ticket string }
 	body := fmt.Sprintf(`{"focus_item_id":%d}`, focusItemID)
 	err = client.do(context.Background(), "POST", fmt.Sprintf("/api/hera/roles/%d/board/decision-link", roleID), strings.NewReader(body), &link)
 	if err != nil {
@@ -49,17 +49,24 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 			case "board_unavailable":
 				uxlog.Log("[board] browser board unavailable role=%d", roleID)
 				return "Board unavailable"
+			case "decide_loopback_required":
+				uxlog.Log("[board] browser external Takk is not on loopback role=%d", roleID)
+				return "Decide requires a loopback Takk server"
 			}
 		}
 		uxlog.Log("[board] browser mint failed role=%d", roleID)
 		return "Could not open decisions; check the API in Settings"
 	}
 	// Treat the response as a local daemon path, never an arbitrary open scheme.
-	if !strings.HasPrefix(link.Path, "/decide?") || link.Ticket == "" {
+	path := link.URL
+	if path == "" && strings.HasPrefix(link.Path, "/decide?") && link.Ticket != "" {
+		path = link.Path + "#t=" + link.Ticket
+	}
+	if !strings.HasPrefix(path, "/decide#ticket=") && !strings.HasPrefix(path, "/decide?") {
 		uxlog.Log("[board] browser invalid link role=%d", roleID)
 		return "Could not open decisions"
 	}
-	if err = decideOpener(client.baseURL + link.Path + "#t=" + link.Ticket); err != nil {
+	if err = decideOpener(client.baseURL + path); err != nil {
 		uxlog.Log("[board] browser launch failed role=%d", roleID)
 		return "Could not launch the browser"
 	}

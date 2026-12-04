@@ -18,7 +18,7 @@ export async function serveDecideShell(route: Route) {
     });
     assetRoutes.add(page);
   }
-  return route.fulfill({ path: resolve(staticDir, 'decide.html'), contentType: 'text/html' });
+  return route.fulfill({ path: resolve(staticDir, 'decide-sqlite.html'), contentType: 'text/html' });
 }
 
 // Most Decide suites mock JSON routes. Give them an idle stream with a way

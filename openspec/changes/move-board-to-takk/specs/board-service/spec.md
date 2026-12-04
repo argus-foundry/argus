@@ -100,12 +100,34 @@ On the first daemon start with Takk enabled, Argus SHALL import all existing boa
 
 ### Requirement: Decide through Argus
 
-The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to the embedded Takk listener, so the existing decision-link flow, Tailscale access and mobile use keep working. The proxy SHALL forward only the routes the page needs, SHALL strip `Authorization` headers, and SHALL rely on Takk's scoped human session for authorization. Decide links SHALL cover the boards visible on the Hera rail and SHALL carry a return link to the Argus web app.
+The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to its embedded listener or a configured loopback Takk URL, so the existing decision-link flow, Tailscale access and mobile use keep working. The proxy SHALL forward only the routes the page needs, SHALL strip `Authorization` headers, and SHALL rely on Takk's scoped human session for authorization. Decide links SHALL cover the boards visible on the Hera rail and SHALL carry a return link to the Argus web app.
 
 #### Scenario: Bearer token through the proxy
 
 - **WHEN** a request to a proxied route carries an `Authorization` header
 - **THEN** the header is removed before forwarding and the request is authorized only by its human session cookie
+
+#### Scenario: Open a focused item through Argus
+
+- **WHEN** an authenticated client requests a decision link for an item on a visible board
+- **THEN** the link selects that board and item, including a finished item
+- **AND** the browser session can access only the boards visible on the rail at launch
+
+#### Scenario: A board leaves the rail during a review session
+
+- **WHEN** a board becomes hidden or archived after a browser has exchanged a ticket
+- **THEN** the next proxied board request reflects current rail visibility
+- **AND** Takk denies reads and responses on that board while the session still works for its visible sibling boards
+
+#### Scenario: SQLite during the staged rollout
+
+- **WHEN** the daemon runs with the SQLite board backend during the rollout
+- **THEN** it continues to serve the existing Argus Decide page and session flow
+
+#### Scenario: Non-loopback Takk endpoint
+
+- **WHEN** Argus is configured with a Takk URL outside loopback
+- **THEN** Decide reports that it requires a loopback Takk server
 
 ### Requirement: Board unavailability
 

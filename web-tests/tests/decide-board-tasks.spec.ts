@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { queueAction, signalBoardChange, test } from './decide-stream-fixture';
 
-const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
+const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide-sqlite.html'), 'utf8');
 const origin = 'http://decide.test';
 const pr = 'https://github.com/owner/repo/pull/14';
 const observedAt = '2026-12-02T16:00:00Z';

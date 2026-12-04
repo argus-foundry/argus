@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+
+	"github.com/argus-foundry/argus/internal/api"
+	"github.com/argus-foundry/argus/internal/board"
+	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/takk/client"
+	"github.com/argus-foundry/takk/embed"
+)
+
+type takkDecideFixture struct {
+	database *db.DB
+	store    board.Store
+	close    func()
+}
+
+func newTakkDecideFixture(database *db.DB, srv *api.Server, home string, port int) (*takkDecideFixture, error) {
+	ctx := context.Background()
+	takk, err := embed.New(ctx, embed.Options{
+		DataDir:               filepath.Join(home, "takk"),
+		TrustedOrigins:        []string{fmt.Sprintf("http://127.0.0.1:%d", port)},
+		TrustForwardedHeaders: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	listener := httptest.NewServer(takk)
+	closeFixture := func() {
+		listener.Close()
+		_ = takk.Close()
+	}
+	boot, err := takk.Bootstrap(ctx, embed.BootstrapOptions{
+		AdministratorID: "argus", HumanID: "argus-human", HumanName: "Aaron",
+	})
+	if err != nil {
+		closeFixture()
+		return nil, err
+	}
+	conn, err := client.New(listener.URL, boot.AdministratorToken, listener.Client())
+	if err != nil {
+		closeFixture()
+		return nil, err
+	}
+	store, err := board.NewTakkStore(ctx, database, conn, "argus-human")
+	if err != nil {
+		closeFixture()
+		return nil, err
+	}
+	if err := srv.SetTakkDecide(listener.URL); err != nil {
+		closeFixture()
+		return nil, err
+	}
+	srv.SetBoardStore(store)
+	return &takkDecideFixture{database: database, store: store, close: closeFixture}, nil
+}
+
+func (f *takkDecideFixture) seed(w http.ResponseWriter, _ *http.Request) {
+	orch, err := f.database.HeraOrchestratorByName("demo-orch")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	role, err := f.database.HeraRoleByName(orch.ID, "coordinator")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", "Choose whether to ship.", &db.HeraBoardStructure{
+		Options: []db.HeraBoardOption{
+			{ID: "ship", Label: "Ship", Summary: "Release now"},
+			{ID: "wait", Label: "Wait", Summary: "Review first"},
+		},
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]int64{"role_id": role.ID, "item_id": item.ID})
+}
