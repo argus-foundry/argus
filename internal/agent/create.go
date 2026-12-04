@@ -154,6 +154,12 @@ type TaskRouting struct {
 // the resulting backend/account pair in the burst ledger. Call from a worker
 // goroutine: usage refresh may perform process and filesystem I/O.
 func ResolveTaskRouting(input CreateInput, cfg config.Config, reserve bool) (TaskRouting, error) {
+	if input.Backend != "" && input.Backend != config.DynamicBackend {
+		if _, ok := cfg.Backends[input.Backend]; !ok {
+			uxlog.Log("[routing] create rejected unknown backend=%q", input.Backend)
+			return TaskRouting{}, fmt.Errorf("backend %q not configured", input.Backend)
+		}
+	}
 	if len(cfg.BackendRouting.Tiers) > 0 {
 		backendtier.FreshenBeforeSpawn()
 	}

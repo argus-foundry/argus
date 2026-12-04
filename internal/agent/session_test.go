@@ -583,49 +583,32 @@ func TestSession_Attach_StdinEOF(t *testing.T) {
 }
 
 func TestSession_MultiWriter(t *testing.T) {
-	cmd := exec.Command("echo", "multi-writer-test")
+	// Gate the output on input and keep the child alive while asserting.
+	// A one-shot echo can exit and close the PTY before readLoop drains it.
+	// The prefix distinguishes child output from the terminal echo of input.
+	cmd := exec.Command("sh", "-c", `read -r line; printf 'child:%s\n' "$line"; read -r hold`)
 	sess, err := StartSession("mw-1", cmd, 24, 80)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = sess.Stop() })
 
-	// syncBuffer (not bytes.Buffer) — the readLoop goroutine may still be
-	// flushing into AddWriter consumers when the test reads, so the buffer
-	// itself must be thread-safe to satisfy `go test -race`.
-	//
-	// Use AddWriterFrom(w, 0) rather than AddWriter so the snapshot+attach
-	// is atomic. AddWriter accepts a small "gap" window between snapshot
-	// and live-attach as an explicit tradeoff (see its docstring); on fast
-	// CI runners that window is wide enough that "multi-writer-test" can
-	// land in the ring buffer between snapshot and attach, leaving the new
-	// writer with only the trailing "\r\n".
 	var buf1, buf2 syncBuffer
 	sess.AddWriterFrom(&buf1, 0)
 	sess.AddWriterFrom(&buf2, 0)
+	_, err = sess.WriteInput([]byte("multi-writer-test\n"), agentview.OriginUser)
+	testutil.NoError(t, err)
 
-	// Wait for process to exit and output to propagate
-	select {
-	case <-sess.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("timeout")
-	}
-
-	// Poll instead of fixed sleep — readLoop may take a beat to drain.
-	deadline := time.Now().Add(2 * time.Second)
+	const want = "child:multi-writer-test"
+	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(buf1.String(), "multi-writer-test") &&
-			strings.Contains(buf2.String(), "multi-writer-test") {
-			break
+		if strings.Contains(buf1.String(), want) && strings.Contains(buf2.String(), want) {
+			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
-
-	if !strings.Contains(buf1.String(), "multi-writer-test") {
-		t.Errorf("writer 1 missing output: %q", buf1.String())
-	}
-	if !strings.Contains(buf2.String(), "multi-writer-test") {
-		t.Errorf("writer 2 missing output: %q", buf2.String())
-	}
+	testutil.Contains(t, buf1.String(), want)
+	testutil.Contains(t, buf2.String(), want)
 }
 
 // syncBuffer is a thread-safe bytes.Buffer for use in tests where

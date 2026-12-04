@@ -49,7 +49,7 @@ func TestBuildCmd_BridgeModPluginDir(t *testing.T) {
 		cfg.Bridge.Enabled = true
 		for backend, want := range map[string]string{
 			"codex":    "codex --dangerously-bypass-approvals-and-sandbox -- 'go'",
-			"pi":       "pi 'go'",
+			"pi":       "pi --model 'anthropic/claude-sonnet-5' 'go'",
 			"opencode": "opencode --auto --prompt 'go'",
 			"bare":     "my-agent -- 'go'",
 		} {

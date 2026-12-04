@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -464,4 +465,75 @@ func TestDefaultSecretSubprocessRunner_TimesOutDespiteForkedDescendant(t *testin
 	if elapsed > 15*time.Second {
 		t.Fatalf("expected the 300ms timeout to bound the call well under the stub's 30s sleep; took %s", elapsed)
 	}
+}
+
+// TestResolveUncached_BypassesMemo pins the agent-key "uncached key fields"
+// rule: ResolveUncached never reads or writes the process-wide memo for the
+// requested source, so a value changed behind the same reference (a rotated
+// key) is seen on the very next call.
+func TestResolveUncached_BypassesMemo(t *testing.T) {
+	ResetSecretMemoCache()
+	value := "old-key"
+	var calls int
+	installResolver(t, func(string) (string, bool) {
+		calls++
+		return value, true
+	})
+	const src = "env://UNCACHED_TEST_VAR"
+
+	// A memoized entry for the same source must not be served.
+	v, ok := Resolve(config.SecretsConfig{}, src)
+	testutil.Equal(t, ok, true)
+	testutil.Equal(t, v, "old-key")
+
+	value = "new-key"
+	v, ok = ResolveUncached(config.SecretsConfig{}, src)
+	testutil.Equal(t, ok, true)
+	testutil.Equal(t, v, "new-key")
+	testutil.Equal(t, calls, 2)
+
+	// And an uncached resolve never writes the memo.
+	ResetSecretMemoCache()
+	value = "third-key"
+	v, ok = ResolveUncached(config.SecretsConfig{}, src)
+	testutil.Equal(t, ok, true)
+	testutil.Equal(t, v, "third-key")
+	secretMemoMu.Lock()
+	_, cached := secretMemo[src]
+	secretMemoMu.Unlock()
+	testutil.Equal(t, cached, false)
+
+	value = "fourth-key"
+	v, _ = ResolveUncached(config.SecretsConfig{}, src)
+	testutil.Equal(t, v, "fourth-key")
+}
+
+// TestResolveUncached_OpKeepsMemoizedBootstrap: the op scheme still resolves
+// its bootstrap credential through the memoized Resolve (one keychain read
+// across calls), while the op field itself is read fresh every time.
+func TestResolveUncached_OpKeepsMemoizedBootstrap(t *testing.T) {
+	ResetSecretMemoCache()
+	var security, op int
+	installSubprocessRunner(t, func(_ context.Context, name string, _ []string, _ []string, _ time.Duration) (string, bool) {
+		switch name {
+		case "security":
+			security++
+			return "bootstrap", true
+		case "op":
+			op++
+			return "field-" + strconv.Itoa(op), true
+		}
+		return "", false
+	})
+	sc := config.SecretsConfig{Op: config.OpConfig{
+		BootstrapSource: "keychain://svc",
+		BootstrapTarget: "OP_SERVICE_ACCOUNT_TOKEN",
+	}}
+	v1, ok1 := ResolveUncached(sc, "op://v/i/public key")
+	v2, ok2 := ResolveUncached(sc, "op://v/i/public key")
+	testutil.Equal(t, ok1 && ok2, true)
+	testutil.Equal(t, v1, "field-1")
+	testutil.Equal(t, v2, "field-2")
+	testutil.Equal(t, security, 1)
+	testutil.Equal(t, op, 2)
 }

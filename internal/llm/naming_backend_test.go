@@ -35,7 +35,7 @@ func TestCodexNaming(t *testing.T) {
 				testutil.NoError(t, err)
 			}
 			joined := strings.Join(args, "\n")
-			for _, flag := range []string{"exec", "gpt-6-luna", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "read-only", "features.shell_tool=false", "project_doc_max_bytes=0", "Task description: --model expensive"} {
+			for _, flag := range []string{"exec", "gpt-6.2-sol", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "read-only", "features.shell_tool=false", "project_doc_max_bytes=0", "Task description: --model expensive"} {
 				testutil.Contains(t, joined, flag)
 			}
 			testutil.Equal(t, strings.Contains(joined, "--max-budget-usd"), false)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -549,4 +550,48 @@ func TestStatusBar_ResidentRailHintsComeFromSource(t *testing.T) {
 	testutil.Contains(t, row, "X rename")
 	testutil.Contains(t, row, "ctrl+d nuke")
 	testutil.Equal(t, strings.Contains(row, "r rename"), false)
+}
+
+// fail-closed-signing-on-bad-config: the config warning is persistent (no
+// TTL), replaces the default counts in error style, yields to a transient
+// notice, and clears only through SetConfigWarning("").
+func TestStatusBar_ConfigWarning(t *testing.T) {
+	sb := NewStatusBar()
+	sb.SetRect(0, 0, 120, 1)
+	base := time.Unix(1000, 0)
+	sb.now = func() time.Time { return base }
+	screen := tcell.NewSimulationScreen("UTF-8")
+	testutil.NoError(t, screen.Init())
+	screen.SetSize(120, 1)
+	defer screen.Fini()
+	draw := func() string {
+		sb.Draw(screen)
+		screen.Show()
+		return readScreenRow(screen, 0, 120)
+	}
+
+	sb.SetConfigWarning("config.toml rejected — run argus doctor")
+	testutil.Equal(t, sb.ConfigWarning(), "config.toml rejected — run argus doctor")
+	row := draw()
+	testutil.Contains(t, row, " ! config.toml rejected — run argus doctor")
+	testutil.False(t, contains(row, "0 active"))
+	_, style, _ := screen.Get(3, 0)
+	gotFG, _, _ := style.Decompose()
+	testutil.Equal(t, gotFG, theme.ColorError)
+
+	// Long after any notice TTL it is still showing.
+	sb.now = func() time.Time { return base.Add(10 * StatusNoticeTTL) }
+	testutil.Contains(t, draw(), "config.toml rejected")
+
+	// A transient notice outranks it, then it comes back.
+	sb.SetInfo("Creating worktree…")
+	testutil.Contains(t, draw(), "Creating worktree…")
+	sb.ClearInfo()
+	sb.SetError("move failed")
+	testutil.Contains(t, draw(), "move failed")
+	sb.ClearError()
+	testutil.Contains(t, draw(), "config.toml rejected")
+
+	sb.SetConfigWarning("")
+	testutil.Contains(t, draw(), "0 active")
 }

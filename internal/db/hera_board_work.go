@@ -13,10 +13,11 @@ import (
 // HeraBoardMetadataPatch distinguishes omitted fields from explicit clearing.
 // These board todos are unrelated to the Things 3 todo backend.
 type HeraBoardMetadataPatch struct {
-	Blocking       *bool   `json:"blocking,omitempty"`
-	Trigger        *string `json:"trigger,omitempty"`
-	TriggerPending *bool   `json:"trigger_pending,omitempty"`
-	Command        *string `json:"command,omitempty"`
+	Task           *HeraBoardTaskPatch `json:"task,omitempty"`
+	Blocking       *bool               `json:"blocking,omitempty"`
+	Trigger        *string             `json:"trigger,omitempty"`
+	TriggerPending *bool               `json:"trigger_pending,omitempty"`
+	Command        *string             `json:"command,omitempty"`
 }
 
 type boardWorkMetadata struct {
@@ -37,7 +38,12 @@ func nextBoardRevision(previous time.Time) time.Time {
 // AttentionUnread is the shared human attention predicate. Team work remains
 // visible on its board but never rings Aaron's mailbox.
 func (i *HeraBoardItem) AttentionUnread() bool {
-	return i.DeferredAt == nil && !i.Resolved && !i.Read && !i.TriggerPending && i.Kind != "todo"
+	return !i.Resolved && !i.Read && !i.QuietForAttention()
+}
+
+// QuietForAttention excludes quiet board work from all human-attention paths.
+func (i *HeraBoardItem) QuietForAttention() bool {
+	return i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
 }
 
 func boardMetadata(kind string, before *HeraBoardItem, p HeraBoardMetadataPatch) (boardWorkMetadata, error) {
@@ -101,16 +107,29 @@ func boardWorkOutcome(kind, outcome string) bool {
 	return kind == "action" && outcome == "done" || kind == "todo" && (outcome == "done" || outcome == "dropped")
 }
 
-func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, note string) error {
+func boardHumanWorkAction(kind, action string) bool {
+	return boardWorkOutcome(kind, action) || kind == "todo" && action == "start" || action == "comment"
+}
+
+func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, note string, sentAt time.Time) error {
 	tldr := fmt.Sprintf("Aaron (board) %s %s #%d", outcome, i.Kind, i.ID)
 	if i.ResolvedBy == "agent" {
 		tldr = fmt.Sprintf("Coordinator %s board %s #%d", outcome, i.Kind, i.ID)
 	}
+	switch outcome {
+	case "start":
+		tldr = fmt.Sprintf("Aaron said start todo #%d", i.ID)
+	case "comment":
+		tldr = fmt.Sprintf("Aaron (board) commented on %s #%d", i.Kind, i.ID)
+	}
 	body := tldr + ": " + i.Subject
+	if outcome == "comment" {
+		body += " (still open)"
+	}
 	if note != "" {
 		body += "\n\n" + note
 	}
-	_, err := tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(i.UpdatedAt), HeraDeliveryPending)
+	_, err := tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(sentAt), HeraDeliveryPending)
 	return err
 }
 
@@ -124,6 +143,10 @@ func (d *DB) ResolveHeraBoardWorkItem(roleID, id int64, outcome, note string) er
 	err := d.WithTx(func(tx *sql.Tx) error {
 		i, err := scanBoard(tx.QueryRow(`SELECT `+boardColumns+` FROM hera_board_items WHERE role_id=? AND id=?`, roleID, id))
 		if err != nil {
+			return err
+		}
+		if i.Kind == HeraBoardKindTask {
+			changed, err = resolveBoardTask(tx, i, outcome, note)
 			return err
 		}
 		if !boardWorkOutcome(i.Kind, outcome) {
@@ -141,7 +164,7 @@ func (d *DB) ResolveHeraBoardWorkItem(roleID, id int64, outcome, note string) er
 		if err != nil {
 			return err
 		}
-		if err = writeBoardWorkNotice(tx, roleID, i, outcome, note); err != nil {
+		if err = writeBoardWorkNotice(tx, roleID, i, outcome, note, i.UpdatedAt); err != nil {
 			return err
 		}
 		changed = true

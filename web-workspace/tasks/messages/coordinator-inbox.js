@@ -2,6 +2,13 @@ import {node,button} from '../../shared/dom.js';
 import {captureFocus} from '../../shared/focus-recovery.js';
 import {log} from '../../core/api.js';
 
+function boardText(tag,text){
+ const element=node(tag,'message-body');
+ if(globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(element,text);
+ else element.textContent=text||'';
+ return element;
+}
+
 export function coordinatorRoles(roster={},taskID){return (roster?.orchestrators||[]).flatMap(orch=>orch.roles||[]).filter(role=>role.kind==='coordinator'&&role.live&&!role.archived&&role.task_id===taskID).sort((a,b)=>a.role_id-b.role_id);}
 export function replyText(draft,item){return `${draft}${draft?'\n\n':''}Reply to Inbox #${item.id}: ${item.subject}\n`;}
 export class CoordinatorInbox {
@@ -62,7 +69,17 @@ export class CoordinatorInbox {
    });toggle.dataset.focusKey=`inbox-${item.id}-open`;toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-controls',`inbox-body-${item.id}`);toggle.disabled=this.busy;entry.append(toggle,defer);
    if(open){
     const body=node('div');body.id=`inbox-body-${item.id}`;
-    body.append(node('p','tool-note',`${item.kind} · ${item.updated_at}`),node('pre','message-body',item.body));
+    body.append(node('p','tool-note',`${item.kind} · ${item.updated_at}`),boardText('pre',item.body));
+    for(const option of item.structured?.options||[]){
+     const detail=node('div','inbox-option');
+     detail.append(boardText('strong',option.label));
+     if(option.summary)detail.append(boardText('p',option.summary));
+     if(option.upside)detail.append(boardText('p','Upside — '+option.upside));
+     if(option.downside)detail.append(boardText('p','Downside — '+option.downside));
+     body.append(detail);
+    }
+    if(item.structured?.reason)body.append(boardText('p',item.structured.reason));
+    if(item.resolution_note)body.append(boardText('p',item.resolution_note));
     const unread=button('Mark unread',()=>{this.expanded.delete(item.id);this.mutate(item,'read-state',{read:false});});
     const reply=button('Reply in composer',()=>this.callbacks.reply?.(this.task,item));
     const dismiss=button('Dismiss',()=>this.mutate(item,'dismiss',{}));

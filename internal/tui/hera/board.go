@@ -3,6 +3,7 @@ package hera
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -21,6 +22,8 @@ import (
 
 type boardView struct {
 	showDeferred bool
+	showFinished bool
+	prFreshUntil time.Time
 	allItems     []*db.HeraBoardItem
 	tab          int
 	items        []*db.HeraBoardItem
@@ -28,10 +31,20 @@ type boardView struct {
 	offset       int
 	expandedID   int64
 	followCursor bool
+	icons        bool
+	contextPct   int
+	startKey     string // task view's configured Start it binding
+	finishedKey  string // task view's configured Show finished binding
+	deferredKey  string // task view's configured Show deferred binding
+	decideKey    string // task view's configured Decide binding
 	rect         widget.InnerRect
+	edges        []boardEdge
+	phase        int
+
+	showPaletteContext bool
 }
 
-func newBoardView() *boardView { return &boardView{tab: 4} }
+func newBoardView() *boardView { return &boardView{} }
 
 func (p *HeraPage) SetBoardAuto(enabled bool) {
 	p.boardAuto = enabled
@@ -50,11 +63,29 @@ func (p *HeraPage) BoardActions() []keymap.Action {
 		return []keymap.Action{keymap.ActBoardToggle}
 	case FocusAgent:
 		if p.showBoard {
-			return keymap.ContextOrder(keymap.CtxHeraBoard)
+			var actions []keymap.Action
+			for _, act := range keymap.ContextOrder(keymap.CtxHeraBoard) {
+				if p.board.actionAvailable(act) {
+					actions = append(actions, act)
+				}
+			}
+			return actions
 		}
 		return []keymap.Action{keymap.ActBoardToggle}
 	default:
 		return nil
+	}
+}
+
+func (b *boardView) actionAvailable(act keymap.Action) bool {
+	tasks := b.isTasksTab()
+	switch act {
+	case keymap.ActBoardDismiss, keymap.ActBoardDefer, keymap.ActBoardShowDeferred, keymap.ActBoardCopy:
+		return !tasks
+	case keymap.ActBoardShowFinished:
+		return tasks
+	default:
+		return true
 	}
 }
 
@@ -82,14 +113,18 @@ func (r *Rail) coordMarker(orchID int64) rune {
 
 func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 	if o == nil {
+		finished := p.board.showFinished
 		p.boardOrchID = 0
 		p.showBoard = false
 		p.board = newBoardView()
+		p.board.showFinished = finished
 		return
 	}
 	c := o.CoordRole()
 	if p.boardOrchID != o.ID {
+		finished := p.board.showFinished
 		p.board = newBoardView()
+		p.board.showFinished = finished
 		p.showBoard = p.boardAuto && c != nil && c.BoardUnread > 0
 		p.boardOrchID = o.ID
 		uxlog.Log("[board] selection orch=%d board=%v", o.ID, p.showBoard)
@@ -100,6 +135,7 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 	}
 	// Only newly unread versions trigger auto-show. A manual switch to the
 	// plan must survive ordinary refreshes of the same open reminders.
+	var arrival *db.HeraBoardItem
 	if p.residentMode && p.boardAuto && !p.showBoard && c != nil {
 		for _, item := range c.BoardItems {
 			if !heramodel.BoardAttention(item) {
@@ -114,21 +150,41 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 			}
 			if !known {
 				p.showBoard = true
+				arrival = item
 				uxlog.Log("[board] unread arrival orch=%d item=%d resident=%v", o.ID, item.ID, p.residentMode)
 				break
 			}
 		}
 	}
 	p.board.allItems = []*db.HeraBoardItem{}
+	p.board.prFreshUntil = time.Time{}
 	if c != nil {
 		// The model already sorts; sorting again keeps injected/remote models
 		// in the shared order (blocking, ordinary, quiet) at no cost.
-		heramodel.SortBoardItems(c.BoardItems)
+		p.board.allItems = append(p.board.allItems, c.BoardItems...)
+		heramodel.SortBoardItems(p.board.allItems)
+		var openTasks, finishedTasks, stalePRs int
 		for _, item := range c.BoardItems {
-			if !item.Resolved {
-				p.board.allItems = append(p.board.allItems, item)
+			if item.Task == nil {
+				continue
+			}
+			if item.Resolved {
+				finishedTasks++
+				continue
+			}
+			openTasks++
+			evidence := item.Task.Evidence
+			if evidence.PRURL != "" && !evidence.Fresh && (!evidence.PRAvailable || evidence.PRState != "merged") {
+				stalePRs++
+			}
+			if evidence.Fresh && evidence.ObservedAt != nil {
+				expiry := evidence.ObservedAt.Add(db.HeraBoardTaskPRFreshness)
+				if p.board.prFreshUntil.IsZero() || expiry.Before(p.board.prFreshUntil) {
+					p.board.prFreshUntil = expiry
+				}
 			}
 		}
+		uxlog.Log("[board] task snapshot role=%d open=%d finished=%d stale_or_unavailable_pr=%d", c.RoleID, openTasks, finishedTasks, stalePRs)
 	}
 	if p.boardTabs == nil {
 		p.boardTabs = make(map[int64]int)
@@ -136,18 +192,17 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 	if tab, ok := p.boardTabs[o.ID]; ok {
 		p.board.tab = tab
 	} else {
-		p.board.tab = 4
-		counts := p.board.counts()
-		for n, count := range counts[:4] {
-			if count > 0 {
-				p.board.tab = n
-				break
-			}
+		tab, hasItems := p.board.firstOpenTab()
+		p.board.tab = tab
+		if hasItems {
+			p.boardTabs[o.ID] = tab
 		}
-		p.boardTabs[o.ID] = p.board.tab
 	}
 	expandedID := p.board.expandedID
 	p.board.filter(selected)
+	if arrival != nil {
+		p.selectBoardItem(arrival)
+	}
 	if expandedID != 0 && p.board.expandedID == 0 {
 		uxlog.Log("[board] expansion cleared orch=%d item=%d: no longer visible", o.ID, expandedID)
 	}
@@ -185,7 +240,21 @@ func (p *HeraPage) boardTitle() string {
 	return fmt.Sprintf(" Plan · Board (%d) ", unread)
 }
 
-func boardHint(keys *keymap.Keymap, focused bool) string {
+func (p *HeraPage) ClosedBoardAttention() int {
+	if !p.detailsMode || p.board.rect.W > 0 {
+		return 0
+	}
+	n := 0
+	for _, item := range p.board.sourceItems() {
+		if !item.Resolved && item.DeferredAt == nil &&
+			(item.Kind == "decision" || item.Kind == "fyi" || (item.Kind == "action" && !item.TriggerPending)) {
+			n++
+		}
+	}
+	return n
+}
+
+func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 	label := func(act keymap.Action) string {
 		binding, _ := keys.BindingFor(keymap.CtxHeraBoard, act)
 		if binding.String() == "left" {
@@ -197,12 +266,45 @@ func boardHint(keys *keymap.Keymap, focused bool) string {
 		return binding.String()
 	}
 	if !focused {
-		return "⌘→ open board · " + label(keymap.ActBoardToggle) + " plan"
+		return []string{"⌘→ open board", label(keymap.ActBoardToggle) + " plan"}
 	}
-	return label(keymap.ActBoardTabPrev) + "/" + label(keymap.ActBoardTabNext) + " tabs · " + fmt.Sprintf("%s/%s move · ⏎ expand · %s reply · %s clear · %s copy · %s defer · %s deferred · %s decide · %s plan · ctrl+q back",
-		label(keymap.ActBoardDown), label(keymap.ActBoardUp), label(keymap.ActBoardReply),
-		label(keymap.ActBoardDismiss), label(keymap.ActBoardCopy),
-		label(keymap.ActBoardDefer), label(keymap.ActBoardShowDeferred), label(keymap.ActBoardDecide), label(keymap.ActBoardToggle))
+	hints := []string{
+		label(keymap.ActBoardTabPrev) + "/" + label(keymap.ActBoardTabNext) + " tabs",
+		label(keymap.ActBoardDown) + "/" + label(keymap.ActBoardUp) + " move",
+		"⏎ expand",
+		label(keymap.ActBoardReply) + " reply",
+	}
+	if b.isTasksTab() {
+		verb := "show finished"
+		if b.showFinished {
+			verb = "hide finished"
+		}
+		hints = append(hints, label(keymap.ActBoardShowFinished)+" "+verb)
+	} else {
+		hints = append(hints,
+			label(keymap.ActBoardDismiss)+" clear",
+			label(keymap.ActBoardCopy)+" copy",
+			label(keymap.ActBoardDefer)+" defer",
+			label(keymap.ActBoardShowDeferred)+" deferred",
+		)
+	}
+	return append(hints, label(keymap.ActBoardDecide)+" decide", label(keymap.ActBoardToggle)+" plan", "ctrl+q back")
+}
+
+func drawBoardHints(screen tcell.Screen, x, y, width int, hints []string) {
+	style := boardStyle.Foreground(theme.ColorBoardMuted)
+	for i, hint := range hints {
+		if i > 0 {
+			hint = " · " + hint
+		}
+		cells := uniseg.StringWidth(hint)
+		if cells > width {
+			break
+		}
+		screen.PutStrStyled(x, y, hint, style)
+		x += cells
+		width -= cells
+	}
 }
 
 type boardLine struct {
@@ -210,8 +312,22 @@ type boardLine struct {
 	bold, selected bool
 	boldRunes      []bool
 	// tone colors a header: "blocking" stands out, "quiet" dims deferred work.
-	tone string
+	tone                        string
+	card                        boardCardLine
+	active                      bool
+	ink                         tcell.Color
+	italic, strike, recommended bool
+	unreadMark                  bool
+	chips                       []boardLineChip
 }
+
+type boardCardLine uint8
+
+const (
+	cardTop boardCardLine = iota + 1
+	cardBody
+	cardBottom
+)
 
 // boardBold removes only paired, nonempty bold markers. Other syntax stays literal.
 func boardBold(s string) (string, []bool) {
@@ -318,19 +434,31 @@ func (l boardLine) draw(screen tcell.Screen, x, y, width int, focused bool) {
 		if col+w > width {
 			break
 		}
-		base := theme.StyleNormal
+		base := boardStyle
 		switch l.tone {
 		case boardToneBlocking:
 			base = theme.StyleNeedsInput
 		case boardToneQuiet:
 			base = theme.StyleDimmed
 		}
-		style := base.Bold(l.bold || (index < len(l.boldRunes) && l.boldRunes[index])).Reverse(l.selected && focused)
+		if l.ink != tcell.ColorDefault {
+			base = base.Foreground(l.ink)
+		}
+		style := base.Italic(l.italic).StrikeThrough(l.strike).Bold(l.bold || (index < len(l.boldRunes) && l.boldRunes[index])).Reverse(l.selected && focused && l.card == 0)
+		if l.unreadMark && runes[0] == '●' {
+			style = style.Foreground(theme.ColorBoardGreen)
+		}
+		if l.recommended {
+			style = style.Background(boardRecommendationBG(screen))
+		}
 		if w > 0 {
 			screen.SetContent(x+col, y, runes[0], runes[1:], style)
 		}
 		col += w
 		index += len(runes)
+	}
+	for _, chip := range l.chips {
+		chip.pill.Draw(screen, x+chip.column, y, chip.label)
 	}
 }
 
@@ -365,110 +493,215 @@ func approvalBodyLines(body string, width int) []boardLine {
 
 func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focused bool, keys *keymap.Keymap) {
 	b.rect = widget.InnerRect{X: x, Y: y, W: w, H: h}
-	border := theme.StyleBorder
-	if focused {
-		border = theme.StyleFocusedBorder
+	b.edges = b.edges[:0]
+	if w < 3 || h < 3 {
+		b.offset = 0
+		return
 	}
-	inner := widget.DrawBorderedPanel(screen, x, y, w, h, title, border)
+	widget.FillArea(screen, x, y, w, h, ' ', boardStyle)
+	border := boardStyle.Foreground(theme.ColorBoardCyan)
+	widget.DrawBorder(screen, x, y, w, h, border)
+	titleStyle := border.Bold(true)
+	if focused {
+		titleStyle = titleStyle.Foreground(theme.ColorBoardWhite)
+	}
+	widget.DrawText(screen, x+2, y, w-3, title, titleStyle)
+	inner := widget.InnerRect{X: x + 1, Y: y + 1, W: w - 2, H: h - 2}
 	if inner.W <= 0 || inner.H <= 0 {
 		b.offset = 0
 		return
 	}
 	// Reserve the footer before layout and scrolling, including empty boards.
-	hintText := boardHint(keys, focused)
-	if item := b.selected(); focused && item != nil && item.ResidentApproval {
+	hints := []string{"←/→ tabs", "↑/↓ move", "Enter expand"}
+	if focused && b.decideKey != "" {
+		hints = []string{b.decideKey + " decide", "←/→ tabs", "↑/↓ move", "⏎ expand"}
+	}
+	startKey := b.startKey
+	if keys != nil {
+		hints = b.hints(keys, focused)
+		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok {
+			startKey = binding.String()
+		}
+	} else if focused && b.finishedKey != "" && b.isTasksTab() {
+		verb := "show finished"
+		if b.showFinished {
+			verb = "hide finished"
+		}
+		hints = append([]string{b.finishedKey + " " + verb}, hints...)
+	} else if focused && b.deferredKey != "" && !b.isTasksTab() {
+		hints = append([]string{b.deferredKey + " deferred"}, hints...)
+	}
+	if focused && startKey != "" && todoCanStart(b.selected()) {
+		hints = append([]string{startKey + " Start it"}, hints...)
+	}
+	if item := b.selected(); keys != nil && focused && item != nil && item.ResidentApproval {
 		if item.ApprovalState != "" && item.ApprovalState != db.ApprovalPending {
-			hintText = approvalStatusLine(item) + " · ⏎ expand · PgUp/PgDn scroll"
+			hints = []string{approvalStatusLine(item), "⏎ expand", "PgUp/PgDn scroll"}
 		} else {
 			reply, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardReply)
 			dismiss, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDismiss)
-			hintText = fmt.Sprintf("%s approve once · %s deny · ⏎ expand · PgUp/PgDn scroll", reply.String(), dismiss.String())
+			hints = []string{reply.String() + " approve once", dismiss.String() + " deny", "⏎ expand", "PgUp/PgDn scroll"}
 		}
 	}
-	hint := runewidth.Truncate(hintText, inner.W, "")
-	tview.Print(screen, tview.Escape(hint), inner.X, inner.Y+inner.H-1, inner.W, tview.AlignLeft, theme.ColorDimmed)
+	if b.showPaletteContext {
+		hints = append(hints, "Palette: Decide")
+	}
+	drawBoardHints(screen, inner.X, inner.Y+inner.H-1, inner.W, hints)
 	inner.H--
 	if inner.H == 0 {
 		b.offset = 0
 		return
+	}
+	if inner.W >= 34 {
+		inner.X++
+		inner.W -= 2
 	}
 	b.drawTabs(screen, inner.X, inner.Y, inner.W)
 	inner.Y++
 	inner.H--
-	if inner.H == 0 {
+	if b.contextPct > 0 && inner.W >= 24 && inner.H >= 5 {
+		drawBoardContext(screen, inner.X, inner.Y, inner.W, b.contextPct)
+		inner.Y++
+		inner.H--
+	}
+	if inner.H <= 0 {
 		b.offset = 0
 		return
 	}
+
+	cards := inner.W >= 32 && inner.H >= 4
 	var lines []boardLine
 	selectedStart := 0
-	for n, i := range b.items {
-		selected := n == b.cursor
-		if selected {
-			selectedStart = len(lines)
-		}
-		marker := "▸"
-		if b.expandedID == i.ID {
-			marker = "▾"
-		}
-		unread := ""
-		if !i.Read {
-			unread = " •"
-			if inner.W == 1 {
-				unread = "•"
+	if len(b.items) == 0 {
+		message := "No open board items"
+		if b.isTasksTab() {
+			message = "No open tasks"
+			if b.showFinished {
+				message = "No tasks"
 			}
 		}
-		prefix := boardText(fmt.Sprintf("%s [%s] #%d ", marker, boardKindLabel(i), i.ID))
-		subject := boardText(i.Subject)
-		tone := boardTone(i)
-		if b.expandedID == i.ID {
-			// Leave room for a wide subject rune even in very narrow panels.
-			prefix = runewidth.Truncate(prefix, max(0, inner.W-runewidth.StringWidth(unread)-2), "")
-			indent := strings.Repeat(" ", runewidth.StringWidth(prefix))
-			markerOnly := unread != "" && inner.W-runewidth.StringWidth(unread) < 2
-			wrapWidth := max(1, inner.W-len(indent)-runewidth.StringWidth(unread))
-			if markerOnly {
-				lines = append(lines, boardLine{text: unread, bold: true, selected: selected, tone: tone})
-				wrapWidth = inner.W
-			}
-			for n, wrapped := range widget.WrapPreservingLines(subject, wrapWidth) {
-				header := indent + wrapped
-				if n == 0 && !markerOnly {
-					header = prefix + wrapped + unread
-				}
-				lines = append(lines, boardLine{text: header, bold: true, selected: selected && n == 0 && !markerOnly, tone: tone})
-			}
-			if i.ResidentApproval {
-				lines = append(lines, approvalBodyLines(i.Body, inner.W)...)
-			} else {
-				lines = append(lines, boardBodyLines(boardItemBody(i), inner.W)...)
-				lines = append(lines, boardMetaLines(i, inner.W)...)
-			}
-		} else {
-			header := runewidth.Truncate(prefix+subject, max(0, inner.W-runewidth.StringWidth(unread)), "…") + unread
-			if inner.W <= runewidth.StringWidth(unread) {
-				header = unread
-			}
-			lines = append(lines, boardLine{text: header, bold: true, selected: selected, tone: tone})
-		}
+		lines = append(lines, boardLine{text: message, ink: theme.ColorBoardMuted})
 	}
-	if len(lines) == 0 {
-		b.offset = 0
-		widget.DrawText(screen, inner.X, inner.Y, inner.W, "No open board items", theme.StyleDimmed)
-		return
+	group := ""
+	for n, item := range b.items {
+		selected := n == b.cursor
+		if item.Task != nil {
+			if next := taskGroup(item); next != group {
+				group = next
+				lines = append(lines, boardLine{text: group, bold: true, ink: theme.ColorBoardMuted})
+				if selected && b.followCursor && b.offset >= len(lines) {
+					b.offset = len(lines) - 1
+				}
+			}
+		}
+		start := len(lines)
+		if selected {
+			selectedStart = start
+		}
+		if item.Task != nil {
+			marker := "▸"
+			expanded := b.expandedID == item.ID
+			if expanded {
+				marker = "▾"
+			}
+			lines = append(lines, taskRowLines(item, marker, inner.W, selected, expanded)...)
+			continue
+		}
+		if !cards {
+			lines = append(lines, b.compactLines(item, inner.W, selected)...)
+			continue
+		}
+		lines = append(lines, boardLine{}, boardLine{card: cardTop, active: selected})
+		for _, line := range b.cardLines(item, inner.W-4) {
+			line.card, line.active = cardBody, selected
+			lines = append(lines, line)
+		}
+		lines = append(lines, boardLine{card: cardBottom, active: selected})
+	}
+	if cards {
+		for _, item := range b.sourceItems() {
+			if item.Resolved && !b.isTasksTab() && boardTabKinds[b.tab] == item.Kind {
+				line := b.resolvedLine(item, inner.W-4)
+				line.card = cardBody
+				lines = append(lines, boardLine{}, boardLine{card: cardTop}, line, boardLine{card: cardBottom})
+			}
+		}
 	}
 	if b.followCursor {
 		if selectedStart < b.offset {
 			b.offset = selectedStart
 		}
-		if selectedStart >= b.offset+inner.H {
-			b.offset = selectedStart - inner.H + 1
+		// Keep enough room below a newly selected card's top to read its title.
+		lead := 0
+		if cards {
+			lead = min(3, inner.H-1)
+		}
+		if selectedStart+lead >= b.offset+inner.H {
+			b.offset = selectedStart + lead - inner.H + 1
 		}
 		b.followCursor = false
 	}
 	b.offset = max(0, min(b.offset, max(0, len(lines)-inner.H)))
-	for n := b.offset; n < len(lines) && n-b.offset < inner.H; n++ {
-		lines[n].draw(screen, inner.X, inner.Y+n-b.offset, inner.W, focused)
+	b.drawRows(screen, inner, lines, focused)
+}
+
+func (b *boardView) compactLines(i *db.HeraBoardItem, width int, selected bool) []boardLine {
+	var lines []boardLine
+	expanded := b.expandedID == i.ID
+	marker := "▸"
+	if expanded {
+		marker = "▾"
 	}
+	unread := ""
+	if !i.Read {
+		unread = " •"
+		if width == 1 {
+			unread = "•"
+		}
+	}
+	prefix := boardText(fmt.Sprintf("%s [%s] #%d ", marker, boardKindLabel(i), i.ID))
+	subject := boardText(i.Subject)
+	tone := boardTone(i)
+	if expanded {
+		// Leave room for a wide subject rune even in very narrow panels.
+		prefix = runewidth.Truncate(prefix, max(0, width-runewidth.StringWidth(unread)-2), "")
+		indent := strings.Repeat(" ", runewidth.StringWidth(prefix))
+		markerOnly := unread != "" && width-runewidth.StringWidth(unread) < 2
+		wrapWidth := max(1, width-len(indent)-runewidth.StringWidth(unread))
+		if markerOnly {
+			lines = append(lines, boardLine{text: unread, bold: true, selected: selected, tone: tone})
+			wrapWidth = width
+		}
+		for n, wrapped := range widget.WrapPreservingLines(subject, wrapWidth) {
+			header := indent + wrapped
+			if n == 0 && !markerOnly {
+				header = prefix + wrapped + unread
+			}
+			lines = append(lines, boardLine{text: header, bold: true, selected: selected && n == 0 && !markerOnly, tone: tone})
+		}
+		if i.ResidentApproval {
+			lines = append(lines, approvalBodyLines(i.Body, width)...)
+		} else {
+			lines = append(lines, b.bodyLines(i, width)...)
+			lines = append(lines, boardMetaLines(i, width)...)
+		}
+	} else {
+		header := runewidth.Truncate(prefix+subject, max(0, width-runewidth.StringWidth(unread)), "…") + unread
+		if width <= runewidth.StringWidth(unread) {
+			header = unread
+		}
+		lines = append(lines, boardLine{text: header, bold: true, selected: selected, tone: tone})
+	}
+	return lines
+}
+
+func todoCanStart(item *db.HeraBoardItem) bool {
+	return item != nil && item.Kind == "todo" && !item.Resolved && item.StartedAt == nil
+}
+
+func (b *boardView) scroll(delta int) {
+	b.offset += delta
+	b.followCursor = false
 }
 
 func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMouse) bool {
@@ -478,33 +711,29 @@ func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMous
 	}
 	switch action {
 	case tview.MouseScrollDown:
-		b.offset += 3
+		b.scroll(3)
 	case tview.MouseScrollUp:
-		b.offset -= 3
+		b.scroll(-3)
 	default:
 		return false
 	}
 	// Draw clamps against freshly wrapped content. Explicit scrolling must not
 	// snap back to a header merely because cursor follow was pending.
-	b.followCursor = false
 	return true
 }
 
 func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Primitive)) {
 	act, _ := p.keys().Resolve(keymap.CtxHeraBoard, event)
+	if !p.board.actionAvailable(act) {
+		uxlog.Log("[board] action skipped orch=%d tab=%s action=%s", p.boardOrchID, boardTabKinds[p.board.tab], act)
+		return
+	}
 	switch {
+	case act == keymap.ActBoardShowFinished:
+		p.board.toggleFinished()
+		uxlog.Log("[board] finished visibility orch=%d show=%v rows=%d", p.boardOrchID, p.board.showFinished, len(p.board.items))
 	case act == keymap.ActBoardShowDeferred:
-		if p.board.allItems == nil {
-			p.board.allItems = p.board.items
-		}
-		var selected int64
-		if i := p.board.selected(); i != nil {
-			selected = i.ID
-		}
-		p.board.showDeferred = !p.board.showDeferred
-		p.board.filter(selected)
-		p.board.offset = 0
-		p.board.followCursor = true
+		p.board.toggleDeferred()
 		uxlog.Log("[board] deferred visibility orch=%d show=%v count=%d", p.boardOrchID, p.board.showDeferred, p.board.deferredCount())
 	case act == keymap.ActBoardTabPrev:
 		p.changeBoardTab(p.board.tab - 1)
@@ -522,7 +751,7 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 		}
 		if i := p.board.selected(); i != nil {
 			role = i.RoleID
-			if !i.Resolved {
+			if !i.Resolved || i.Kind == db.HeraBoardKindTask {
 				focus = i.ID
 			}
 		}
@@ -552,13 +781,13 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 				p.board.expandedID = 0
 			} else {
 				p.board.expandedID = i.ID
-				if p.OnBoardRead != nil {
+				if i.Kind != db.HeraBoardKindTask && p.OnBoardRead != nil {
 					p.OnBoardRead(i.RoleID, i.ID, i.UpdatedAt)
 				}
 			}
 			uxlog.Log("[board] expansion orch=%d item=%d expanded=%v", p.boardOrchID, i.ID, p.board.expandedID == i.ID)
 		case act == keymap.ActBoardDefer:
-			if !i.Resolved && p.OnBoardDefer != nil {
+			if i.Kind != db.HeraBoardKindTask && !i.Resolved && p.OnBoardDefer != nil {
 				p.OnBoardDefer(i, i.DeferredAt == nil)
 			}
 		case act == keymap.ActBoardReply:
@@ -567,8 +796,12 @@ func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Pri
 			} else {
 				p.replyToBoard(i)
 			}
+		case act == keymap.ActBoardStart:
+			p.completeBoardItem(i, "start")
 		case act == keymap.ActBoardDismiss:
 			switch {
+			case i.Kind == db.HeraBoardKindTask:
+				uxlog.Log("[board] clear skipped task item=%d", i.ID)
 			case i.ResidentApproval:
 				p.decideBoardApproval(i, false)
 			case i.Kind == "todo" || i.Kind == "action":
@@ -646,30 +879,6 @@ func (p *HeraPage) replyToBoard(i *db.HeraBoardItem) {
 	uxlog.Log("[board] reply composed role=%d item=%d", i.RoleID, i.ID)
 }
 
-func boardItemBody(i *db.HeraBoardItem) string {
-	if i.Structured == nil {
-		return i.Body
-	}
-	var b strings.Builder
-	b.WriteString(i.Body)
-	b.WriteString("\n\n**Options**\n\n")
-	for _, o := range i.Structured.Options {
-		fmt.Fprintf(&b, "- **%s**", o.Label)
-		if o.ID == i.Structured.Recommended {
-			b.WriteString(" (recommended)")
-		}
-		b.WriteString("\n")
-		if o.Summary != "" {
-			fmt.Fprintf(&b, "  - %s\n", o.Summary)
-		}
-		fmt.Fprintf(&b, "  - Upside: %s\n  - Downside: %s\n", o.Upside, o.Downside)
-	}
-	if i.Structured.Reason != "" {
-		fmt.Fprintf(&b, "\n**Recommendation:** %s", i.Structured.Reason)
-	}
-	return b.String()
-}
-
 const (
 	boardToneBlocking = "blocking"
 	boardToneQuiet    = "quiet"
@@ -679,6 +888,11 @@ const (
 // (trigger-pending) work so the state is readable without expanding the row.
 func boardKindLabel(i *db.HeraBoardItem) string {
 	switch {
+	case i.StartedAt != nil && !i.Resolved:
+		if i.DeferredAt != nil {
+			return "todo started · deferred"
+		}
+		return "todo started"
 	case i.DeferredAt != nil:
 		return i.Kind + " deferred"
 	case i.Kind == "action" && i.Blocking:
@@ -714,7 +928,11 @@ func boardMetaLines(i *db.HeraBoardItem, width int) []boardLine {
 		if i.TriggerPending {
 			state = "later"
 		}
-		lines = append(lines, boardBodyLines(fmt.Sprintf("**Trigger (%s):** %s", state, t), width)...)
+		label := fmt.Sprintf("Trigger (%s)", state)
+		if i.StartedAt != nil {
+			label = "Trigger"
+		}
+		lines = append(lines, boardBodyLines(fmt.Sprintf("**%s:** %s", label, t), width)...)
 	}
 	if i.Command != "" {
 		lines = append(lines, boardLine{text: "  Step:", bold: true})
@@ -729,10 +947,20 @@ func (p *HeraPage) info(msg string) {
 	}
 }
 
-// completeBoardItem requests Done for the selected action/todo at its
+// completeBoardItem requests a work action for the selected item at its
 // visible revision. Pending items stay completable: Aaron
 // may finish deferred work early.
 func (p *HeraPage) completeBoardItem(i *db.HeraBoardItem, outcome string) {
+	if outcome == "start" && (i.Kind != "todo" || i.Resolved) {
+		uxlog.Log("[board] start skipped item=%d kind=%s: not an open todo", i.ID, i.Kind)
+		p.info("Start it applies to open todos")
+		return
+	}
+	if i.StartedAt != nil {
+		uxlog.Log("[board] work action skipped item=%d outcome=%s: todo already started", i.ID, outcome)
+		p.info("Todo already started. The coordinator will close it.")
+		return
+	}
 	if (i.Kind != "action" && i.Kind != "todo") || i.Resolved {
 		uxlog.Log("[board] complete skipped item=%d kind=%s: not an open action/todo", i.ID, i.Kind)
 		p.info("Done applies to open actions and todos")

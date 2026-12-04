@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/argus-foundry/argus/internal/model"
@@ -180,6 +181,7 @@ const (
 // also carries ArchivedAt (so it leaves the active-name index).
 type HeraOrchestrator struct {
 	ID         int64
+	SoloTaskID string
 	Name       string
 	CreatedAt  time.Time
 	ArchivedAt *time.Time
@@ -291,6 +293,9 @@ func (d *DB) CreateHeraOrchestrator(name, baseBranch string) (*HeraOrchestrator,
 	if name == ResidentOrchestratorName {
 		return nil, fmt.Errorf("%w: orchestrator name resident is reserved", ErrResidentProtected)
 	}
+	if strings.HasPrefix(name, soloBoardNamePrefix) {
+		return nil, fmt.Errorf("orchestrator name %q is reserved", name)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -337,7 +342,7 @@ func (d *DB) ListHeraOrchestrators(includeArchived bool) ([]*HeraOrchestrator, e
 
 	// Nuked rows (Tier-2 EOL) are invisible to the rail-feeding lists regardless
 	// of includeArchived — they are recoverable only by primary-key id lookup.
-	query := `SELECT id, name, created_at, archived_at, pinned_at, nuked_at, base_branch, kanban_status FROM hera_orchestrators WHERE nuked_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_bindings rb JOIN tasks rt ON rt.id=rb.argus_task_id WHERE rb.orchestrator_id=hera_orchestrators.id AND rb.ended_at IS NULL AND rt.kind='resident')`
+	query := `SELECT id, name, created_at, archived_at, pinned_at, nuked_at, base_branch, kanban_status FROM hera_orchestrators WHERE solo_task_id IS NULL AND nuked_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_bindings rb JOIN tasks rt ON rt.id=rb.argus_task_id WHERE rb.orchestrator_id=hera_orchestrators.id AND rb.ended_at IS NULL AND rt.kind='resident')`
 	if !includeArchived {
 		query += ` AND archived_at IS NULL`
 	}
@@ -464,6 +469,9 @@ func (d *DB) RenameHeraOrchestrator(id int64, newName string) error {
 	if newName == ResidentOrchestratorName {
 		return ErrResidentProtected
 	}
+	if strings.HasPrefix(newName, soloBoardNamePrefix) {
+		return fmt.Errorf("%w: %q is reserved", ErrHeraNameConflict, newName)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.residentHeraGuard("orchestrator", id); err != nil {
@@ -513,13 +521,18 @@ func (d *DB) DeleteHeraOrchestrator(id int64) error {
 }
 
 func (d *DB) heraOrchestratorByID(id int64) (*HeraOrchestrator, error) {
-	row := d.conn.QueryRow(`SELECT id, name, created_at, archived_at, pinned_at, nuked_at, base_branch, kanban_status FROM hera_orchestrators WHERE id=?`, id)
-	return scanHeraOrchestrator(row)
+	row := d.conn.QueryRow(`SELECT id, name, created_at, archived_at, pinned_at, nuked_at, base_branch, kanban_status, solo_task_id FROM hera_orchestrators WHERE id=?`, id)
+	var soloTaskID sql.NullString
+	orch, err := scanHeraOrchestrator(row, &soloTaskID)
+	if err == nil {
+		orch.SoloTaskID = soloTaskID.String
+	}
+	return orch, err
 }
 
 func (d *DB) heraOrchestratorByActiveName(name string) (*HeraOrchestrator, error) {
 	row := d.conn.QueryRow(
-		`SELECT id, name, created_at, archived_at, pinned_at, nuked_at, base_branch, kanban_status FROM hera_orchestrators WHERE name=? AND archived_at IS NULL`,
+		`SELECT id, name, created_at, archived_at, pinned_at, nuked_at, base_branch, kanban_status FROM hera_orchestrators WHERE name=? AND archived_at IS NULL AND solo_task_id IS NULL`,
 		name)
 	return scanHeraOrchestrator(row)
 }
@@ -1094,6 +1107,7 @@ func (d *DB) HeraBridgedChildOrchs(taskID string, parentOrchID int64) ([]int64, 
 	defer d.mu.Unlock()
 	rows, err := d.conn.Query(`SELECT DISTINCT b.orchestrator_id FROM hera_bindings b JOIN hera_roles r ON r.id=b.role_id
 		WHERE b.argus_task_id=? AND r.kind='coordinator' AND b.orchestrator_id<>?
+		  AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=b.orchestrator_id AND solo.solo_task_id IS NOT NULL)
 		  AND (b.ended_at IS NULL OR b.end_reason=?)`, taskID, parentOrchID, HeraEndReasonAccepted)
 	if err != nil {
 		return nil, fmt.Errorf("hera bridged child orchs: %w", err)
@@ -1210,7 +1224,8 @@ func (d *DB) EndHeraCoordinatorBindingsForTask(taskID, reason string) (int, erro
 	res, err := d.conn.Exec(
 		`UPDATE hera_bindings SET ended_at=?, end_reason=?
 		 WHERE argus_task_id=? AND ended_at IS NULL
-		   AND role_id IN (SELECT id FROM hera_roles WHERE kind=?)`,
+		   AND role_id IN (SELECT r.id FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
+		     WHERE r.kind=? AND o.solo_task_id IS NULL)`,
 		formatTime(time.Now()), reason, taskID, string(HeraKindCoordinator))
 	if err != nil {
 		return 0, fmt.Errorf("end hera coordinator bindings for task: %w", err)
@@ -1242,7 +1257,7 @@ func (d *DB) RestoreAcceptedHeraCoordinatorBindings(taskID string) (int, error) 
 		   JOIN hera_roles r ON r.id = b.role_id
 		   JOIN hera_orchestrators o ON o.id = b.orchestrator_id
 		   WHERE b.argus_task_id=? AND b.ended_at IS NOT NULL AND b.end_reason=?
-		     AND r.kind=? AND r.archived_at IS NULL AND o.nuked_at IS NULL AND o.archived_at IS NULL
+		     AND r.kind=? AND r.archived_at IS NULL AND o.nuked_at IS NULL AND o.archived_at IS NULL AND o.solo_task_id IS NULL
 		     AND b.id = (SELECT MAX(id) FROM hera_bindings WHERE role_id=b.role_id)
 		     AND NOT EXISTS (SELECT 1 FROM hera_bindings l
 		                     WHERE l.argus_task_id=b.argus_task_id AND l.orchestrator_id=b.orchestrator_id AND l.ended_at IS NULL)
@@ -1263,7 +1278,7 @@ func (d *DB) HeraLiveBindingByTask(taskID string) (*HeraBinding, error) {
 	defer d.mu.Unlock()
 	return d.heraSingleLiveBinding(
 		`SELECT id, role_id, orchestrator_id, argus_task_id, worktree_path, started_at, ended_at, end_reason
-		 FROM hera_bindings WHERE argus_task_id=? AND ended_at IS NULL`, taskID)
+		 FROM hera_bindings WHERE argus_task_id=? AND ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)`, taskID)
 }
 
 // HeraLiveBindingByTaskAndOrchestrator returns the live binding for
@@ -1275,7 +1290,7 @@ func (d *DB) HeraLiveBindingByTaskAndOrchestrator(taskID string, orchID int64) (
 	defer d.mu.Unlock()
 	row := d.conn.QueryRow(
 		`SELECT id, role_id, orchestrator_id, argus_task_id, worktree_path, started_at, ended_at, end_reason
-		 FROM hera_bindings WHERE argus_task_id=? AND orchestrator_id=? AND ended_at IS NULL`, taskID, orchID)
+		 FROM hera_bindings WHERE argus_task_id=? AND orchestrator_id=? AND ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)`, taskID, orchID)
 	return scanHeraBinding(row)
 }
 
@@ -1303,7 +1318,7 @@ func (d *DB) HeraLiveBindingByWorktreeAndOrchestrator(worktreePath string, orchI
 	defer d.mu.Unlock()
 	row := d.conn.QueryRow(
 		`SELECT id, role_id, orchestrator_id, argus_task_id, worktree_path, started_at, ended_at, end_reason
-		 FROM hera_bindings WHERE worktree_path=? AND orchestrator_id=? AND ended_at IS NULL`, worktreePath, orchID)
+		 FROM hera_bindings WHERE worktree_path=? AND orchestrator_id=? AND ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)`, worktreePath, orchID)
 	return scanHeraBinding(row)
 }
 
@@ -1314,7 +1329,7 @@ func (d *DB) ListHeraLiveBindingsByTask(taskID string) ([]*HeraBinding, error) {
 	defer d.mu.Unlock()
 	return d.heraListBindings(
 		`SELECT id, role_id, orchestrator_id, argus_task_id, worktree_path, started_at, ended_at, end_reason
-		 FROM hera_bindings WHERE argus_task_id=? AND ended_at IS NULL ORDER BY started_at ASC, id ASC`, taskID)
+		 FROM hera_bindings WHERE argus_task_id=? AND ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL) ORDER BY started_at ASC, id ASC`, taskID)
 }
 
 // TaskHoldsLiveHeraWorkerBinding reports whether taskID has at least one live
@@ -1759,7 +1774,7 @@ func (d *DB) HeraLiveBindingByWorktree(worktreePath string) (*HeraBinding, error
 	defer d.mu.Unlock()
 	return d.heraSingleLiveBinding(
 		`SELECT id, role_id, orchestrator_id, argus_task_id, worktree_path, started_at, ended_at, end_reason
-		 FROM hera_bindings WHERE worktree_path=? AND ended_at IS NULL`, worktreePath)
+		 FROM hera_bindings WHERE worktree_path=? AND ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)`, worktreePath)
 }
 
 // ListHeraLiveBindings returns every live binding across all roles and
@@ -2069,11 +2084,12 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanHeraOrchestrator(s rowScanner) (*HeraOrchestrator, error) {
+func scanHeraOrchestrator(s rowScanner, extra ...any) (*HeraOrchestrator, error) {
 	var o HeraOrchestrator
 	var createdAt, kanbanStatus string
 	var archivedAt, pinnedAt, nukedAt, baseBranch sql.NullString
-	if err := s.Scan(&o.ID, &o.Name, &createdAt, &archivedAt, &pinnedAt, &nukedAt, &baseBranch, &kanbanStatus); err != nil {
+	fields := []any{&o.ID, &o.Name, &createdAt, &archivedAt, &pinnedAt, &nukedAt, &baseBranch, &kanbanStatus}
+	if err := s.Scan(append(fields, extra...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrHeraNotFound
 		}

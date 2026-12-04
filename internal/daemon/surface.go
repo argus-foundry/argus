@@ -298,7 +298,34 @@ const (
 	// readiness and Done/Dropped semantics in the materialized Hera skills.
 	// 59: injected Hera guidance reserves deferred_at for human deferral and
 	//     names non-blocking future steps later (add-board-deferral).
-	SupervisorSpawnSurface = 59
+	// 60: the codex KnownModels list gained gpt-6.2-sol and gpt-6.2-astra, so a
+	// task or profile naming a GPT-6.2 model now receives its --model flag.
+	// 61: git.agent_commit_signing = "agent-key" exports commit.gpgsign=true,
+	// gpg.format=ssh, the agent key's public half and gpg.ssh.program=<argus>
+	// (add-agent-signing-key). A stale supervisor fails config validation on
+	// agent-key, so its FileLoader warns and drops the WHOLE config.toml
+	// overlay, launching with the inherit policy (personal-key prompts) and
+	// every other config.toml setting ignored until it is restarted.
+	// 62: a present-but-rejected config.toml makes agent commit signing fail
+	// closed: sessions route signing through the argus helper and receive
+	// ARGUS_GIT_SIGN_CONFIG_ERROR (the load error) instead of the default
+	// inherit policy; an inherited copy of that variable is always stripped
+	// (fail-closed-signing-on-bad-config).
+	// 63: the codex KnownModels list narrowed to gpt-6.2-sol and gpt-6.2-astra,
+	// so a task, profile or schedule naming any older Codex id no longer
+	// receives a --model flag (tasks fall through to the default; explicit
+	// create and schedule validation reject it).
+	// 64: fresh Pi launches default to Sonnet and only explicitly selected
+	// Ollama models block on local warmup (default-pi-to-sonnet).
+	// 65: new sessions receive Hera skill guidance for started board todos
+	// and coordinator follow-through (add-board-todo-start).
+	// 66: new sessions receive argus-handoff instructions for choosing
+	// the follow-up task's backend (allow-argus-handoff-specify-backend).
+	// 67: materialized Hera skills guide coordinators to track team work as
+	// board Tasks and reserve board Todos for Aaron-owned stories.
+	// 68: new sessions receive the argus-artifact builtin and routing guidance
+	// for saving HTML to the current task (add-argus-artifact-skill).
+	SupervisorSpawnSurface = 68
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -550,6 +577,7 @@ var SupervisorSpawnPaths = []string{
 	"internal/backendtier/choice.go",                                 // account-aware tier choice
 	"internal/agent/git_policy.go",                                   // child-only Git signing policy
 	"internal/config/git.go",                                         // Git policy schema and validation
+	"internal/gitsign/refs.go",                                       // PublicKeyRef: the agent key's public-field reference
 	"internal/agent/backends.go",                                     // backend family registry BuildCmd dispatches on
 	"internal/agent/codextrust.go",                                   // process-scoped Codex worktree trust flag
 	"internal/config/agenttrust.go",                                  // shared trust switch/default used by launches
@@ -585,6 +613,8 @@ var SupervisorSpawnPaths = []string{
 	"internal/agent/omp.go",                       // omp MCP plugin + skills overlay materialization, permission flags
 	"internal/agent/cachedir.go",                  // content-addressed ~/.argus/cache materialization omp launches use
 	"internal/agent/prelaunch.go",                 // backend prelaunch (pi/ollama) run before the fork
+	"internal/agent/pi_launch.go",                 // Pi model selection for argv and prelaunch
+	"internal/ollama/ollama.go",                   // local daemon probe/start and model preload
 	"internal/agent/routing_prompt.go",            // --append-system-prompt-file routing injection
 	"internal/agent/sandbox.go",                   // the sandbox-exec wrapper the command is wrapped in
 	"internal/agent/spawnpath.go",                 // ~/.local/bin PATH guarantee BuildCmd applies
@@ -594,6 +624,8 @@ var SupervisorSpawnPaths = []string{
 	"internal/skills/builtin/hera/SKILL.md",       // bridge delivery instructions materialized for Hera agents
 	"internal/skills/skills.go",                   // --add-dir skill provisioning
 	"internal/routing/builtin/argus-artifacts.md", // artifact publishing guidance injected at spawn
+	"internal/skills/builtin/argus-handoff/SKILL.md",
+	"internal/skills/builtin/argus-artifact/SKILL.md",
 }
 
 // SupervisorStreamPaths declares every source file whose content the supervisor
@@ -647,10 +679,8 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	// The hera SKILL.md archive "when to call it" text (add-coord-reap-triggers)
-	// is guidance only and changes no session construction: digest-only.
-	SpawnSurfaceDigest  = "cdd25d73b3b690d28105b3a148716bbed503ac838821032275ded22db2854bd7"
-	StreamSurfaceDigest = "3dae7ea5ab80bd18443d75bf4c04d27dadf53c6c92a3b03ad421148d287b2acc"
+	SpawnSurfaceDigest  = "f186b18f2a5eb44d59c6adf956ab65f23da90abe5238730f2c5874c62479d4f7"
+	StreamSurfaceDigest = "5952485f166bd8e51fa9121624f39d34aa58a226adee106c20dc58565b862456"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

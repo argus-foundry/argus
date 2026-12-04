@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 
 	"github.com/argus-foundry/argus/internal/gitutil"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/argus-foundry/argus/internal/tui/widget"
 )
@@ -30,6 +33,13 @@ type FilePanel struct {
 	cursor      int
 	offset      int
 	focused     bool
+
+	// The virtual folder is rendered after the Git rows, but never enters the
+	// Git tree, path lookup, or diff cursor. 0 selects Git, 1 the folder,
+	// and 2+ an entry in the expanded manifest.
+	artifacts     []*model.Artifact
+	artifactsOpen bool
+	artifactRow   int
 
 	// OnClick is called when the user clicks on the file panel.
 	// The app wires this to switch agentFocus so keyboard events route here.
@@ -69,6 +79,9 @@ func NewFilePanel() *FilePanel {
 // that needs children fetched (when the cursor lands on an unexpanded dir).
 func (fp *FilePanel) SetFiles(files []gitutil.ChangedFile) string {
 	fp.files = files
+	if fp.artifactRow != 0 {
+		defer fp.ensureVisible()
+	}
 	// Prune stale expansion state
 	dirs := make(map[string]bool)
 	for _, f := range files {
@@ -84,6 +97,10 @@ func (fp *FilePanel) SetFiles(files []gitutil.ChangedFile) string {
 	}
 	fp.buildRows()
 	fp.clampCursor()
+	if len(fp.rows) == 0 && len(fp.artifacts) > 0 && fp.artifactRow == 0 {
+		fp.artifactRow = 1
+		fp.ensureVisible()
+	}
 	// Auto-expand directory at cursor and skip to first file — consistent with
 	// CursorUp/CursorDown behavior so new folders don't require manual entry.
 	// Only run when cursor is on a directory row to avoid collapsing expanded
@@ -128,6 +145,68 @@ func (fp *FilePanel) Clear() {
 	fp.dirChildren = make(map[string][]gitutil.ChangedFile)
 	fp.cursor = 0
 	fp.offset = 0
+	fp.artifacts = nil
+	fp.artifactsOpen = false
+	fp.artifactRow = 0
+}
+
+// SetArtifacts replaces the task manifest, keeping the selected filename even
+// if new registrations reorder the list.
+func (fp *FilePanel) SetArtifacts(entries []*model.Artifact) {
+	selected := fp.SelectedArtifact()
+	fp.artifacts = entries
+	if len(entries) == 0 {
+		fp.artifactsOpen = false
+	} else if fp.artifactRow == 0 && len(fp.rows) > 0 {
+		return
+	}
+	fp.artifactRow = 0
+	if len(entries) > 0 {
+		fp.artifactRow = 1
+		if selected != nil {
+			for i, art := range entries {
+				if art.Filename == selected.Filename {
+					fp.artifactRow = i + 2
+					break
+				}
+			}
+		}
+	}
+	fp.ensureVisible()
+}
+
+// OnArtifactRow reports whether the folder or an artifact is selected.
+func (fp *FilePanel) OnArtifactRow() bool {
+	return fp.artifactRow != 0
+}
+
+// ToggleArtifactFolder toggles the folder only when its row is selected.
+func (fp *FilePanel) ToggleArtifactFolder() bool {
+	if fp.artifactRow != 1 {
+		return false
+	}
+	fp.artifactRow = 1
+	fp.artifactsOpen = !fp.artifactsOpen
+	fp.ensureVisible()
+	return true
+}
+
+// SelectedArtifact returns the selected manifest entry, not a worktree path.
+func (fp *FilePanel) SelectedArtifact() *model.Artifact {
+	if fp.artifactRow < 2 {
+		return nil
+	}
+	return fp.artifacts[fp.artifactRow-2]
+}
+
+func (fp *FilePanel) artifactRows() int {
+	if fp.artifactsOpen {
+		return 1 + len(fp.artifacts)
+	}
+	if len(fp.artifacts) > 0 {
+		return 1
+	}
+	return 0
 }
 
 // SetFocused updates the focus state.
@@ -142,7 +221,7 @@ func (fp *FilePanel) Focused() bool {
 
 // SelectedFile returns the file at the cursor, or nil.
 func (fp *FilePanel) SelectedFile() *gitutil.ChangedFile {
-	if fp.cursor < 0 || fp.cursor >= len(fp.rows) {
+	if fp.OnArtifactRow() || fp.cursor < 0 || fp.cursor >= len(fp.rows) {
 		return nil
 	}
 	return &fp.rows[fp.cursor].ChangedFile
@@ -153,8 +232,25 @@ func (fp *FilePanel) FileCount() int {
 	return len(fp.files)
 }
 
-// CursorUp moves cursor up, skipping directories. Returns dir needing fetch.
+// CursorUp moves the Workspace selection up. Returns a Git directory needing fetch.
 func (fp *FilePanel) CursorUp() string {
+	if fp.artifactRow > 1 {
+		fp.artifactRow--
+		fp.ensureVisible()
+		return ""
+	}
+	if fp.artifactRow == 1 {
+		if len(fp.rows) == 0 {
+			return ""
+		}
+		fp.cursor = len(fp.rows)
+	}
+	return fp.DiffCursorUp()
+}
+
+// DiffCursorUp moves up, skipping directories and excluding the virtual folder.
+func (fp *FilePanel) DiffCursorUp() string {
+	fp.artifactRow = 0
 	// Track whether we're currently inside a folder (on a child row). If so,
 	// pressing up from the first child should EXIT the folder, not re-enter it.
 	wasChild := fp.cursor >= 0 && fp.cursor < len(fp.rows) && fp.rows[fp.cursor].indent > 0
@@ -175,8 +271,35 @@ func (fp *FilePanel) CursorUp() string {
 	return fetch
 }
 
-// CursorDown moves cursor down, skipping directories. Returns dir needing fetch.
+// CursorDown moves the Workspace selection down. Returns a Git directory needing fetch.
 func (fp *FilePanel) CursorDown() string {
+	if fp.artifactRow > 0 {
+		fp.artifactRow = min(fp.artifactRow+1, fp.artifactRows())
+		fp.ensureVisible()
+		return ""
+	}
+	if fp.artifactRows() == 0 {
+		return fp.DiffCursorDown()
+	}
+	if len(fp.rows) == 0 {
+		fp.artifactRow = 1
+		fp.ensureVisible()
+		return ""
+	}
+	// An empty trailing Git directory can leave the cursor on the same file.
+	// Let navigation reach the virtual folder even in that case.
+	before := fp.rows[fp.cursor].Path
+	fetch := fp.DiffCursorDown()
+	if fetch == "" && fp.rows[fp.cursor].Path == before {
+		fp.artifactRow = 1
+		fp.ensureVisible()
+	}
+	return fetch
+}
+
+// DiffCursorDown moves down, skipping directories and excluding the virtual folder.
+func (fp *FilePanel) DiffCursorDown() string {
+	fp.artifactRow = 0
 	_, _, _, h := fp.GetInnerRect()
 	visible := max(h-3, 1) // reserve for border + header
 	if fp.cursor < len(fp.rows)-1 {
@@ -254,15 +377,19 @@ func (fp *FilePanel) skipToFile(dir int) {
 func (fp *FilePanel) ensureVisible() {
 	_, _, _, h := fp.GetInnerRect()
 	visible := max(h-3, 1)
-	if fp.cursor < fp.offset {
-		fp.offset = fp.cursor
-	} else if fp.cursor >= fp.offset+visible {
-		fp.offset = fp.cursor - visible + 1
+	index := fp.CursorIndex()
+	if index < fp.offset {
+		fp.offset = index
+	} else if index >= fp.offset+visible {
+		fp.offset = index - visible + 1
 	}
 }
 
-// CursorIndex returns the current cursor index.
+// CursorIndex returns the current visual row index.
 func (fp *FilePanel) CursorIndex() int {
+	if fp.artifactRow > 0 {
+		return len(fp.rows) + fp.artifactRow - 1
+	}
 	return fp.cursor
 }
 
@@ -432,9 +559,9 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 	if fp.focused {
 		borderStyle = theme.StyleFocusedBorder
 	}
-	title := " Files "
+	title := " Workspace "
 	if len(fp.files) > 0 {
-		title = fmt.Sprintf(" Files (%d) ", len(fp.files))
+		title = fmt.Sprintf(" Workspace (%d) ", len(fp.files))
 	}
 	inner := widget.DrawBorderedPanel(screen, x, y, width, height, title, borderStyle)
 	x, y, width, height = inner.X, inner.Y, inner.W, inner.H
@@ -442,7 +569,8 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 		return
 	}
 
-	if len(fp.rows) == 0 {
+	totalRows := len(fp.rows) + fp.artifactRows()
+	if totalRows == 0 {
 		widget.DrawText(screen, x, y, width, "No changes", theme.StyleDimmed)
 		return
 	}
@@ -450,11 +578,15 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 	visible := height
 	for i := 0; i < visible; i++ {
 		idx := fp.offset + i
-		if idx >= len(fp.rows) {
+		if idx >= totalRows {
 			break
 		}
+		isCursor := fp.focused && idx == fp.CursorIndex()
+		if idx >= len(fp.rows) {
+			fp.drawArtifactRow(screen, x, y+i, width, idx-len(fp.rows), isCursor)
+			continue
+		}
 		row := fp.rows[idx]
-		isCursor := fp.focused && idx == fp.cursor
 
 		nameStyle := theme.StyleNormal
 		if isCursor {
@@ -507,6 +639,44 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 	}
 }
 
+func (fp *FilePanel) drawArtifactRow(screen tcell.Screen, x, y, width, row int, selected bool) {
+	if selected {
+		widget.DrawText(screen, x+1, y, width-1, "▸", theme.StyleSelected)
+	}
+	if row == 0 {
+		marker := "▸ ✦ Artifacts"
+		if fp.artifactsOpen {
+			marker = "▾ ✦ Artifacts"
+		}
+		widget.DrawText(screen, x+3, y, width-3, marker, theme.StyleTitle)
+		return
+	}
+	style := theme.StyleNormal
+	if selected {
+		style = theme.StyleSelected
+	}
+	name := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '�'
+		}
+		return r
+	}, fp.artifacts[row-1].Name)
+	// Clip in terminal cells, not bytes or runes, so a wide grapheme
+	// cannot paint over the Workspace border.
+	col, right := x+7, x+width
+	g := uniseg.NewGraphemes(name)
+	for g.Next() {
+		cells := g.Width()
+		if col+cells > right {
+			break
+		}
+		if cells > 0 {
+			screen.Put(col, y, g.Str(), style)
+			col += cells
+		}
+	}
+}
+
 // MouseHandler handles mouse events — clicks focus the panel and position the cursor.
 func (fp *FilePanel) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
 	return fp.WrapMouseHandler(func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
@@ -528,6 +698,9 @@ func (fp *FilePanel) MouseHandler() func(action tview.MouseAction, event *tcell.
 			clickedRow := fp.offset + (my - ey - 1)
 			if clickedRow >= 0 && clickedRow < len(fp.rows) {
 				fp.cursor = clickedRow
+				fp.artifactRow = 0
+			} else if clickedRow >= len(fp.rows) && clickedRow < len(fp.rows)+fp.artifactRows() {
+				fp.artifactRow = clickedRow - len(fp.rows) + 1
 			}
 		}
 

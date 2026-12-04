@@ -28,7 +28,7 @@ type RoleView struct {
 	BoardItems               []*db.HeraBoardItem
 	BoardUnread              int
 	BoardLevel               BoardLevel // most urgent open attention item; drives the rail envelope color
-	BoardJump                int        // unread decision items; ctrl+g jump targets need > 0
+	BoardJump                int        // attention items matching envelope eligibility; ctrl+g targets need > 0
 	RoleID                   int64
 	OrchID                   int64
 	Name                     string
@@ -1311,7 +1311,7 @@ func BuildModel(r HeraReader, needsInput map[string]bool, sessionIdle map[string
 								rv.BoardJump++
 							}
 						}
-						uxlog.Log("[board] snapshot role=%d open=%d unread=%d", role.ID, len(items), rv.BoardUnread)
+						uxlog.Log("[board] snapshot role=%d rows=%d unread=%d", role.ID, len(items), rv.BoardUnread)
 					}
 				}
 			}

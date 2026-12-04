@@ -58,7 +58,9 @@ func TestHelpModal_Draw(t *testing.T) {
 	body := screenString(sim)
 	testutil.Contains(t, body, "Keybindings")
 	testutil.Contains(t, body, "Coordinator board")
-	testutil.Contains(t, body, "open Decide board in browser")
+	testutil.Contains(t, body, "open Decide in browser (task or coordinator board)")
+	testutil.Contains(t, body, "start selected todo")
+	testutil.Contains(t, body, "show or hide completed checklist steps")
 	testutil.Contains(t, body, "toggle plan / human board")
 	testutil.Contains(t, body, "compose reply / approve exact resident call")
 	testutil.Contains(t, body, "clear (dismiss FYI · done action/todo · deny call)")
@@ -68,6 +70,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "show / hide deferred items")
 	testutil.Contains(t, body, "previous board kind tab")
 	testutil.Contains(t, body, "next board kind tab")
+	testutil.Contains(t, body, "show / hide finished tasks (Tasks tab)")
 	testutil.Contains(t, body, "Task List")
 	testutil.Contains(t, body, "toggle all Tasks projects open")
 	testutil.Contains(t, body, "select tasks; skip headers and focus-fold projects")
@@ -79,7 +82,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "Agent View")
 	// resize-without-restart: the generated Agent View section lists the
 	// on-demand re-render chord.
-	testutil.Contains(t, body, "re-render at this width")
+	testutil.Contains(t, body, "re-render (twice to force)")
 	testutil.Contains(t, body, "ctrl+n")
 	// Plan-DAG view keys (Stage 7): the plan diagram nav + fan-out + drill must
 	// be discoverable — fail the build if any binding is silently dropped.
@@ -88,10 +91,12 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "fan out / collapse a group (toggle, no open)")
 	testutil.Contains(t, body, "fan group; open member/leaf, drill sub-coord")
 	testutil.Contains(t, body, "collapse fanned group / drill out to parent plan")
-	testutil.Contains(t, body, "File Panel")
+	testutil.Contains(t, body, "Workspace")
+	testutil.Contains(t, body, "open diff, toggle folder, or open artifact")
 	testutil.Contains(t, body, "back to projects; Esc again cancels")
 	testutil.Contains(t, body, "Settings")
 	testutil.Contains(t, body, "cycle tier account")
+	testutil.Contains(t, body, "move model caret")
 	testutil.Contains(t, body, "[esc / ?] close")
 	// Sample a few bindings to catch regressions in the section list.
 	testutil.Contains(t, body, "new task")
@@ -151,9 +156,8 @@ func TestHelpModal_Draw(t *testing.T) {
 	// `>` account move (add-account-move) on both the task list and
 	// the Hera rail — the rescue path for an agent stuck on a usage cap.
 	testutil.Equal(t, strings.Count(body, "move to another account (resumes there)"), 2)
-	// Task-list `c` opens the copy menu (name / prompt) — fail the build if the
-	// binding text is silently reverted (keybinding-help contract).
-	testutil.Contains(t, body, "copy name / prompt")
+	// The task-list copy menu should advertise its clipboard choices.
+	testutil.Contains(t, body, "copy name / prompt / ID / directory")
 	// Hera rail Ctrl+Z fullscreen binding (closes the suspend footgun) must be
 	// discoverable — fail the build if it's ever silently dropped.
 	testutil.Contains(t, body, "fullscreen pane")

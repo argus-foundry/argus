@@ -131,6 +131,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **`cmd/argus-test-server/` runs an isolated API server with `HOME=$tempdir`** — it MUST set HOME before any path resolution because `WorktreeDir()` and `db.DataDir()` resolve through `$HOME`. Without the override, the harness writes to the real `~/.argus/`.
 - **Rebuild `/tmp/argus-test-server` after editing `internal/api/static/`** — `routes.go` uses `//go:embed static/...`, so `index.html`, `sw.js`, the manifest, and `vendor/*` are baked into the binary at compile time. `playwright.config.ts` uses `reuseExistingServer: false` and re-spawns the binary per run, but it does NOT recompile it — the cached binary's old assets ship instead. Symptom: Playwright fails with "X is not a function" referring to a JS symbol you just added, or assertions silently green against stale markup. `go build -o /tmp/argus-test-server ./cmd/argus-test-server` before each Playwright run that touches static assets.
 - **`/test/reset` is a separate HTTP listener on `port+10`** — it's not under auth, so it must NOT be on the public listener. Tests call it from beforeEach to clear state between specs.
+- **`Runner.StopAll` cancels the launch context permanently.** The Playwright reset stops individual sessions and waits for exit so the API and task creator can reuse their runner. The Decide fixture also registers the API server as the event sink so committed board updates reach the live stream before its fallback heartbeat.
 - **Playwright tests are NOT parallel** — `fullyParallel: false, workers: 1` in `playwright.config.ts`. The test server is single-tenant; concurrent tests would race on the seed task. Don't change this without rewriting the harness for multi-tenant isolation.
 - **The `desktop` project cascades after ~7-8 specs run together** — the test server stops responding on `port+10` and every subsequent `resetServer()` fails with `ECONNREFUSED 127.0.0.1:7754`, marking the rest of the desktop run as failed in 4ms. Reproducible on `origin/master` independent of any feature branch. Workaround for local development: run `--project=iphone` (passes 21+ specs cleanly) or split the desktop run by spec file. Don't burn cycles diagnosing this from a feature branch — it's a harness issue, not a regression.
 - **Synthesizing touch events in WebKit Playwright requires calling handlers directly, not `dispatchEvent`.** Two dead ends: (1) `page.dispatchEvent('touchstart', { touches: [{ clientX, clientY }] })` constructs a TouchEvent whose `touches` is an empty TouchList — plain `{clientX, clientY}` objects don't satisfy the Touch interface, so handlers reading `e.touches[0].clientX` see `undefined`. (2) `new Touch(...)` throws `Illegal constructor` in WebKit. The working pattern for testing tap/swipe logic is `await page.evaluate(() => { (window as any).onTermTouchStart({ touches: [...] }); (window as any).onTermTouchEnd({ changedTouches: [...] }); })` — the top-level functions in `static/index.html` are accessible on `window` since the script isn't a module. This bypasses the addEventListener wiring but exercises the discrimination logic.
@@ -330,6 +331,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 ## Board decisions
 
 - **`/decide` is a standalone shell, excluded from service-worker caching.** Strip the single-use 90-second fragment ticket before fetching; exchange for an 8-hour in-memory rail-board session kept only in sessionStorage; decision auth permits only scoped navigation and current rail-visible board reads/actions; never treat it as a device or plugin token, and bump SW_VERSION for shell changes.
+
+- **An HTTP Decide page cannot rely on direct `file://` navigation.** Chromium blocks it, so the View in browser action copies the encoded file URL for the address bar. Keep path action labels outside the selectable text projection and retain `~/` verbatim for Copy path when the page has no home directory.
 - **Restore `/decide` appearance in the head before styles/body, and guard access to localStorage itself as well as reads/writes.** The theme key holds only light/dark/system; System stays CSS-driven so live OS changes work, and storage failure must not prevent temporary selection.
 - **Decision links must remain DOM-built and skip backtick code spans, including code inside bold text.** Use the inline renderer for every displayed decision field; only HTTP(S) anchors get blank targets with noopener noreferrer, and punctuation removed from the destination must remain visible as text.
 - **Do not assume window.close succeeds for an OS-opened `/decide` tab, and complete only when every submitted action has a matching accepted result (commented for comment-only; resolved/already_resolved for answers and dismissals).** Keep unsuccessful submissions editable; a blocked close needs a sent confirmation and finished guards on polling, late errors, bootstrap loads and clipboard completions so removed controls are never updated.
@@ -349,14 +352,47 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Both Decide submit buttons use the same frozen payload and action ID.** Submit refreshes in place with inline receipts; Submit & close alone attempts closing after all actions are confirmed. Uncertain responses keep annotation removal/edit locked until the exact payload is reconciled.
 
 - **A closed-item feedback rejection is independent of sibling revision conflicts.** Replay receipts first; new feedback on an agent-resolved item remains invalid and includes the closed item so Decide can explain that the response was not saved. Conflict resets clear the response selection, so whole-draft invalidity must never be reported as a missing note; validate the note separately and retain immutable payloads for uncertain retries.
-- **Decide action/todo cards (add-board-action-todo-kinds) reuse the FYI batch path, not the decision one.** `BoardDecisions.endpoint(kind)` sends every non-decision kind to `/fyi-actions` with `action:'done'|'dropped'` plus a client-generated `action_id` that is retried verbatim from `draft.sent`; batches stay split per role+kind so a failed todo batch never blocks actions.
+
+- **Decide action and todo notes use the same receipt and pending notice transaction as work actions.** A note-only response sends `comment` through `/fyi-actions` and keeps the item revision unchanged. Reconfirm a note after a revision conflict. A fresh comment rejected on closure keeps its note in the copyable recovery row.
+
+- **Refold Decide cards after the click.** Refolding on pointer-down or focus-in can shift the scrolled page before the browser dispatches the click.
+
+- **Keep the phone Decide submit bar outside the board scroll area.** A sticky footer over the document can intercept a tap even after the browser scrolls a choice into the viewport. Board navigation and live updates must use the same scroll container as the cards.
+
+- **Check phone Decide tab contents as well as their button bounds.** Shrinking a button below its intrinsic width can leave its box inside the strip while its label or badge spills out. Use two-digit counts and exercise each selection, since the selected label is heavier.
+
+- **Use an opaque foreground on solid Decide pills.** Aurora's translucent surface token is intended for frost effects and makes text nearly disappear on the warning fill.
+
+- **Decide's phone overflow depends on available actions as well as the queue length.** Deferred items can keep it reachable with an empty queue, and the active filter can still be turned off after restoring the last deferred item. Focus the first visible, enabled sheet action.
+
+- **Let the phone board flex to the footer's rendered height.** The queue can switch between a single line and a row of touch targets while the board remains open. A fixed inset can cover options or waste space.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
-- **Keyboard shortcuts stay Decisions/FYIs only; swipe walks all four tabs.** `navigate` still maps ⌘/Ctrl ←/→ to decision/fyi to keep existing behavior, while `adjacent()` moves one tab without wrapping. Tabs use `flex-wrap` so four labels never overflow at phone width.
+- **Keep the Tasks column in the same count grid as the other kinds.** The rail and drawer derive their segment widths from all visible boards. Phone swipes traverse adjacent tabs without wrapping. Keyboard tab cycling uses the existing count-aware navigation.
+
+- **Decide number keys invoke the active card’s response button by its display position.** A folded response can reopen before invoking its button. Text editing handles number keys first, so a digit in a note remains text.
+
+- **An implicit FYI Comment stays queued while either its note or an annotation remains.** Explicit Comment still requires feedback. Typing in an unsaved annotation composer leaves the queue unchanged.
 - **A command/step is only ever `textContent` in a `<pre>` plus a Copy button.** Nothing is executed, linkified or parsed; clipboard failure falls back to the shared `#copy-fallback` textarea.
-- **Nav rows may lack `actions`/`todos` against an older daemon** — every count read goes through `countOf`/`total` with a `||0` default, so the page degrades to the two-kind view instead of rendering `NaN`.
+- **Nav rows may lack `actions`/`todos`/`tasks` against an older daemon.** Default omitted counts to zero to keep badges readable.
+
+- **Decide keeps Tasks out of response records and draft storage.** Evidence can change without a revision bump, so include it in authenticated snapshot comparison. Request finished history for the selected coordinator when Show finished is on or a scoped launch target is absent from open items. Reject superseded history results and deduplicate against the accepted open snapshot.
 
 - **Decide closed-draft recovery must exclude only definitive closed/unavailable drafts from the queue; frozen uncertain payloads remain immutable and retryable.** Keep written notes and annotation quotes in collapsed recovery even when a bare already_resolved choice/Done can be treated as accepted; that outcome does not prove new written feedback was saved.
+
+- **Decide remaining counts subtract only valid queued closures from the visible snapshot.** Comments keep their item open. Leave incomplete, stale, failed and uncertain responses expanded so note validation and retry remain reachable, and defer folding a response completed by typing until focus leaves the editor or item.
+
+- **Decide rail count widths come from the whole visible roster.** The legend and every board row use the same segment width, even when one board has wider counts. Hide inactive attention dots with `visibility` so they keep their slot.
+
+- **Native Decide relaunch must change only the existing tab's fragment.** The page strips the ticket before exchange, then applies the requested query with `replaceState` so it can renew the session and preserve editors and drafts in the current document. Wait for active board mutations before replacing the session, and fence stale reads from expiring it.
+
+- **Decide SSE delivers invalidations without board data.** Subscribe before the opening signal and recheck scoped reads on every snapshot. Fence live reads around local writes, keep frozen submissions intact, and reconnect with the new session when a relaunch reuses the tab.
+
+- **Keep Decide's measured card nodes stable through the answer transition.** Persist the response at lock-in, then defer live painting and fragment relaunch until the receipt and focus hand-off finish. Restore the arrival tag by record key if a live revision replaces the focused card.
+
+- **Use the same closure check for Decide counts and completion motion.** A queued comment or todo start can fold for review while its item remains open, so only a queued closure runs the timed hand-off.
+
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 
 - **Theia must compare the snapshot PID before appending cached scrollback.** The remote TUI retains a retired pane handle during replacement and swaps it to a fresh ring after verifying the new PID.

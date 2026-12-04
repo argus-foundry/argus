@@ -19,6 +19,7 @@ import (
 	dclient "github.com/argus-foundry/argus/internal/daemon/client"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/doctor"
+	"github.com/argus-foundry/argus/internal/gitsign"
 	"github.com/argus-foundry/argus/internal/hostsleep"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/profiles"
@@ -44,6 +45,7 @@ func runDoctor() {
 	fmt.Print(renderClaudeAccounts(gatherAccountsConfig(), claudeaccount.AuthStatus))
 	fmt.Print(doctor.RenderProfileLibrary(gatherProfileLibraryStatus()))
 	fmt.Print(doctor.RenderSecretsBootstrap(gatherSecretsBootstrapStatus()))
+	fmt.Print(doctor.RenderAgentSigningKey(gatherAgentSigningKeyStatus()))
 	fmt.Print(doctor.RenderDevStackOrphans(gatherDevStackOrphans()))
 	fmt.Print(doctor.RenderBrowserOrphans(browserproc.Scan(filepath.Join(db.DataDir(), "worktrees"))))
 	fmt.Print(doctor.RenderFinishedStacks(gatherFinishedStacks()))
@@ -326,6 +328,46 @@ func secretsBootstrapStatusFor(cfg config.Config) doctor.SecretsBootstrapStatus 
 	default:
 		return doctor.DiagnoseSecretsBootstrap(false, false)
 	}
+}
+
+// gatherAgentSigningKeyStatus loads config.toml from disk and checks the
+// agent signing key (add-agent-signing-key D6) through the same op:// resolver
+// the daemon signs with. Advisory only: never affects runDoctor's exit code.
+func gatherAgentSigningKeyStatus() gitsign.Status {
+	cfg := config.DefaultConfig()
+	// api.enabled lives in the DB unless config.toml overrides it (same
+	// effective read as gatherHostSleep). An unreadable DB leaves the default.
+	if v, found, err := db.ReadConfigValueReadOnly(db.DefaultPath(), "api.enabled"); err == nil && found {
+		cfg.API.Enabled = v == "true"
+	}
+	return agentSigningKeyStatusFromFile(cfg, filepath.Join(db.DataDir(), config.FileName),
+		func(sc config.SecretsConfig) gitsign.Resolver { return gitsign.Resolver(agent.ResolverFor(sc)) })
+}
+
+// agentSigningKeyStatusFromFile overlays config.toml at path onto base and
+// checks the result. A rejected file (FileLoader.Apply then discards the WHOLE
+// overlay) is `BROKEN: config.toml rejected: <error>` whatever policy it
+// names, because agent sessions then fail commit signing closed
+// (fail-closed-signing-on-bad-config). A missing file is not rejected.
+func agentSigningKeyStatusFromFile(base config.Config, path string, resolverFor func(config.SecretsConfig) gitsign.Resolver) gitsign.Status {
+	cfg := config.NewFileLoader(path).Apply(base)
+	if cfg.ConfigFileError != "" {
+		return gitsign.Status{State: "BROKEN", Cause: "config.toml rejected: " + cfg.ConfigFileError}
+	}
+	return agentSigningKeyStatusFor(cfg, resolverFor(cfg.Secrets))
+}
+
+// agentSigningKeyStatusFor reports OFF / OK / BROKEN for cfg's agent signing
+// key. Takes an explicit cfg and resolver (like secretsBootstrapStatusFor) so
+// tests never touch real 1Password or ~/.argus/config.toml. OFF resolves
+// nothing. Under agent-key a disabled REST API is BROKEN: the signing helper
+// reaches the daemon only over REST. (Deliberately not a config validation
+// error: a validation failure discards the whole config.toml overlay.)
+func agentSigningKeyStatusFor(cfg config.Config, resolve gitsign.Resolver) gitsign.Status {
+	if cfg.Git.AgentCommitSigning == config.GitSigningAgentKey && !cfg.API.Enabled {
+		return gitsign.Status{State: "BROKEN", Cause: "api.enabled is false"}
+	}
+	return gitsign.Check(cfg.Git.AgentCommitSigning, strings.TrimSpace(cfg.Git.AgentSigningKey), resolve)
 }
 
 // gatherHostSleep checks sleep posture against the effective api.enabled (read-only DB, then config.toml).

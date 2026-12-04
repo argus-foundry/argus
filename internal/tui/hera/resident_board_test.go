@@ -85,3 +85,41 @@ func TestResidentBoardAutoShowsArrival(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentBoardTaskStaysQuiet(t *testing.T) {
+	f := newResidentFixture(t)
+	f.p.SetBoardAuto(true)
+	f.enter(t)
+	coord := f.p.rail.Model().Active[0].CoordRole().RoleID
+	state := db.HeraBoardTaskBlocked
+	row, err := f.d.PostHeraBoardItemWithMetadata(coord, db.HeraBoardKindTask, "Rollout", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+		State:   &state,
+		Blocker: db.HeraBoardTaskField[db.HeraBoardTaskBlocker]{Set: true, Value: &db.HeraBoardTaskBlocker{Kind: "aaron", Detail: "Approve rollout"}},
+	}})
+	testutil.NoError(t, err)
+	_, err = f.d.UpdateHeraBoardItem(coord, row.ID, db.HeraBoardKindTask, row.Subject, "Updated context")
+	testutil.NoError(t, err)
+	f.p.Refresh()
+	role := f.p.rail.Model().Active[0].CoordRole()
+	testutil.Equal(t, role.BoardUnread, 0)
+	testutil.Equal(t, role.BoardJump, 0)
+	testutil.False(t, f.p.showBoard)
+
+	testutil.NoError(t, f.d.ResolveHeraBoardWorkItem(coord, row.ID, "done", "Released"))
+	f.p.Refresh()
+	testutil.Equal(t, len(f.p.board.items), 0)
+	f.p.handleBoardKey(tcell.NewEventKey(tcell.KeyRune, 'F', 0), nil)
+	testutil.Equal(t, len(f.p.board.items), 1)
+	testutil.True(t, f.p.board.selected().Resolved)
+	testutil.False(t, f.p.showBoard)
+
+	blocking := true
+	_, err = f.d.PostHeraBoardItemWithMetadata(coord, "action", "Approve rollout", "Take action", db.HeraBoardMetadataPatch{Blocking: &blocking})
+	testutil.NoError(t, err)
+	f.p.Refresh()
+	role = f.p.rail.Model().Active[0].CoordRole()
+	testutil.Equal(t, role.BoardUnread, 1)
+	testutil.Equal(t, role.BoardJump, 1)
+	testutil.True(t, f.p.showBoard)
+	testutil.Equal(t, f.p.board.tab, 2) // Attention selects Actions even with Tasks remembered.
+}

@@ -27,6 +27,8 @@ const (
 type repaintPump struct {
 	done       <-chan struct{}
 	wakes      chan struct{}
+	boardWakes chan struct{}
+	drawBoard  func()
 	stopped    chan struct{}
 	draw       func()
 	diagnostic bool
@@ -63,7 +65,14 @@ func (w *repaintWriter) Write(b []byte) (int, error) {
 }
 
 func newRepaintPump(done <-chan struct{}, draw func(), diagnostic bool) *repaintPump {
-	return &repaintPump{epoch: time.Now(), done: done, wakes: make(chan struct{}, 1), keys: make(chan struct{}, 1), stopped: make(chan struct{}), draw: draw, diagnostic: diagnostic, log: uxlog.Log, subs: make(map[*terminal.TerminalPane]*repaintSubscription)}
+	return &repaintPump{epoch: time.Now(), done: done, wakes: make(chan struct{}, 1), boardWakes: make(chan struct{}, 1), keys: make(chan struct{}, 1), stopped: make(chan struct{}), draw: draw, diagnostic: diagnostic, log: uxlog.Log, subs: make(map[*terminal.TerminalPane]*repaintSubscription)}
+}
+
+func (p *repaintPump) wakeBoard() {
+	select {
+	case p.boardWakes <- struct{}{}:
+	default:
+	}
 }
 
 func (p *repaintPump) wake() {
@@ -146,6 +155,9 @@ func (p *repaintPump) run() {
 			frames, echoFrames, outputFrames = 0, 0, 0
 			continue
 		case <-p.wakes:
+		case <-p.boardWakes:
+			p.drawBoard()
+			continue
 		}
 		// Throttle from the previous draw's completion. A key during the wait
 		// loops back to recompute with the (shorter) echo interval.
@@ -269,6 +281,16 @@ func (p *repaintPump) close() {
 
 func (a *App) startOutputRepaint() {
 	a.repaint = newRepaintPump(a.tickDone, func() { a.tapp.QueueUpdateDraw(func() {}) }, a.typing != nil)
+	if a.screen != nil {
+		a.screen.onFocusChanged = func(focused bool) {
+			a.boardAnimation.setFocused(focused, a.repaint.wakeBoard)
+		}
+	}
+	a.repaint.drawBoard = func() {
+		a.tapp.QueueUpdate(func() {
+			a.boardAnimation.frame(func() { a.paintBoardFrame(a.screen) }, a.repaint.wakeBoard)
+		})
+	}
 	// Bracketed paste bypasses InputCapture, so the panes report it themselves.
 	for _, pane := range []*terminal.TerminalPane{a.agentPane, a.heraPage.CoordPane(), a.heraPage.AgentPane()} {
 		pane.OnUserInput = a.repaint.noteKey
@@ -279,6 +301,7 @@ func (a *App) startOutputRepaint() {
 
 func (a *App) stopLoops() {
 	a.tickStopOnce.Do(func() {
+		a.boardAnimation.stop()
 		if a.tickDone != nil {
 			close(a.tickDone)
 		}

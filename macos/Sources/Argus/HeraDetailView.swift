@@ -40,7 +40,7 @@ struct HeraDetailView: View {
             ContentUnavailableView {
                 Label("No role selected", systemImage: "point.3.filled.connected.trianglepath.dotted")
             } description: {
-                Text("Select a role from the Projects tree to see its details.")
+                Text("Select a role in the Teams sidebar to see its coordinator and terminal side by side.")
             }
         }
     }
@@ -88,13 +88,23 @@ struct HeraDetailView: View {
 /// the selected role is itself a coordinator (design.md D4 / task 5.3).
 /// Reuses ``HeraOrchestratorHeader``/``HeraRoleRow`` (`HeraRosterComponents.swift`)
 /// rather than rebuilding them — scoped to this one orchestrator's own roles,
-/// matching the TUI's per-orchestrator roster region. Purely a navigation
-/// view: no Hera mutation control is presented here or anywhere else in this
-/// file.
+/// matching the TUI's per-orchestrator roster region, with the coordinator's
+/// board (``HeraBoardView``) beneath it.
 private struct HeraRosterPane: View {
     let orch: HeraOrchestrator
 
     var body: some View {
+        if let coordinator = orch.roles.first(where: { $0.kind == "coordinator" }) {
+            VSplitView {
+                roster.frame(minHeight: 120)
+                HeraBoardView(roleID: coordinator.roleID).frame(minHeight: 200)
+            }
+        } else {
+            roster
+        }
+    }
+
+    private var roster: some View {
         List {
             Section {
                 ForEach(orch.roles) { role in

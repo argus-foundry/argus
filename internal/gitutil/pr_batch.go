@@ -87,6 +87,9 @@ type graphQLConnection struct {
 // query this package issues (PR-badge state, merge-candidate lookup) — only
 // the per-alias field selection inside `repo` differs between them.
 type graphQLBatchResponse struct {
+	Errors []struct {
+		Path []json.RawMessage
+	}
 	Data struct {
 		RateLimit struct {
 			Cost      int `json:"cost"`
@@ -105,6 +108,10 @@ type graphQLBatchResponse struct {
 // text each builds (field selection, `first` count); execution, temp-file
 // handling, and rate-limit-cost parsing are identical.
 func runAliasedRepoQuery(ctx context.Context, query string) (map[string]json.RawMessage, int, error) {
+	return runRepoQuery(ctx, query, false)
+}
+
+func runRepoQuery(ctx context.Context, query string, requireCompleteAliases bool) (map[string]json.RawMessage, int, error) {
 	const timeout = 10 * time.Second
 	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -123,17 +130,34 @@ func runAliasedRepoQuery(ctx context.Context, query string) (map[string]json.Raw
 		return nil, 0, fmt.Errorf("close graphql query temp file: %w", err)
 	}
 
-	raw, code, runErr := prGraphQLRunner(fetchCtx, "", "api", "graphql", "-F", "query=@"+tmpPath)
-	if runErr != nil {
-		return nil, 0, fmt.Errorf("gh api graphql: %w", runErr)
+	args := []string{"api", "graphql"}
+	if requireCompleteAliases {
+		args = append(args, "--hostname", "github.com")
 	}
-	if code != 0 {
-		return nil, 0, fmt.Errorf("gh api graphql exited %d: %s", code, strings.TrimSpace(raw))
-	}
-
+	args = append(args, "-F", "query=@"+tmpPath)
+	raw, code, runErr := prGraphQLRunner(fetchCtx, "", args...)
 	var resp graphQLBatchResponse
-	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+	if requireCompleteAliases && code == 1 {
+		// gh prints the JSON envelope before its stderr diagnostic and exits
+		// 1 for GraphQL errors, even when some aliases returned complete data.
+		if err := json.NewDecoder(strings.NewReader(raw)).Decode(&resp); err != nil || len(resp.Errors) == 0 {
+			return nil, 0, fmt.Errorf("gh api graphql failed: %s", strings.TrimSpace(raw))
+		}
+	} else if runErr != nil {
+		return nil, 0, fmt.Errorf("gh api graphql: %w", runErr)
+	} else if code != 0 {
+		return nil, 0, fmt.Errorf("gh api graphql exited %d: %s", code, strings.TrimSpace(raw))
+	} else if err := json.Unmarshal([]byte(raw), &resp); err != nil {
 		return nil, 0, fmt.Errorf("parse graphql json: %w", err)
+	}
+	if requireCompleteAliases {
+		for _, e := range resp.Errors {
+			var alias string
+			if len(e.Path) < 2 || string(e.Path[0]) != `"repo"` || json.Unmarshal(e.Path[1], &alias) != nil {
+				return nil, resp.Data.RateLimit.Cost, fmt.Errorf("GitHub returned incomplete repository evidence")
+			}
+			delete(resp.Data.Repo, alias)
+		}
 	}
 	return resp.Data.Repo, resp.Data.RateLimit.Cost, nil
 }

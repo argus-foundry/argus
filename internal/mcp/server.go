@@ -47,6 +47,7 @@ type TaskCreateInput struct {
 	Name     string
 	Prompt   string
 	Project  string
+	Backend  string // optional configured name or "dynamic"
 	AutoName bool
 
 	// Model overrides the backend's default model for this task's agent
@@ -270,7 +271,8 @@ type Server struct {
 	apiGet       APIGetter    // optional; set via SetAPIGetter (argus_api_get)
 	voiceMu      sync.RWMutex // guards voice (set after the listener is serving)
 	voice        *voice.Router
-	voiceToken   string // guarded by voiceMu
+	voiceToken   string    // guarded by voiceMu
+	lumi         lumiState // voice-control tools; set via SetLumi
 	// accountMover backs task_move_account; set via SetAccountMover.
 	accountMover accountMoverSlot
 	createMu     sync.Mutex
@@ -732,8 +734,9 @@ Idempotency: when ` + "`name`" + ` is supplied (not auto-generated from prompt) 
 				"name":             map[string]interface{}{"type": "string", "description": "Task name (used for branch/worktree naming). Auto-generated from prompt if omitted; idempotency check is skipped for auto-generated names."},
 				"prompt":           map[string]interface{}{"type": "string", "description": "Instructions for the agent"},
 				"project":          map[string]interface{}{"type": "string", "description": "Project name (must exist in Argus config)"},
+				"backend":          map[string]interface{}{"type": "string", "description": "Optional. Configured backend name, or 'dynamic' to use dynamic routing. Omit or leave empty to use normal task routing."},
 				"base_branch":      map[string]interface{}{"type": "string", "description": "Optional. Start point for the new worktree's branch (e.g. 'argus/parent-task'). Resolves to origin/<ref> / upstream/<ref> if no local match. Empty = project default (master/main)."},
-				"model":            map[string]interface{}{"type": "string", "description": "Optional. Model override for the agent session (e.g. 'sonnet', 'opus', 'gpt-6-sol', or a provider-qualified 'anthropic/claude-opus-4-5'). Delivered through the backend's supported mechanism: --model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode (which takes provider/model ids). Empty = the backend's configured default."},
+				"model":            map[string]interface{}{"type": "string", "description": "Optional. Model override for the agent session (e.g. 'sonnet', 'opus', 'gpt-6.2-sol', or a provider-qualified 'anthropic/claude-opus-4-5'). Delivered through the backend's supported mechanism: --model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode (which takes provider/model ids). Empty = the backend's configured default."},
 				"upsert":           map[string]interface{}{"type": "boolean", "description": "Optional. If true and a non-archived task with the same (name, project) exists, return that task instead of erroring."},
 				"account":          map[string]interface{}{"type": "string", "description": "Optional. Configured account to run the task under ('default' or a name from config.toml [accounts]). Omit to inherit the calling task's account when it is pinned (caller_id or cwd identifies it); an unpinned (auto-routed) caller lets the new task route by usage headroom."},
 				"caller_id":        map[string]interface{}{"type": "string", "description": "Optional. The calling task's ID (ARGUS_TASK_ID); the new task inherits its account unless account is passed."},
@@ -1096,7 +1099,7 @@ var scheduleToolDefs = []Tool{
 				"schedule":    map[string]interface{}{"type": "string", "description": "Cron expression. Mutually exclusive with run_once_at."},
 				"run_once_at": map[string]interface{}{"type": "string", "description": "RFC3339 UTC timestamp (e.g. \"2026-05-17T14:00:00Z\"). Must be in the future. Mutually exclusive with schedule."},
 				"backend":     map[string]interface{}{"type": "string", "description": "Optional backend override for this schedule (e.g. 'claude-haiku')."},
-				"model":       map[string]interface{}{"type": "string", "description": "Optional per-schedule model override (e.g. 'sonnet', 'opus', 'gpt-6-sol', or provider-qualified for opencode), delivered through the backend's supported mechanism at each fire (--model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode). Empty = the backend's configured default."},
+				"model":       map[string]interface{}{"type": "string", "description": "Optional per-schedule model override (e.g. 'sonnet', 'opus', 'gpt-6.2-sol', or provider-qualified for opencode), delivered through the backend's supported mechanism at each fire (--model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode). Empty = the backend's configured default."},
 				"enabled":     map[string]interface{}{"type": "boolean", "description": "Optional. Defaults to true."},
 			},
 			"required": []string{"name", "project", "prompt"},
@@ -1115,7 +1118,7 @@ var scheduleToolDefs = []Tool{
 				"schedule":    map[string]interface{}{"type": "string", "description": "Cron expression. Pass empty string to clear when switching to a one-shot."},
 				"run_once_at": map[string]interface{}{"type": "string", "description": "RFC3339 UTC timestamp. Pass empty string to clear when switching to a recurring schedule."},
 				"backend":     map[string]interface{}{"type": "string", "description": "Backend override (e.g. 'claude-haiku'). Empty string clears the override."},
-				"model":       map[string]interface{}{"type": "string", "description": "Per-schedule model override (e.g. 'sonnet', 'opus', 'gpt-6-sol', or provider-qualified for opencode), delivered through the backend's supported mechanism at each fire (--model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode). Empty string clears the override (falls back to the backend default)."},
+				"model":       map[string]interface{}{"type": "string", "description": "Per-schedule model override (e.g. 'sonnet', 'opus', 'gpt-6.2-sol', or provider-qualified for opencode), delivered through the backend's supported mechanism at each fire (--model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode). Empty string clears the override (falls back to the backend default)."},
 				"enabled":     map[string]interface{}{"type": "boolean", "description": "Toggle on/off without resending the prompt. Re-enabling a one-shot whose RunOnceAt is in the past does NOT cause it to fire again — LastRunAt is the definitive guard."},
 			},
 			"required": []string{"id"},
@@ -1191,6 +1194,9 @@ func (s *Server) handleToolsList(req *Request) *Response {
 	}
 	if s.voiceRouter() != nil {
 		tools = append(tools, voiceToolDefs...)
+	}
+	if s.lumiEnabled() {
+		tools = append(tools, lumiToolDefs...)
 	}
 	if s.accountMoveEnabled() {
 		tools = append(tools, accountMoveToolDefs...)
@@ -1373,6 +1379,13 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		return s.toolAPIGet(req.ID, params.Arguments)
 	case "argus_brief", "argus_command", "argus_commands":
 		return s.toolVoice(req, params.Name, params.Arguments)
+	case "task_overview", "task_activity", "task_changes", "task_send_input", "task_pending_prompts",
+		"task_answer_prompt", "task_pr_status", "task_pr_open", "task_pr_merge", "argus_projects",
+		"task_start", "skill_list", "skill_read", "skill_save_from_task":
+		if !s.lumiEnabled() {
+			return errorResp(req.ID, -32601, "unknown tool: "+params.Name)
+		}
+		return s.toolLumi(req, params.Name, params.Arguments)
 	case "todo_create":
 		if !s.todoToolsActive() {
 			return errorResp(req.ID, -32601, "unknown tool: "+params.Name)
@@ -1482,7 +1495,7 @@ func builtinToolDefs() []Tool {
 	for _, defs := range [][]Tool{toolDefs, taskToolDefs, taskRecycleToolDefs, todoToolDefs, clipboardToolDefs,
 		sandboxProposalToolDefs, scheduleToolDefs, messagingToolDefs, artifactToolDefs, artifactOpenToolDefs,
 		artifactPublishToolDefs, heraToolDefs, profileToolDefs, apiGetToolDefs, accountMoveToolDefs, residentTimerToolDefs,
-		voiceToolDefs} {
+		voiceToolDefs, lumiToolDefs} {
 		out = append(out, defs...)
 	}
 	return append(out, residentDeleteTool, residentGraduateTool)
@@ -1903,6 +1916,7 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 		Name       string `json:"name"`
 		Prompt     string `json:"prompt"`
 		Project    string `json:"project"`
+		Backend    string `json:"backend"`
 		BaseBranch string `json:"base_branch"`
 		Model      string `json:"model"`
 		Upsert     bool   `json:"upsert"`
@@ -1912,7 +1926,9 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 
 		SandboxOverride string `json:"sandbox_override"`
 	}
-	json.Unmarshal(args, &p) //nolint:errcheck
+	if err := json.Unmarshal(args, &p); err != nil {
+		return toolError(id, fmt.Sprintf("invalid task_create arguments: %v", err))
+	}
 
 	if p.Project == "" {
 		return toolError(id, "project is required")
@@ -1993,11 +2009,13 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 		s.createMu.Unlock()
 	}()
 
-	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, sandboxOverride, sandboxCaller)
+	backend := strings.TrimSpace(p.Backend)
+	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q backend=%q sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, backend, sandboxOverride, sandboxCaller)
 	task, err := s.createTask(TaskCreateInput{
 		Name:             name,
 		Prompt:           p.Prompt,
 		Project:          p.Project,
+		Backend:          backend,
 		AutoName:         autoName,
 		Model:            strings.TrimSpace(p.Model),
 		BaseBranch:       strings.TrimSpace(p.BaseBranch),

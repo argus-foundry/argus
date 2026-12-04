@@ -115,6 +115,7 @@ type RerenderResizeOptions struct {
 	ExpectedPID   int    `json:"expected_pid,omitempty"`
 	CommittedCols uint16 `json:"committed_cols,omitempty"`
 	RerenderNow   bool   `json:"rerender_now,omitempty"`
+	RerenderForce bool   `json:"rerender_force,omitempty"`
 	ScrolledUp    bool   `json:"scrolled_up,omitempty"`
 	ComposerDirty bool   `json:"composer_dirty,omitempty"`
 }

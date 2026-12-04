@@ -12,14 +12,32 @@ import SwiftUI
 struct HeraTreeSidebar: View {
     @Environment(AppState.self) private var app
 
-    @State private var tree: HeraTree?
     @State private var isLoading = true
     @State private var errorMessage: String?
 
     private static let pollInterval: Duration = .seconds(5)
 
+    private var tree: HeraTree? {
+        app.currentHeraRoster.map {
+            HeraTreeBuilder.build($0, options: .sidebar(showHidden: app.showHiddenHera))
+        }
+    }
+
     var body: some View {
+        @Bindable var app = app
         content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    Toggle("Show hidden", isOn: $app.showHiddenHera)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.bar)
+                }
+            }
             .task {
                 await load()
                 while !_Concurrency.Task.isCancelled {
@@ -43,9 +61,11 @@ struct HeraTreeSidebar: View {
         } else if isLoading && tree == nil {
             ProgressView("Loading roster…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let tree, tree.sections.isEmpty && tree.freelance.isEmpty {
+        } else if let tree, tree.isEmpty {
             ContentUnavailableView {
                 Label("No active orchestrations", systemImage: "point.3.filled.connected.trianglepath.dotted")
+            } description: {
+                if !app.showHiddenHera { Text("Hidden teams are not shown.") }
             }
         } else if let tree {
             @Bindable var app = app
@@ -57,10 +77,18 @@ struct HeraTreeSidebar: View {
                         }
                     }
                 }
-                if !tree.freelance.isEmpty {
+                if !tree.freelance.isEmpty || !tree.freelanceFinished.isEmpty {
                     Section("Freelance") {
                         ForEach(tree.freelance) { role in
                             HeraTreeRoleRow(role: role)
+                        }
+                        if !tree.freelanceFinished.isEmpty {
+                            HeraFinishedGroup(foldID: HeraFoldState.freelanceFinishedFold,
+                                              count: tree.freelanceFinished.count, foldState: $app.heraFoldState) {
+                                ForEach(tree.freelanceFinished) { role in
+                                    HeraTreeRoleRow(role: role)
+                                }
+                            }
                         }
                     }
                 }
@@ -83,7 +111,10 @@ struct HeraTreeSidebar: View {
         if !silent { isLoading = true }
         do {
             let roster = try await app.refreshHeraRoster()
-            tree = HeraTreeBuilder.build(roster)
+            if app.selectedHeraRoleID == nil,
+               let first = (roster.orchestrators.flatMap(\.roles) + roster.freelance).first(where: \.live) {
+                app.selectHeraRole(first.roleID)
+            }
             errorMessage = nil
         } catch is CancellationError {
             return
@@ -106,12 +137,20 @@ private struct HeraTreeNodeRow: View {
     @Binding var foldState: HeraFoldState
 
     var body: some View {
-        if node.children.isEmpty {
+        if node.children.isEmpty && node.finished.isEmpty {
             rowLabel
         } else {
             DisclosureGroup(isExpanded: isExpandedBinding) {
                 ForEach(node.children) { child in
                     HeraTreeNodeRow(node: child, foldState: $foldState)
+                }
+                if !node.finished.isEmpty, case .orchestrator(let orch) = node.kind {
+                    HeraFinishedGroup(foldID: HeraFoldState.finishedFold(orchID: orch.id),
+                                      count: node.finished.count, foldState: $foldState) {
+                        ForEach(node.finished) { child in
+                            HeraTreeNodeRow(node: child, foldState: $foldState)
+                        }
+                    }
                 }
             } label: {
                 rowLabel
@@ -137,11 +176,33 @@ private struct HeraTreeNodeRow: View {
     }
 }
 
+/// A closed-by-default "N not running" disclosure holding roles that are no longer live.
+private struct HeraFinishedGroup<Content: View>: View {
+    let foldID: String
+    let count: Int
+    @Binding var foldState: HeraFoldState
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        DisclosureGroup(isExpanded: Binding(
+            get: { foldState.isOpen(foldID) },
+            set: { foldState.setOpen(foldID, $0) }
+        )) {
+            content
+        } label: {
+            Text("\(count) not running")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// An orchestrator header row: name, pinned/archived markers, and a
 /// subtree-needs-input indicator. Non-interactive, matching the TUI rail's
 /// plain coordinator headers — only the disclosure triangle toggles fold state.
 private struct HeraTreeOrchestratorHeader: View {
     let orch: HeraOrchestrator
+    @Environment(AppState.self) private var app
 
     var body: some View {
         HStack(spacing: 6) {
@@ -155,7 +216,7 @@ private struct HeraTreeOrchestratorHeader: View {
                     .font(.caption2)
             }
             if orch.archived {
-                Text("archived")
+                Text("hidden")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -169,6 +230,38 @@ private struct HeraTreeOrchestratorHeader: View {
             Text("\(orch.roles.count)")
                 .foregroundStyle(.secondary)
                 .font(.caption)
+        }
+        .contentShape(Rectangle())
+        .opacity(orch.archived ? 0.6 : 1)
+        .contextMenu {
+            Button(orch.pinned ? "Unpin" : "Pin") {
+                _Concurrency.Task { await app.setHeraPinned(orch, pinned: !orch.pinned) }
+            }
+            Button("Rename\u{2026}") {
+                app.renamingHera = HeraRenameTarget(target: .orchestrator(orch.id), currentName: orch.name)
+            }
+            Button(orch.archived ? "Unhide" : "Hide\u{2026}") {
+                if orch.archived {
+                    _Concurrency.Task { await app.setHeraArchived(orch, archived: false) }
+                } else {
+                    app.pendingConfirmation = .archiveOrchestrator(orch)
+                }
+            }
+            Divider()
+            if HeraTreeBuilder.acceptsKanbanMove(orch) {
+                Menu("Move To") {
+                    ForEach(HeraTreeBuilder.canonicalKanbanOrder, id: \.self) { status in
+                        Button(status.capitalized) {
+                            _Concurrency.Task { await app.setHeraKanban(orch, status: status) }
+                        }
+                        .disabled(orch.kanbanStatus == status)
+                    }
+                }
+                Divider()
+            }
+            Button("Nuke Team\u{2026}", role: .destructive) {
+                _Concurrency.Task { await app.requestNuke(orch) }
+            }
         }
     }
 }
@@ -213,6 +306,11 @@ private struct HeraTreeRoleRow: View {
                         .font(.caption)
                 }
                 Spacer()
+                if role.archived {
+                    Text("hidden")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 if role.readyToClose {
                     Text("ready")
                         .font(.caption2)
@@ -221,14 +319,59 @@ private struct HeraTreeRoleRow: View {
                         .background(.green.opacity(0.15), in: Capsule())
                         .foregroundStyle(.green)
                 }
+                if role.boardUnread > 0 {
+                    Text("\(role.boardUnread)")
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 5)
+                        .background(Color.accentColor.opacity(0.2), in: Capsule())
+                        .help("\(role.boardUnread) unread on its board")
+                }
+                if let percent = role.contextPercent {
+                    Text("\(percent)%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(percent >= 80 ? Color.orange : Color.secondary)
+                        .help("Context used")
+                }
                 if role.needsInput {
                     Image(systemName: "questionmark.circle.fill")
                         .foregroundStyle(.orange)
                         .help("Needs input")
                 }
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(role.archived ? 0.6 : 1)
+        .contextMenu {
+            Button("Rename\u{2026}") {
+                app.renamingHera = HeraRenameTarget(target: .role(role.roleID), currentName: role.name)
+            }
+            if role.kind == "worker" {
+                Button(role.archived ? "Unhide" : "Hide\u{2026}") {
+                    if role.archived {
+                        _Concurrency.Task { await app.setHeraArchived(role, archived: false) }
+                    } else {
+                        app.pendingConfirmation = .hideRole(role)
+                    }
+                }
+            }
+            Divider()
+            Menu("Set Status") {
+                ForEach(HeraTreeBuilder.roleStatusOrder, id: \.self) { status in
+                    Button(status.capitalized) {
+                        _Concurrency.Task { await app.setHeraRoleStatus(role, status: status) }
+                    }
+                    .disabled(role.status == status)
+                }
+            }
+            if let boundTask {
+                Button("Show in Tasks") { app.selectTask(boundTask.id) }
+                Divider()
+                TaskActionMenuItems(task: boundTask)
+            }
+            Divider()
+            Button("Nuke Role\u{2026}", role: .destructive) { app.pendingConfirmation = .nukeRole(role) }
+        }
         .listRowBackground(isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
     }
 }

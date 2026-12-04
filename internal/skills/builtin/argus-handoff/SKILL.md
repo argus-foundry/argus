@@ -9,12 +9,13 @@ Generate a structured prompt capturing the current conversation context so it ca
 
 ## Arguments
 
-- `$ARGUMENTS` - Optional. Free-form instructions about what to emphasize or who the target is. May also specify the target Argus project the follow-up task is created in, two ways:
+- `$ARGUMENTS` - Optional. Free-form instructions about what to emphasize, plus directives for the follow-up task:
   - `project=<name>` — explicit override, recognized only as a standalone whitespace-delimited token (so the word "project" in a sentence is not parsed as a directive). Used verbatim and **takes precedence** over any cue-anchored target. It is intentionally not validated against the projects list: the explicit `project=` syntax signals deliberate intent, so the user's literal value is honored.
   - A **cue-anchored** target: the first whitespace-delimited token after `to`, `for`, `hand off to`, or `handoff to` — for example `/argus-handoff to keystone this task` or `/argus-handoff this work to keystone`. Compare that token (lowercased, with surrounding punctuation stripped) against the **Argus projects** listed in the Context block. A token is treated as the target **only when it matches a known project**; the routing phrase is then ignored when assembling the emphasis content. If several cue phrases appear, the first one whose token matches a known project wins. A cue-anchored token that matches no known project is never silently used — the skill asks (see step 7). Because `to`/`for` are common words, this validation is what prevents ordinary prose (e.g. "focus on the api changes", "remember to test") from being mistaken for routing: prose only routes if a word right after a cue happens to name a real project, and even then the handoff body is shown for review before any task is created.
   - If no project is specified either way, hand off to the **current project**: derive it from the worktree path (the immediate subdirectory after `~/.argus/worktrees/`, e.g. CWD `/Users/me/.argus/worktrees/dots/foo` → project `dots`); if the CWD is not under that path, use the calling task's own project via `task_get` on the Calling task ID. Only if neither resolves, ask the user before creating the task.
+  - `backend=<name>` — standalone whitespace-delimited token, for example `/argus-handoff backend=codex`. Use the configured backend name exactly as given, or `dynamic` to use dynamic routing. Leave the directive out of the handoff body.
   - `sandbox=enabled|disabled` — standalone whitespace-delimited token. Passed as `sandbox_override` to `task_create` in step 7 to force the follow-up task's sandbox on or off. Omit the field when the token is absent (inherit the project/global default). Any other value: ask the user rather than guessing. `disabled` is rejected by Argus when the calling task is itself sandboxed or unidentified — surface that error verbatim.
-  - `no-task` — standalone token that skips Argus task creation entirely (the KB save still runs in KB mode; in direct mode the handoff is copied to the clipboard instead). When present it short-circuits step 7 before any project resolution, so a cue-anchored or `project=` target is moot and the skill does not ask about an unknown project.
+  - `no-task` — standalone token that skips Argus task creation entirely (the KB save still runs in KB mode; in direct mode the handoff is copied to the clipboard instead). Skip step 7, including project and backend resolution.
 
 ## Context
 
@@ -99,12 +100,15 @@ There are two delivery modes. **KB mode** (default): the handoff is saved to the
    - Else, if a Calling task ID is present, call `mcp__argus__task_get` on it and use that task's project.
    - Else, ask the user which project to use. Do **not** guess.
 
+   If the backend directive has an empty value or conflicting values, ask which backend to use before creating the task.
+
    Call `mcp__argus__task_create` with:
    - `project`: resolved above.
+   - `backend`: the exact value of a standalone `backend=<name>` directive, when supplied. Otherwise omit the field so Argus routes the new task for the target project. That routing can choose a different backend from the calling task.
    - `name`: `ho: <generated task name>`, where the generated task name is the short slug from step 2 (concise, descriptive, derived from the handoff title). Use the same name format in both modes. Argus sanitizes it for the worktree/branch.
-   - `caller_id`: the Calling task ID from Context, whenever it is non-empty (omit it otherwise). This always passes the parent task through to Argus so the new task inherits the parent's account; it is independent of the `sandbox=` token. If the Calling task ID is empty, pass `cwd` (`$PWD`) instead so Argus can still identify the caller.
+   - `caller_id`: the Calling task ID from Context, whenever it is non-empty (omit it otherwise). This lets Argus inherit the calling task's account when that account is pinned. A pinned account must support the selected backend. If the Calling task ID is empty, pass `cwd` (`$PWD`) instead so Argus can still identify the caller.
    - `sandbox_override`: only when `$ARGUMENTS` has a `sandbox=enabled|disabled` token; otherwise omit. `disabled` requires the caller identification above.
-   - `upsert`: omit it (never `true`). The name has no timestamp, so `upsert: true` would silently return an earlier handoff task with the same slug and deliver nothing. If `task_create` errors that a task named `ho: <slug>` already exists, retry with `ho: <slug>-2`, then `-3`, and so on.
+   - `upsert`: omit it (never `true`). The name has no timestamp, so `upsert: true` would silently return an earlier handoff task with the same slug and deliver nothing. If `task_create` errors that a task named `ho: <slug>` already exists, retry with `ho: <slug>-2`, then `-3`, and so on, using the same backend selection.
    - `prompt`: built as below.
 
    **Prompt contents, in order:**
@@ -117,7 +121,7 @@ There are two delivery modes. **KB mode** (default): the handoff is saved to the
 
    On success, report the task ID, project, and worktree path/branch, plus the KB path (KB mode) or that the handoff was delivered directly in the prompt and why (direct mode: KB disabled or repo opts out). Mention that the new task can message back if a calling task ID was embedded. The procedure is complete.
 
-   On failure (tool errors, missing project, MCP not connected, validation error), **surface the error verbatim** and tell the user: "Handoff delivered via `<KB path | displayed above>`, but Argus task creation failed: `<error>`. Re-run `/argus-handoff project=<name>` or create the task manually." In direct mode there is no saved copy, so also write the full body to `/tmp/handoff-<slug>.md` with the Write tool and run `cat` of it through `pbcopy` so the content is not lost, and say so. Never silently swallow the failure.
+   On failure (tool errors, missing project, MCP not connected, validation error), **surface the error verbatim**. For an unknown backend or an account incompatible with the chosen backend, keep the handoff and let the user correct the selection. Tell the user where the handoff was delivered (KB path or displayed above) and which task creation error occurred. In direct mode there is no saved copy, so also write the full body to `/tmp/handoff-<slug>.md` with the Write tool and run `cat` of it through `pbcopy` so the content is not lost, and say so. Never silently swallow the failure.
 8. **`no-task` in direct mode.** With no KB save and no task, the handoff would exist only on screen. Write the body to `/tmp/handoff-<slug>.md` and copy it with `pbcopy`, and tell the user it was copied to the clipboard. (In KB mode with `no-task`, the KB save alone is the deliverable.)
 
 ---

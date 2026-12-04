@@ -29,7 +29,7 @@ echo "[mac-app] building release binary..."
 # (`@testable import ArgusKit` requires a testability-enabled build — see
 # [#ModuleNotTestable]). Scoping to the Argus product sidesteps that
 # entirely; it doesn't need testability.
-(cd "$MACOS_DIR" && swift build -c release --disable-sandbox --product "$BINARY_NAME")
+(cd "$MACOS_DIR" && swift build -c release --disable-sandbox --build-system native --product "$BINARY_NAME")
 
 RELEASE_BIN="$MACOS_DIR/.build/release/$BINARY_NAME"
 if [ ! -x "$RELEASE_BIN" ]; then

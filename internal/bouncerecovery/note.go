@@ -3,6 +3,7 @@ package bouncerecovery
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,15 +41,14 @@ func quote(s string) string {
 	if s == "" {
 		return "> (question text unavailable; check your last turn)"
 	}
-	return "> " + strings.ReplaceAll(s, "\n", "\n> ")
+	return strconv.QuoteToGraphic(s)
 }
 
 // quoteOptions renders option labels as quoted single-line data.
 func quoteOptions(opts []string) string {
 	q := make([]string, 0, len(opts))
 	for _, o := range opts {
-		o = strings.Join(strings.Fields(o), " ")
-		q = append(q, `"`+strings.ReplaceAll(o, `"`, "'")+`"`)
+		q = append(q, strconv.QuoteToGraphic(o))
 	}
 	return strings.Join(q, "; ")
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One hera role in the read-only roster (`heraRoleJSON` in
-/// `internal/api/hera.go`). All fields are always present on the wire.
+/// `internal/api/hera.go`).
 public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
     public let roleID: Int64
     public let orchID: Int64
@@ -26,17 +26,110 @@ public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
     /// `GET /api/tasks` and the SSE events stream (`add-mac-hera-rail-toggle`).
     public let needsInput: Bool
 
+    /// Unread board items addressed to this role; 0 from an older daemon.
+    public let boardUnread: Int
+    /// Diligence archetype, or "" when none.
+    public let archetype: String
+    /// `model_resolution.effective_model`; nil when unresolved.
+    public let effectiveModel: String?
+    /// Last observed context size; nil when never observed.
+    public let context: HeraRoleContext?
+
     public var id: Int64 { roleID }
+
+    /// 0-100 fill against the role kind's denominator, when known.
+    public var contextPercent: Int? { context?.percent }
 
     enum CodingKeys: String, CodingKey {
         case roleID = "role_id"
         case orchID = "orch_id"
-        case name, kind, status, live, archived
+        case name, kind, status, live, archived, archetype, context
         case taskID = "task_id"
         case taskName = "task_name"
         case taskStatus = "task_status"
         case readyToClose = "ready_to_close"
         case needsInput = "needs_input"
+        case boardUnread = "board_unread"
+        case modelResolution = "model_resolution"
+    }
+
+    private struct ModelResolution: Decodable {
+        let effectiveModel: String?
+        enum CodingKeys: String, CodingKey { case effectiveModel = "effective_model" }
+    }
+
+    public init(roleID: Int64, orchID: Int64, name: String, kind: String, status: String = "",
+                taskID: String = "", taskName: String = "", taskStatus: String = "",
+                live: Bool = false, readyToClose: Bool = false, archived: Bool = false,
+                needsInput: Bool = false, boardUnread: Int = 0, archetype: String = "",
+                effectiveModel: String? = nil, context: HeraRoleContext? = nil) {
+        self.roleID = roleID
+        self.orchID = orchID
+        self.name = name
+        self.kind = kind
+        self.status = status
+        self.taskID = taskID
+        self.taskName = taskName
+        self.taskStatus = taskStatus
+        self.live = live
+        self.readyToClose = readyToClose
+        self.archived = archived
+        self.needsInput = needsInput
+        self.boardUnread = boardUnread
+        self.archetype = archetype
+        self.effectiveModel = effectiveModel
+        self.context = context
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roleID = try c.decode(Int64.self, forKey: .roleID)
+        orchID = try c.decode(Int64.self, forKey: .orchID)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(String.self, forKey: .kind)
+        status = try c.decode(String.self, forKey: .status)
+        taskID = try c.decode(String.self, forKey: .taskID)
+        taskName = try c.decode(String.self, forKey: .taskName)
+        taskStatus = try c.decode(String.self, forKey: .taskStatus)
+        live = try c.decode(Bool.self, forKey: .live)
+        readyToClose = try c.decode(Bool.self, forKey: .readyToClose)
+        archived = try c.decode(Bool.self, forKey: .archived)
+        needsInput = try c.decode(Bool.self, forKey: .needsInput)
+        boardUnread = try c.decodeIfPresent(Int.self, forKey: .boardUnread) ?? 0
+        archetype = try c.decodeIfPresent(String.self, forKey: .archetype) ?? ""
+        effectiveModel = try c.decodeIfPresent(ModelResolution.self, forKey: .modelResolution)?.effectiveModel
+        context = try c.decodeIfPresent(HeraRoleContext.self, forKey: .context)
+    }
+}
+
+/// A role's last observed context size (`roleContextJSON`).
+public struct HeraRoleContext: Sendable, Equatable, Decodable {
+    public let tokens: Int
+    public let denominatorTokens: Int?
+    /// `worker_window` | `coordinator_recycle_budget`.
+    public let denominatorKind: String
+    /// 0-100; nil when the denominator is unknown.
+    public let percent: Int?
+
+    public init(tokens: Int, denominatorTokens: Int? = nil, denominatorKind: String = "", percent: Int? = nil) {
+        self.tokens = tokens
+        self.denominatorTokens = denominatorTokens
+        self.denominatorKind = denominatorKind
+        self.percent = percent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tokens, percent
+        case denominatorTokens = "denominator_tokens"
+        case denominatorKind = "denominator_kind"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try c.decodeIfPresent(Int.self, forKey: .tokens) ?? 0
+        denominatorTokens = try c.decodeIfPresent(Int.self, forKey: .denominatorTokens)
+        denominatorKind = try c.decodeIfPresent(String.self, forKey: .denominatorKind) ?? ""
+        percent = try c.decodeIfPresent(Int.self, forKey: .percent)
     }
 }
 

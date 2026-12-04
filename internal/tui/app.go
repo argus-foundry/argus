@@ -33,6 +33,7 @@ import (
 	dclient "github.com/argus-foundry/argus/internal/daemon/client"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/gitutil"
+	herasvc "github.com/argus-foundry/argus/internal/hera"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/launchagent"
 	"github.com/argus-foundry/argus/internal/macapps"
@@ -70,7 +71,7 @@ const (
 	modeScheduleForm
 	modeForkTask
 	modeRenameTask
-	modeCopyChoice // task-list `c` copy-name-or-prompt menu
+	modeCopyChoice // task-list `c` copy menu
 	modeLinkPicker
 	modeFuzzyLinkPicker
 	modeSessionPicker
@@ -101,6 +102,8 @@ type agentFocus int
 const (
 	focusTerminal agentFocus = iota
 	focusFiles
+	focusBoard
+	focusChecklist
 )
 
 // App is the top-level tview application shell.
@@ -205,6 +208,13 @@ type App struct {
 	// classifyNukeCandidateFn's own test-seam pattern above.
 	classifyStackInferredFn func(ctx context.Context, p mergesafety.StackParams, tipVerdicts map[string]mergesafety.Verdict) (mergesafety.Verdict, error)
 
+	// stackTasksInRepositoryFn builds the cascade discovery pass's
+	// base_branch index for one repository. It shells out to git once per
+	// task it is given, so classifyStackedBranchesForCascade calls it at
+	// most once per repository. Defaults to herasvc.StackTasksInRepository;
+	// tests override it to count calls.
+	stackTasksInRepositoryFn func(ctx context.Context, cfg config.Config, repo agent.TaskGitRepository, tasks []*model.Task) map[string]*model.Task
+
 	// New task form (created on demand)
 	newTaskForm *NewTaskForm
 	// newTaskOnDone, when non-nil, OVERRIDES handleNewTaskKey's default
@@ -256,6 +266,7 @@ type App struct {
 	artifactTempMu      sync.Mutex
 	artifactTransfers   sync.WaitGroup
 	artifactCancel      context.CancelFunc
+	workspaceArtifacts  *workspaceArtifactWatch // UI goroutine; one per agent binding
 
 	// Error modal (created on demand to surface failed actions prominently)
 	errorModal *modal.ErrorModal
@@ -365,6 +376,9 @@ type App struct {
 	mode           viewMode
 	agentFocus     agentFocus
 	agentZen       bool // single-pane (zoom) mode: side panels collapsed to 0 width
+	taskBoard      taskBoardState
+	checklist      taskChecklist
+	boardAnimation boardAnimation
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
 	// Cmd+Left from the Hera rail can restore it. Main goroutine only; cleared
@@ -577,10 +591,10 @@ type App struct {
 	// retry through their own onDeferred path instead.
 	kickWait map[string]time.Time
 
-	// kickForced marks Tasks-view deferrals that came from the on-demand
-	// re-render (value = first deferral time, for forcedRetryCap) so
-	// retryDeferredKick re-runs them forced even with the automatic kick off.
-	kickForced map[string]time.Time
+	// kickForced queues explicit requests from either tab. Retries use the
+	// visible pane's current width without automatic dwell/backoff.
+	kickForced    map[string]forcedRerender
+	rerenderPress rerenderPress // last explicit pane/process invocation; UI goroutine only
 
 	// autoRerenderLast/Logged dedupe the [rerender] auto_rerender_on_resize log
 	// line (resize-without-restart); UI goroutine only.
@@ -649,7 +663,9 @@ type App struct {
 	committedCols    map[string]uint16
 	committedColsPID map[string]int
 
-	// ptySyncLoopGen supersedes a stale startAgentPTYSyncLoop goroutine on a fast leave-and-return; see gotchas/ui-threading.md (fix-redraw-loop-leak).
+	// PTY loops read the UI's published task and their generation under mu.
+	// The generation supersedes stale loops on a fast leave-and-return.
+	ptySyncTaskID  string
 	ptySyncLoopGen map[string]uint64
 
 	// Worktree root for orphan sweep (default: ~/.argus/worktrees/).
@@ -667,7 +683,7 @@ type App struct {
 	// OS clipboard writer. `New()` always populates it with `pbcopyWriter`,
 	// which shells out to the real `pbcopy` and clobbers the developer's
 	// clipboard. Any test whose code path can reach `copyToClipboard` (via
-	// `OnCopyPrompt`, ctrl+y → `copyStagedClipboard`, or a direct call) MUST
+	// the task copy menu, ctrl+y → `copyStagedClipboard`, or a direct call) MUST
 	// overwrite this field with a no-op (`func(string) error { return nil }`)
 	// immediately after `New()` — otherwise the test writes its sample text to
 	// the host's real clipboard. There is no nil-fallback or in-test auto-stub;
@@ -820,7 +836,7 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 		committedCols:           make(map[string]uint16),
 		committedColsPID:        make(map[string]int),
 		owedAnchors:             make(map[string]owedAnchor),
-		kickForced:              make(map[string]time.Time),
+		kickForced:              make(map[string]forcedRerender),
 		owedFetching:            make(map[string]bool),
 		ptySyncLoopGen:          make(map[string]uint64),
 		wtRoot:                  filepath.Join(db.DataDir(), "worktrees"),
@@ -839,6 +855,7 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 	app.maintenanceClientFactory = app.newLocalMaintenanceClient
 	app.classifyNukeCandidateFn = app.classifyNukeCandidate
 	app.classifyStackInferredFn = mergesafety.ClassifyStackInferred
+	app.stackTasksInRepositoryFn = herasvc.StackTasksInRepository
 
 	app.settings = NewSettingsView(database)
 	app.settings.Keys = app.activeKeymap
@@ -892,6 +909,13 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 		uxlog.Log("[tui] cross-tab arrows enabled=%v", enabled)
 	}
 	app.settings.OnTasksRailToggle = app.setTasksRail
+	app.settings.OnTaskBoardToggle = func(enabled bool) {
+		app.taskBoard.enabled = enabled
+	}
+	app.settings.OnAgentChecklistToggle = app.setAgentChecklist
+	app.settings.OnBoardPaletteContextToggle = func(enabled bool) {
+		app.taskBoard.panel.ShowPaletteContext = enabled
+	}
 	app.settings.OnStreamFocus = app.openStreamSection
 	app.settings.OnStreamBlur = app.closeStreamSection
 	app.settings.SetPluginSubmit(app.submitPluginSection)
@@ -1070,10 +1094,12 @@ func (a *App) buildUI() {
 		a.agentLeftCol.ResizeItem(a.residentBox, a.residentBox.DesiredHeight(), 0)
 		a.forceRedraw("resident box height changed")
 	}
+	a.initTaskBoard()
 	a.agentPanels = tview.NewFlex().SetDirection(tview.FlexColumn).
 		AddItem(a.agentLeftCol, 0, 1, false).
 		AddItem(a.agentPane, 0, 3, false).
-		AddItem(a.filePanel, 0, 1, false)
+		AddItem(a.taskBoard.right, 0, 1, false)
+	a.agentPanels.SetDrawFunc(a.applyTaskBoardLayout)
 	// Apply the configured default agent-view layout at setup so the resting
 	// agentZen flag + panel proportions match the configured default before the
 	// first agent-view entry re-asserts them — otherwise the struct's zero-value
@@ -1108,7 +1134,11 @@ func (a *App) buildUI() {
 	}
 	a.heraPage.SetResidentBox(a.residentBox)
 	a.heraPage.SetBoardAuto(a.db.Config().UI.CoordinatorBoard)
+	a.heraPage.BoardIcons = a.db.Config().UI.ShowIcons
+	a.heraPage.BoardInFocus = taskBoardDisplayIndex(a.taskBoard.display) == 2
 	a.heraPage.Keys = a.activeKeymap
+	a.statusbar.BoardIndicator = a.boardAttentionChip
+	a.statusbar.ChecklistIndicator = a.checklistChip
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
 			go a.mutateHeraBoard(d, roleID, itemID, updatedAt, false)
@@ -1127,6 +1157,8 @@ func (a *App) buildUI() {
 		a.heraPage.OnBoardComplete = func(item *db.HeraBoardItem, outcome string) {
 			go a.completeHeraBoardItem(d, item, outcome)
 		}
+		a.taskBoard.panel.Keys = a.activeKeymap
+		a.taskBoard.panel.OnStart = func(item *db.HeraBoardItem) { a.heraPage.OnBoardComplete(item, "start") }
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand
 		a.heraPage.OnApprovalDecision = func(item *db.HeraBoardItem, approve bool) { a.confirmResidentApproval(d, item, approve) }
@@ -1305,6 +1337,13 @@ func (a *App) afterDraw(screen tcell.Screen) {
 	}
 	a.reconcilePluginViewSize()
 	a.publishInitialPTYLayout(screen)
+	// Publish visibility after UI transitions and layout-driven focus changes.
+	a.mu.Lock()
+	a.ptySyncTaskID = a.viewedTaskForPTYSync()
+	a.mu.Unlock()
+	if a.repaint != nil {
+		a.boardAnimation.setVisible(a.boardVisible() || a.checklistCanAnimate(), a.repaint.wakeBoard)
+	}
 	if a.typing != nil || a.repaint != nil {
 		frames := terminalFrames(a.agentPane, a.heraPage.CoordPane(), a.heraPage.AgentPane())
 		if a.typing != nil {
@@ -1820,7 +1859,16 @@ func (a *App) onTick() {
 	// fields are protected by a.mu and don't touch tview widgets.
 	a.mu.Lock()
 	checkDaemon := a.daemonConnected && a.daemonClient != nil
+	boardTaskID := ""
+	if a.mode == modeAgent || a.tasksRailViewing {
+		boardTaskID = a.agentState.TaskID
+	}
 	a.mu.Unlock()
+	board, boardErr := a.readTaskBoard(boardTaskID)
+	checklist := a.readTaskChecklist(boardTaskID)
+	if boardErr != nil {
+		uxlog.Log("[board] task snapshot failed task=%s: %v", boardTaskID, boardErr)
+	}
 
 	// All UI state modifications must run on the tview main goroutine.
 	// TaskListView (rows, cursor, expanded), preview panels, and agent pane
@@ -1880,7 +1928,13 @@ func (a *App) onTick() {
 		// a db.Config() read. Runs on the tview goroutine (this is inside the
 		// QueueUpdateDraw closure), matching the keymap cache's threading.
 		a.refreshKeymap()
-		a.refreshAutoRerender() // live ui.auto_rerender_on_resize flips (one db.Config() per tick, never per Draw)
+		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
+		if boardErr == nil && taskID == boardTaskID {
+			a.applyTaskBoard(board)
+		}
+		if taskID == boardTaskID {
+			a.applyTaskChecklist(taskID, checklist)
+		}
 		a.refreshResidentTab()
 		a.pollResidentState()
 		a.pollResidentUnread()
@@ -1920,6 +1974,7 @@ func (a *App) onTick() {
 		// objects when streams are failing (connect→EOF→removeSessionStreamLost
 		// deletes from client map → next Get creates fresh session with empty
 		// buffer → SetSession resets emulator → "Waiting for output..." flash).
+		a.retryForcedRerenders()
 		if taskID != "" {
 			a.retryDeferredKick(taskID)
 			// Feed the bound task's status so the pane can suppress the
@@ -1934,6 +1989,7 @@ func (a *App) onTick() {
 			} else {
 				a.reresolveAgentPane(taskID, runningIDs)
 			}
+			a.refreshWorkspaceArtifacts()
 			// Refresh git status periodically.
 			// lastGitRefresh is only accessed on the tview goroutine.
 			if a.worktreeDir != "" && time.Since(a.lastGitRefresh) > 3*time.Second {
@@ -4852,6 +4908,10 @@ func (a *App) handleCrossTabArrow(event *tcell.EventKey) bool {
 func (a *App) updateFocusIndicators() {
 	a.agentPane.SetFocused(a.agentFocus == focusTerminal)
 	a.filePanel.SetFocused(a.agentFocus == focusFiles)
+	if a.taskBoard.panel != nil {
+		a.taskBoard.panel.Focused = a.agentFocus == focusBoard
+		a.checklist.panel.focused = a.agentFocus == focusChecklist
+	}
 }
 
 // clearAgentZen turns single-pane (zoom) mode off and restores the 1:3:1 agent
@@ -4863,7 +4923,7 @@ func (a *App) updateFocusIndicators() {
 func (a *App) clearAgentZen() {
 	a.agentZen = false
 	a.agentPanels.ResizeItem(a.agentLeftCol, 0, 1)
-	a.agentPanels.ResizeItem(a.filePanel, 0, 1)
+	a.agentPanels.ResizeItem(a.taskBoard.right, 0, 1)
 }
 
 // setAgentZen turns single-pane (zoom) mode on: the left column (attention bar
@@ -4882,8 +4942,8 @@ func (a *App) clearAgentZen() {
 func (a *App) setAgentZen() {
 	a.agentZen = true
 	a.agentPanels.ResizeItem(a.agentLeftCol, 0, 0)
-	a.agentPanels.ResizeItem(a.filePanel, 0, 0)
-	if a.agentFocus != focusTerminal {
+	a.agentPanels.ResizeItem(a.taskBoard.right, 0, 0)
+	if a.agentFocus == focusFiles {
 		a.agentFocus = focusTerminal
 		a.updateFocusIndicators()
 	}
@@ -4897,7 +4957,12 @@ func (a *App) setAgentZen() {
 // configured default before/after each agent-view session. Ctrl+Z still toggles
 // at runtime regardless of the default. Main goroutine only.
 func (a *App) applyDefaultAgentZen() {
-	if a.db.Config().UI.DefaultAgentZoom {
+	cfg := a.db.Config().UI
+	a.taskBoard.enabled = cfg.TaskBoard
+	a.taskBoard.display, a.taskBoard.icons = cfg.TaskBoardDisplay, cfg.ShowIcons
+	a.taskBoard.panel.ShowPaletteContext = cfg.BoardPaletteContext
+	a.setAgentChecklist(cfg.AgentChecklist)
+	if cfg.DefaultAgentZoom {
 		a.setAgentZen()
 	} else {
 		a.clearAgentZen()
@@ -4915,6 +4980,7 @@ func (a *App) toggleAgentZen() {
 		// Un-zoom keeps terminal focus: there is no prior-focus tracking, and
 		// the user is typically still working in the terminal after a zoom.
 		a.clearAgentZen()
+		a.refreshWorkspaceArtifacts()
 	} else {
 		a.setAgentZen()
 	}
@@ -4926,14 +4992,50 @@ func (a *App) toggleAgentZen() {
 // rightmost visible pane (files unzoomed, the lone terminal when zoomed)
 // instead hops to the Hera tab. Not while the diff view owns the keyboard.
 func (a *App) agentPaneRight() {
+	if a.agentFocus == focusFiles || (a.agentZen && a.agentFocus == focusTerminal) {
+		if a.checklist.open {
+			a.focusTaskChecklist()
+			return
+		}
+		if a.taskBoard.open {
+			a.focusTaskBoard()
+			return
+		}
+	}
+	if a.agentFocus == focusChecklist && a.taskBoard.open {
+		a.focusTaskBoard()
+		return
+	}
 	if a.crossTabArrows && !a.agentPane.InDiffMode() &&
-		(a.agentZen || a.agentFocus == focusFiles) {
+		(a.agentZen || a.agentFocus >= focusFiles) {
 		a.hopAgentViewToHera()
 		return
 	}
 	if !a.agentZen && a.agentFocus < focusFiles {
 		a.agentFocus++
 		a.updateFocusIndicators()
+	}
+}
+
+func (a *App) agentPaneLeft() {
+	switch a.agentFocus {
+	case focusBoard:
+		if a.checklist.open {
+			a.focusTaskChecklist()
+			return
+		}
+		fallthrough
+	case focusChecklist:
+		next := focusFiles
+		if a.agentZen {
+			next = focusTerminal
+		}
+		a.leaveTaskBoardFocus(next)
+	case focusFiles:
+		if !a.agentZen {
+			a.agentFocus = focusTerminal
+			a.updateFocusIndicators()
+		}
 	}
 }
 
@@ -4992,6 +5094,10 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			a.updateFocusIndicators()
 			return nil
 		}
+		if a.agentFocus == focusBoard || a.agentFocus == focusChecklist {
+			a.leaveTaskBoardFocus(focusTerminal)
+			return nil
+		}
 		if a.agentFocus == focusFiles {
 			a.agentFocus = focusTerminal
 			a.updateFocusIndicators()
@@ -5034,6 +5140,12 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 		case keymap.ActAgentOpenPR: // Open PR for the worktree's branch via gh
 			a.openPR()
 			return nil
+		case keymap.ActAgentTaskBoard:
+			a.toggleTaskBoard()
+			return nil
+		case keymap.ActAgentDecide:
+			a.openTaskBoardDecide()
+			return nil
 		case keymap.ActAgentZoom:
 			// Toggle single-pane (zoom) view: collapse/restore side panels.
 			// Intercepted here so it never reaches the PTY — otherwise Claude
@@ -5058,10 +5170,7 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			// Zoomed view is single-pane — the side panels are collapsed to zero
 			// width, so a pane switch would move focus to an invisible panel and
 			// silently swallow keys. Consume the key without changing panes.
-			if !a.agentZen && a.agentFocus > focusTerminal {
-				a.agentFocus--
-				a.updateFocusIndicators()
-			}
+			a.agentPaneLeft()
 			return nil
 		case keymap.ActAgentPaneRight:
 			a.agentPaneRight()
@@ -5088,6 +5197,16 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 	// Diff mode keys
 	if a.agentPane.InDiffMode() {
 		return a.handleDiffKey(event)
+	}
+	if a.agentFocus == focusBoard {
+		a.taskBoard.panel.HandleKey(event)
+		return nil
+	}
+	if a.agentFocus == focusChecklist {
+		if event.Key() == tcell.KeyEnter {
+			a.toggleChecklistDone()
+		}
+		return nil
 	}
 
 	// File panel navigation
@@ -5211,8 +5330,13 @@ func (a *App) handleFilePanelKey(event *tcell.EventKey) *tcell.EventKey {
 		}
 		return nil
 	case tcell.KeyEnter:
-		// Open diff for selected file
-		a.openFileDiff()
+		if !a.filePanel.ToggleArtifactFolder() {
+			if art := a.filePanel.SelectedArtifact(); art != nil {
+				a.openArtifactsAt(&model.Task{ID: a.agentState.TaskID, Name: a.agentState.TaskName}, art.Filename)
+			} else {
+				a.openFileDiff()
+			}
+		}
 		return nil
 	default:
 		// Resolve for all non-structural keys so ctrl/named overrides work.
@@ -5251,14 +5375,14 @@ func (a *App) handleDiffKey(event *tcell.EventKey) *tcell.EventKey {
 	switch event.Key() {
 	case tcell.KeyUp:
 		// Navigate to previous file's diff.
-		if dir := a.filePanel.CursorUp(); dir != "" {
+		if dir := a.filePanel.DiffCursorUp(); dir != "" {
 			go a.fetchDirChildren(dir)
 		}
 		a.openFileDiff()
 		return nil
 	case tcell.KeyDown:
 		// Navigate to next file's diff.
-		if dir := a.filePanel.CursorDown(); dir != "" {
+		if dir := a.filePanel.DiffCursorDown(); dir != "" {
 			go a.fetchDirChildren(dir)
 		}
 		a.openFileDiff()
@@ -5462,7 +5586,7 @@ var repoOpener = func(dir string) error {
 }
 
 func (a *App) openTerminal() {
-	if a.worktreeDir == "" {
+	if a.worktreeDir == "" || a.filePanel.OnArtifactRow() {
 		return
 	}
 	if err := terminalOpener(a.worktreeDir); err != nil {
@@ -5862,6 +5986,8 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentFocus = focusTerminal
 	a.agentState.Reset(task.ID, task.Name)
 	a.mu.Unlock()
+	a.resetTaskBoard("")
+	a.resetTaskChecklist("")
 
 	if a.focusTracker != nil && task.ID != "" {
 		a.focusTracker.SetFocused(task.ID, true)
@@ -5879,6 +6005,7 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentPane.SetFocused(true)
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
+	a.workspaceArtifacts = nil
 	a.filePanel.SetFocused(false)
 
 	// Hide the tab header in agent view — only the agent header is shown.
@@ -5925,6 +6052,8 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.agentFocus = focusTerminal
 	a.agentState.Reset(task.ID, task.Name)
 	a.mu.Unlock()
+	a.resetTaskBoard(initialTaskBoardID(task))
+	a.resetTaskChecklist(task.ID)
 	if a.focusTracker != nil {
 		// Clear focus on the prior task when navigating task-to-task inside
 		// agent view (navigateAgentTask), so a task we just left isn't
@@ -5954,6 +6083,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.lastGitRefresh = time.Time{}
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
+	a.workspaceArtifacts = &workspaceArtifactWatch{taskID: task.ID}
 
 	sess := a.runner.Get(task.ID)
 	if sess != nil {
@@ -5988,6 +6118,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	// to the current panel dimensions on the next Draw.
 	a.agentPane.ForceResyncPTY()
 
+	a.refreshWorkspaceArtifacts()
 	// Kick off initial git status
 	if a.worktreeDir != "" {
 		go a.fetchGitStatus(task.ID, a.worktreeDir, a.worktreeBase)
@@ -6075,7 +6206,51 @@ func (a *App) autoRerenderOn() bool {
 // tick / startup, never from Draw), logs the effective value on first read and
 // on every live change, and invalidates every pane's owed state when it flips.
 func (a *App) refreshAutoRerender() {
-	on := a.db.Config().UI.AutoRerenderOnResize
+	a.applyAutoRerender(a.db.Config())
+}
+
+// refreshTickConfig is the tick's single db.Config() read, shared by the
+// settings it keeps live.
+func (a *App) refreshTickConfig() {
+	cfg := a.db.Config()
+	a.taskBoard.enabled = cfg.UI.TaskBoard
+	a.taskBoard.display, a.taskBoard.icons = cfg.UI.TaskBoardDisplay, cfg.UI.ShowIcons
+	a.taskBoard.panel.ShowPaletteContext = cfg.UI.BoardPaletteContext
+	a.setAgentChecklist(cfg.UI.AgentChecklist)
+	a.heraPage.BoardIcons = cfg.UI.ShowIcons
+	a.heraPage.BoardInFocus = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay) == 2
+	a.applyAutoRerender(cfg)
+	a.applyConfigWarning(cfg.ConfigFileError)
+}
+
+// configWarningText is the status bar's persistent warning while config.toml
+// is rejected. The full load error is in `argus doctor` and the logs.
+const configWarningText = "config.toml rejected: overrides ignored, agent commits blocked — run argus doctor"
+
+// applyConfigWarning shows the persistent status-bar warning while
+// config.toml is rejected and clears it once the file loads again
+// (fail-closed-signing-on-bad-config). Works locally and remotely: the remote
+// store's Config() comes from GET /api/config, which carries
+// ConfigFileError. Logs each transition, never per tick. UI goroutine only.
+func (a *App) applyConfigWarning(loadErr string) {
+	want := ""
+	if loadErr != "" {
+		want = configWarningText
+	}
+	if a.statusbar.ConfigWarning() == want {
+		return
+	}
+	a.statusbar.SetConfigWarning(want)
+	if want != "" {
+		uxlog.Log("[config] config.toml rejected; status-bar warning shown: %s", loadErr)
+	} else {
+		uxlog.Log("[config] config.toml loads again; status-bar warning cleared")
+	}
+}
+
+// applyAutoRerender applies ui.auto_rerender_on_resize from cfg.
+func (a *App) applyAutoRerender(cfg config.Config) {
+	on := cfg.UI.AutoRerenderOnResize
 	changed := a.autoRerenderLogged && a.autoRerenderLast != on
 	if !a.autoRerenderLogged || changed {
 		uxlog.Log("[rerender] auto_rerender_on_resize=%t", on)
@@ -6267,6 +6442,9 @@ func (a *App) dropKickWait(taskID string) {
 // agent view: once the pane is at the bottom and the composer clear for a
 // KickDebounce dwell, the ordinary size-drift decision runs again.
 func (a *App) retryDeferredKick(taskID string) {
+	if _, forced := a.kickForced[taskID]; forced {
+		return // explicit requests have their own immediate retry path
+	}
 	// Idle tick: nothing is armed, so this is one map lookup — no runner, DB,
 	// RPC or file access on the 1s tick for the (usual) undeferred task.
 	clearedAt, waiting := a.kickWait[taskID]
@@ -6299,29 +6477,52 @@ func (a *App) retryDeferredKick(taskID string) {
 	if err != nil || task == nil {
 		return
 	}
-	if forcedAt, forced := a.kickForced[taskID]; forced {
-		// A deferred hotkey re-render keeps retrying even with the automatic kick
-		// off, but only for forcedRetryCap so a perpetually busy agent isn't polled
-		// forever; the safety gates still apply on every attempt.
-		if time.Since(forcedAt) > forcedRetryCap {
-			uxlog.Log("[rerender] hotkey retry gave up task=%s after %s", taskID, forcedRetryCap)
-			delete(a.kickForced, taskID)
-			return
-		}
-		uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s", taskID)
-		_, panelCols := a.computePTYSize()
-		a.kickRerenderCore(task, sess, panelCols, nil, func() bool { return a.agentPane.ScrollOffset() > 0 }, true)
-		return
-	}
 	uxlog.Log("[rerender] retrying deferred kick task=%s: pane at the bottom and composer clear", taskID)
 	a.maybeKickRerender(task, sess)
+}
+
+// retryForcedRerenders runs on the UI tick. Hidden panes wait until visible;
+// explicit requests never inherit automatic scroll/dwell/backoff timing.
+func (a *App) retryForcedRerenders() {
+	for taskID, requested := range a.kickForced {
+		if a.graduationPendingQuiet(taskID) {
+			uxlog.Log("[rerender] queued hotkey dropped task=%s: graduation restart pending", taskID)
+			a.dropKickWait(taskID)
+			continue
+		}
+		if time.Since(requested.at) > forcedRetryCap {
+			uxlog.Log("[rerender] hotkey retry gave up task=%s after %s", taskID, forcedRetryCap)
+			a.dropKickWait(taskID)
+			continue
+		}
+		if a.hasPendingRerenderRestart(taskID) {
+			continue
+		}
+		if a.heraViewActive() && a.heraPage != nil {
+			if !a.heraPage.RerenderAllowed(taskID) {
+				a.dropKickWait(taskID)
+				continue
+			}
+			if a.heraPage.Machine().Fullscreen() && a.heraPage.FocusedTerminalTaskID() != taskID {
+				continue
+			}
+			if _, cols, ok := a.heraPage.PaneSizeForTask(taskID); ok {
+				uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s surface=hera", taskID)
+				a.rerenderRequest(taskID, cols, nil, func() {}, false)
+			}
+		} else if a.mode == modeAgent && a.agentPane.TaskID() == taskID {
+			uxlog.Log("[rerender] retrying deferred hotkey re-render task=%s surface=tasks", taskID)
+			_, cols := a.computePTYSize()
+			a.rerenderRequest(taskID, cols, nil, nil, false)
+		}
+	}
 }
 
 // forcedRetryCap bounds how long a deferred hotkey re-render keeps retrying.
 const forcedRetryCap = 10 * time.Minute
 
 // hotkeyOutcome logs the result of an on-demand re-render and tells the user
-// (status-bar notice). outcome is one of kicked|noop-no-drift|deferred-*|error|...
+// (status-bar notice). outcome is one of kicked|deferred-*|error|...
 func (a *App) hotkeyOutcome(taskID string, cols uint16, outcome, notice string) {
 	uxlog.Log("[rerender] hotkey task=%s cols=%d outcome=%s", taskID, cols, outcome)
 	if notice != "" {
@@ -6329,43 +6530,65 @@ func (a *App) hotkeyOutcome(taskID string, cols uint16, outcome, notice string) 
 	}
 }
 
-// forcedDefer records a deferred on-demand re-render: log + notice, the
-// "Re-render pending" border status, and — for the Tasks view only
-// (classic, no caller retry of its own) — arm the kickWait retry so it fires
-// once the blocker clears. retryLater spaces busy/prompt/draft retries by
-// hera.KickRetryInterval so they don't poll every tick.
-func (a *App) forcedDefer(taskID string, cols uint16, classic bool, outcome, notice string, retryLater bool) {
-	a.hotkeyOutcome(taskID, cols, outcome, notice)
+// forcedDefer queues a request in either tab until its safety blocker clears.
+func (a *App) forcedDefer(taskID string, cols uint16, pid int, outcome, notice string) {
+	if outcome == "deferred-busy" || outcome == "deferred-prompt" || outcome == "deferred-draft" {
+		binding := "ctrl+n"
+		if b, ok := a.activeKeymap().BindingFor(keymap.CtxAgent, keymap.ActAgentRerender); ok {
+			binding = b.String()
+		}
+		notice = "press " + binding + " again to force (" + rerenderForceWindow.String() + " window); " + notice
+	}
+	a.hotkeyOutcome(taskID, cols, outcome, "Redraw queued: "+notice)
 	a.setRerenderPending(taskID)
-	if !classic {
-		return
+	request := a.kickForced[taskID]
+	if request.at.IsZero() {
+		request.at = time.Now()
 	}
-	if _, ok := a.kickForced[taskID]; !ok {
-		a.kickForced[taskID] = time.Now()
+	if request.pid == 0 {
+		request.pid = pid
 	}
-	if _, waiting := a.kickWait[taskID]; !waiting {
-		a.kickWait[taskID] = time.Time{}
-	}
-	if retryLater {
-		a.kickRetryAfter[taskID] = time.Now().Add(hera.KickRetryInterval)
-	}
+	a.kickForced[taskID] = request
 }
 
 // rerenderNow runs the on-demand re-render for taskID at the pane's current
 // width (the agent.rerender hotkey, the palette row and a click on the owed
-// notice all land here). UI goroutine only. onDeferred nil = Tasks-view caller
-// (kickWait retry); non-nil (a no-op for Hera panes) = no automatic retry.
+// notice all land here). UI goroutine only. Deferred requests retry in either tab.
 func (a *App) rerenderNow(taskID string, cols uint16, scrolled func() bool, onDeferred func()) {
+	a.rerenderRequest(taskID, cols, scrolled, onDeferred, true)
+}
+
+func (a *App) rerenderRequest(taskID string, cols uint16, scrolled func() bool, onDeferred func(), explicit bool) {
 	task, err := a.db.Get(taskID)
 	var sess agent.SessionHandle
 	if err == nil && task != nil {
 		sess = a.runner.Get(taskID)
 	}
 	if task == nil || sess == nil || !sess.Alive() {
+		a.dropKickWait(taskID)
 		a.hotkeyOutcome(taskID, cols, "no-session", "No live session to re-render")
 		return
 	}
-	a.kickRerenderCore(task, sess, cols, onDeferred, scrolled, true)
+	if previousPID := a.kickForced[taskID].pid; previousPID > 0 && previousPID != sess.PID() {
+		uxlog.Log("[rerender] queued request dropped task=%s: process changed %d->%d", taskID, previousPID, sess.PID())
+		a.dropKickWait(taskID)
+		if !explicit {
+			return
+		}
+	}
+	override := false
+	if explicit {
+		pane := "tasks"
+		if onDeferred != nil {
+			pane = "hera-agent"
+			if a.heraPage != nil && a.heraPage.CoordPane().TaskID() == taskID && (a.heraPage.AgentPane().TaskID() != taskID || a.heraPage.Machine().State() == hera.FocusCoord) {
+				pane = "hera-coord"
+			}
+		}
+		override = a.rerenderPress.confirm(taskID, pane, sess.PID(), time.Now())
+		uxlog.Log("[rerender] explicit press task=%s pane=%s pid=%d safety_override=%t", taskID, pane, sess.PID(), override)
+	}
+	a.kickRerenderRequest(task, sess, cols, onDeferred, scrolled, true, override)
 }
 
 // rerenderHotkeyClassic is agent.rerender in the Tasks-tab agent view.
@@ -6526,15 +6749,14 @@ func (a *App) maybeKickRerenderGated(task *model.Task, sess agent.SessionHandle,
 	a.kickRerenderCore(task, sess, panelCols, onDeferred, scrolled, false)
 }
 
-// kickRerenderCore is the shared size-drift decision. forced is the on-demand
-// path (the agent.rerender hotkey / a click on the owed notice): it bypasses
-// ONLY the same-width attach cache — the debounce never applies to it — and
-// reports every outcome to the user, but it NEVER bypasses the safety gates
-// (idle, not blocked on a prompt, pane at the bottom, no unsent draft), so a
-// forced re-render can never kill an agent mid-tool-call or dismiss a question.
-// A forced call with no drift is a no-op with a status-bar notice. Everything
-// below is byte-identical to the automatic path when forced is false.
+// kickRerenderCore evaluates automatic or safe explicit requests. Only an
+// explicit, confirmed second press enters kickRerenderRequest with override;
+// queued retries always retain busy/prompt/draft protections.
 func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panelCols uint16, onDeferred func(), scrolled func() bool, forced bool) {
+	a.kickRerenderRequest(task, sess, panelCols, onDeferred, scrolled, forced, false)
+}
+
+func (a *App) kickRerenderRequest(task *model.Task, sess agent.SessionHandle, panelCols uint16, onDeferred func(), scrolled func() bool, forced, override bool) {
 	if task == nil || sess == nil || !sess.Alive() {
 		return
 	}
@@ -6560,7 +6782,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 		// An SSE connection publishes the PTY's identity before its output.
 		// A decision based on an unidentified process cannot follow it.
 		if forced {
-			a.forcedDefer(taskID, panelCols, onDeferred == nil, "deferred-connecting", "Waiting for the terminal to connect", true)
+			a.forcedDefer(taskID, panelCols, pid, "deferred-connecting", "Waiting for the terminal to connect")
 		}
 		if onDeferred != nil {
 			onDeferred()
@@ -6615,9 +6837,18 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 	cfg := a.db.Config()
 	kickTask := *task
 	committedSnapshot := int(a.committedCols[taskID])
-	sig0 := a.composerSignals(taskID, sess, panelCols)
-	keepPlace := a.db.Config().UI.RerenderKeepPlace
-	scrolled0 := keepPlace && scrolled != nil && scrolled()
+	var sig0 agent.ComposerDraftInput
+	keepPlace := cfg.UI.RerenderKeepPlace && !override
+	if keepPlace {
+		sig0 = a.composerSignals(taskID, sess, panelCols)
+	}
+	scrolled0 := !forced && keepPlace && scrolled != nil && scrolled()
+	decide := func(initCols, committed int, idle, needsInput, scroll, draft bool) agent.RerenderDecision {
+		if forced {
+			return agent.ShouldKickExplicitRerender(true, int(panelCols), idle, false, needsInput, draft, override)
+		}
+		return agent.ShouldKickRerenderKeepPlace(true, initCols, committed, int(panelCols), idle, false, needsInput, scroll, draft)
+	}
 	checkResume := agent.ResumableSessionAvailable
 	if remote, ok := a.runner.(interface {
 		ResumableSessionAvailable(*model.Task, config.Config) (bool, error)
@@ -6628,14 +6859,17 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 	go func() {
 		// RPC calls — must NOT happen on the tview main goroutine.
 		initCols, _ := sess.InitialPTYSize()
-		idle := sess.IsIdle()
-		needsInput := sessionBlockedOnPrompt(taskID, idle)
+		idle, needsInput := true, false
+		if !override {
+			idle = sess.IsIdle()
+			needsInput = sessionBlockedOnPrompt(taskID, idle)
+		}
 		// Read the rendered composer only for a would-be kick with no live
 		// draft-aware bridge to ask: it re-emulates the session's output tail.
 		var probe *draftProbe
 		draft0 := false
 		if keepPlace {
-			if !sig0.BridgeAware && agent.ShouldKickRerender(true, initCols, committedSnapshot, int(panelCols), idle, false, needsInput) == agent.RerenderKick {
+			if !sig0.BridgeAware && decide(initCols, committedSnapshot, idle, needsInput, false, false) == agent.RerenderKick {
 				p := a.probeComposerScreen(sess)
 				probe = &p
 				sig0.ScreenFound, sig0.ScreenHas = p.found, p.has
@@ -6644,7 +6878,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 		}
 		// Transcript probes require filesystem or REST I/O. Only probe a
 		// candidate kick; a changed decision below defers safely for retry.
-		checked := agent.ShouldKickRerenderKeepPlace(true, initCols, committedSnapshot, int(panelCols), idle, false, needsInput, scrolled0, draft0) == agent.RerenderKick
+		checked := decide(initCols, committedSnapshot, idle, needsInput, scrolled0, draft0) == agent.RerenderKick
 		var available bool
 		var transcriptErr error
 		if checked {
@@ -6661,17 +6895,31 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				return
 			}
 			committed := int(a.committedCols[taskID])
-			scrolledNow, draftNow := a.keepPlaceState(taskID, sess, panelCols, scrolled, probe)
-			decision := agent.ShouldKickRerenderKeepPlace(true, initCols, committed, int(panelCols), idle, false, needsInput, scrolledNow, draftNow)
-			forcedAt := a.kickForced[taskID]
-			if decision != agent.RerenderDeferScrolled && decision != agent.RerenderDeferDraft {
+			scrolledNow, draftNow := false, false
+			if !override {
+				scrolledNow, draftNow = a.keepPlaceState(taskID, sess, panelCols, scrolled, probe)
+			} else {
+				uxlog.Log("[rerender] safety override task=%s pid=%d cols=%d: confirmed second press bypasses busy/prompt/draft holds", taskID, pid, panelCols)
+			}
+			if forced {
+				uxlog.Log("[rerender] forced immediate evaluation task=%s cols=%d scroll_hold_bypassed=%t", taskID, panelCols, scrolledNow)
+				scrolledNow = false
+			}
+			decision := decide(initCols, committed, idle, needsInput, scrolledNow, draftNow)
+			forcedAt := a.kickForced[taskID].at
+			if !forced && forcedAt.IsZero() && decision != agent.RerenderDeferScrolled && decision != agent.RerenderDeferDraft {
 				a.dropKickWait(taskID)
 			}
 			switch decision {
 			case agent.RerenderSkip:
+				if !forced && !forcedAt.IsZero() {
+					uxlog.Log("[rerender] automatic no-op preserves queued request task=%s", taskID)
+					return
+				}
+				a.dropKickWait(taskID)
 				a.setRerendering(taskID, false)
 				if forced {
-					a.hotkeyOutcome(taskID, panelCols, "noop-no-drift", "History already matches this width")
+					a.hotkeyOutcome(taskID, panelCols, "unavailable-size", "Waiting for the pane dimensions")
 				}
 				return
 			case agent.RerenderDeferScrolled, agent.RerenderDeferDraft:
@@ -6692,7 +6940,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 					if decision == agent.RerenderDeferDraft {
 						outcome, msg = "deferred-draft", "Unsent text in the composer — re-render waits until it clears"
 					}
-					a.forcedDefer(taskID, panelCols, onDeferred == nil, outcome, msg, decision == agent.RerenderDeferDraft)
+					a.forcedDefer(taskID, panelCols, pid, outcome, msg)
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6713,7 +6961,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.recordUnreconciledCommittedCols(taskID, panelCols, pid)
 				uxlog.Log("[tui] rerender deferred: task=%s busy (init=%d committed=%d panel=%d)", taskID, initCols, committed, panelCols)
 				if forced {
-					a.forcedDefer(taskID, panelCols, onDeferred == nil, "deferred-busy", "Agent is busy — re-render pending", true)
+					a.forcedDefer(taskID, panelCols, pid, "deferred-busy", "Agent is busy — re-render pending")
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6728,7 +6976,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.recordUnreconciledCommittedCols(taskID, panelCols, pid)
 				uxlog.Log("[tui] rerender deferred: task=%s blocked on user prompt — preserving question (init=%d committed=%d panel=%d)", taskID, initCols, committed, panelCols)
 				if forced {
-					a.forcedDefer(taskID, panelCols, onDeferred == nil, "deferred-prompt", "Agent is waiting on a question — re-render pending", true)
+					a.forcedDefer(taskID, panelCols, pid, "deferred-prompt", "Agent is waiting on a question — re-render pending")
 				}
 				if onDeferred != nil {
 					onDeferred()
@@ -6752,7 +7000,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				if remoteOwner {
 					rows, _ := a.spawnPTYSize(taskID)
 					options := apiclient.RerenderResizeOptions{
-						ExpectedPID: pid, CommittedCols: a.committedCols[taskID], RerenderNow: forced,
+						ExpectedPID: pid, CommittedCols: a.committedCols[taskID], RerenderNow: forced, RerenderForce: override,
 						ScrolledUp: scrolledNow, ComposerDirty: draftNow,
 					}
 					go func() {
@@ -6785,7 +7033,7 @@ func (a *App) kickRerenderCore(task *model.Task, sess agent.SessionHandle, panel
 				a.statusbar.SetInfo("Re-rendering at full width…")
 				if forced {
 					uxlog.Log("[rerender] hotkey task=%s cols=%d outcome=kicked", taskID, panelCols)
-					delete(a.kickForced, taskID)
+					a.dropKickWait(taskID)
 				}
 				a.pendingRerenderRestart[taskID] = generation
 				// Cooperative repair preserves descendants; an unresponsive
@@ -6815,7 +7063,7 @@ func (a *App) handleRemoteRerenderResult(taskID string, cols uint16, pid int, fo
 	reason := "unavailable"
 	if err == nil {
 		if resp.Rerendered {
-			delete(a.kickForced, taskID)
+			a.dropKickWait(taskID)
 			if forced {
 				a.hotkeyOutcome(taskID, cols, "kicked", "Re-rendering at full width…")
 			}
@@ -6860,9 +7108,11 @@ func (a *App) handleRemoteRerenderResult(taskID string, cols uint16, pid int, fo
 	a.recordUnreconciledCommittedCols(taskID, cols, pid)
 	if forced {
 		if !forcedAt.IsZero() {
-			a.kickForced[taskID] = forcedAt
+			request := a.kickForced[taskID]
+			request.at = forcedAt
+			a.kickForced[taskID] = request
 		}
-		a.forcedDefer(taskID, cols, onDeferred == nil, "deferred-"+reason, notice, reason != "scrolled")
+		a.forcedDefer(taskID, cols, pid, "deferred-"+reason, notice)
 	}
 	if onDeferred != nil {
 		onDeferred()
@@ -7952,13 +8202,13 @@ func (a *App) sessionStartFailed(taskID string, err error) {
 	}
 }
 
-// startAgentPTYSyncLoop applies pending PTY sizes off the UI goroutine every
-// 200ms while this task is viewed. Output repainting has its own pump.
-// Self-terminates when the session exits,
-// the user leaves the agent view, or ptySyncLoopGen supersedes it for the same task.
+// startAgentPTYSyncLoop starts on the UI goroutine and applies pending PTY
+// sizes in the background every 200ms while this task is viewed. It stops when
+// the session exits, the user leaves, or a newer loop supersedes it.
 func (a *App) startAgentPTYSyncLoop(taskID string, sess agent.SessionHandle) {
 	uxlog.Log("[tui] startAgentPTYSyncLoop: taskID=%s", taskID)
 	a.mu.Lock()
+	a.ptySyncTaskID = a.viewedTaskForPTYSync()
 	a.ptySyncLoopGen[taskID]++
 	myGen := a.ptySyncLoopGen[taskID]
 	a.mu.Unlock()
@@ -7986,13 +8236,19 @@ func (a *App) startAgentPTYSyncLoop(taskID string, sess agent.SessionHandle) {
 	}()
 }
 
+// viewedTaskForPTYSync samples the UI-owned mode on the UI goroutine, with mu held.
+func (a *App) viewedTaskForPTYSync() string {
+	if a.mode == modeAgent || a.tasksRailViewing {
+		return a.agentState.TaskID
+	}
+	return ""
+}
+
 // ptySyncLoopShouldExit reports whether this generation's PTY sync loop must stop.
 func (a *App) ptySyncLoopShouldExit(taskID string, myGen uint64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	stillViewing := (a.mode == modeAgent || a.tasksRailViewing) && a.agentState.TaskID == taskID
-	superseded := a.ptySyncLoopGen[taskID] != myGen
-	return !stillViewing || superseded
+	return a.ptySyncTaskID != taskID || a.ptySyncLoopGen[taskID] != myGen
 }
 
 func (a *App) closeNewTaskForm() {
@@ -8700,11 +8956,10 @@ func (a *App) closeRenameModal() {
 	a.tapp.SetFocus(a.tasklist)
 }
 
-// openCopyChoiceModal shows the copy-choice menu for the given task, offering
-// to copy the name or (when present) the prompt to the OS clipboard.
+// openCopyChoiceModal shows the clipboard targets available for the given task.
 func (a *App) openCopyChoiceModal(t *model.Task) {
 	a.copyChoiceTask = t
-	a.copyChoiceModal = modal.NewCopyChoiceModal("Copy to clipboard", t.Prompt != "")
+	a.copyChoiceModal = modal.NewCopyChoiceModal("Copy to clipboard", t.Prompt != "", t.Worktree != "")
 	a.mode = modeCopyChoice
 	a.pages.AddPage("copychoice", a.copyChoiceModal, true, true)
 	a.pages.SwitchToPage("copychoice")
@@ -8739,6 +8994,12 @@ func (a *App) handleCopyChoiceKey(event *tcell.EventKey) {
 		taskID, taskName := a.copyChoiceTask.ID, a.copyChoiceTask.Name
 		a.copyToClipboard(taskID, "ID copied", func() {
 			uxlog.Log("[tui] copied id to clipboard: task %s (%s)", taskID, taskName)
+		})
+		a.closeCopyChoiceModal()
+	case modal.CopyDirectory:
+		taskID, directory := a.copyChoiceTask.ID, a.copyChoiceTask.Worktree
+		a.copyToClipboard(directory, "Directory copied", func() {
+			uxlog.Log("[tui] copied directory to clipboard: task %s", taskID)
 		})
 		a.closeCopyChoiceModal()
 	case modal.CopyNone:
@@ -9414,7 +9675,9 @@ func (a *App) deleteTask(t *model.Task) {
 	delete(a.pendingRerenderRestart, t.ID)
 	delete(a.committedCols, t.ID)
 	delete(a.committedColsPID, t.ID)
+	a.mu.Lock()
 	delete(a.ptySyncLoopGen, t.ID) // also self-terminates any still-live loop: a missing key reads back as 0, which myGen (starts at 1) can never match
+	a.mu.Unlock()
 	a.refreshTasksLocal()
 
 	// Clean up worktree and branch in background — git operations can take seconds.
@@ -9657,6 +9920,7 @@ func (a *App) exitAgentView() {
 		return
 	}
 	uxlog.Log("[tui] exiting agent view")
+	a.workspaceArtifacts = nil
 	a.mu.Lock()
 	a.mode = modeTaskList
 	a.agentFocus = focusTerminal

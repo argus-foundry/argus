@@ -67,7 +67,7 @@ async function serve(request, response) {
   const vendor = pathname.startsWith('/vendor/');
   const root = vendor ? vendorRoot : clientRoot;
   const relative = vendor ? pathname.slice('/vendor/'.length) : pathname === '/' ? 'index.html' : pathname.slice(1);
-  if (vendor && !['xterm.js', 'xterm.css', 'xterm-addon-fit.js'].includes(relative)) {
+  if (vendor && !['xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'local-paths.js', 'local-paths.css'].includes(relative)) {
     return end(response, 404, 'Not found.');
   }
   const candidate = path.resolve(root, relative);

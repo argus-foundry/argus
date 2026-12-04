@@ -137,6 +137,11 @@ test('serves only client assets and allowed existing vendor files', async t => {
   const vendor = await fetch(`${url}/vendor/xterm.js`);
   assert.equal(vendor.status, 200);
   assert.match(vendor.headers.get('content-type'), /javascript/);
+  for (const [asset,type] of [['local-paths.js',/javascript/], ['local-paths.css',/text\/css/]]) {
+    const response = await fetch(`${url}/vendor/${asset}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), type);
+  }
   for (const resource of ['/dev-server.mjs', '/vendor/not-listed.js', '/%2e%2e%2fAGENTS.md']) {
     assert.equal((await fetch(url + resource)).status, 404);
   }

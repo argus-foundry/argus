@@ -16,7 +16,6 @@ import (
 	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/gdamore/tcell/v2"
-	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -63,20 +62,29 @@ func TestBoardDecideKey(t *testing.T) {
 
 func TestStructuredBoardBody(t *testing.T) {
 	i := &db.HeraBoardItem{Body: "Situation", Structured: &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "retry", Label: "Retry 漢字", Upside: "Recover", Downside: "Cost"}, {ID: "wait", Label: "Wait"}}, Recommended: "retry", Reason: "Faster"}}
-	body := boardItemBody(i)
-	testutil.Contains(t, body, "Retry 漢字")
-	testutil.Contains(t, body, "(recommended)")
-	testutil.Contains(t, body, "Upside: Recover")
-	testutil.Contains(t, body, "Recommendation:")
 	for _, width := range []int{18, 40, 100} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			lines := boardBodyLines(body, width)
-			testutil.Equal(t, len(lines) > 5, true)
+			lines := newBoardView().bodyLines(i, width)
+			var rows []string
 			for _, line := range lines {
 				testutil.Equal(t, tview.TaggedStringWidth(line.text) <= width, true)
+				rows = append(rows, line.text)
+				for _, chip := range line.chips {
+					rows = append(rows, chip.label)
+				}
 			}
+			text := strings.Join(rows, "\n")
+			testutil.Contains(t, text, "Retry 漢字")
+			testutil.Contains(t, text, "Recommended")
+			testutil.Contains(t, text, "Upside: Recover")
+			testutil.Contains(t, text, "Faster")
 		})
 	}
+	i.Structured.Recommended = ""
+	lines := newBoardView().bodyLines(i, 40)
+	last := lines[len(lines)-1]
+	testutil.Contains(t, last.text, "Faster")
+	testutil.True(t, last.italic)
 }
 
 func TestBoardDecideNoSelectionAndRemote(t *testing.T) {
@@ -343,7 +351,7 @@ func TestBoardRenderingScrollAndBold(t *testing.T) {
 	b.draw(sim, 0, 0, 60, 10, " Board ", true, keymap.DefaultKeymap())
 	sim.Show()
 	testutil.Contains(t, simScreenText(sim), "Header")
-	_, style, _ := sim.Get(2, 2)
+	_, style, _ := sim.Get(4, 5)
 	_, _, attrs := style.Decompose()
 	testutil.Equal(t, attrs&tcell.AttrBold != 0, true)
 	b.expandedID = 1
@@ -397,7 +405,7 @@ func TestBoardScrollClamp(t *testing.T) {
 	}{
 		{"above top", -3, 8, 0, false},
 		{"within body", 3, 8, 3, false},
-		{"below bottom", 100, 8, 17, false},
+		{"below bottom", 100, 8, 21, false},
 		{"all content fits", 100, 30, 0, false},
 		{"empty after refresh", 100, 8, 0, true},
 		{"no content viewport", 100, 3, 0, false},
@@ -457,7 +465,7 @@ func TestBoardMouseThenSelection(t *testing.T) {
 	testutil.Equal(t, p.board.expandedID, int64(1))
 	p.handleBoardKey(tcell.NewEventKey(tcell.KeyUp, 0, 0), nil)
 	_, rows = drawBoardRows(t, p.board, 60, 10)
-	testutil.Contains(t, rows[0], "First")
+	testutil.Contains(t, strings.Join(rows, "\n"), "First")
 	testutil.Equal(t, p.board.offset, 0)
 }
 
@@ -491,22 +499,24 @@ func TestBoardHintRendering(t *testing.T) {
 		bindings       map[string]string
 		want           string
 	}{
-		{"unfocused empty", false, true, 100, 6, nil, "⌘→ open board · p plan"},
-		{"focused empty", true, true, 100, 6, nil, "j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"focused scrolling", true, false, 100, 6, nil, "j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"narrow", true, false, 12, 6, nil, "←/→ tabs ·"},
-		{"one column", true, false, 3, 6, nil, "←"},
-		{"wide key clipped", true, false, 3, 6, map[string]string{"down": "界"}, "←"},
-		{"literal bracket key", true, false, 100, 6, map[string]string{"reply": "["}, "j/k move · ⏎ expand · [ reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"one interior row", false, false, 100, 3, nil, "⌘→ open board · p plan"},
-		{"rebound focused", true, false, 100, 6, map[string]string{"down": "n", "up": "u", "reply": "a", "dismiss": "z", "toggle": "b"}, "n/u move · ⏎ expand · a reply · z clear · c copy · d defer · D deferred · o decide · b plan · ctrl+q back"},
-		{"rebound unfocused", false, true, 100, 6, map[string]string{"toggle": "b"}, "⌘→ open board · b plan"},
+		{"unfocused empty", false, true, 120, 6, nil, "⌘→ open board · p plan"},
+		{"focused empty", true, true, 120, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"focused scrolling", true, false, 120, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"44 interior columns", true, false, 46, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply"},
+		{"narrow", true, false, 12, 6, nil, "←/→ tabs"},
+		{"one column", true, false, 3, 6, nil, ""},
+		{"wide key exceeds width", true, false, 42, 6, map[string]string{"reply": "界"}, "←/→ tabs · j/k move · ⏎ expand"},
+		{"wide key fits", true, false, 43, 6, map[string]string{"reply": "界"}, "←/→ tabs · j/k move · ⏎ expand · 界 reply"},
+		{"literal bracket key", true, false, 120, 6, map[string]string{"reply": "["}, "←/→ tabs · j/k move · ⏎ expand · [ reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"one interior row", false, false, 120, 3, nil, "⌘→ open board · p plan"},
+		{"rebound focused", true, false, 120, 6, map[string]string{"down": "n", "up": "u", "reply": "a", "dismiss": "z", "toggle": "b"}, "←/→ tabs · n/u move · ⏎ expand · a reply · z clear · c copy · d defer · D deferred · o decide · b plan · ctrl+q back"},
+		{"rebound unfocused", false, true, 120, 6, map[string]string{"toggle": "b"}, "⌘→ open board · b plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := tcell.NewSimulationScreen("UTF-8")
 			testutil.NoError(t, sim.Init())
 			t.Cleanup(sim.Fini)
-			sim.SetSize(110, 10)
+			sim.SetSize(130, 10)
 			keys, warnings := keymap.Build(config.Keybindings{HeraBoard: tc.bindings})
 			testutil.Equal(t, len(warnings), 0)
 			b := newBoardView()
@@ -520,18 +530,15 @@ func TestBoardHintRendering(t *testing.T) {
 			b.draw(sim, 2, 1, tc.width, tc.height, " Board ", tc.focused, keys)
 			sim.Show()
 			var row strings.Builder
-			for x := 3; x < 2+tc.width-1; x++ {
-				r, style, _ := sim.Get(x, tc.height-1)
-				row.WriteString(r)
-				if x-3 < len([]rune(tc.want)) {
-					testutil.Equal(t, style, theme.StyleDimmed)
+			for x := 3; x < 2+tc.width-1; {
+				r, style, width := sim.Get(x, tc.height-1)
+				if width > 0 && r != " " {
+					testutil.Equal(t, style, boardStyle.Foreground(theme.ColorBoardMuted))
 				}
+				row.WriteString(r)
+				x += max(1, width)
 			}
-			want := tc.want
-			if tc.focused && tc.width > 12 {
-				want = runewidth.Truncate("←/→ tabs · "+tc.want, tc.width-2, "")
-			}
-			testutil.Equal(t, strings.TrimRight(row.String(), " "), strings.TrimRight(want, " "))
+			testutil.Equal(t, strings.TrimRight(row.String(), " "), tc.want)
 			r, _, _ := sim.Get(2+tc.width-1, tc.height-1)
 			testutil.Equal(t, r, "│")
 			r, _, _ = sim.Get(2+tc.width, tc.height-1)
@@ -627,7 +634,8 @@ func TestBoardAccordion(t *testing.T) {
 	p.handleBoardKey(enter, nil)
 	testutil.Equal(t, p.board.expandedID, int64(2))
 	assertBodies(false, true)
-	testutil.Contains(t, simScreenText(sim), "#2 Second")
+	testutil.Contains(t, simScreenText(sim), "#2")
+	testutil.Contains(t, simScreenText(sim), "Second")
 	testutil.DeepEqual(t, read, []int64{1, 2})
 	p.handleBoardKey(enter, nil)
 	testutil.Equal(t, p.board.expandedID, int64(0))
@@ -641,20 +649,21 @@ func TestBoardAccordionRefresh(t *testing.T) {
 		items []*db.HeraBoardItem
 		want  int64
 	}{
-		{"retained and reordered", []*db.HeraBoardItem{{ID: 2, Body: "updated"}, {ID: 1}}, 2},
-		{"resolved or removed", []*db.HeraBoardItem{{ID: 1}}, 0},
+		{"retained and reordered", []*db.HeraBoardItem{{ID: 2, Kind: "decision", Body: "updated"}, {ID: 1, Kind: "decision"}}, 2},
+		{"resolved or removed", []*db.HeraBoardItem{{ID: 1, Kind: "decision"}}, 0},
 		{"all removed", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewHeraPage(nil)
-			o := &heramodel.OrchView{ID: 1, Roles: []heramodel.RoleView{{RoleID: 8, Kind: db.HeraKindCoordinator, BoardItems: []*db.HeraBoardItem{{ID: 1}, {ID: 2}}}}}
+			items := []*db.HeraBoardItem{{ID: 1, Kind: "decision"}, {ID: 2, Kind: "decision"}}
+			o := tabOrch(1, items)
 			p.updateBoard(o)
 			p.board.cursor = 1
 			p.handleBoardKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0), nil)
 			o.Roles[0].BoardItems = tc.items
 			p.updateBoard(o)
 			testutil.Equal(t, p.board.expandedID, tc.want)
-			o.Roles[0].BoardItems = []*db.HeraBoardItem{{ID: 1}, {ID: 2}}
+			o.Roles[0].BoardItems = items
 			p.updateBoard(o)
 			testutil.Equal(t, p.board.expandedID, tc.want)
 		})

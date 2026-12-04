@@ -108,7 +108,7 @@ func TestSmoke_HeraBoardWheelScrollTallItem(t *testing.T) {
 	for _, focus := range []hera.Focus{hera.FocusRail, hera.FocusCoord, hera.FocusAgent} {
 		t.Run(fmt.Sprint(focus), func(t *testing.T) {
 			app.QueueUpdateDraw(func() { p.Machine().SetRegion(focus) })
-			wheel(tcell.WheelDown, 1, boardY)
+			wheel(tcell.WheelDown, 2, boardY)
 			after := readText()
 			testutil.Equal(t, strings.Contains(after, "body-line-000"), false)
 			testutil.Contains(t, after, "body-line-003")
@@ -435,6 +435,70 @@ func TestSmoke_ArtifactBrowserOpensFromTasksAndAgent(t *testing.T) {
 	})
 }
 
+func TestSmoke_WorkspaceArtifacts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d := testDB(t)
+	now := time.Now()
+	task := &model.Task{ID: "ws-art", Name: "With artifact", Status: model.StatusComplete, CreatedAt: now}
+	other := &model.Task{ID: "ws-empty", Name: "Without artifact", Status: model.StatusComplete, CreatedAt: now}
+	testutil.NoError(t, d.Add(task))
+	testutil.NoError(t, d.Add(other))
+	report := &model.Artifact{TaskID: task.ID, Filename: "report.txt", Name: "Report", Type: model.ArtifactText, CreatedAt: now}
+	_, err := d.UpsertArtifact(report)
+	testutil.NoError(t, err)
+	dir := agent.ArtifactsDir(task.ID)
+	testutil.NoError(t, os.MkdirAll(dir, 0700))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, report.Filename), []byte("Report body"), 0600))
+
+	app := New(d, agent.NewRunner(nil), false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+	readUI(t, app.tapp, func() { app.onTaskSelect(task, false) })
+	sim.InjectKey(tcell.KeyCtrlZ, 0, 0)
+	waitForCond(t, app.tapp, "artifact-only workspace folder", app.filePanel.OnArtifactRow)
+
+	sim.InjectKey(tcell.KeyRight, 0, tcell.ModAlt) // Cmd+Right: focus Workspace.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)            // Expand the virtual folder.
+	sim.InjectKey(tcell.KeyDown, 0, 0)             // Select the report.
+	waitForCond(t, app.tapp, "selected report", func() bool {
+		art := app.filePanel.SelectedArtifact()
+		return art != nil && art.Filename == report.Filename
+	})
+
+	// Drive the actual tick refresh after the cooldown without sleeping for it.
+	_, err = d.UpsertArtifact(&model.Artifact{TaskID: task.ID, Filename: "new.txt", Name: "New report", CreatedAt: now.Add(time.Minute)})
+	testutil.NoError(t, err)
+	readUI(t, app.tapp, func() {
+		app.workspaceArtifacts.lastRead = now.Add(-workspaceArtifactRefresh)
+	})
+	app.onTick()
+	waitForCond(t, app.tapp, "refreshed manifest with report still selected at its new position", func() bool {
+		art := app.filePanel.SelectedArtifact()
+		return art != nil && art.Filename == report.Filename && app.filePanel.CursorIndex() == 2
+	})
+
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForCond(t, app.tapp, "selected artifact preview", func() bool {
+		b := app.artifactBrowser
+		return b != nil && b.previewName == report.Name
+	})
+	readUI(t, app.tapp, func() { testutil.DeepEqual(t, app.artifactBrowser.preview, []string{"Report body"}) })
+	sim.InjectKey(tcell.KeyEscape, 0, 0) // Close preview.
+	sim.InjectKey(tcell.KeyEscape, 0, 0) // Return to Workspace.
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.filePanel))
+		app.onTaskSelect(other, false)
+		testutil.False(t, app.filePanel.OnArtifactRow())
+	})
+	sim.InjectKey(tcell.KeyCtrlZ, 0, 0)
+	waitForCond(t, app.tapp, "empty task manifest load", func() bool {
+		watch := app.workspaceArtifacts
+		return watch != nil && !watch.lastRead.IsZero() && !watch.reading
+	})
+	readUI(t, app.tapp, func() { testutil.False(t, app.filePanel.OnArtifactRow()) })
+}
+
 // TestSmoke_RunAppCleanupTearsDownLoop verifies runApp's t.Cleanup stops the
 // tview event loop even when the caller never invokes the returned stop(). A
 // leaked, still-running app.Run() loop is the busy-spin vector behind the
@@ -567,85 +631,74 @@ func TestSmoke_PinToggleDoesNotClobberBackgroundRename(t *testing.T) {
 	testutil.Equal(t, got.Status, model.StatusInReview)
 }
 
-// TestSmoke_CopyChoiceModal exercises the full task-list `c` flow: opening the
-// copy-choice modal, then selecting Name or Prompt copies the right field to the
-// OS clipboard writer and returns focus to the task list.
+// TestSmoke_CopyChoiceModal drives the copy menu from the Tasks tab through
+// the real event loop, substituting only the OS clipboard writer.
 func TestSmoke_CopyChoiceModal(t *testing.T) {
-	d := testDB(t)
-	task := &model.Task{Name: "my-task", Status: model.StatusInProgress, Project: "p", Prompt: "fix the bug"}
-	if err := d.Add(task); err != nil {
-		t.Fatal(err)
+	const worktree = "/not-local/worktrees/my task"
+	for _, tc := range []struct {
+		name, prompt, worktree, want string
+		moves                        int
+		cancel                       bool
+	}{
+		{name: "name", prompt: "fix the bug", worktree: worktree, want: "my-task"},
+		{name: "prompt", prompt: "fix the bug", worktree: worktree, moves: 1, want: "fix the bug"},
+		{name: "id", prompt: "fix the bug", worktree: worktree, moves: 2, want: "task-id"},
+		{name: "directory", prompt: "fix the bug", worktree: worktree, moves: 3, want: worktree},
+		{name: "directory without prompt", worktree: worktree, moves: 2, want: worktree},
+		{name: "no directory despite project path", prompt: "fix the bug", moves: 3, want: "task-id"},
+		{name: "cancel on directory", prompt: "fix the bug", worktree: worktree, moves: 3, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			testutil.NoError(t, d.SetProject("p", config.Project{Path: t.TempDir()}))
+			task := &model.Task{ID: "task-id", Name: "my-task", Project: "p", Status: model.StatusPending, Prompt: tc.prompt, Worktree: tc.worktree}
+			testutil.NoError(t, d.Add(task))
+			app := New(d, agent.NewRunner(nil), false)
+			wrote := make(chan string, 1)
+			app.clipboardWriter = func(s string) error {
+				wrote <- s
+				return nil
+			}
+			sim, stop := wireApp(t, app)
+			defer stop()
+
+			sim.InjectKey(tcell.KeyRune, 'c', 0)
+			syncUI(t, app.tapp)
+			readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeCopyChoice) })
+
+			for range tc.moves {
+				sim.InjectKey(tcell.KeyDown, 0, 0)
+			}
+			if tc.cancel {
+				sim.InjectKey(tcell.KeyEscape, 0, 0)
+			} else {
+				sim.InjectKey(tcell.KeyEnter, 0, 0)
+			}
+			syncUI(t, app.tapp)
+			readUI(t, app.tapp, func() {
+				testutil.Equal(t, app.mode, modeTaskList)
+				testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.tasklist))
+			})
+			if tc.cancel {
+				select {
+				case s := <-wrote:
+					t.Fatalf("cancel copied %q", s)
+				case <-time.After(20 * time.Millisecond):
+				}
+				return
+			}
+			select {
+			case s := <-wrote:
+				testutil.Equal(t, s, tc.want)
+			case <-time.After(uiTimeout):
+				t.Fatal("clipboard writer never called")
+			}
+			// Let the clipboard goroutine publish its notice before stopping tview.
+			waitForCond(t, app.tapp, "copy notice", func() bool {
+				return app.header.Notice() != ""
+			})
+		})
 	}
-	app := New(d, agent.NewRunner(nil), false)
-
-	wrote := make(chan string, 2)
-	app.clipboardWriter = func(s string) error {
-		wrote <- s
-		return nil
-	}
-
-	_, stop := wireApp(t, app)
-	defer stop()
-
-	// `c` opens the modal via the OnCopy callback.
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		testutil.Equal(t, app.mode, modeCopyChoice)
-		testutil.Equal(t, app.copyChoiceModal != nil, true)
-	})
-
-	// Enter on the default cursor copies the Name.
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-	})
-	select {
-	case s := <-wrote:
-		testutil.Equal(t, s, "my-task")
-	case <-time.After(time.Second):
-		t.Fatal("clipboard writer never called for Name")
-	}
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeTaskList) })
-
-	// Re-open and select Prompt (Down then Enter).
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-	})
-	select {
-	case s := <-wrote:
-		testutil.Equal(t, s, "fix the bug")
-	case <-time.After(time.Second):
-		t.Fatal("clipboard writer never called for Prompt")
-	}
-
-	// Re-open and select ID (Down x2 then Enter).
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-	})
-	select {
-	case s := <-wrote:
-		testutil.Equal(t, s, task.ID)
-	case <-time.After(time.Second):
-		t.Fatal("clipboard writer never called for ID")
-	}
-	syncUI(t, app.tapp)
-
-	// Re-open and cancel with Esc — no copy, focus returns to the list.
-	readUI(t, app.tapp, func() { app.tasklist.OnCopy(task) })
-	syncUI(t, app.tapp)
-	readUI(t, app.tapp, func() {
-		app.handleCopyChoiceKey(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
-		testutil.Equal(t, app.mode, modeTaskList)
-		testutil.Equal(t, app.copyChoiceModal == nil, true)
-	})
 }
 
 // TestSmoke_ReconciliationUsesNameSafeStatusWrite covers the daemon-mode
@@ -2272,6 +2325,60 @@ func TestSmoke_SettingsPageMouseClickKeepsFocus(t *testing.T) {
 // to sv.PasteHandler, tview's default Box paste handler swallows the
 // pasted text silently — only visible when the user is mid-edit on a
 // vault or source-path row.
+func TestSmoke_SettingsPiModelCaret(t *testing.T) {
+	d := testDB(t)
+	backends, err := d.Backends()
+	testutil.NoError(t, err)
+	pi := backends["pi"]
+	pi.Model = "provider/modl"
+	testutil.NoError(t, d.SetBackend("pi", pi))
+	app := New(d, agent.NewRunner(nil), false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+
+	var selected string
+	app.tapp.QueueUpdateDraw(func() {
+		app.switchTab(widget.TabSettings)
+		app.settings.setCategory(catBackends)
+		for i, row := range app.settings.rows {
+			if row.kind == srBackend && row.key == "pi" {
+				app.settings.cursor = i
+				break
+			}
+		}
+		if backend := app.settings.SelectedBackend(); backend != nil {
+			selected = backend.Name
+		}
+	})
+	testutil.Equal(t, selected, "pi")
+
+	sim.InjectKey(tcell.KeyRune, 'm', 0)
+	sim.InjectKey(tcell.KeyLeft, 0, 0)
+	sim.InjectKey(tcell.KeyRune, 'e', 0)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	syncUI(t, app.tapp)
+
+	backends, err = d.Backends()
+	testutil.NoError(t, err)
+	testutil.Equal(t, backends["pi"].Model, "provider/model")
+
+	var tab widget.Tab
+	var focus settingsFocus
+	readUI(t, app.tapp, func() {
+		tab = app.header.ActiveTab()
+		focus = app.settings.focus
+		selected = app.settings.SelectedRow().key
+	})
+	testutil.Equal(t, tab, widget.TabSettings)
+	testutil.Equal(t, focus, focusPane)
+	testutil.Equal(t, selected, "pi")
+
+	sim.InjectKey(tcell.KeyLeft, 0, 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() { focus = app.settings.focus })
+	testutil.Equal(t, focus, focusRail)
+}
+
 func TestSmoke_SettingsPagePasteRouting(t *testing.T) {
 	d := testDB(t)
 	runner := agent.NewRunner(nil)

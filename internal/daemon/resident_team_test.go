@@ -27,6 +27,10 @@ func TestResidentTeamSectionContent(t *testing.T) {
 	coords, err := database.ListHeraRolesByKind(o.ID, db.HeraKindCoordinator)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(coords), 1)
+	_, err = database.PostHeraBoardItemWithMetadata(coords[0].ID, db.HeraBoardKindTask, "Parked resident work", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+		State: new(db.HeraBoardTaskDeferred),
+	}})
+	testutil.NoError(t, err)
 	mk := func(id, name string) *db.HeraRole {
 		testutil.NoError(t, database.Add(&model.Task{ID: id, Name: name, Status: model.StatusInProgress, Project: "p", CreatedAt: time.Now()}))
 		role, _, err := database.CreateResidentWorkerRoleWithBinding(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: name, Kind: db.HeraKindWorker, ArgusProject: "p"}, id, t.TempDir())
@@ -41,8 +45,10 @@ func TestResidentTeamSectionContent(t *testing.T) {
 	runner := &residentRecycleCaptureRunner{needs: []string{"t-stuck"}}
 	cfg := recycleTestConfig()
 	r := newTaskRecycleRunner(database, runner, func() config.Config { return cfg })
-	got := r.residentTeamSection(res.ID)
+	got := r.residentSeed(res, "")
 
+	testutil.Contains(t, got, "Tasks (1 open, 0 omitted)")
+	testutil.Contains(t, got, `[deferred] "Parked resident work"`)
 	testutil.Contains(t, got, "- helper: project=p; status=")
 	testutil.Contains(t, got, "blocked=false; unread=1; last status: all good")
 	testutil.Contains(t, got, "- stuckrole: project=p; status=")

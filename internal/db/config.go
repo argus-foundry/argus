@@ -95,6 +95,7 @@ func (d *DB) Config() config.Config {
 		// Keybindings are NOT DB-backed: they live in keymap defaults +
 		// config.toml overrides only (the old keybindings.* rows were dropped).
 		{"ui.theme", &cfg.UI.Theme},
+		{"ui.task_board_display", &cfg.UI.TaskBoardDisplay},
 		{"ui.spinner", &cfg.UI.SpinnerStyle},
 	}
 	for _, f := range stringFields {
@@ -115,8 +116,11 @@ func (d *DB) Config() config.Config {
 		{"ui.auto_rerender_on_resize", &cfg.UI.AutoRerenderOnResize},
 		{"ui.cross_tab_arrows", &cfg.UI.CrossTabArrows},
 		{"ui.tasks_rail", &cfg.UI.TasksRail},
+		{"ui.agent_checklist", &cfg.UI.AgentChecklist},
+		{"ui.board_palette_context", &cfg.UI.BoardPaletteContext},
 		{"ui.project_first", &cfg.UI.ProjectFirst},
 		{"ui.coordinator_board", &cfg.UI.CoordinatorBoard},
+		{"ui.task_board", &cfg.UI.TaskBoard},
 	}
 	for _, f := range boolFields {
 		if v, ok := kv[f.key]; ok {

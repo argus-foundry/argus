@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/argus/internal/tui/gitpanel"
 )
 
 type delayedArtifactStore struct {
@@ -55,6 +57,24 @@ func TestArtifactListDropsStaleRefresh(t *testing.T) {
 	close(s.release[0])
 	syncUI(t, tapp)
 	readUI(t, tapp, func() { testutil.Equal(t, b.entries[0].Name, "new") })
+}
+
+func TestApplyWorkspaceArtifactsFencesRebinding(t *testing.T) {
+	prior := &workspaceArtifactWatch{taskID: "task"}
+	current := &workspaceArtifactWatch{taskID: "task", reading: true}
+	a := &App{workspaceArtifacts: current, filePanel: gitpanel.NewFilePanel()}
+	a.applyWorkspaceArtifacts(prior, []*model.Artifact{{Filename: "stale.txt"}}, nil)
+	testutil.False(t, a.filePanel.OnArtifactRow())
+	testutil.True(t, current.reading)
+
+	a.applyWorkspaceArtifacts(current, []*model.Artifact{{Filename: "report.txt"}}, nil)
+	testutil.True(t, a.filePanel.OnArtifactRow())
+	testutil.False(t, current.reading)
+
+	current.reading = true
+	a.applyWorkspaceArtifacts(current, nil, errors.New("temporary failure"))
+	testutil.True(t, a.filePanel.OnArtifactRow())
+	testutil.False(t, current.reading)
 }
 
 type artifactRemoteStub struct{ stubStore }

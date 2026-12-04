@@ -307,7 +307,7 @@ func TestBuildCmd_PermissionMode_SkippedForNonClaude(t *testing.T) {
 		task := &model.Task{Name: "t", Backend: "pi", Prompt: "go", Worktree: t.TempDir()}
 		cmd, _, err := BuildCmd(task, cfg, false)
 		testutil.NoError(t, err)
-		testutil.Equal(t, cmd.Args[2], "pi 'go'")
+		testutil.Equal(t, cmd.Args[2], "pi --model 'anthropic/claude-sonnet-5' 'go'")
 	})
 
 	t.Run("opencode", func(t *testing.T) {
@@ -444,7 +444,7 @@ func TestBuildCmd_RoutingPromptFlag_SkippedForNonClaude(t *testing.T) {
 		task := &model.Task{Name: "t", Backend: "pi", Prompt: "go", Worktree: t.TempDir()}
 		cmd, _, err := BuildCmd(task, cfg, false)
 		testutil.NoError(t, err)
-		testutil.Equal(t, cmd.Args[2], "pi --append-system-prompt '/fake/home/.argus/routing/system-prompt.md' 'go'")
+		testutil.Equal(t, cmd.Args[2], "pi --model 'anthropic/claude-sonnet-5' --append-system-prompt '/fake/home/.argus/routing/system-prompt.md' 'go'")
 	})
 
 	t.Run("opencode", func(t *testing.T) {
@@ -1862,7 +1862,7 @@ func TestBuildCmd_PiNewSession(t *testing.T) {
 	testutil.NoError(t, err)
 
 	// Pi: positional prompt, no --session-id (captured post-exit), no -- separator.
-	expected := "pi 'fix the bug'"
+	expected := "pi --model 'anthropic/claude-sonnet-5' 'fix the bug'"
 	testutil.Equal(t, cmd.Args[2], expected)
 }
 
@@ -2085,7 +2085,7 @@ func TestBuildCmd_ResumeNoSessionIDPi(t *testing.T) {
 	task := &model.Task{Backend: "pi", Worktree: t.TempDir() /* no SessionID */}
 	cmd, _, err := BuildCmd(task, cfg, true)
 	testutil.NoError(t, err)
-	testutil.Equal(t, cmd.Args[2], "pi")
+	testutil.Equal(t, cmd.Args[2], "pi --model 'anthropic/claude-sonnet-5'")
 }
 
 func TestIsClaudeBackend(t *testing.T) {
@@ -2300,7 +2300,7 @@ func TestBuildCmd_ModelInjection(t *testing.T) {
 	}{
 		{"claude task model", "claude", "sonnet", "claude --model 'sonnet' -- 'go'"},
 		{"claude no model", "claude", "", "claude -- 'go'"},
-		{"codex task model", "codex", "gpt-6-sol", "codex --dangerously-bypass-approvals-and-sandbox --model 'gpt-6-sol' -- 'go'"},
+		{"codex task model", "codex", "gpt-6.2-sol", "codex --dangerously-bypass-approvals-and-sandbox --model 'gpt-6.2-sol' -- 'go'"},
 		{"pi task model", "pi", "glm", "pi --model 'glm' 'go'"},
 		{"unknown backend skipped", "bare", "sonnet", "my-agent -- 'go'"},
 	}
@@ -2373,21 +2373,31 @@ func TestBuildCmd_ModelInjection_ClaudeResume(t *testing.T) {
 // re-appended — and must precede the positional session-id argument.
 func TestBuildCmd_ModelInjection_CodexResume(t *testing.T) {
 	cfg := modelConfig()
-	task := &model.Task{Name: "t", Backend: "codex", Model: "gpt-6-sol", SessionID: "abc-123", Worktree: t.TempDir()}
+	task := &model.Task{Name: "t", Backend: "codex", Model: "gpt-6.2-sol", SessionID: "abc-123", Worktree: t.TempDir()}
 	cmd, _, err := BuildCmd(task, cfg, true)
 	testutil.NoError(t, err)
-	testutil.Equal(t, cmd.Args[2], "codex resume --dangerously-bypass-approvals-and-sandbox --model 'gpt-6-sol' 'abc-123'")
+	testutil.Equal(t, cmd.Args[2], "codex resume --dangerously-bypass-approvals-and-sandbox --model 'gpt-6.2-sol' 'abc-123'")
+}
+
+// A task pinned to a retired Codex model resumes on the CLI default rather
+// than failing: the stale pin is dropped, not passed to codex.
+func TestBuildCmd_CodexResumeDropsRetiredModel(t *testing.T) {
+	cfg := modelConfig()
+	task := &model.Task{Name: "t", Backend: "codex", Model: "gpt-6.1-sol", SessionID: "abc-123", Worktree: t.TempDir()}
+	cmd, _, err := BuildCmd(task, cfg, true)
+	testutil.NoError(t, err)
+	testutil.Equal(t, cmd.Args[2], "codex resume --dangerously-bypass-approvals-and-sandbox 'abc-123'")
 }
 
 func TestBuildCmd_ModelInjection_CodexRejectsClaudeOverride(t *testing.T) {
 	cfg := modelConfig()
 	b := cfg.Backends["codex"]
-	b.Model = "gpt-6-sol"
+	b.Model = "gpt-6.2-sol"
 	cfg.Backends["codex"] = b
 	task := &model.Task{Name: "t", Backend: "codex", Model: "opus", Worktree: t.TempDir(), Prompt: "go"}
 	cmd, _, err := BuildCmd(task, cfg, false)
 	testutil.NoError(t, err)
-	testutil.Contains(t, cmd.Args[2], "--model 'gpt-6-sol'")
+	testutil.Contains(t, cmd.Args[2], "--model 'gpt-6.2-sol'")
 	if strings.Contains(cmd.Args[2], "--model 'opus'") {
 		t.Fatalf("invalid Claude override reached Codex command: %s", cmd.Args[2])
 	}
@@ -2421,7 +2431,7 @@ func TestBuildCmd_ModelInjection_CodexResumeCommandWins(t *testing.T) {
 	cfg := modelConfig()
 	cfg.Backends["codex"] = config.Backend{Command: "codex --dangerously-bypass-approvals-and-sandbox --model gpt-4"}
 
-	task := &model.Task{Name: "t", Backend: "codex", Model: "gpt-6-sol", SessionID: "abc-123", Worktree: t.TempDir()}
+	task := &model.Task{Name: "t", Backend: "codex", Model: "gpt-6.2-sol", SessionID: "abc-123", Worktree: t.TempDir()}
 	cmd, _, err := BuildCmd(task, cfg, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, cmd.Args[2], "codex resume --dangerously-bypass-approvals-and-sandbox 'abc-123'")

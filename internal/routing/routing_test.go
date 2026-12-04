@@ -116,6 +116,26 @@ func TestEnsureBuiltinRouting_InertUnderGoTest(t *testing.T) {
 	testutil.Equal(t, path, "")
 }
 
+func TestBuiltinContent_RoutesTaskArtifactsBeforePublishGate(t *testing.T) {
+	content, err := BuiltinContent()
+	testutil.NoError(t, err)
+	_, artifacts, found := strings.Cut(string(content), "## Argus task artifacts (argus sandboxes)")
+	testutil.True(t, found)
+	local, _, found := strings.Cut(artifacts, "## Claude.ai artifact publishing (argus sandboxes)")
+	testutil.True(t, found)
+	for _, want := range []string{
+		"\"write an Argus artifact\"",
+		"`argus-artifact` skill",
+		"Save to the current task with `artifact_register` by default",
+		"only when the user explicitly asks to publish or update",
+	} {
+		t.Run(want, func(t *testing.T) {
+			testutil.Contains(t, local, want)
+		})
+	}
+	testutil.False(t, strings.Contains(local, "ARGUS_ARTIFACT_ACCOUNT"))
+}
+
 func TestBuiltinContent_ContainsArtifactsSection(t *testing.T) {
 	content, err := BuiltinContent()
 	testutil.NoError(t, err)

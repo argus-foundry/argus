@@ -231,6 +231,8 @@ type cachedCell struct {
 // No activeInputBG or findInputRow — the native surface shows upstream
 // PTY output without Argus-injected highlights.
 type TerminalPane struct {
+	// AllowPaste lets a containing view suppress input while another panel owns focus.
+	AllowPaste func() bool
 	// OnUserInput, when set before the UI loop starts, is called on the UI
 	// goroutine when the pane forwards a bracketed paste or a mouse click to a
 	// live session (neither passes through the app's key capture). Wheel
@@ -1712,6 +1714,11 @@ func (tp *TerminalPane) InputHandler() func(event *tcell.EventKey, setFocus func
 // forwarding contract.
 func (tp *TerminalPane) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
 	return tp.WrapMouseHandler(func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
+		// A forwarded press still needs its matching release if the pointer
+		// moved across a pane boundary. Other mouse events belong to their pane.
+		if action != tview.MouseLeftUp && !tp.InRect(event.Position()) {
+			return false, nil
+		}
 		switch action {
 		case tview.MouseLeftDown:
 			// A click on the owed-re-render notice (top border, right side) runs
@@ -1872,6 +1879,9 @@ func (tp *TerminalPane) forwardClickRelease(event *tcell.EventMouse) bool {
 // to the PTY in a single call instead of character-by-character.
 func (tp *TerminalPane) PasteHandler() func(pastedText string, setFocus func(p tview.Primitive)) {
 	return tp.WrapPasteHandler(func(pastedText string, setFocus func(p tview.Primitive)) {
+		if tp.AllowPaste != nil && !tp.AllowPaste() {
+			return
+		}
 		tp.mu.Lock()
 		sess := tp.session
 		tp.mu.Unlock()

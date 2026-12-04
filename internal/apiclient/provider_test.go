@@ -270,6 +270,7 @@ func TestSession_ResizeForRerenderUsesServerDecision(t *testing.T) {
 			ExpectedPID   int  `json:"expected_pid"`
 			CommittedCols int  `json:"committed_cols"`
 			RerenderNow   bool `json:"rerender_now"`
+			RerenderForce bool `json:"rerender_force"`
 		}
 		testutil.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		testutil.Equal(t, req.Rows, 40)
@@ -279,6 +280,7 @@ func TestSession_ResizeForRerenderUsesServerDecision(t *testing.T) {
 		testutil.Equal(t, req.ExpectedPID, 123)
 		testutil.Equal(t, req.CommittedCols, 160)
 		testutil.True(t, req.RerenderNow)
+		testutil.True(t, req.RerenderForce)
 		testutil.NoError(t, json.NewEncoder(w).Encode(map[string]any{"rows": 40, "cols": 120, "rerendered": true}))
 	}))
 	defer srv.Close()
@@ -286,7 +288,7 @@ func TestSession_ResizeForRerenderUsesServerDecision(t *testing.T) {
 	defer p.Close()
 	s := newSession("t1", p)
 	resp, err := s.ResizeForRerender(40, 120, RerenderResizeOptions{
-		ExpectedPID: 123, CommittedCols: 160, RerenderNow: true, ScrolledUp: true, ComposerDirty: true,
+		ExpectedPID: 123, CommittedCols: 160, RerenderNow: true, RerenderForce: true, ScrolledUp: true, ComposerDirty: true,
 	})
 	testutil.NoError(t, err)
 	testutil.True(t, resp.Rerendered)

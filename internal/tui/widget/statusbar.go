@@ -8,6 +8,7 @@ import (
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -35,6 +36,15 @@ type StatusBar struct {
 	errMsg    string
 	infoMsg   string
 	activeTab Tab
+	// BoardIndicator supplies the active view's attention count and icon preference.
+	BoardIndicator func() (count int, icons bool)
+	// ChecklistIndicator supplies the current plan step while the task rail is closed.
+	ChecklistIndicator func() (label string, icons bool)
+
+	// configWarning is a persistent (no TTL) warning shown in place of the
+	// default counts, below any transient notice. The app sets it while
+	// config.toml is rejected (fail-closed-signing-on-bad-config).
+	configWarning string
 
 	// Transient-notice expiry (BUG-030). errMsg/infoMsg auto-revert to the
 	// default task counts once now() passes the matching expiresAt. Zero value
@@ -109,6 +119,11 @@ func NewStatusBar() *StatusBar {
 		now: time.Now,
 	}
 	return sb
+}
+
+func (sb *StatusBar) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	// The status bar only presents information, including its chips.
+	return sb.WrapMouseHandler(nil)
 }
 
 // SetTasks updates the task list for stat counting.
@@ -243,6 +258,18 @@ func (sb *StatusBar) ClearInfo() {
 	sb.infoExpiresAt = time.Time{}
 }
 
+// SetConfigWarning sets (or, with "", clears) the persistent config warning.
+// Unlike SetError it never expires: it shows whenever no transient notice is
+// up, until the app clears it.
+func (sb *StatusBar) SetConfigWarning(msg string) {
+	sb.configWarning = msg
+}
+
+// ConfigWarning returns the persistent config warning ("" if none).
+func (sb *StatusBar) ConfigWarning() string {
+	return sb.configWarning
+}
+
 // Info returns the currently-displayed informational message ("" if none).
 // Exposed for tests that assert info-path wiring without scraping the row,
 // mirroring Error().
@@ -323,6 +350,8 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 		left = " ! " + sb.errMsg
 	} else if sb.infoMsg != "" {
 		left = " " + sb.infoMsg
+	} else if sb.configWarning != "" {
+		left = " ! " + sb.configWarning
 	} else {
 		active, pending, review, complete := 0, 0, 0, 0
 		for _, t := range sb.tasks {
@@ -341,19 +370,44 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	}
 
 	// Draw left text
+	var chip string
+	var chipIcons bool
+	if sb.BoardIndicator != nil {
+		count, icons := sb.BoardIndicator()
+		if count > 0 {
+			chip = fmt.Sprintf("◆ board %d", count)
+			chipIcons = icons
+		}
+	}
+	chipWidth := 0
+	if chip != "" {
+		chipWidth = len([]rune(chip)) + 3
+	}
 	leftStyle := theme.StyleStatusBar
-	if sb.errMsg != "" {
+	if sb.errMsg != "" || (sb.infoMsg == "" && sb.configWarning != "") {
 		leftStyle = tcell.StyleDefault.Background(theme.ColorStatusBG).Foreground(theme.ColorError)
 	} else if sb.infoMsg != "" {
 		leftStyle = tcell.StyleDefault.Background(theme.ColorStatusBG).Foreground(theme.ColorDimmed)
 	}
 	col := x
 	for _, r := range left {
-		if col >= x+width {
+		if col >= x+width-chipWidth {
 			break
 		}
 		screen.SetContent(col, y, r, nil, leftStyle)
 		col++
+	}
+	if chipWidth > 0 && chipWidth <= width {
+		col += 1 + DrawBoardChip(screen, col+1, y, chip, chipIcons, theme.ColorStatusBG)
+	}
+	if sb.ChecklistIndicator != nil {
+		label, icons := sb.ChecklistIndicator()
+		pill := Pill{Icons: icons, Padded: true, Under: theme.ColorStatusBG, Fill: theme.ColorBoardOutcome, Ink: theme.ColorBoardOutcomeInk}
+		if room := min(40, x+width-col-9); label != "" && room >= 7 {
+			label = runewidth.Truncate(label, room, "…")
+			pill.Draw(screen, col+1, y, label)
+			col += 1 + pill.Width(label)
+		}
 	}
 
 	// Right side: keybinding hints
@@ -415,7 +469,7 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	// the longer four-status summary leaves less room for key hints. Drop
 	// whole intermediate hints instead of clipping a label mid-word.
 	hintWidth := func(h hint) int { return len([]rune(h.key)) + 1 + len([]rune(h.label)) }
-	available := width - len([]rune(left))
+	available := x + width - col
 	allWidth := 1 // trailing space
 	for i, h := range hints {
 		allWidth += hintWidth(h)

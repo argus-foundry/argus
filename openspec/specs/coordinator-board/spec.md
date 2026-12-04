@@ -6,7 +6,7 @@ Keep coordinator-curated human decisions and FYIs durable, current and visible a
 ## Requirements
 ### Requirement: Durable coordinator-owned board
 
-The system SHALL store stable numeric-id items owned by coordinator role, with decision/fyi/action/todo kind, one-line subject, body, created/updated timestamps, read state, resolved state, resolver and optional resolution note. Only a coordinator binding SHALL authorize agent post/update/resolve/list tools. Material edits SHALL mark unread; identical edits SHALL preserve read state.
+The system SHALL store stable numeric-id items owned by coordinator role, with decision/fyi/action/todo/task kind, one-line subject, body, created/updated timestamps, read state, resolved state, resolver and optional resolution note. Agent board tools SHALL authorize a real coordinator binding or the task's own solo board binding for all item kinds as defined by Task-owned board creation. Material edits to human-facing kinds SHALL mark unread and identical edits SHALL preserve read state. Task rows SHALL remain read without acknowledgment and publish their own authored changes.
 
 #### Scenario: Material edit and recycle
 
@@ -25,7 +25,7 @@ The system SHALL store stable numeric-id items owned by coordinator role, with d
 
 ### Requirement: Human board interaction
 
-The TUI SHALL render collapsed entries with bold kind/id/subject headers, support j/k and arrows, Enter expansion marking read, r reply and universal x clearing as defined by Action and board todo controls. Reply SHALL focus the coordinator and paste the subject/id followed by two newlines with user input origin, without submitting. Decision dismissal SHALL durably notify its coordinator; resolution SHALL record the human as resolver.
+The TUI SHALL render collapsed entries with bold kind/id/subject headers, support j/k and arrows, Enter expansion marking human-facing kinds read, r reply and x clearing for supported kinds as defined by Action and board todo controls. Reply SHALL focus the coordinator and paste the subject/id followed by two newlines with user input origin, without submitting. Decision dismissal SHALL durably notify its coordinator; resolution SHALL record the human as resolver.
 
 Collapsed headers SHALL truncate with a trailing ellipsis when necessary, reserving space for the unread ` •` marker. Expanded headers SHALL show the full subject wrapped at word boundaries with continuation lines aligned under the subject's first character; all header lines SHALL be bold and only the selected first line SHALL be reverse-selected. The unread marker SHALL remain visible on the first header line. Indentation SHALL shrink in panes too narrow for the prefix.
 
@@ -88,6 +88,9 @@ Coordinator orientation and builtin Hera guidance SHALL instruct agents to put h
 The same guidance SHALL tell coordinators to post a decision as structured whenever it has distinct options: two to four options, always a recommendation with a reason, with the body stating only the situation and the options appearing only in `options`. It SHALL tell coordinators that Aaron presses `o` on the board to answer a round of decisions in the browser, that each answer arrives as one summarized message in which the listed items are already resolved, that `Still open` items need follow-up, and that a "Something else" answer's note is the answer.
 
 The board tool description, builtin Hera skill and coordinator spawn/reclaim orientation SHALL additionally explain typed range annotations and require coordinators to address each comment, retrieving full response receipts when summaries are shortened. They SHALL distinguish feedback-only open decisions from answered decisions and update settled follow-up on the board.
+
+Orientation and builtin Hera guidance SHALL direct coordinators to maintain Tasks through pending, active, deferred and completed stages, refresh their assessment when linked evidence changes, and file any attention request as a separate action or decision.
+
 #### Scenario: Annotated feedback arrives
 
 - **WHEN** a coordinator receives a summary with several typed quoted comments
@@ -96,7 +99,7 @@ The board tool description, builtin Hera skill and coordinator spawn/reclaim ori
 #### Scenario: Fresh coordinator
 
 - **WHEN** a coordinator starts or reclaims its role
-- **THEN** it receives the maintenance rule and open board item ids/subjects
+- **THEN** it receives the maintenance rule, human board item IDs and subjects, and the open Tasks summary
 
 #### Scenario: Decision with options
 
@@ -110,7 +113,7 @@ The board tool description, builtin Hera skill and coordinator spawn/reclaim ori
 
 ### Requirement: Focus-aware board hint row
 
-The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused boards SHALL show `⌘→ open board · p plan`; focused boards SHALL show `←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back` with default bindings. Rebindable labels SHALL come from the active keymap; structural focus, Enter and back labels SHALL reflect the actual fixed keys. Items SHALL scroll above the hint. Narrow panes SHALL clip the hint to available cells without wrapping, overflow or item overlap.
+The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused boards SHALL show `⌘→ open board · p plan`; focused boards SHALL show `←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back` with default bindings. Rebindable labels SHALL come from the active keymap; structural focus, Enter and back labels SHALL reflect the actual fixed keys. In Tasks, the hint SHALL omit clear, defer and deferred-visibility controls, include the Show finished binding, and continue to show the tab, movement, expansion and browser controls. Items SHALL scroll above the hint. Narrow panes SHALL clip the hint to available cells without wrapping, overflow or item overlap.
 
 #### Scenario: Unfocused and empty board
 
@@ -148,7 +151,7 @@ The TUI SHALL color only the unread coordinator mailbox glyph with the existing 
 
 ### Requirement: Single expanded board item
 
-The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains in the open board; when it is resolved or removed, nothing SHALL remain expanded.
+The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read for human-facing kinds. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains visible. When it leaves the visible list, nothing SHALL remain expanded.
 
 #### Scenario: Expand a different item
 
@@ -172,7 +175,7 @@ The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expa
 
 #### Scenario: Expanded item disappears
 
-- **WHEN** the expanded item is resolved or removed during refresh
+- **WHEN** the expanded item leaves the visible list during refresh
 - **THEN** no item is expanded, including if that id later returns
 
 ### Requirement: Scroll expanded board content
@@ -202,14 +205,14 @@ The TUI coordinator board SHALL scroll its rendered headers and bodies by three 
 
 ### Requirement: Human-directed board capture
 
-The system SHALL ship a builtin `hera-remind-me` skill that Aaron invokes to have the current agent put an item from the conversation on its coordinator's board. With argument text the agent SHALL capture what the text names; without it the agent SHALL capture the most recent actionable follow-up from the conversation. The item SHALL have a one-line subject and a body that states the action, its trigger condition, its rationale and any concrete references. Its kind SHALL be `todo` for future team work, `action` with blocking false for a deferred step Aaron must perform, `action` with blocking true when Aaron must act to unblock work now, `decision` for a human choice, and `fyi` for information only. Trigger text, pending readiness and any exact human step SHALL use the corresponding typed fields. The board kind `todo` SHALL remain separate from the Things 3 backend.
+The system SHALL ship a builtin `hera-remind-me` skill that Aaron invokes to have the current agent put an item from the conversation on its coordinator's board. With argument text the agent SHALL capture what the text names; without it the agent SHALL capture the most recent actionable follow-up from the conversation. The item SHALL have a one-line subject and a body that states the action, its trigger condition, its rationale and any concrete references. Its kind SHALL be `task` for team-owned work, `todo` for an Aaron-owned story including a choice he can revisit later, `action` with blocking false for a deferred step Aaron must perform, `action` with blocking true when Aaron must act to unblock work now, `decision` for a human choice requested now, and `fyi` for information only. Trigger text, pending readiness and any exact human step SHALL use the corresponding typed fields. The board kind `todo` SHALL remain separate from the Things 3 backend.
 
 A coordinator SHALL list its open items first and update an existing item that already covers the same follow-up instead of posting a duplicate. A worker or freelance agent SHALL NOT call board tools; it SHALL relay the item to its coordinator with `hera_send` and ask the coordinator to post it. An agent with no Hera binding SHALL report that no board exists in this session and SHALL NOT post or send anything. The skill SHALL NOT change board ownership or authorization.
 
 #### Scenario: Coordinator captures a release follow-up
 
 - **WHEN** a coordinator has just said "when we release, bump the service worker version" and Aaron runs `/hera-remind-me`
-- **THEN** a new open `todo` item exists on that coordinator's board whose subject names the follow-up and whose body includes the release trigger and the action
+- **THEN** a new open `task` item exists on that coordinator's board whose subject names the follow-up and whose body includes the release trigger and the follow-up step
 
 #### Scenario: Existing item covers the follow-up
 
@@ -359,7 +362,7 @@ Annotation-bearing answers and all decision comments SHALL have durable receipts
 
 ### Requirement: Typed board action and todo metadata
 
-Board items SHALL accept kind `action` for a step only Aaron can perform and kind `todo` for future work the team performs. Decisions and FYIs SHALL retain their behavior. Top-level fields SHALL be `blocking` (boolean), `trigger` (text up to 1024 UTF-8 bytes), `trigger_pending` (boolean) and `command` (exact copyable text up to 16 KiB). Blocking and command SHALL be action-only; trigger and trigger_pending SHALL be action/todo-only. Decision structure SHALL remain decision-only. Action posts SHALL explicitly specify blocking. Pending triggers SHALL require nonempty trigger text and SHALL NOT be blocking. Empty strings SHALL clear optional text; nonempty whitespace-only text SHALL be invalid. Omitted update fields SHALL preserve values, except values incompatible with a changed kind SHALL clear. A trigger on post SHALL default to pending unless readiness is explicitly supplied; without a trigger it SHALL default ready. Material metadata edits SHALL mark unread and identical edits SHALL preserve read state. A readiness-only trigger_pending update SHALL mark unread and emit the normal update event without advancing updated_at, because it does not change authored response content. Authored kind, subject, body, structure, blocking, trigger text and command changes SHALL advance the response revision. Read acknowledgment and listing/reordering SHALL leave revisions stable. Agent post/update/list tools SHALL advertise and decode all fields consistently, list SHALL accept an optional four-kind filter, and REST SHALL expose the same stored metadata. Only existing coordinator authorization SHALL permit agent mutations.
+Board items SHALL accept kind `action` for a step only Aaron can perform and kind `todo` for an Aaron-owned follow-up, including a choice he can revisit later. Decisions and FYIs SHALL retain their behavior. Top-level fields SHALL be `blocking` (boolean), `trigger` (text up to 1024 UTF-8 bytes), `trigger_pending` (boolean) and `command` (exact copyable text up to 16 KiB). Blocking and command SHALL be action-only; trigger and trigger_pending SHALL be action/todo-only. Decision structure SHALL remain decision-only. Action posts SHALL explicitly specify blocking. Pending triggers SHALL require nonempty trigger text and SHALL NOT be blocking. Empty strings SHALL clear optional text; nonempty whitespace-only text SHALL be invalid. Omitted update fields SHALL preserve values, except values incompatible with a changed kind SHALL clear. A trigger on post SHALL default to pending unless readiness is explicitly supplied; without a trigger it SHALL default ready. Material metadata edits SHALL mark unread and identical edits SHALL preserve read state. A readiness-only trigger_pending update SHALL mark unread and emit the normal update event without advancing updated_at, because it does not change authored response content. Authored kind, subject, body, structure, blocking, trigger text and command changes SHALL advance the response revision. Read acknowledgment and listing/reordering SHALL leave revisions stable. Agent post/update/list tools SHALL advertise and decode all fields consistently, list SHALL accept an optional kind filter, and REST SHALL expose the same stored metadata. Only existing coordinator authorization SHALL permit agent mutations.
 
 #### Scenario: Blocking command
 
@@ -378,7 +381,7 @@ Board items SHALL accept kind `action` for a step only Aaron can perform and kin
 
 #### Scenario: Migration preserves dependent data
 
-- **WHEN** an existing database upgrades to support all four kinds
+- **WHEN** an existing database upgrades to support action and todo metadata
 - **THEN** IDs, existing row values, decision structures, approvals and response receipts remain intact, metadata has neutral defaults, foreign keys remain enforced and reopening is idempotent
 
 #### Scenario: Readiness preserves queued completion
@@ -407,7 +410,7 @@ The board SHALL order unresolved blocking actions first, existing decisions/FYIs
 
 ### Requirement: Durable action and board todo completion
 
-An action SHALL resolve as `done` with optional note. A board todo SHALL resolve as `done` or `dropped` with optional note. Resolution SHALL store outcome in resolution_choice, resolver and note, atomically enqueue a durable coordinator notice and publish an event only after commit. Human operations SHALL require expected revision, use idempotent action receipts and reject incompatible outcomes/kinds. Agent resolution SHALL default to done for these kinds and accept an explicit dropped outcome only for board todos. Read/acknowledgment SHALL NOT complete either kind, and no UI SHALL execute commands. Existing decision/FYI resolution and notice semantics SHALL remain unchanged.
+An action SHALL resolve as `done` with optional note. A board todo SHALL resolve as `done` or `dropped` with optional note. Before start either Aaron or its coordinator can resolve it. After start its coordinator owns final resolution. Resolution SHALL store outcome in resolution_choice, resolver and note, atomically enqueue a durable coordinator notice and publish an event only after commit. Human operations SHALL require expected revision, use idempotent action receipts and reject incompatible outcomes/kinds. Agent resolution SHALL default to done for these kinds and accept an explicit dropped outcome only for board todos. Read/acknowledgment SHALL NOT complete either kind, and no UI SHALL execute commands. Existing decision/FYI resolution and notice semantics SHALL remain unchanged.
 
 #### Scenario: Human completion survives delivery loss
 
@@ -416,7 +419,7 @@ An action SHALL resolve as `done` with optional note. A board todo SHALL resolve
 
 #### Scenario: Team work dropped
 
-- **WHEN** Aaron or its coordinator resolves a board todo as dropped
+- **WHEN** Aaron or its coordinator resolves an older board todo for team work as dropped
 - **THEN** it resolves with dropped outcome and its notice distinguishes dropped from done
 
 #### Scenario: Invalid or stale completion
@@ -426,7 +429,7 @@ An action SHALL resolve as `done` with optional note. A board todo SHALL resolve
 
 ### Requirement: Action and board todo controls
 
-The TUI and SPA board SHALL label all four kinds and show action blocking state, trigger/readiness and exact copyable step. The TUI SHALL provide a rebindable universal clear action (hera_board.dismiss, default x): dismiss FYIs and decisions, resolve actions and board todos as done, and retain the resident approval review-and-deny flow. No separate hera_board.done action SHALL exist. The default d binding SHALL defer or restore the selected item and D SHALL show or hide deferred entries. Dropping a board todo SHALL remain available on the web Decide page. A copy action SHALL copy the exact command/step. Optional completion notes SHALL be available in the browser completion UI. Keymap help and Reference documentation SHALL describe the new controls. Coordinator orientation, board tools and builtin Hera/remind-me guidance SHALL distinguish human steps, future team work, choices and FYIs, including explicit trigger updates and the Things naming distinction. New operations SHALL log success, failure and skipped/stale work without command contents.
+The TUI and SPA board SHALL label Decisions, FYIs, Actions and Todos in their respective tabs and show action blocking state, trigger/readiness and exact copyable step. The TUI SHALL provide a rebindable universal clear action (hera_board.dismiss, default x): dismiss FYIs and decisions, resolve actions and unstarted board todos as done, and retain the resident approval review-and-deny flow. No separate hera_board.done action SHALL exist. On human-facing tabs, the default d binding SHALL defer or restore the selected item and D SHALL show or hide deferred entries. The focused TUI board SHALL expose a rebindable Start it action (default s) on unstarted todos and indicate the started state. Dropping an unstarted board todo SHALL remain available on the web Decide page. A copy action SHALL copy the exact command/step. Optional completion notes SHALL be available in the browser completion UI. Keymap help and Reference documentation SHALL describe the new controls. Coordinator orientation, board tools and builtin Hera/remind-me guidance SHALL distinguish concrete human steps, Aaron-owned follow-ups, team-owned Tasks, choices requested now and FYIs, including explicit trigger updates and the Things naming distinction. New operations SHALL log success, failure and skipped/stale work without command contents.
 
 #### Scenario: One-key done
 
@@ -440,8 +443,8 @@ The TUI and SPA board SHALL label all four kinds and show action blocking state,
 
 #### Scenario: Guidance classifies reminders
 
-- **WHEN** a coordinator captures future team work or a later command Aaron must run
-- **THEN** guidance selects board todo for the former and later action for the latter, with typed trigger data
+- **WHEN** a coordinator captures future team work, a story Aaron wants to revisit later, or a later command Aaron must run
+- **THEN** guidance selects Task, Todo or later Action respectively, with typed trigger data for human-facing kinds where applicable
 
 #### Scenario: Clear informational and decision items
 
@@ -465,11 +468,11 @@ The TUI and SPA board SHALL label all four kinds and show action blocking state,
 
 ### Requirement: Human board deferral
 
-Every open board item, including decision, fyi, action, todo and resident approval items, SHALL support a reversible human-owned `deferred_at` timestamp through a revision-checked REST mutation. Coordinator MCP tools SHALL NOT set or clear deferral; their list output SHALL expose it. Deferral SHALL preserve read state and authored `updated_at`, and repeated identical operations SHALL be idempotent. Deferred items SHALL remain ordinarily resolvable. Material coordinator updates SHALL retain deferral and mark the item unread normally.
+Every open human-facing board item, including decision, fyi, action, todo and resident approval items, SHALL support a reversible human-owned `deferred_at` timestamp through a revision-checked REST mutation. Coordinator MCP tools SHALL NOT set or clear deferral; their list output SHALL expose it. Deferral SHALL preserve read state and authored `updated_at`, and repeated identical operations SHALL be idempotent. Deferred items SHALL remain ordinarily resolvable. Material coordinator updates SHALL retain deferral and mark the item unread normally.
 
 #### Scenario: Defer and restore every kind
 
-- **WHEN** Aaron defers an open item of any kind then restores it
+- **WHEN** Aaron defers an open item of any human-facing kind then restores it
 - **THEN** its timestamp is set then cleared without changing its read state, authored revision or resolution state
 
 #### Scenario: Stale deferral
@@ -484,7 +487,7 @@ Every open board item, including decision, fyi, action, todo and resident approv
 
 ### Requirement: Deferred board visibility and attention
 
-Deferred items SHALL NOT contribute to human attention, unread counts or board needs-input rollups. TUI and web boards SHALL hide them by default and provide show/hide controls with an open deferred count. Each item SHALL offer defer/restore, and shown deferred items SHALL retain visible unread state. The Decide page SHALL exclude deferred items from its default review list. Any read-only macOS board rendering SHALL hide deferred items. The label “deferred” SHALL refer only to the human flag; trigger/readiness labels for future work SHALL use “later.”
+Deferred items SHALL NOT contribute to human attention, unread counts or board needs-input rollups. TUI and web boards SHALL hide them by default and provide show/hide controls with an open deferred count. Each human-facing item SHALL offer defer/restore, and shown deferred items SHALL retain visible unread state. The Decide page SHALL exclude deferred items from its default review list. Any read-only macOS board rendering SHALL hide deferred items. In Decisions, FYIs, Actions and Todos, the label “deferred” SHALL refer only to the human flag and trigger/readiness labels SHALL use “later.” The Tasks label Deferred SHALL denote a coordinator-authored work state.
 
 Deferring an item in Decide SHALL clear its queued answer or action while preserving written notes and annotations, so a hidden item is not accidentally submitted in the current response round.
 
@@ -507,3 +510,229 @@ Deferring an item in Decide SHALL clear its queued answer or action while preser
 
 - **WHEN** Aaron queues Done or an answer and then defers that item in Decide
 - **THEN** the item stays open and leaves the response queue while its written feedback is retained
+
+### Requirement: Durable board todo start
+
+Aaron SHALL be able to start an open, unstarted todo via the human board action batch using `action: "start"` and an optional note. The action SHALL record `started_at`, advance `updated_at`, and atomically store a `started` action receipt and a durable notice to the owning coordinator through the board completion feedback path. It SHALL publish the normal board update after commit. The todo SHALL remain open, quiet and listable with its started timestamp until resolved. Existing deferral and trigger metadata SHALL be preserved. Coordinators SHALL be able to identify started work in board recovery and SHALL finalize it as done or dropped. A started todo's kind SHALL remain todo.
+
+#### Scenario: Approve work
+
+- **WHEN** Aaron starts a todo at the current revision
+- **THEN** the board displays it as Started and the owning coordinator's inbox contains “Aaron said start todo #N”
+
+#### Scenario: Retry and close
+
+- **WHEN** the identical start action is retried after the coordinator marks it done or dropped
+- **THEN** its original receipt is returned without a second start notice or reopening the item
+
+#### Scenario: Reject invalid or stale start
+
+- **WHEN** the action targets a non-todo, a stale revision, or a todo already started or resolved
+- **THEN** it cannot create a new approval or notice
+
+### Requirement: Task-owned board creation
+
+An active ordinary Argus task with neither a team binding nor a solo board SHALL create its solo orchestrator, coordinator-kind role, live owner binding, and first item atomically on its first valid `hera_board_post`, including a `task` item and an explicit `scope=task` post. The board SHALL be unique to the task and share the normal item kinds, metadata, authorization by owner, and board semantics.
+
+#### Scenario: Concurrent first posts
+
+- **WHEN** two valid posts race from the same eligible task
+- **THEN** both items belong to the same single task board and live binding
+
+#### Scenario: Calls before creation
+
+- **WHEN** an eligible task with no board lists, updates, resolves, or makes an invalid post
+- **THEN** list returns empty, update/resolve report item-not-found, an invalid post reports validation failure, and no board is created
+
+#### Scenario: No fallback for team tools or targets
+
+- **WHEN** a worker or freelancer lacking a task board calls a board tool, or a caller explicitly targets a nonexistent orchestrator
+- **THEN** the existing failure behavior applies and the call creates no board
+
+### Requirement: Task board lifecycle and recovery
+
+A solo task board SHALL follow its owner's archive, restore, and deletion. Archival SHALL close open decisions, actions, todos, and Tasks as dropped with a task-archive note, close open FYIs without forwarding, hide the board, and end the binding atomically with task archive. Archive SHALL create no notice for this cleanup. Restoring the task SHALL reactivate the same board with resolved history and earlier committed notices, without reopening items. Deleting or pruning the owner SHALL remove the entire board and its dependent records in the same transaction. These rules also apply after the owner joins a team as a worker or freelancer. On promotion to coordinator, normal coordinator board lifecycle rules SHALL take over.
+
+#### Scenario: Archive races a board request
+
+- **WHEN** a solo board request races the archive of its owner
+- **THEN** the request either commits before archive or is rejected after archive, leaving no open items after archive and creating no post-archive notice
+
+#### Scenario: Restore archived task
+
+- **WHEN** an archived task is restored
+- **THEN** its board has the same identity, resolved items and receipts, and previous committed notices are available again
+
+#### Scenario: Hard deletion
+
+- **WHEN** the task is deleted directly or pruned
+- **THEN** no solo orchestrator, role, binding, board item, notice, or dependent receipt survives
+
+#### Scenario: Recovery
+
+- **WHEN** the agent recovers an active task with an existing solo board
+- **THEN** board recovery includes open item IDs and subjects without marking anything read and gives task-specific guidance
+
+### Requirement: Shared terminal board presentation
+
+The TUI SHALL render task and coordinator boards through the same terminal component. An expanded coordinator board SHALL share the right rail below coordinator details. An open board SHALL remain beside the coordinator terminal in focus mode when the expanded and focus display preference is enabled and the terminal has room. The component SHALL use cell-rendered rounded borders, gradient chips, and an animated border and tinted ring for the selected card. Context meters SHALL use gradient cells where context data is available. Pill caps SHALL have a plain-cell fallback. The closed-rail status chip SHALL show the board attention count. New task board actions SHALL be discoverable without assigning default shortcuts. Existing coordinator controls and Decide response handling SHALL remain available.
+
+#### Scenario: Open either board in the TUI
+
+- **WHEN** Aaron opens a task or coordinator board in the expanded layout
+- **THEN** the same board component appears below the corresponding details in the right rail, with colors and borders rendered in terminal cells
+
+### Requirement: Task board todo approval
+
+The shared terminal board and Decide SHALL expose Start it on eligible task-owned todos using the durable board todo start contract. The terminal task board SHALL honor the existing Hera board Start it binding while focused. Approval SHALL notify the owning task agent, preserve the todo as open with its started timestamp, and allow the owner to close the todo as done or dropped.
+
+#### Scenario: Start task-owned work
+
+- **WHEN** Aaron starts an eligible todo from the task's terminal board or Decide
+- **THEN** the same todo displays as Started and the owning task agent receives the durable notice
+
+### Requirement: Coordinator-owned task lifecycle
+
+A board Task SHALL be owned by the coordinator role of a team or the owner role of a solo task board and use the existing numeric board ID, subject and body. The board post, update, list and resolve MCP tools SHALL support `task` in either scope, including explicit orchestrator disambiguation or `scope=task`. Authored open states SHALL be `pending`, `in_progress`, `blocked`, `ready_to_release` and `deferred`. A task resolved Done SHALL have state `done`. Blocked SHALL require exactly one primary reason `aaron`, `external`, `waiting_turn` or `stuck` and a nonblank single-line detail of up to 240 UTF-8 bytes. Leaving Blocked SHALL clear its blocker. Omitted fields SHALL be preserved on update except for this blocker clear. Links SHALL be explicitly clearable. Incompatible fields and conversion into or out of Task SHALL be rejected atomically.
+
+A board owner SHALL resolve a completed Task as Done, or an abandoned/transferred Task as Dropped with a nonblank note. Both SHALL stay in explicit role-scoped resolved history and leave the open view immediately. Dropped SHALL retain the last authored work state and expose the terminal outcome separately. Resolved Tasks SHALL be immutable. History SHALL preserve identity, links, last evidence and resolution details. Task resolution SHALL never enqueue a human completion notice.
+
+#### Scenario: Update a blocked task
+
+- **WHEN** the owner changes a Task blocked on a named dependency to In progress
+- **THEN** the task keeps its ID and links and clears its blocker atomically
+
+#### Scenario: Invalid or unowned update
+
+- **WHEN** a caller without ownership edits a Task, or its owner posts a blocked Task with no explanation or with decision options
+- **THEN** no task, evidence or board notice changes
+
+#### Scenario: Drop a transferred task
+
+- **WHEN** the coordinator resolves a Task as Dropped with a note naming the receiving coordinator and task
+- **THEN** the record disappears from the open task list and remains in resolved history with the note, outcome and link evidence
+
+### Requirement: Linked evidence and effective task state
+
+A Task SHALL support one optional same-orchestrator role or plan-node link and one optional canonical GitHub PR URL, independently. The tracked PR SHALL be the explicit URL when supplied, otherwise the PR recorded for the linked worker or materialized node when available. The last discovered URL SHALL survive temporary unavailability or archive of the same work link. Reads SHALL report the stored coordinator state and the effective state alongside available worker, plan, PR and current-head check evidence and availability. Planned node identity SHALL survive materialization. Missing or archived links SHALL remain identifiable and expose available status. Automatic refresh SHALL preserve the item ID, authored state, blocker and authored revision. Evidence SHALL be scoped to the current link, and obsolete observations SHALL NOT replace newer evidence.
+
+An open Task's effective state SHALL equal its authored state except when a tracked PR fails the Ready to release evidence rule. An open tracked PR SHALL qualify only when it is non-draft, the most recent lookup succeeded, the observation is at most five minutes old, and current-head checks pass or the no-CI override applies. Confirmed merge evidence for the current tracked PR SHALL also qualify. Failure SHALL take priority over pending when classifying checks and absence of checks SHALL be distinct from passing. When the rule suppresses readiness, effective state SHALL be In progress and the read SHALL explain the limiting evidence with the authored state still visible. A Task with a tracked PR SHALL resolve Done only after that PR is confirmed merged. An open, closed-unmerged or unverified PR SHALL cause the attempt to fail with its reason and preserve the previous authored state. Worker status and PR state SHALL never close the story automatically.
+
+#### Scenario: A planned node gains a pull request
+
+- **WHEN** a task's linked plan node materializes and its worker records a PR
+- **THEN** the task retains its node link and begins showing the discovered PR and CI evidence
+- **AND** a subsequently supplied explicit PR URL takes precedence over the discovered one
+
+#### Scenario: Checks pass and then the PR head changes
+
+- **WHEN** a coordinator marks a linked task Ready to release with fresh passing checks and the next observation finds a new head with pending checks
+- **THEN** the task moves from Ready to release to In progress with the CI reason, preserving its authored Ready to release state and revision
+
+#### Scenario: Open pull request contradicts completion
+
+- **WHEN** a coordinator attempts Done while the linked PR is open
+- **THEN** completion is refused and the open task remains visible
+- **AND** after the PR merges the task stays visible until the coordinator confirms Done
+
+#### Scenario: Explicit blocker outlives changed worker evidence
+
+- **WHEN** the linked worker reports Done while the coordinator's task is blocked on approval from Aaron
+- **THEN** linked status changes and the task remains Blocked on Aaron with the coordinator's explanation
+
+#### Scenario: Latest evidence unavailable
+
+- **WHEN** a tracked open PR's passing observation becomes stale or refresh fails
+- **THEN** the read exposes the stale evidence and Ready to release ceases to be the effective state
+
+### Requirement: Coordinator override for a pull request without checks
+
+The coordinator SHALL be able to write `task.allow_no_ci=true` through the board MCP tools as an explicit confirmation that the tracked PR intentionally has no CI. The write SHALL require a resulting authored state of Ready to release and a fresh, successful observation of an open non-draft PR with current-head checks class `none`. The system SHALL reject invalid writes atomically. It SHALL persist the flag and bind the grant to the verified PR identity and head SHA. The grant SHALL apply only while the same PR/head meets the original observation criteria. Pending, failing, unknown or stale checks evidence, a draft or a closed PR SHALL never qualify through the grant.
+
+Explicit false, an authored departure from Ready to release, an authored change to either link, or resolution SHALL clear the grant unless the same write establishes a valid replacement. A refresh showing a different tracked PR or head SHALL make the grant inactive without changing the authored revision. The read projection SHALL distinguish an authored grant from an active grant. Both TUI and web SHALL label an active grant `No CI override` in the compact row and expanded evidence. Expanded evidence SHALL also explain an inactive stored grant.
+
+#### Scenario: Authorize an open PR without checks
+
+- **WHEN** a coordinator marks a Task Ready to release with `allow_no_ci=true` and fresh evidence shows an open non-draft PR with no checks
+- **THEN** the grant is stored against that PR/head and both clients show Ready to release with No CI override
+
+#### Scenario: Reject unsuitable override evidence
+
+- **WHEN** a coordinator sets `allow_no_ci=true` without an authored Ready to release state or tracked PR, or with pending, failing, unknown or stale evidence, passing checks, a draft or a closed PR
+- **THEN** the write is rejected without changing the task
+
+#### Scenario: Existing override becomes inactive
+
+- **WHEN** the next observation shows a different head with no checks or the existing head's checks become pending
+- **THEN** the task shows In progress with an inactive override and its authored revision is preserved
+- **AND** a fresh eligible head requires its own explicit override
+
+#### Scenario: Clear a stored override
+
+- **WHEN** the coordinator sets the flag false or moves the task to Deferred
+- **THEN** the grant is cleared and a later Ready to release update without a new override requires ordinary PR evidence
+
+### Requirement: Quiet task views
+
+A Task SHALL never contribute to unread or attention counts, mailbox badges, automatic board landing, resident board auto-show or needs-input jumps, regardless of state, links or edits. Task rows SHALL support inspection without changing read or response state. Human mutation routes and local board handlers SHALL refuse task acknowledge, defer, clear, answer, annotation and completion. Coordinator and solo task boards SHALL expose Decisions, FYIs, Actions, Todos and Tasks in the same order, with the same per-kind filtering and counts. The terminal board SHALL initially select the first tab with visible open items, or Decisions on an empty board. The Tasks tab SHALL show open items in effective-state order Ready to release, In progress, Blocked, Pending, Deferred and then ascending ID. The compact row SHALL show subject, effective state, blocker category and detail for blocked tasks and a short PR/CI signal when linked. Expanded rows SHALL show the complete blocker detail, body, links, evidence and any authored/effective disagreement. Human defer controls SHALL leave coordinator-deferred Tasks visible.
+
+#### Scenario: Task blocked on Aaron without a request
+
+- **WHEN** a board contains only Tasks, including one whose blocker is Aaron, and a Task receives a material edit or an evidence update
+- **THEN** no attention badge, landing or jump is armed and the Tasks tab shows the updated work
+- **AND** a separately posted actionable Decision or Action can still trigger attention under its existing rules
+
+#### Scenario: Human attempts to clear a task
+
+- **WHEN** Aaron expands or attempts to defer or clear a Task from a client
+- **THEN** expansion is read-only and the mutation does not change the authored task or trigger a notice
+
+### Requirement: Finished work in the Tasks tab
+
+The TUI and web Tasks tabs SHALL provide a Show finished toggle, initially off in a fresh session or page. The toggle SHALL append the selected board's Done and Dropped tasks after open work in a Finished section ordered by descending resolution timestamp then ascending ID. Finished rows SHALL show the outcome in the compact view and the outcome and any resolution note in the expanded view. The toggle SHALL preserve the open Tasks count, human attention and pending response state. Hiding finished work SHALL clear selection and expansion of hidden rows and move the cursor to an open item if one exists. Finished rows SHALL remain read-only.
+
+#### Scenario: Inspect completed and dropped work
+
+- **WHEN** Aaron enables Show finished on a board with open, Done and Dropped tasks
+- **THEN** finished outcomes appear below open work and an expanded Dropped row shows the coordinator's note
+- **AND** the count and attention signals stay the same
+
+#### Scenario: Hide a selected finished row
+
+- **WHEN** Aaron has expanded a finished task and turns Show finished off
+- **THEN** its row and expansion disappear and selection returns to open work if any exists
+
+### Requirement: Open task context survives coordinator recovery
+
+Coordinator join/reclaim, status responses and Hera recycle seed context SHALL include a role-scoped summary of open Tasks from the current board alongside existing board recovery information. The separate resident recycle seed and the supervisor-restart recovery note SHALL include the same Task summary. It SHALL show up to 20 tasks in Tasks tab order with ID, subject, effective state and blocker detail where applicable, give total and omitted counts, and direct the coordinator to `hera_board_list(kind="task")` for the full list. The summary SHALL include Pending and Deferred tasks in that ordering and exclude completed/dropped items. It SHALL use stored data and cached evidence without waiting for network I/O or mutating read state. A load error SHALL identify the board as unavailable and reference the list operation.
+
+#### Scenario: Fresh coordinator has work in several states
+
+- **WHEN** a coordinator with a ready story, a story blocked on a vendor and a deferred story recycles
+- **THEN** the seed identifies each by ID and state, shows the vendor explanation, and links the coordinator back to the list for full detail
+
+#### Scenario: Bounded recovery
+
+- **WHEN** the coordinator reclaims a board with 25 open tasks and ten resolved ones
+- **THEN** the summary lists 20 in Tasks tab order and says five more open tasks are available through the list tool
+
+### Requirement: TUI board footers fit complete hints
+
+The shared coordinator and task board footer SHALL display the longest leading sequence of complete hints that fits in its interior terminal cell width. Separators SHALL appear only between visible hints. The footer SHALL omit the command-palette shortcut hint at every width. Settings → Appearance SHALL offer a local, persisted **Board palette context** toggle, off by default, that restores the task board's `Palette: Decide` label. Changes SHALL apply immediately. The label SHALL appear only after all regular hints fit and only if it fits in full. The app-wide command palette binding and the direct board Decide binding SHALL remain available.
+
+#### Scenario: A trailing hint overflows the focused board
+
+- **WHEN** the board has 44 interior columns and a trailing footer hint does not fit
+- **THEN** the footer ends at the last complete hint that fits
+
+#### Scenario: A normal-width board has space for additional hints
+
+- **WHEN** the task board is wide enough and the preference is off
+- **THEN** it shows only the regular hints
+
+#### Scenario: Enable the palette context label
+
+- **WHEN** the user enables Board palette context
+- **THEN** a task board wide enough for the complete label displays `Palette: Decide` after its regular hints immediately
+- **AND** a 44-column task board omits the label while retaining the same regular hints
+- **AND** the preference persists when the user restarts the TUI
