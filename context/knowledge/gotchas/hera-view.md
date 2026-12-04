@@ -419,7 +419,7 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 
 ## Coordinator board
 
-- **Use the pane's keyboard focus for the shared board border and title.** Tasks and Hera both pass this state to the renderer. Selection animation and the blue attention count pill have their own styles.
+- **Use keyboard focus for the shared board border and title, and the rendered pane for the coordinator count style.** The same open attention count moves between the Plan pill and the Board title text, regardless of which pane has keyboard focus. Selection animation has its own style.
 
 - **Route board wheel events by its drawn rectangle, without changing focus.** The board shares the details column with the inert roster, and the hidden plan has a zero rectangle; forwarding to that plan silently drops scrolling. Clear the board rectangle each page draw so hidden or too-short layouts cannot retain a stale mouse target, and cancel pending cursor follow on explicit scrolling.
 

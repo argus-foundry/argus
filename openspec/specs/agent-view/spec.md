@@ -453,7 +453,7 @@ A positive current-task board attention count SHALL remain visible in the status
 
 ### Requirement: Shared terminal board presentation
 
-The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Their outer border and title SHALL use the shared focused pane style while the board has keyboard focus and the shared unfocused pane style otherwise. The title count pill SHALL retain its blue styling in either state. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
+The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Their outer border and title SHALL use the shared focused pane style while the board has keyboard focus and the shared unfocused pane style otherwise. When a title count pill is displayed, it SHALL use the same blue styling in either focus state. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
 
 #### Scenario: Browse an open decision
 

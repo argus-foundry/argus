@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -1348,10 +1349,18 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 			p.drawBoardRegion(screen, p.agentX, y+rosterH, w, planH, p.focus.State() == FocusAgent)
 			return
 		}
-		p.plan.SetTitle(" Plan ")
+		const title = " Plan "
+		p.plan.SetTitle(title)
 		p.plan.SetRect(p.agentX, y+rosterH, w, planH)
 		p.plan.SetFocused(p.focus.State() == FocusAgent)
 		p.plan.Draw(screen)
+		if count := p.board.openAttentionCount(); !p.board.unavailable && count > 0 {
+			// The plan border title starts one cell after the left corner.
+			offset := 1 + len(title)
+			pill := p.board.countPill()
+			pill.Icons = p.BoardIcons
+			drawBoardCountPill(screen, p.agentX+offset, y+rosterH, w-offset-1, strconv.Itoa(count), pill)
+		}
 	} else {
 		// Pane too short to show the plan graph — zero its rect so a stale rect
 		// from a prior (taller) frame can't catch a click/scroll over the roster

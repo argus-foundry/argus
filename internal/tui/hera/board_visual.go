@@ -31,15 +31,25 @@ func (b *boardView) countPill() widget.Pill {
 	return widget.Pill{Icons: b.icons, Under: theme.ColorBoardBG, Ink: theme.ColorBoardBadgeInk, Fill: theme.ColorInReview}
 }
 
+func drawBoardCountPill(screen tcell.Screen, x, y, width int, label string, pill widget.Pill) int {
+	pillWidth := pill.Width(label)
+	if pillWidth > width {
+		return 0
+	}
+	pill.Draw(screen, x, y, label)
+	return pillWidth
+}
+
 func (b *boardView) drawTitle(screen tcell.Screen, x, y, width int, title string, style tcell.Style) {
 	widget.DrawText(screen, x, y, width, title, style)
 	col := runewidth.StringWidth(title)
 	if count := b.openAttentionCount(); count > 0 {
 		label := strconv.Itoa(count)
-		badge := b.countPill()
-		if col+badge.Width(label) <= width {
-			badge.Draw(screen, x+col, y, label)
-			col += badge.Width(label)
+		if b.titleCountPill {
+			col += drawBoardCountPill(screen, x+col, y, width-col, label, b.countPill())
+		} else if col+len(label) <= width {
+			widget.DrawText(screen, x+col, y, width-col, label+" ", style)
+			col += len(label)
 		}
 	}
 	if count := b.deferredCount(); count > 0 {

@@ -43,6 +43,7 @@ type boardView struct {
 	phase        int
 
 	showPaletteContext bool
+	titleCountPill     bool
 }
 
 func newBoardView() *boardView { return &boardView{} }
