@@ -36,6 +36,7 @@ type Config struct {
 	Argus           ArgusConfig          `toml:"argus"`
 	Secrets         SecretsConfig        `toml:"secrets"`
 	Git             GitConfig            `toml:"git"`
+	Browser         BrowserConfig        `toml:"browser"`
 	Agents          AgentsConfig         `toml:"agents"`
 	// CacheDirs maps a TARGET environment-variable name to a subdirectory name
 	// under `~/.argus/cache/`, shared across every worktree of every task —
@@ -561,6 +562,7 @@ func DefaultConfig() Config {
 	return Config{
 		Agents:   defaultAgentsConfig(),
 		Git:      GitConfig{AgentCommitSigning: "inherit"},
+		Browser:  BrowserConfig{IdleTimeoutSeconds: 300},
 		Defaults: Defaults{Backend: "claude", PermissionMode: PermissionModeBypassActive},
 		Backends: map[string]Backend{
 			"claude": {

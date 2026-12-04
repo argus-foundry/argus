@@ -328,7 +328,9 @@ const (
 	// 69: signing-key public lookups use service-account-only authentication
 	// and carry the safe cause of a lookup failure into the helper.
 	// 70: signing lookups omit competing 1Password authentication settings.
-	SupervisorSpawnSurface = 70
+	// 71: sandboxed Claude/Codex launches receive the pinned managed Chromium
+	// runtime, per-generation policy, selective MCP overrides and browser guidance.
+	SupervisorSpawnSurface = 71
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -420,7 +422,9 @@ const (
 	// v30: live agents sign through the supervisor's memory-only signer.
 	// v31: the signer uses the corrected service-account environment shared
 	// with public-key lookups on the spawn surface.
-	SupervisorStreamSurface = 31
+	// v32: browser cleanup retains partial inspection results, freezes owned
+	// generation identities before exit/restart, and preserves scoped-stop owners.
+	SupervisorStreamSurface = 32
 )
 
 // SurfaceVersion is a supervisor's declared executed-surface identity: the pair
@@ -574,15 +578,34 @@ func CompareSupervisorSurface(reported SurfaceVersion) SurfaceSkew {
 // omission from this list is exactly the silent false-negative the surface
 // version is guarded against.
 var SupervisorSpawnPaths = []string{
-	"internal/agent/unattended.go",                                   // authoritative resident-worker launch gate
-	"internal/db/resident_hera.go",                                   // worker identity includes live standing-team membership
-	"internal/agent/agent.go",                                        // BuildCmd: argv, env, dir, cache-dir redirection
-	"internal/agent/routing.go",                                      // shared backend/account routing used by ResolveBackend
-	"internal/backendtier/choice.go",                                 // account-aware tier choice
-	"internal/agent/git_policy.go",                                   // child-only Git signing policy
-	"internal/config/git.go",                                         // Git policy schema and validation
-	"internal/gitsign/refs.go",                                       // PublicKeyRef: the agent key's public-field reference
-	"internal/agent/backends.go",                                     // backend family registry BuildCmd dispatches on
+	"internal/agent/unattended.go",             // authoritative resident-worker launch gate
+	"internal/db/resident_hera.go",             // worker identity includes live standing-team membership
+	"internal/agent/agent.go",                  // BuildCmd: argv, env, dir, cache-dir redirection
+	"internal/agent/routing.go",                // shared backend/account routing used by ResolveBackend
+	"internal/backendtier/choice.go",           // account-aware tier choice
+	"internal/agent/git_policy.go",             // child-only Git signing policy
+	"internal/config/git.go",                   // Git policy schema and validation
+	"internal/gitsign/refs.go",                 // PublicKeyRef: the agent key's public-field reference
+	"internal/agent/backends.go",               // backend family registry BuildCmd dispatches on
+	"internal/agent/browser_mcp.go",            // effective MCP inventory and process-scoped delivery
+	"internal/agent/browser_command.go",        // static backend command validation
+	"internal/agent/browser_codex_versions.go", // enabled plugin version selection
+	"internal/agent/browser_launcher.go",       // exact owned/attached launcher classification
+	"internal/config/browser.go",               // finite managed-browser timeout validation
+	"internal/browserruntime/runtime.go",       // per-generation policy and immutable cache
+	"internal/browserruntime/assets.go",        // source-addressed runtime materialization
+	"internal/browserruntime/command.go",       // pinned runtime command and explicit installation
+	"internal/browserruntime/executable.go",    // exact bundled executable selection
+	"internal/browserruntime/assets/cli.mjs",
+	"internal/browserruntime/assets/lifecycle.mjs",
+	"internal/browserruntime/assets/mcp.mjs",
+	"internal/browserruntime/assets/owner.mjs",
+	"internal/browserruntime/assets/policy.mjs",
+	"internal/browserruntime/assets/runner.mjs",
+	"internal/browserruntime/assets/telemetry.mjs",
+	"internal/browserruntime/assets/package.json",
+	"internal/browserruntime/assets/package-lock.json",
+	"internal/routing/builtin/argus-browser.md",                      // completion/headed/direct automation guidance
 	"internal/agent/codextrust.go",                                   // process-scoped Codex worktree trust flag
 	"internal/config/agenttrust.go",                                  // shared trust switch/default used by launches
 	"internal/mcplimits/limits.go",                                   // shared inbox cap and derived MCP client deadline
@@ -643,7 +666,14 @@ var SupervisorSpawnPaths = []string{
 // ambiguous file as STREAM is the safe direction.
 var SupervisorStreamPaths = []string{
 	"internal/agent/browsercleanup.go",        // detached browser cleanup on full stop
+	"internal/agent/browserowner.go",          // generation ownership across exit, scoped stop and removal
 	"internal/browserproc/browser.go",         // ownership inspection and verified browser signals
+	"internal/browserproc/managed.go",         // immutable ownership record corroboration
+	"internal/browserproc/inspect.go",         // direct OS identity inspection and safe diagnostics
+	"internal/browserproc/ownedclose.go",      // identity-checked runtime fallback signals
+	"internal/browserproc/status_darwin.go",   // sandbox-compatible process status on macOS
+	"internal/browserproc/paths_darwin.go",    // pinned buffers for macOS ownership path inspection
+	"internal/browserproc/status_other.go",    // process status on other supported systems
 	"internal/daemon/bounce.go",               // supervisor shutdown liveness snapshot writer
 	"internal/daemon/types.go",                // resume-only launch constraint and typed refusal
 	"internal/agent/bridge.go",                // per-launch bridge identity read through SessionStatus
@@ -687,8 +717,8 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "63892ffdeeed3ced4a855f5461a3782b31bab7d81d62fb894f98ad498831b1aa"
-	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
+	SpawnSurfaceDigest  = "4643fa5b54a25e06ef13737ed6c75bc072ce9cebfabbc9aa840473ce43dd42a2"
+	StreamSurfaceDigest = "c541b8204f3b5f2592bd72a8dfbc6b6150f3914415d57dd687613c353e5c92cc"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

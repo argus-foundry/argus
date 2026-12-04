@@ -12,6 +12,9 @@ import (
 // Set once before any test or t.Parallel: fixture commits must never read the
 // developer's signing config. Policy tests install their own synthetic config.
 func runAgentTests(m *testing.M) int {
+	// Remove inherited overrides before installing this package's deliberate
+	// fixture-only Git baseline.
+	testenv.Scrub()
 	for name, value := range map[string]string{
 		"GIT_CONFIG_GLOBAL":   os.DevNull,
 		"GIT_CONFIG_NOSYSTEM": "1",
@@ -21,9 +24,6 @@ func runAgentTests(m *testing.M) int {
 			panic(err)
 		}
 	}
-	// Agent/host variables (CODEX_HOME, ARGUS_*, CLAUDE_*) are scrubbed by the
-	// shared denylist; individual account tests set their own explicit homes.
-	testenv.Scrub()
 	for _, name := range []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG"} {
 		if err := os.Unsetenv(name); err != nil {
 			panic(err)

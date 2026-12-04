@@ -3,6 +3,8 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -114,6 +116,32 @@ func TestSupervisorSurfacePathsWellFormed(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err != nil {
 				t.Errorf("declared %s-surface path %s does not exist: %v", tc.set, p, err)
 			}
+		}
+	}
+}
+
+// New browser implementation files must participate in deployed-version checks;
+// otherwise a stale supervisor could report compatibility after a policy change.
+func TestBrowserSurfaceManifests(t *testing.T) {
+	for _, tc := range []struct {
+		dir, suffix string
+		paths       []string
+	}{
+		{"internal/browserruntime", ".go", SupervisorSpawnPaths},
+		{"internal/browserruntime/assets", ".mjs", SupervisorSpawnPaths},
+		{"internal/browserproc", ".go", SupervisorStreamPaths},
+	} {
+		entries, err := os.ReadDir(filepath.Join(repoRoot(t), tc.dir))
+		testutil.NoError(t, err)
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, tc.suffix) || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".test.mjs") {
+				continue
+			}
+			path := tc.dir + "/" + name
+			t.Run(path, func(t *testing.T) {
+				testutil.Equal(t, slices.Contains(tc.paths, path), true)
+			})
 		}
 	}
 }

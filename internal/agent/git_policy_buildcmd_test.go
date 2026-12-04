@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,6 +115,14 @@ func TestArgusExecutable_Absolute(t *testing.T) {
 // configured) and produce exactly the env they did without one.
 func TestBuildCmd_NonAgentKeyPoliciesUnchanged(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	// This test checks what BuildCmd adds, not the signing policy inherited
+	// from the agent running the test suite.
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") || name == "GIT_CONFIG_COUNT" {
+			t.Setenv(name, "")
+		}
+	}
 	pub, priv := testAgentSigningKey(t)
 	for _, policy := range []string{"", config.GitSigningInherit, config.GitSigningUnsigned} {
 		t.Run("policy="+policy, func(t *testing.T) {

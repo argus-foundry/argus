@@ -1,0 +1,13 @@
+# Managed browser invariants
+
+- **Finalize the policy's sandbox flag from the actual outer wrapper, before starting the agent.** A nonresident sandbox-profile failure can fall back to an unsandboxed agent; carrying the intended sandbox flag would incorrectly disable Chromium's own sandbox.
+- **Generation policies and owner records live under `~/.argus/cache/browser-jobs` so the existing sandbox cache grant covers writes.** Do not prune live generation directories or infer ownership from that shared cache path alone.
+- **Claude's default account reads `~/.claude.json`, but an explicitly set `CLAUDE_CONFIG_DIR` reads its own `.claude.json`, even when the directory equals `~/.claude`.** Directory equality cannot recover whether the environment override was explicit.
+- **Plugin `.mcp.json` may be a direct alias map while project `.mcp.json` wraps entries in `mcpServers`.** Ignoring the direct-map form misses the official Playwright plugin without a parse error.
+- **Codex plugin discovery must apply `_default.enabled` and select only its active cached version before reading manifests.** Codex 0.173 selects `local` first, otherwise semantic-version order with lexical fallback; stale or disabled plugin files cannot establish an effective browser conflict.
+- **Decode static shell quoting before checking backend configuration flags; reject dynamic shell syntax.** Comparing whitespace tokens misses quoted or escaped overrides that the shell passes as ordinary flags.
+- **Validate every cache-directory component below the canonical trusted data root, even when the runtime leaf exists.** System root aliases are legitimate, but a symlink below the Argus data directory must not redirect materialization.
+- **`claude mcp list` does not exercise session plugin loading.** The isolated CLI probe validates exact namespaced policy matching; plugin discovery and namespace construction require separate fixture/source verification, not an empty inventory claim.
+- **Browser teardown must settle before reporting an operation as idle.** Cancelled SDK requests can suppress responses, so response counting does not establish that the underlying browser operation unwound.
+- **A supplied MCP context is externally owned from Playwright MCP's perspective.** The adapter must explicitly close/reset it on `browser_close`, and use `browser.isolated: false` for the context-getter API while supplying its own fresh isolated context.
+- **Runtime telemetry only accepts enumerated fields and error classes.** Raw Playwright errors can contain URLs or headers; log the task, engine, revision and failure class rather than upstream messages or stack traces.

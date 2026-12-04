@@ -449,10 +449,31 @@ func TestSupLateExit(t *testing.T) {
 		t.Fatal("outgoing supervisor exit was not delivered")
 	}
 
+	// The exit receipt is published before the supervisor retires its slot.
+	// Keep the daemon relay delayed, but wait for that independent retirement
+	// before starting the replacement whose state the late relay must preserve.
+	retired := time.NewTicker(10 * time.Millisecond)
+	defer retired.Stop()
+	retireDeadline := time.NewTimer(3 * time.Second)
+	defer retireDeadline.Stop()
+	for err := sc.CheckReclaimSessionRetired(task.ID); err != nil; err = sc.CheckReclaimSessionRetired(task.ID) {
+		if !errors.Is(err, agent.ErrSessionStarting) {
+			t.Fatalf("checking outgoing session retirement: %v", err)
+		}
+		select {
+		case <-retired.C:
+		case <-retireDeadline.C:
+			t.Fatal("supervisor did not retire the outgoing session slot")
+		}
+	}
+
 	unlock, err := database.LockSessionMutation(t.Context(), task.ID)
 	testutil.NoError(t, err)
 	next, attached, err := sc.StartOrReattach(task, database.Config(), 24, 80, false)
-	testutil.NoError(t, err)
+	if err != nil {
+		unlock()
+		t.Fatalf("starting replacement session: %v", err)
+	}
 	testutil.False(t, attached)
 	testutil.True(t, next.PID() != oldPID)
 	testutil.NoError(t, database.RecordResumedSession(task.ID, next.PID(), "", ""))

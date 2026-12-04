@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/uxlog"
+	"github.com/shirou/gopsutil/v4/process"
 )
 
 // Process is a captured browser identity. Root distinguishes browser leaders
@@ -27,7 +28,37 @@ type Process struct {
 	PID, PPID, PGID        int
 	Command, CWD, Worktree string
 	Root                   bool
+	Started                int64 // OS process creation time; zero cannot authorize a signal
+	RecordPath             string
+	Record                 string // exact managed ownership record captured for this generation
 }
+
+var processStarted = func(pid int) (int64, error) {
+	if strings.HasSuffix(os.Args[0], ".test") {
+		return 0, errors.New("browser process inspection disabled in tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	p, err := process.NewProcessWithContext(ctx, int32(pid)) //nolint:gosec // OS PID originated in ps.
+	if err != nil {
+		return 0, err
+	}
+	return p.CreateTimeWithContext(ctx)
+}
+
+// PartialInspectionError means process enumeration succeeded, but these
+// candidates could not be inspected. Returned processes remain verified.
+// Other scan errors invalidate the entire result.
+type PartialInspectionError struct {
+	PIDs   []int
+	causes []error
+}
+
+func (e *PartialInspectionError) Error() string {
+	return fmt.Sprintf("browser inspection incomplete: %d candidates unavailable", len(e.PIDs))
+}
+
+func (e *PartialInspectionError) Unwrap() []error { return e.causes }
 
 var output = func(name string, args ...string) ([]byte, error) {
 	// Lifecycle tests must never inspect or signal real user browsers.
@@ -82,7 +113,7 @@ func executable(cmd string) string {
 	}
 	// ps flattens argv; accept spaces only inside a recognized app bundle
 	// path, never a command that merely mentions a Chrome executable.
-	for _, app := range []string{"/Google Chrome.app/", "/Chromium.app/"} {
+	for _, app := range []string{"/Google Chrome.app/", "/Google Chrome for Testing.app/", "/Chromium.app/"} {
 		if i := strings.Index(exe, app); i >= 0 && filepath.IsAbs(exe) && !strings.ContainsAny(exe[:i], " \t\n") {
 			return exe
 		}
@@ -91,13 +122,24 @@ func executable(cmd string) string {
 }
 func browserExe(cmd string) bool {
 	switch filepath.Base(executable(cmd)) {
-	case "Google Chrome", "Chromium", "chrome", "chromium", "chromium-browser", "chrome-headless-shell":
+	case "Google Chrome", "Google Chrome for Testing", "Chromium", "chrome", "chromium", "chromium-browser", "chrome-headless-shell":
 		return true
 	}
 	return false
 }
 func helperExe(cmd string) bool {
-	return browserExe(cmd) || strings.HasPrefix(filepath.Base(executable(cmd)), "Google Chrome Helper") || strings.HasPrefix(filepath.Base(executable(cmd)), "Chromium Helper")
+	if browserExe(cmd) {
+		return true
+	}
+	name := filepath.Base(executable(cmd))
+	for _, base := range []string{"Google Chrome Helper", "Google Chrome for Testing Helper", "Chromium Helper"} {
+		for _, suffix := range []string{"", " (Renderer)", " (GPU)", " (Alerts)", " (Aperitif)", " (Aperitif Alerts)", " (Aperitif Renderer)"} {
+			if name == base+suffix {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func identify(p Process, root string) Process {
@@ -184,17 +226,28 @@ func Scan(root string) ([]Process, error) {
 	}
 	groups := map[int]Process{}
 	var found []Process
+	partial := &PartialInspectionError{}
+	skip := func(p Process, err error) {
+		log("candidate inspection unavailable", p, nil)
+		partial.PIDs = append(partial.PIDs, p.PID)
+		partial.causes = append(partial.causes, err)
+	}
 	for _, p := range all {
 		if !browserExe(p.Command) || strings.Contains(p.Command, " --type=") || !strings.Contains(p.Command, " --remote-debugging-pipe") {
 			continue
 		}
 		p.CWD, err = cwd(p.PID)
 		if err != nil {
-			log("cwd unavailable", p, err)
-			return nil, fmt.Errorf("browser pid %d cwd: %w", p.PID, err)
+			skip(p, err)
+			continue
 		}
 		p = identify(p, root)
 		if p.Root {
+			p.Started, err = processStarted(p.PID)
+			if err != nil || p.Started <= 0 {
+				skip(p, errors.New("start identity unavailable"))
+				continue
+			}
 			found = append(found, p)
 			if p.PGID == p.PID {
 				groups[p.PGID] = p
@@ -207,11 +260,23 @@ func Scan(root string) ([]Process, error) {
 			continue
 		}
 		p.CWD, err = cwd(p.PID)
-		if err != nil || p.CWD != leader.CWD {
+		if err != nil {
+			skip(p, err)
+			continue
+		}
+		if p.CWD != leader.CWD {
 			continue
 		}
 		p.Worktree = leader.Worktree
+		p.Started, err = processStarted(p.PID)
+		if err != nil || p.Started <= 0 {
+			skip(p, errors.New("start identity unavailable"))
+			continue
+		}
 		found = append(found, p)
+	}
+	if len(partial.PIDs) > 0 {
+		return found, partial
 	}
 	return found, nil
 }
@@ -220,8 +285,12 @@ func Scan(root string) ([]Process, error) {
 func Capture(worktree, root string) []Process {
 	procs, err := Scan(root)
 	if err != nil {
-		log("scan unavailable", Process{Worktree: worktree}, err)
-		return nil
+		var partial *PartialInspectionError
+		if !errors.As(err, &partial) {
+			log("scan unavailable", Process{Worktree: worktree}, err)
+			return nil
+		}
+		log("scan incomplete", Process{Worktree: worktree}, err)
 	}
 	var found []Process
 	for _, p := range procs {
@@ -236,6 +305,21 @@ func Capture(worktree, root string) []Process {
 type Options struct {
 	Cancel  <-chan struct{}
 	Proceed func() bool
+	Inspect func(int) (Process, error) // optional direct OS reader for sandboxed helper
+}
+
+func inspectProcess(pid int) (Process, error) {
+	b, err := output("ps", "-ww", "-p", strconv.Itoa(pid), "-o", "pid=,ppid=,pgid=,command=")
+	live, ok := parse(strings.TrimSpace(string(b)))
+	if err != nil || !ok {
+		return Process{}, errors.New("process unavailable")
+	}
+	live.CWD, err = cwd(pid)
+	if err != nil {
+		return Process{}, err
+	}
+	live.Started, err = processStarted(pid)
+	return live, err
 }
 
 // Stop signals only captured identities, independently of the agent's group.
@@ -243,6 +327,10 @@ type Options struct {
 func Stop(procs []Process, o Options) {
 	if len(procs) == 0 {
 		return
+	}
+	inspect := o.Inspect
+	if inspect == nil {
+		inspect = inspectProcess
 	}
 	proceed := func() bool {
 		select {
@@ -261,14 +349,23 @@ func Stop(procs []Process, o Options) {
 			if !proceed() {
 				return
 			}
-			b, err := output("ps", "-ww", "-p", strconv.Itoa(p.PID), "-o", "pid=,ppid=,pgid=,command=")
-			live, ok := parse(strings.TrimSpace(string(b)))
-			if err != nil || !ok || live.PID != p.PID || live.PGID != p.PGID || live.Command != p.Command {
+			live, err := inspect(p.PID)
+			if err != nil || p.Started <= 0 || live.Started != p.Started {
+				log("skip changed or unavailable start identity", p, nil)
+				continue
+			}
+			if p.RecordPath != "" {
+				b, err := readOwnershipRecord(p.RecordPath)
+				if err != nil || string(b) != p.Record {
+					log("skip changed or unavailable generation", p, nil)
+					continue
+				}
+			}
+			if live.PID != p.PID || live.PGID != p.PGID || live.Command != p.Command {
 				log("skip changed or unavailable argv", p, err)
 				continue
 			}
-			live.CWD, err = cwd(p.PID)
-			if err != nil || live.CWD != p.CWD {
+			if live.CWD != p.CWD {
 				log("skip changed or unavailable cwd", p, err)
 				continue
 			}

@@ -39,6 +39,21 @@ func TestScrub_NoopWhenClean(t *testing.T) {
 	testutil.Equal(t, len(Scrub()), 0)
 }
 
+func TestScrub_RemovesInheritedGitConfig(t *testing.T) {
+	names := []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_19", "GIT_CONFIG_VALUE_19", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}
+	for _, name := range names {
+		t.Setenv(name, "fixture")
+	}
+	t.Setenv("GIT_TRACE", "fixture-trace")
+	removed := Scrub()
+	for _, name := range names {
+		testutil.Equal(t, slices.Contains(removed, name), true)
+		_, exists := os.LookupEnv(name)
+		testutil.Equal(t, exists, false)
+	}
+	testutil.Equal(t, os.Getenv("GIT_TRACE"), "fixture-trace")
+}
+
 func TestNames_CoversWorkerEnvironment(t *testing.T) {
 	names := Names()
 	for _, want := range []string{

@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/argus-foundry/argus/internal/backendkind"
+	"github.com/argus-foundry/argus/internal/browserruntime"
 	"github.com/argus-foundry/argus/internal/claudeenv"
 	"github.com/argus-foundry/argus/internal/claudesession"
 	"github.com/argus-foundry/argus/internal/codexctx"
@@ -989,6 +990,11 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 			cmdStr = strings.Replace(backend.Command, first, first+" "+fam.LaunchFlag, 1)
 		}
 	}
+	browserPlan, browserPolicyPath, browserFlag, err := prepareManagedBrowser(task, cfg, fam, backend.Command)
+	if err != nil {
+		uxlog.Log("[browser] policy unavailable task=%s family=%s", task.ID, fam.Kind)
+		return nil, nil, err
+	}
 	mcpFlag := ""
 	if cfg.MCPPort > 0 && fam.MCPFlag != nil {
 		mcpURL := fmt.Sprintf("http://localhost:%d/mcp", cfg.MCPPort)
@@ -1010,6 +1016,7 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	} else if task.IsResident() {
 		retireResidentMCPToken()
 	}
+	mcpFlag += browserFlag
 	cmdStr += mcpFlag
 	// Families without a per-launch MCP flag read Argus's registration (and,
 	// for SkillsGlobal, the skills dir — needed even with MCP off) from global
@@ -1102,12 +1109,13 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 		us := readResidentUserSettings(task, cfg, residentArgusWrap)
 		ask, deny := ResidentOutwardTiers(cfg)
 		policy := ResidentPolicy{
-			Allow:       config.ExpandResidentConnectorRules(cfg.Resident.AllowTools),
-			Ask:         config.ExpandResidentConnectorRules(mergeRules(ask, us.Ask)),
-			Deny:        config.ExpandResidentConnectorRules(mergeRules(deny, us.Deny)),
-			HookCommand: residentStopHookCommand(),
-			Effort:      us.Effort,
-			Sandbox:     us.Sandbox,
+			BrowserDenied: browserPlan.Aliases,
+			Allow:         config.ExpandResidentConnectorRules(cfg.Resident.AllowTools),
+			Ask:           config.ExpandResidentConnectorRules(mergeRules(ask, us.Ask)),
+			Deny:          config.ExpandResidentConnectorRules(mergeRules(deny, us.Deny)),
+			HookCommand:   residentStopHookCommand(),
+			Effort:        us.Effort,
+			Sandbox:       us.Sandbox,
 		}
 		if resolvedModel == "" && !hasModelFlag(backend.Command) {
 			policy.Model = us.Model
@@ -1646,7 +1654,7 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	// after every other environment source so none can forge or replace it.
 	filtered := cmd.Env[:0]
 	for _, entry := range cmd.Env {
-		if name, _, _ := strings.Cut(entry, "="); name != "ARGUS_SANDBOXED" && name != ResidentEnvMarker {
+		if name, _, _ := strings.Cut(entry, "="); name != "ARGUS_SANDBOXED" && name != ResidentEnvMarker && name != browserruntime.PolicyEnv && name != "ARGUS_BROWSER_HELPER" {
 			filtered = append(filtered, entry)
 		}
 	}
@@ -1656,6 +1664,13 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	}
 	if sandboxCleanup != nil {
 		cmd.Env = append(cmd.Env, "ARGUS_SANDBOXED=1")
+	}
+	if browserPolicyPath != "" {
+		if err := browserruntime.SetSandboxed(browserPolicyPath, sandboxCleanup != nil); err != nil {
+			return nil, nil, fmt.Errorf("managed browser policy finalization failed: %w", err)
+		}
+		cmd.Env = append(cmd.Env, browserruntime.PolicyEnv+"="+browserPolicyPath)
+		uxlog.Log("[browser] policy ready task=%s family=%s local_aliases=%d plugin_sources=%d", task.ID, fam.Kind, len(browserPlan.Aliases), len(browserPlan.Plugins))
 	}
 	uxlog.Log("[sandbox] task %q: wrapped=%t", task.ID, sandboxCleanup != nil)
 	committed = true

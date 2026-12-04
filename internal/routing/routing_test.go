@@ -17,6 +17,14 @@ func TestBuiltinContent_ContainsBothSnippets(t *testing.T) {
 	testutil.Contains(t, s, "## Argus task self-management (argus sandboxes)")
 }
 
+func TestBuiltinContent_ManagedBrowserRouting(t *testing.T) {
+	content, err := BuiltinContent()
+	testutil.NoError(t, err)
+	for _, required := range []string{"ARGUS_BROWSER_POLICY_FILE", "argus_browser", "browser_job_finish", "browser_job_renew", "argus browser run", "finally", "personal Chrome", "headless", "user explicitly requests"} {
+		t.Run(required, func(t *testing.T) { testutil.Contains(t, string(content), required) })
+	}
+}
+
 func TestBuiltinContent_ContainsCodeReviewSection(t *testing.T) {
 	content, err := BuiltinContent()
 	testutil.NoError(t, err)

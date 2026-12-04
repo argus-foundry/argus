@@ -1,4 +1,4 @@
-.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed mac-build mac-test mac-run mac-app
+.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test browser-runtime-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed mac-build mac-test mac-run mac-app
 
 build:
 	go build ./...
@@ -56,7 +56,7 @@ install-signed:
 # Note: `vuln` is `continue-on-error` in CI (advisory only — stdlib CVEs
 # need a Go bump), but is fatal here so local runs surface them early.
 # A red `make pre-pr` whose ONLY failure is `vuln` will still pass CI.
-pre-pr: build vet fmt-check lint-pr vuln test-cover-gate workspace-test
+pre-pr: build vet fmt-check lint-pr vuln test-cover-gate workspace-test browser-runtime-test
 	@echo "✓ pre-pr checks passed — safe to open/update the PR"
 
 vet:
@@ -106,6 +106,11 @@ test:
 
 workspace-test:
 	npm test --prefix web-workspace
+
+# Fake-browser/transport tests need no browser download or live daemon.
+browser-runtime-test:
+	npm ci --prefix internal/browserruntime/assets --ignore-scripts --no-audit --no-fund
+	npm test --prefix internal/browserruntime/assets
 
 test-watch:
 	@command -v gotestsum >/dev/null 2>&1 || { echo "Install gotestsum: go install gotest.tools/gotestsum@latest"; exit 1; }

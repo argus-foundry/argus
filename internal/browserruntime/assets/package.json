@@ -1,0 +1,20 @@
+{
+  "name": "argus-browser-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@playwright/mcp": "0.0.86",
+    "playwright": "1.66.0-alpha-2026-11-18"
+  },
+  "devDependencies": {
+    "vitest": "4.1.12"
+  }
+}
