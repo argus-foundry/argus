@@ -82,6 +82,10 @@ Emit structured local launch/start/settle/close/exit and scan-skip events throug
 
 ## Risks / Trade-offs
 
+Implementation uses Go-embedded Node assets under `internal/browserruntime/assets/`. The selected tuple is MCP 0.0.86, its exact Playwright/core dependency 1.66.0-alpha-2026-11-18, MCP SDK 1.25.2 and Chromium revision 1255 (159.0.8154.6). Retaining the alpha dependency is deliberate compatibility with the installed MCP release, not a claim that it is the latest stable Playwright. Package integrities and licenses are recorded with the runtime lockfile and README.
+
+Task-local installation succeeded after source approval. The agent sandbox rejects spawning `ps`, while supported direct OS APIs can inspect an owned child without a profile change. The narrow Argus identity helper uses those APIs; it neither opens a listener nor uses private Playwright fields. Generation state resides under the existing writable `~/.argus/cache/browser-jobs` root.
+
 - CLI/plugin precedence can change → fixture and installed-version inventory checks gate release; unknown conflicting launchers are reported instead of silently bypassing policy.
 - MCP adapter API/version coupling → exact lock, public API only, fake-transport tests, and isolated smoke verification after approval.
 - Idle expiry loses transient browser state → explicit finish, visible expiry message, configurable finite timeout, and lazy reopen.
