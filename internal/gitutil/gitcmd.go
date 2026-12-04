@@ -63,6 +63,23 @@ func FetchGitStatus(taskID, worktree string, opts Options) GitStatusRefreshMsg {
 	return msg
 }
 
+// ListUntrackedFiles lists individual untracked changes even inside directories
+// represented by a single row in ordinary git status. Use NUL delimiting so
+// relative paths with spaces, newlines or non-ASCII characters stay literal.
+func ListUntrackedFiles(worktree string) ([]ChangedFile, error) {
+	out, err := runGit(worktree, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var files []ChangedFile
+	for path := range strings.SplitSeq(out, "\x00") {
+		if path != "" {
+			files = append(files, ChangedFile{Path: path, Status: "??"})
+		}
+	}
+	return files, nil
+}
+
 // findMergeBase finds the merge-base between HEAD and the upstream or default
 // branch (no requested base).
 func findMergeBase(worktree string) string {

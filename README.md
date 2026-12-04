@@ -335,7 +335,9 @@ The terminal agent view’s right pane lists changed files and, when present, a 
 
 | Key     | Action                    |
 | ------- | ------------------------- |
-| `Enter` | Open diff, expand/collapse the Artifacts folder, or open an artifact |
+| `/`     | Filter changed files by name or path (rebind with `[keybindings.filepanel] filter`) |
+| `Enter` | Keep the filter while editing; otherwise open diff, toggle the Artifacts folder, or open an artifact |
+| `Esc`   | Clear the file filter and restore the tree |
 | `s`     | Toggle split/unified diff |
 | `f`     | Reveal in Finder          |
 | `o`     | Open file (default app)   |

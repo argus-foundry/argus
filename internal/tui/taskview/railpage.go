@@ -11,13 +11,14 @@ import (
 // wrapper focused lets mouse focus and paste follow the same region routing.
 type RailPage struct {
 	*tview.Box
-	list        *TaskListView
-	content     tview.Primitive
-	terminal    tview.Primitive
-	visible     bool
-	Bound       bool
-	PaneFocused func() bool
-	OnRailFocus func()
+	list            *TaskListView
+	content         tview.Primitive
+	terminal        tview.Primitive
+	visible         bool
+	Bound           bool
+	PaneFocused     func() bool
+	PanePasteTarget func() tview.Primitive
+	OnRailFocus     func()
 	// Resident is drawn atop the rail column only while the content column is
 	// not visible (otherwise the agent view's left column already shows it).
 	Resident *widget.ResidentBox
@@ -72,6 +73,9 @@ func (p *RailPage) PasteHandler() func(string, func(tview.Primitive)) {
 		target := tview.Primitive(p.list)
 		if p.visible && p.Bound && p.PaneFocused != nil && p.PaneFocused() {
 			target = p.terminal
+			if p.PanePasteTarget != nil {
+				target = p.PanePasteTarget()
+			}
 		}
 		if handler := target.PasteHandler(); handler != nil {
 			handler(s, func(tview.Primitive) { setFocus(p) })

@@ -362,15 +362,18 @@ func TestVoiceStopRefusesCreationFinalization(t *testing.T) {
 
 func TestVoiceStopDuringSharedCreationPreservesFinalStatus(t *testing.T) {
 	srv, d := testServer(t)
-	run := agent.NewRunner(nil)
-	srv.runner = run
-	t.Cleanup(run.StopAll)
-	testutil.NoError(t, d.SetBackend("plain", config.Backend{Command: "sleep 60"}))
-	testutil.NoError(t, d.SetProject("argus", config.Project{Path: wtRepo(t), Backend: "plain"}))
+	testutil.NoError(t, d.SetProject("argus", config.Project{Path: wtRepo(t)}))
 	entered := make(chan string, 1)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	// Keep the real shared creation transaction and gate its finalization on
+	// a published session, without depending on a child PTY staying alive.
+	run := &voiceRun{Runner: agent.NewRunner(nil), afterStart: func(task *model.Task) {
+		entered <- task.ID
+		<-release
+	}}
+	srv.runner = run
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 	type result struct {
@@ -381,12 +384,6 @@ func TestVoiceStopDuringSharedCreationPreservesFinalStatus(t *testing.T) {
 	go func() {
 		task, _, err := agent.CreateAndStart(d, run, agent.CreateInput{
 			Name: "Review", Project: "argus",
-			AfterStart: func() {
-				for _, id := range run.Running() {
-					entered <- id
-				}
-				<-release
-			},
 		})
 		finished <- result{task: task, err: err}
 	}()
@@ -398,19 +395,17 @@ func TestVoiceStopDuringSharedCreationPreservesFinalStatus(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("create did not reach launch finalization")
 	}
-	sess := run.Get(id)
-	testutil.NotNil(t, sess)
+	row, err := d.Get(id)
+	testutil.NoError(t, err)
+	testutil.Equal(t, row.Status, model.StatusPending)
+	testutil.NotNil(t, run.Get(id))
 	testutil.NoError(t, srv.VoiceOperator().Stop(ctx, id))
-	select {
-	case <-sess.Done():
-	case <-ctx.Done():
-		t.Fatal("voice stop did not terminate the published session")
-	}
+	testutil.DeepEqual(t, run.stopped, []string{id})
 	releaseOnce.Do(func() { close(release) })
 	got := <-finished
 	testutil.NoError(t, got.err)
 	testutil.Equal(t, got.task.Status, model.StatusInReview)
-	row, err := d.Get(id)
+	row, err = d.Get(id)
 	testutil.NoError(t, err)
 	testutil.Equal(t, row.Status, model.StatusInReview)
 }
