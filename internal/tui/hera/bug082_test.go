@@ -153,19 +153,31 @@ func TestPanes_BUG082_ReplayPanePageKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, pane, sim := replayPathPage(t, "t-replay", tc.deadHandle)
 			t.Cleanup(sim.Fini)
-			var info string
-			p.OnInfo = func(msg string) { info = msg }
+			p.Machine().SetRegion(FocusAgent)
+			testutil.Equal(t, p.Machine().State(), FocusAgent)
+			handle := p.InputHandler()
+			for _, mod := range []struct {
+				name string
+				mask tcell.ModMask
+			}{
+				{"plain", tcell.ModNone},
+				{"shift", tcell.ModShift},
+			} {
+				t.Run(mod.name, func(t *testing.T) {
+					var notices []string
+					p.OnInfo = func(msg string) { notices = append(notices, msg) }
 
-			p.forwardKey(pane, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
-			testutil.Equal(t, pane.ScrollOffset(), 0)
-			testutil.Contains(t, info, "no scrollback recorded")
+					handle(tcell.NewEventKey(tcell.KeyPgUp, 0, mod.mask), noFocus)
+					testutil.Equal(t, pane.ScrollOffset(), 0)
+					testutil.DeepEqual(t, notices, []string{"Fullscreen agent output — no scrollback recorded"})
 
-			info = ""
-			p.forwardKey(pane, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
-			testutil.Equal(t, pane.ScrollOffset(), 0)
-			testutil.Equal(t, info, "")
-			if tc.deadHandle {
-				testutil.Equal(t, len(pane.Session().(*fakeSession).wrote), 0)
+					handle(tcell.NewEventKey(tcell.KeyPgDn, 0, mod.mask), noFocus)
+					testutil.Equal(t, pane.ScrollOffset(), 0)
+					testutil.Equal(t, len(notices), 1)
+					if tc.deadHandle {
+						testutil.Equal(t, len(pane.Session().(*fakeSession).wrote), 0)
+					}
+				})
 			}
 		})
 	}
