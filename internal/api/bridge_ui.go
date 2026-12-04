@@ -108,7 +108,7 @@ func (s *Server) handleBridgeUI(w http.ResponseWriter, r *http.Request) {
 		}
 		if role.Kind == db.HeraKindCoordinator {
 			item.Budget = cfg.Hera.CoordinatorContextBudget
-			item.BoardUnread, item.BoardSubject, err = s.db.HeraBoardUnread(role.ID)
+			item.BoardUnread, item.BoardSubject, err = s.board.HeraBoardRailUnread(role.ID)
 			if err != nil {
 				fail(err)
 				return

@@ -21,3 +21,13 @@
 - **Keep SQLite writers stopped for the one-time Takk cutover.** With Takk enabled, the daemon allows up to five minutes for migration before accepting daemon RPCs, MCP, or REST traffic. It verifies the source digest in the success-marker transaction and checks for legacy writes on later starts.
 
 - **Persist the migration's kind versions before sending the first batch.** Takk fingerprints the item and all its receipts together. An upgrade can change the current preset version, and the full item envelope must fit under Takk's 2 MiB import cap.
+
+- **The archive guard reads Takk open counts before taking the Argus write lock.** Include deferred decisions, actions, todos and Tasks. Forced archive can commit while Takk is down. Commit FYI forwarding, solo-board closure and handoff posts to the local board outbox with the lifecycle transaction, then retry through the adapter. Match forwarded FYIs by exact body suffix before resolving the source.
+
+- **Resident approval rows are authoritative.** A request posts its Takk decision before registering the grant locally. A decision commits the grant state, local Hera notice and close job before contacting Takk. Ordinary board answers, dismissals and authored edits must check the local approval projection.
+
+- **Read rail attention from the adapter cache.** Refresh external changes from Takk's event cursor on the notification tick. A matching receipt and Takk notice represent one board change, even though the notice still needs to be saved to Hera mail.
+
+- **Keep exact dismissal notes through the Argus API.** SQLite accepted NUL bytes in dismissal notes. Takk rejects them in response text, so an opaque transport marker references the original Argus note for those responses.
+
+- **Purging a solo task cascades through its legacy board ownership foreign keys.** The purge queues a Takk hide and can change the source digest. A restart verifies retained source rows by import fingerprint and keeps previously verified history whose source owner was purged.

@@ -2,13 +2,29 @@ package board
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/events"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestResponseEventClaimsRetainRecentReceiptsAtCapacity(t *testing.T) {
+	store := &takkStore{responseEvents: make(map[responseEventKey]time.Time)}
+	for n := range 4096 {
+		store.responseEvents[responseEventKey{boardID: 1, actionID: strconv.Itoa(n)}] = time.Unix(int64(n), 0)
+	}
+	testutil.True(t, store.claimResponseEvent(1, "new"))
+	testutil.False(t, store.claimResponseEvent(1, "4095"))
+	testutil.False(t, store.claimResponseEvent(1, "new"))
+	testutil.Equal(t, len(store.responseEvents), 4096)
+	_, retained := store.responseEvents[responseEventKey{boardID: 1, actionID: "0"}]
+	testutil.False(t, retained)
+	testutil.True(t, store.claimResponseEvent(2, "new"))
+}
 
 type boardEventSink func(model.Event)
 
@@ -61,7 +77,6 @@ func exerciseBoardEvents(t *testing.T, s Store, database *db.DB, roleID int64) {
 	if takk, ok := s.(*takkStore); ok {
 		testutil.NoError(t, takk.DrainNotices(t.Context()))
 		testutil.NoError(t, takk.DrainNotices(t.Context()))
-		want = append(want, payload{i.ID, roleID, 0, "notice"})
 	}
 	testutil.DeepEqual(t, got, want)
 }

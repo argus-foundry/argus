@@ -163,7 +163,7 @@ func recycleCoord(store RecycleStore, runner RecycleRunner, roleID int64, sessio
 // to seed. Listing sibling roles, their statuses, and the handoff note all
 // degrade gracefully (skipped, not failed) so a transient error in one part
 // of the seed can never block the restart.
-func BuildRecycleSeedPrompt(store RecycleStore, roleID int64, lastExchange string) (string, error) {
+func BuildRecycleSeedPrompt(store RecycleStore, roleID int64, lastExchange string, boards ...BoardReader) (string, error) {
 	role, err := store.HeraRole(roleID)
 	if err != nil {
 		return "", fmt.Errorf("build recycle seed prompt: resolve role %d: %w", roleID, err)
@@ -173,7 +173,11 @@ func BuildRecycleSeedPrompt(store RecycleStore, roleID int64, lastExchange strin
 	// Marked as Argus-injected so a second recycle with no human turn in
 	// between never quotes this seed back as the user's last message.
 	b.WriteString(lastexchange.SystemTurnPrefix)
-	b.WriteString(BoardSummary(store, role))
+	var reader any = store
+	if len(boards) > 0 {
+		reader = boards[0]
+	}
+	b.WriteString(BoardSummary(reader, role))
 	b.WriteString("You are a fresh session recycled from a prior session on this same task. ")
 	b.WriteString("Below is the current state of your orchestration and any handoff note your prior session left, followed by your ORIGINAL prompt from when this task began. ")
 	b.WriteString("The current state and handoff note supersede the original prompt — read them FIRST and act on them; no tool call is needed to obtain them.\n")

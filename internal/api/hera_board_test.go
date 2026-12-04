@@ -7,9 +7,31 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestHTTPBoardOutageKeepsTasksAvailable(t *testing.T) {
+	s, database, role, _, _ := boardRESTFixture(t)
+	store, listener := boardtest.Takk(t, database)
+	s.SetBoardStore(store)
+	item, err := store.PostHeraBoardItem(role.ID, "decision", "Test outage", "")
+	testutil.NoError(t, err)
+	listener.Close()
+	base := fmt.Sprintf("/api/hera/roles/%d/board", role.ID)
+	rr := doBoard(s, "GET", base, "")
+	testutil.Equal(t, rr.Code, 500)
+	testutil.Contains(t, rr.Body.String(), "board unavailable")
+	rr = doBoard(s, "PUT", fmt.Sprintf("%s/%d/read-state", base, item.ID),
+		fmt.Sprintf(`{"read":true,"expected_updated_at":%q}`, ts(item.UpdatedAt)))
+	testutil.Equal(t, rr.Code, 503)
+	testutil.Contains(t, rr.Body.String(), "board unavailable")
+	rr = doBoard(s, "GET", "/api/hera/board/decision-counts", "")
+	testutil.Equal(t, rr.Code, 500)
+	testutil.Contains(t, rr.Body.String(), "boards unavailable")
+	testutil.Equal(t, doBoard(s, "GET", "/api/tasks", "").Code, 200)
+}
 
 func TestHandleHeraBoard(t *testing.T) {
 	s, d := testServer(t)

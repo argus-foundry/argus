@@ -914,5 +914,8 @@ func (d *DB) createHeraTables() error {
 		d.conn.Exec(`ALTER TABLE resident_approvals ADD COLUMN ` + def) //nolint:errcheck
 	}
 	d.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_resident_approval_open ON resident_approvals(state,call_key)`) //nolint:errcheck
-	return nil
+	if _, err := d.conn.Exec(boardJobsSchema + ";\n" + boardNotesSchema); err != nil {
+		return err
+	}
+	return d.migrateResidentApprovalBoard()
 }

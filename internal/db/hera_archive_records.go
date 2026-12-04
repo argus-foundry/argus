@@ -164,12 +164,15 @@ func coordinatorForOrch(tx *sql.Tx, orchID int64) (int64, error) {
 // BoardPost is a board item queued inside a transaction.
 type BoardPost struct{ Kind, Subject, Body string }
 
-func postBoardTx(tx *sql.Tx, roleID int64, p BoardPost) (int64, error) {
+func (d *DB) postBoardTx(tx *sql.Tx, roleID int64, p BoardPost) (int64, error) {
 	p.Subject = TruncateUTF8(strings.ReplaceAll(p.Subject, "\n", " "), 240)
 	if !ValidBoardContent(p.Kind, p.Subject, p.Body) {
 		return 0, ErrHeraBoardInvalid
 	}
 	now := formatTime(time.Now())
+	if d.externalBoard.Load() {
+		return 0, enqueueBoardJob(tx, BoardJob{Op: "post", RoleID: roleID, Kind: p.Kind, Subject: p.Subject, Body: p.Body})
+	}
 	res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
 		roleID, p.Kind, p.Subject, p.Body, now, now)
 	if err != nil {
@@ -188,7 +191,7 @@ type UnarchiveUnitInput struct {
 // unarchiveTx is the shared un-archive body: role visible, task un-archived,
 // a review-parked/complete task rolled back to in_progress, terminal role
 // status reopened, the open handed_off record settled, optional board post.
-func unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived, oldPinned int, statusFrom model.Status, boardRole, boardItem int64, err error) {
+func (d *DB) unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived, oldPinned int, statusFrom model.Status, boardRole, boardItem int64, err error) {
 	if _, err = tx.Exec(`UPDATE hera_roles SET id=id WHERE id=?`, in.RoleID); err != nil {
 		return
 	}
@@ -217,7 +220,7 @@ func unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived,
 	if _, err = tx.Exec(`UPDATE hera_roles SET archived_at=NULL WHERE id=?`, in.RoleID); err != nil {
 		return
 	}
-	if oldArchived, oldPinned, err = setArchivedTx(tx, taskID, false); err != nil {
+	if oldArchived, oldPinned, err = d.setArchivedTx(tx, taskID, false); err != nil {
 		return
 	}
 	var statusStr, startedStr, endedStr string
@@ -252,7 +255,7 @@ func unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived,
 		if coord == 0 {
 			uxlog.Log("[hera] unarchive role=%d: no coordinator for the board item (skipped)", in.RoleID)
 		} else {
-			item, perr := postBoardTx(tx, coord, *in.Board)
+			item, perr := d.postBoardTx(tx, coord, *in.Board)
 			if perr != nil {
 				err = perr
 				return
@@ -275,7 +278,7 @@ func (d *DB) UnarchiveHeraUnit(in UnarchiveUnitInput) (string, error) {
 	)
 	err := d.WithTx(func(tx *sql.Tx) error {
 		var err error
-		taskID, oldArchived, oldPinned, from, boardRole, boardItem, err = unarchiveTx(tx, in)
+		taskID, oldArchived, oldPinned, from, boardRole, boardItem, err = d.unarchiveTx(tx, in)
 		return err
 	})
 	if err != nil {
@@ -358,7 +361,7 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 				return err
 			}
 			if coord != 0 {
-				item, err := postBoardTx(tx, coord, BoardPost{Kind: "fyi",
+				item, err := d.postBoardTx(tx, coord, BoardPost{Kind: "fyi",
 					Subject: "[" + name + "] handed-off PR merged",
 					Body:    "The PR for handed-off (archived) role " + name + " merged: " + prURL})
 				if err != nil {
@@ -367,7 +370,7 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 				boardRole, boardItem = coord, item
 			}
 		case HandoffClosed:
-			_, oldArchived, oldPinned, from, boardRole, boardItem, unarchiveErr = unarchiveTx(tx, UnarchiveUnitInput{
+			_, oldArchived, oldPinned, from, boardRole, boardItem, unarchiveErr = d.unarchiveTx(tx, UnarchiveUnitInput{
 				RoleID: roleID, Note: "closed unmerged",
 				Board: &BoardPost{Kind: "decision",
 					Subject: "[" + name + "] handed-off PR closed without merging",
@@ -430,7 +433,7 @@ func (d *DB) settleClosedBoardOnly(taskID, prURL string, cause error) (bool, err
 		if err != nil || coord == 0 {
 			return err
 		}
-		item, err := postBoardTx(tx, coord, BoardPost{Kind: "decision",
+		item, err := d.postBoardTx(tx, coord, BoardPost{Kind: "decision",
 			Subject: "[" + name + "] handed-off PR closed without merging",
 			Body: "The PR for handed-off role " + name + " was closed WITHOUT merging (" + prURL + "). " +
 				"Automatically reviving the role failed (" + cause.Error() + "); the role is still archived. Decide what happens to the work."})

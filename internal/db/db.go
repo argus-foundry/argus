@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/argus-foundry/argus/internal/config"
@@ -18,8 +19,9 @@ const schemaVersion = 2
 
 // DB is the SQLite-backed data store for tasks, projects, backends, and config.
 type DB struct {
-	conn *sql.DB
-	mu   sync.Mutex
+	externalBoard atomic.Bool
+	conn          *sql.DB
+	mu            sync.Mutex
 	// resultMu orders result commits through publication without holding mu in the sink.
 	resultMu sync.Mutex
 	// Disk-backed handles share this directory with other processes. Memory

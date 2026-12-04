@@ -10,19 +10,6 @@ import (
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
-type boardStore interface {
-	PostHeraBoardItem(int64, string, string, string, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
-	UpdateHeraBoardItem(int64, int64, string, string, string, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
-	ResolveHeraBoardItem(int64, int64, string, string) error
-	ListHeraBoardItems(int64, bool) ([]*db.HeraBoardItem, error)
-}
-
-type taskBoardStore interface {
-	HeraTaskBoard(string) (*db.HeraBinding, error)
-	HeraTaskBoardInbox(string) (*db.HeraBinding, error)
-	PostHeraTaskBoardItem(string, string, string, string, db.HeraBoardMetadataPatch, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
-}
-
 func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox, posting bool) (*callerRoleResult, error) {
 	if scope != "" && (scope != "task" || orchestrator != "") {
 		return nil, fmt.Errorf("scope must be task and cannot be combined with orchestrator")
@@ -33,8 +20,8 @@ func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox, post
 			return caller, err
 		}
 	}
-	store, ok := s.heraStore.(taskBoardStore)
-	if !ok {
+	store := s.board
+	if store == nil {
 		return nil, errHeraUnbound
 	}
 	task, err := s.resolveTask("", cwd)
@@ -66,12 +53,6 @@ func (s *Server) resolveBoardCaller(cwd, orchestrator, scope string, inbox, post
 
 func (s *Server) resolveBoardInbox(cwd, orchestrator, scope string) (*callerRoleResult, error) {
 	return s.resolveBoardCaller(cwd, orchestrator, scope, true, false)
-}
-
-type boardMetadataStore interface {
-	PostHeraBoardItemWithMetadata(int64, string, string, string, db.HeraBoardMetadataPatch, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
-	UpdateHeraBoardItemWithMetadata(int64, int64, string, string, string, db.HeraBoardMetadataPatch, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
-	ResolveHeraBoardWorkItem(int64, int64, string, string) error
 }
 
 const boardKindGuidance = " Use decision for a choice Aaron needs to make now, fyi for information, action for a step only Aaron can perform (blocking true when stuck now, false for later), todo for an Aaron-owned follow-up or choice to revisit, and task for work owned by the team or the standalone task at any stage. Tasks stay quiet even when blocked on Aaron. Post a separate action or decision when he needs to act. Board todos are separate from Things 3 todo_* tools. Actions and todos accept trigger text and trigger_pending. A supplied trigger defaults pending on post; coordinators verify the condition and explicitly set trigger_pending=false. Aaron can defer or restore a decision, FYI, action or todo. Resolve actions as done and todos or tasks as done or dropped. Aaron can select Start it for an open todo. When he does, check the todo and existing work, then carry out the approved work. A dropped Task requires a nonblank note. Omitted outcome defaults to done."
@@ -168,8 +149,8 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		// worker/freelance caller and relay via hera_send; reword both together.
 		return toolError(id, "board tools require a coordinator binding; report to your coordinator")
 	}
-	store, ok := s.heraStore.(boardStore)
-	if !ok {
+	store := s.board
+	if store == nil {
 		return toolError(id, "board store unavailable")
 	}
 	if verb == "list" && p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" && p.Kind != db.HeraBoardKindTask {
@@ -177,6 +158,9 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	}
 	if caller.role == nil && verb != "post" {
 		if verb == "list" {
+			if _, err := store.HeraBoardOpenCounts(); err != nil {
+				return toolError(id, err.Error())
+			}
 			return toolResult(id, "[]")
 		}
 		return toolError(id, db.ErrHeraBoardNotFound.Error())
@@ -225,10 +209,6 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	var result any
 	patch := db.HeraBoardMetadataPatch{Blocking: p.Blocking, Trigger: p.Trigger, TriggerPending: p.TriggerPending, Command: p.Command, Task: task}
 	metadata := p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil || task != nil || p.Kind == "action" || p.Kind == "todo"
-	workStore, workOK := s.heraStore.(boardMetadataStore)
-	if metadata && (verb == "post" || verb == "update") && !workOK {
-		return toolError(id, "board metadata store unavailable")
-	}
 	var roleID int64
 	if caller.role != nil {
 		roleID = caller.role.ID
@@ -237,27 +217,24 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	case "post":
 		if caller.role == nil {
 			var item *db.HeraBoardItem
-			item, err = s.heraStore.(taskBoardStore).PostHeraTaskBoardItem(caller.task.ID, p.Kind, p.Subject, p.Body, patch, structure...)
+			item, err = store.PostHeraTaskBoardItem(caller.task.ID, p.Kind, p.Subject, p.Body, patch, structure...)
 			if err == nil {
 				roleID, result = item.RoleID, item
 			}
 		} else if metadata {
-			result, err = workStore.PostHeraBoardItemWithMetadata(roleID, p.Kind, p.Subject, p.Body, patch, structure...)
+			result, err = store.PostHeraBoardItemWithMetadata(roleID, p.Kind, p.Subject, p.Body, patch, structure...)
 		} else {
 			result, err = store.PostHeraBoardItem(roleID, p.Kind, p.Subject, p.Body, structure...)
 		}
 	case "update":
 		if metadata {
-			result, err = workStore.UpdateHeraBoardItemWithMetadata(caller.role.ID, p.ID, p.Kind, p.Subject, p.Body, patch, structure...)
+			result, err = store.UpdateHeraBoardItemWithMetadata(caller.role.ID, p.ID, p.Kind, p.Subject, p.Body, patch, structure...)
 		} else {
 			result, err = store.UpdateHeraBoardItem(caller.role.ID, p.ID, p.Kind, p.Subject, p.Body, structure...)
 		}
 	case "resolve":
 		if p.Outcome != "" {
-			if !workOK {
-				return toolError(id, "board completion store unavailable")
-			}
-			err = workStore.ResolveHeraBoardWorkItem(caller.role.ID, p.ID, p.Outcome, p.Note)
+			err = store.ResolveHeraBoardWorkItem(caller.role.ID, p.ID, p.Outcome, p.Note)
 		} else {
 			err = store.ResolveHeraBoardItem(caller.role.ID, p.ID, "agent", p.Note)
 		}

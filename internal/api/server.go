@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/bridge"
 	"github.com/argus-foundry/argus/internal/clipboard"
 	"github.com/argus-foundry/argus/internal/config"
@@ -46,6 +47,7 @@ type TaskCreator func(name, prompt, project, backend, taskModel, sandboxOverride
 type Server struct {
 	decisions decisionStore
 	db        *db.DB
+	board     board.Store
 
 	// Archive guard seams (SetArchiveGuard): the same verdict inputs hera_archive uses.
 	archiveRunner  hera.ArchiveRunner
@@ -231,6 +233,8 @@ func (s *Server) SetArchiveGuard(r hera.ArchiveRunner, g hera.GitCheck, h hera.H
 	s.archiveRunner, s.archiveGit, s.archiveHandoff = r, g, h
 }
 
+func (s *Server) SetBoardStore(store board.Store) { s.board = store }
+
 func (s *Server) SetNotifier(n *notify.Notifier) {
 	s.notifier = n
 	if n != nil {
@@ -254,6 +258,7 @@ func New(database *db.DB, runner agent.SessionRunner, token string, creator Task
 		bridgeHub:       hub,
 		bridgeShadow:    bridge.NewShadow(hub, 0),
 		db:              database,
+		board:           board.SQLite(database),
 		runner:          runner,
 		token:           token,
 		createTask:      creator,

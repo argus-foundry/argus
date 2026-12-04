@@ -117,9 +117,12 @@ func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subj
 		}
 		return nil, db.ErrHeraBoardNotFound
 	}
-	prior, err := projectItem(roleID, wire)
+	prior, err := s.projectOwnedItem(roleID, wire)
 	if err != nil {
 		return nil, err
+	}
+	if prior.ResidentApproval {
+		return nil, db.ErrResidentApproval
 	}
 	if kind != prior.Kind && prior.StartedAt != nil {
 		return nil, db.ErrHeraBoardInvalid

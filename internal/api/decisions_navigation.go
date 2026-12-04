@@ -15,11 +15,11 @@ import (
 func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 	// Read solo owners first. A role promoted between the reads then appears
 	// on both sides of the snapshot, where it can be deduplicated by ID.
-	tasks, err := s.db.ListHeraTaskBoardOwners()
+	tasks, err := s.board.ListHeraTaskBoardOwners()
 	if err != nil {
 		return nil, err
 	}
-	m, err := heramodel.BuildModel(s.db, nil, nil, nil, nil)
+	m, err := heramodel.BuildModel(struct{ heraRosterReader }{s.db}, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +33,7 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 			rows = append(rows, heramodel.BoardCoordinator{RoleID: task.RoleID, OwnerKind: "task", TaskName: task.Name})
 		}
 	}
-	counts, err := s.db.HeraBoardOpenCounts()
+	counts, err := s.board.HeraBoardOpenCounts()
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	items, err := s.db.ListHeraBoardDecideItems(role, includeFinished)
+	items, err := s.board.ListHeraBoardDecideItems(role, includeFinished)
 	if err != nil {
 		uxlog.Log("[board] Decide read failed role=%d include_finished=%t", role, includeFinished)
 		writeErr(w, 500, "board unavailable", nil)

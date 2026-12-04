@@ -5,25 +5,29 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
 func TestBoardSurvivesRecycle(t *testing.T) {
-	d, err := db.OpenInMemory()
-	testutil.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
-	_, _, role := seedRecycleCoordinator(t, d, "board", "/wt/board", "branch", "mission")
-	i, err := d.PostHeraBoardItem(role.ID, "decision", "Choose", "body")
-	testutil.NoError(t, err)
-	prompt, err := BuildRecycleSeedPrompt(d, role.ID, "")
-	testutil.NoError(t, err)
-	testutil.Contains(t, prompt, fmt.Sprintf("#%d [decision] Choose", i.ID))
-	items, err := d.ListHeraBoardItems(role.ID, false)
-	testutil.NoError(t, err)
-	testutil.Equal(t, items[0].Read, false)
-	testutil.NoError(t, d.ResolveHeraBoardItem(role.ID, i.ID, "agent", "done"))
-	testutil.Contains(t, BoardSummary(d, role), "no open items")
+	boardtest.Each(t, func(t *testing.T, backend string) {
+		d, err := db.OpenInMemory()
+		testutil.NoError(t, err)
+		t.Cleanup(func() { _ = d.Close() })
+		store := boardtest.Open(t, d, backend)
+		_, _, role := seedRecycleCoordinator(t, d, "board", "/wt/board", "branch", "mission")
+		i, err := store.PostHeraBoardItem(role.ID, "decision", "Choose", "body")
+		testutil.NoError(t, err)
+		prompt, err := BuildRecycleSeedPrompt(d, role.ID, "", store)
+		testutil.NoError(t, err)
+		testutil.Contains(t, prompt, fmt.Sprintf("#%d [decision] Choose", i.ID))
+		items, err := store.ListHeraBoardItems(role.ID, false)
+		testutil.NoError(t, err)
+		testutil.Equal(t, items[0].Read, false)
+		testutil.NoError(t, store.ResolveHeraBoardItem(role.ID, i.ID, "agent", "done"))
+		testutil.Contains(t, BoardSummary(store, role), "no open items")
+	})
 }
 
 type failedBoardReader struct{}

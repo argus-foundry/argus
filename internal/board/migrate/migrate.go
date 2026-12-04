@@ -34,6 +34,9 @@ type Report struct {
 	Boards           []BoardCounts `json:"boards"`
 	Items            int           `json:"items"`
 	Receipts         int           `json:"receipts"`
+	Retained         int           `json:"retained,omitempty"`
+	DeletedAtSource  int           `json:"deleted_at_source,omitempty"`
+	Native           int           `json:"native,omitempty"`
 	LargestItemBytes int           `json:"largest_item_bytes,omitempty"`
 }
 
@@ -56,7 +59,7 @@ func readSource(ctx context.Context, database *db.DB) (source, error) {
 		return source{}, fmt.Errorf("read Argus board snapshot: %w", err)
 	}
 	src := source{snapshot: snapshot, receipts: make(map[int64][]db.HeraBoardFYIActionReceipt),
-		report: Report{Boards: make([]BoardCounts, 0, len(snapshot.Owners)), Items: len(snapshot.Items), Receipts: len(snapshot.Receipts)}}
+		report: Report{Boards: make([]BoardCounts, 0, len(snapshot.Owners)), Items: len(snapshot.Items), Receipts: len(snapshot.Receipts), Retained: len(snapshot.Items)}}
 	boardCounts := make(map[int64]map[string]Counts, len(snapshot.Owners))
 	for _, owner := range snapshot.Owners {
 		boardCounts[owner.RoleID] = make(map[string]Counts)
@@ -107,11 +110,15 @@ func NeedsRun(ctx context.Context, database *db.DB, target string) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	prior, err := recordedImports(marker)
+	if err != nil {
+		return false, err
+	}
 	changed := digest != marker.Digest
 	if changed {
 		uxlog.Log("[board] legacy history changed after migration, verifying it again")
 	}
-	return changed, nil
+	return changed || prior == nil, nil
 }
 
 // Run imports and verifies the history, even if a prior run completed. The
@@ -124,25 +131,37 @@ func Run(ctx context.Context, database *db.DB, conn *client.Client, target, huma
 	if err != nil {
 		return Report{}, err
 	}
+	prior, err := recordedImports(marker)
+	if err != nil {
+		return Report{}, record(ctx, database, target, Report{}, marker, nil, err)
+	}
 	src, err := readSource(ctx, database)
 	if err != nil {
-		return src.report, record(ctx, database, target, src.report, marker, err)
+		return src.report, record(ctx, database, target, src.report, marker, prior, err)
 	}
 	digest, err := src.snapshot.Digest()
 	if err != nil {
-		return src.report, record(ctx, database, target, src.report, marker, err)
+		return src.report, record(ctx, database, target, src.report, marker, prior, err)
 	}
 	if marker.Done && marker.Digest != digest {
 		marker.Done = false
 		if err := database.SetBoardMigrationStatus(ctx, target, marker); err != nil {
-			return src.report, record(ctx, database, target, src.report, marker, err)
+			return src.report, record(ctx, database, target, src.report, marker, prior, err)
 		}
 	}
-	err = src.run(ctx, database, conn, target, humanID, &marker)
+	err = src.run(ctx, database, conn, target, humanID, &marker, prior)
+	var deleted []int64
 	if err == nil {
 		marker.Digest = digest
+		prior, deleted = updatedImports(prior, src.snapshot.Items)
 	}
-	return src.report, record(ctx, database, target, src.report, marker, err)
+	err = record(ctx, database, target, src.report, marker, prior, err)
+	if err == nil {
+		for _, id := range deleted {
+			uxlog.Log("[board] migration item=%d deleted at source after import", id)
+		}
+	}
+	return src.report, err
 }
 
 // Record saves a verified result or startup error. Use an independent bounded
@@ -152,13 +171,14 @@ func Record(ctx context.Context, database *db.DB, target string, report Report, 
 	if err != nil {
 		return errors.Join(migrationErr, err)
 	}
-	return record(ctx, database, target, report, marker, migrationErr)
+	prior, err := recordedImports(marker)
+	return record(ctx, database, target, report, marker, prior, errors.Join(migrationErr, err))
 }
 
-func record(ctx context.Context, database *db.DB, target string, report Report, marker db.BoardMigrationMarker, migrationErr error) error {
+func record(ctx context.Context, database *db.DB, target string, report Report, marker db.BoardMigrationMarker, prior map[int64]importedItem, migrationErr error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	counts, err := json.Marshal(report)
+	counts, err := json.Marshal(migrationCounts{Report: report, Imported: prior, Verified: prior != nil})
 	if err != nil {
 		return errors.Join(migrationErr, err)
 	}
@@ -179,17 +199,19 @@ func record(ctx context.Context, database *db.DB, target string, report Report, 
 		return errors.Join(migrationErr, saveErr, err)
 	}
 	if marker.Done {
-		uxlog.Log("[board] migration verified boards=%d items=%d receipts=%d", len(report.Boards), report.Items, report.Receipts)
+		uxlog.Log("[board] migration verified boards=%d retained=%d deleted_at_source=%d native=%d receipts=%d", len(report.Boards), report.Retained, report.DeletedAtSource, report.Native, report.Receipts)
 	}
 	return migrationErr
 }
 
-func (src *source) run(ctx context.Context, database *db.DB, conn *client.Client, target, humanID string, marker *db.BoardMigrationMarker) error {
-	if err := checkTarget(ctx, conn, src.snapshot.Items, len(marker.Definitions) > 0); err != nil {
+func (src *source) run(ctx context.Context, database *db.DB, conn *client.Client, target, humanID string, marker *db.BoardMigrationMarker, prior map[int64]importedItem) error {
+	verification := &targetVerification{previous: prior, totals: make(map[int64]map[string]Counts), roles: make(map[int64]int64)}
+	if err := checkTarget(ctx, conn, src.snapshot.Items, len(marker.Definitions) > 0 || prior != nil, verification); err != nil {
 		return err
 	}
+	src.report.DeletedAtSource, src.report.Native = verification.deleted, verification.native
 	if len(src.snapshot.Items) == 0 {
-		return verifyCounts(ctx, conn, nil, src.report)
+		return verification.verify(ctx, conn)
 	}
 	navigation, err := boardNavigation(database)
 	if err != nil {
@@ -203,6 +225,9 @@ func (src *source) run(ctx context.Context, database *db.DB, conn *client.Client
 	boards, err := store.PrepareLegacyBoards(ctx, owners, navigation)
 	if err != nil {
 		return err
+	}
+	for role, b := range boards {
+		verification.roles[b.ID] = role
 	}
 	definitions, err := migrationDefinitions(ctx, conn, boards, marker.Definitions)
 	if err != nil {
@@ -223,10 +248,10 @@ func (src *source) run(ctx context.Context, database *db.DB, conn *client.Client
 	if err != nil {
 		return err
 	}
-	if err := importBatches(ctx, conn, items, &src.report.LargestItemBytes); err != nil {
+	if err := importBatches(ctx, conn, items, &src.report.LargestItemBytes, verification); err != nil {
 		return err
 	}
-	return verifyCounts(ctx, conn, boards, src.report)
+	return verification.verify(ctx, conn)
 }
 
 func (src source) populatedBoards(navigation []heramodel.BoardCoordinator) ([]db.LegacyBoardOwner, []heramodel.BoardCoordinator) {
@@ -321,9 +346,10 @@ func (src source) items(boards map[int64]client.Board, kinds map[string]kindDefi
 	return out, nil
 }
 
-// A partially migrated target may contain only known source IDs. Takk checks
-// each candidate's import fingerprint atomically when the batch is submitted.
-func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoardItem, resume bool) error {
+// An unverified target may contain only rows from a partial import. After
+// cutover, count previously imported source deletions and Takk-native
+// items alongside the source rows that import will verify again.
+func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoardItem, resume bool, verification *targetVerification) error {
 	expected := make(map[int64]int64, len(items))
 	for _, i := range items {
 		expected[i.ID] = i.RoleID
@@ -341,6 +367,7 @@ func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoar
 		for _, b := range page.Boards {
 			if role, ok := board.RoleForExternalKey(b.ExternalKey); ok {
 				boardRoles[b.ID] = role
+				verification.roles[b.ID] = role
 			}
 		}
 		if page.NextID == 0 {
@@ -348,6 +375,7 @@ func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoar
 		}
 		after = page.NextID
 	}
+	present := make(map[int64]bool, len(verification.previous))
 	for _, b := range counts.Boards {
 		if b.Open+b.Deferred+b.Closed == 0 {
 			continue
@@ -360,7 +388,24 @@ func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoar
 			}
 			for _, i := range page.Items {
 				role := boardRoles[i.BoardID]
-				if !resume || role == 0 || expected[i.ID] != role {
+				previous, verified := verification.previous[i.ID]
+				if verified && previous.RoleID != role {
+					return fmt.Errorf("verified item %d moved to Takk board %d", i.ID, i.BoardID)
+				}
+				if verified {
+					present[i.ID] = true
+				}
+				switch {
+				case resume && role != 0 && expected[i.ID] == role:
+					// Replay checks the original fingerprint, even if this live
+					// item has already been read, edited or answered in Takk.
+				case verified && expected[i.ID] == 0:
+					verification.deleted++
+					verification.count(i)
+				case verification.previous != nil && role != 0 && expected[i.ID] == 0:
+					verification.native++
+					verification.count(i)
+				default:
 					return fmt.Errorf("migration target already contains item %d on Takk board %d", i.ID, i.BoardID)
 				}
 			}
@@ -368,6 +413,11 @@ func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoar
 				break
 			}
 			filter.AfterID = page.NextID
+		}
+	}
+	for id := range verification.previous {
+		if !present[id] {
+			return fmt.Errorf("verified item %d is missing from Takk", id)
 		}
 	}
 	return nil
@@ -378,7 +428,7 @@ const (
 	maxImportItems = 100
 )
 
-func importBatches(ctx context.Context, conn *client.Client, items []client.ImportItem, largest *int) error {
+func importBatches(ctx context.Context, conn *client.Client, items []client.ImportItem, largest *int, verification *targetVerification) error {
 	// The client marshals {"items":[...]}, with a comma between each item.
 	const envelope = len(`{"items":[]}`)
 	start, size := 0, envelope
@@ -392,7 +442,7 @@ func importBatches(ctx context.Context, conn *client.Client, items []client.Impo
 			return fmt.Errorf("item %d and its historical receipts exceed the Takk import limit", i.ID)
 		}
 		if n-start == maxImportItems || n > start && size+1+len(raw) >= maxImportBytes {
-			if err := importBatch(ctx, conn, items[start:n]); err != nil {
+			if err := importBatch(ctx, conn, items[start:n], verification); err != nil {
 				return err
 			}
 			start, size = n, envelope
@@ -403,12 +453,12 @@ func importBatches(ctx context.Context, conn *client.Client, items []client.Impo
 		size += len(raw)
 	}
 	if start < len(items) {
-		return importBatch(ctx, conn, items[start:])
+		return importBatch(ctx, conn, items[start:], verification)
 	}
 	return nil
 }
 
-func importBatch(ctx context.Context, conn *client.Client, batch []client.ImportItem) error {
+func importBatch(ctx context.Context, conn *client.Client, batch []client.ImportItem, verification *targetVerification) error {
 	result, err := conn.ImportItems(ctx, batch)
 	if err != nil {
 		var response *client.Error
@@ -416,10 +466,10 @@ func importBatch(ctx context.Context, conn *client.Client, batch []client.Import
 			// The HTTP conflict response omits the ID. Each failed batch rolls
 			// back, so bisecting locates the item while keeping retries safe.
 			mid := len(batch) / 2
-			if err := importBatch(ctx, conn, batch[:mid]); err != nil {
+			if err := importBatch(ctx, conn, batch[:mid], verification); err != nil {
 				return err
 			}
-			return importBatch(ctx, conn, batch[mid:])
+			return importBatch(ctx, conn, batch[mid:], verification)
 		}
 		if len(batch) == 1 {
 			return fmt.Errorf("import item %d: %w", batch[0].ID, err)
@@ -433,8 +483,12 @@ func importBatch(ctx context.Context, conn *client.Client, batch []client.Import
 		i := result.Items[n]
 		want := batch[n].Item
 		want.AttentionUnread = i.AttentionUnread
-		if !sameItem(i, want) {
+		previouslyVerified := verification != nil && verification.previous[want.ID].RoleID != 0
+		if i.ID != want.ID || i.BoardID != want.BoardID || !previouslyVerified && !sameItem(i, want) {
 			return fmt.Errorf("imported Takk item %d differs from the legacy snapshot", want.ID)
+		}
+		if verification != nil {
+			verification.count(i)
 		}
 	}
 	return nil

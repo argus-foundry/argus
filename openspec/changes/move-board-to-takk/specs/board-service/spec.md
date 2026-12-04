@@ -91,6 +91,13 @@ On the first daemon start with Takk enabled, Argus SHALL import all existing boa
 - **THEN** the daemon retries the import using the recorded kind versions and writes a new success marker only while the verified source snapshot still matches
 - **AND** a changed legacy item that conflicts with its imported ID makes the board unavailable
 
+#### Scenario: Purged board history on restart
+
+- **WHEN** a standalone task is purged after its SQLite board has been verified in Takk
+- **THEN** Argus hides the Takk board and retains its items and receipts
+- **AND** the next migration run accepts the missing source rows when their previously verified Takk items still exist
+- **AND** it verifies remaining source fingerprints, imports any new legacy rows, and rejects a changed legacy row by item ID
+
 ### Requirement: Decide through Argus
 
 The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to the embedded Takk listener, so the existing decision-link flow, Tailscale access and mobile use keep working. The proxy SHALL forward only the routes the page needs, SHALL strip `Authorization` headers, and SHALL rely on Takk's scoped human session for authorization. Decide links SHALL cover the boards visible on the Hera rail and SHALL carry a return link to the Argus web app.

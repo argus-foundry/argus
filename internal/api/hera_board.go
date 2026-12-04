@@ -22,7 +22,7 @@ func (s *Server) handleHeraBoard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "board belongs to a coordinator role", nil)
 		return
 	}
-	items, err := s.db.ListHeraBoardItems(id, r.URL.Query().Get("include_resolved") == "true")
+	items, err := s.board.ListHeraBoardItems(id, r.URL.Query().Get("include_resolved") == "true")
 	if err != nil {
 		uxlog.Log("[board] REST list failed role=%d: %v", id, err)
 		writeErr(w, http.StatusInternalServerError, "board unavailable", err)

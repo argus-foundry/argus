@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/decidelaunch"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -73,7 +74,7 @@ func (a *App) confirmResidentApproval(d *db.DB, item *db.HeraBoardItem, approve 
 			if approve && readErr != nil {
 				err = readErr
 			} else {
-				err = d.DecideResidentApproval(item.ID, item.UpdatedAt, launch.Generation, approve, time.Now())
+				err = board.RecordResidentApprovalDecision(d, d.Config().Board, item.ID, item.UpdatedAt, launch.Generation, approve, time.Now())
 			}
 			uxlog.Log("[resident-approval] human decision item=%d approve=%t err=%v", item.ID, approve, err)
 			a.tapp.QueueUpdateDraw(func() {

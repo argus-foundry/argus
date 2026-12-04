@@ -1028,7 +1028,7 @@ func (s *Server) setArchive(w http.ResponseWriter, r *http.Request, archived boo
 	}
 	// A pending graduation keeps its own refusal (db.ErrGraduationPending below).
 	if pending, perr := s.db.GraduationPendingErr(id); archived && perr == nil && !pending {
-		switch out, res := hera.ArchiveTaskGuard(s.db, s.archiveRunner, s.archiveGit, s.archiveHandoff, id, body.Force, body.Reason); out {
+		switch out, res := hera.ArchiveTaskGuard(hera.ArchiveWithBoard(s.db, s.board), s.archiveRunner, s.archiveGit, s.archiveHandoff, id, body.Force, body.Reason); out {
 		case hera.GuardArchived:
 			writeJSON(w, http.StatusOK, map[string]any{"archived": true, "kind": string(res.Kind)})
 			return

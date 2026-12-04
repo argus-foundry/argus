@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
@@ -28,7 +29,6 @@ func field[T any](v fields, key string) (out T) {
 }
 
 func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
-	// TODO(move-board-to-takk 4.2): Project resident approval state from Argus.
 	i := &db.HeraBoardItem{
 		ID: wire.ID, RoleID: roleID, Kind: wire.Kind, Subject: wire.Subject, Body: wire.Body,
 		CreatedAt: wire.CreatedAt, UpdatedAt: wire.UpdatedAt, Read: wire.Read,
@@ -40,6 +40,13 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 	}
 	if wire.Terminal {
 		i.ResolvedBy = resolvedBy(wire)
+		if wire.Note == "Task archived" && i.ResolvedBy == "agent" {
+			i.ResolvedBy, i.Read = "task_archive", true
+			i.ResolutionChoice = "dropped"
+			if i.Kind == "fyi" {
+				i.ResolutionChoice = "dismissed"
+			}
+		}
 		switch wire.Kind {
 		case "action", "todo", takkTaskKind:
 			if i.ResolutionChoice == "" {
@@ -54,6 +61,17 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 		}
 	}
 	return i, nil
+}
+
+const boardNotePrefix = "[Argus dismissal note] "
+
+func (s *takkStore) projectNote(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
+	item, err := projectItem(roleID, wire)
+	if err != nil || !strings.HasPrefix(item.ResolutionNote, boardNotePrefix) {
+		return item, err
+	}
+	item.ResolutionNote, err = s.database.BoardNote(roleID, item.ID, item.ResolutionNote)
+	return item, err
 }
 
 func (s *takkStore) item(ctx context.Context, roleID, id int64) (client.Item, error) {
@@ -79,6 +97,10 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 	if b.ID == 0 {
 		return items, nil
 	}
+	approvals, err := s.database.ResidentApprovalBoardStates(roleID)
+	if err != nil {
+		return nil, err
+	}
 	filter.IncludeDeferred = true
 	for {
 		page, err := s.client.ListItems(ctx, b.ID, filter)
@@ -86,11 +108,14 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 			return nil, unavailable("list board items", err)
 		}
 		for _, wire := range page.Items {
-			i, err := projectItem(roleID, wire)
+			i, err := s.projectNote(roleID, wire)
 			if err != nil {
 				return nil, err
 			}
-			items = append(items, i)
+			projectApproval(i, approvals[i.ID])
+			if filter.IncludeClosed || !i.Resolved {
+				items = append(items, i)
+			}
 		}
 		if page.NextID == 0 {
 			break
@@ -190,6 +215,12 @@ func (s *takkStore) boardUnread(ctx context.Context, roleID int64) (int, string,
 	if err != nil {
 		return 0, "", err
 	}
+	count, subject := attentionItems(items)
+	s.cacheAttention(roleID, count, subject)
+	return count, subject, nil
+}
+
+func attentionItems(items []*db.HeraBoardItem) (int, string) {
 	var first *db.HeraBoardItem
 	count := 0
 	for _, i := range items {
@@ -202,9 +233,9 @@ func (s *takkStore) boardUnread(ctx context.Context, roleID int64) (int, string,
 		}
 	}
 	if first == nil {
-		return 0, "", nil
+		return 0, ""
 	}
-	return count, first.Subject, nil
+	return count, first.Subject
 }
 
 func unreadBefore(a, b *db.HeraBoardItem) bool {
@@ -328,7 +359,7 @@ func (s *takkStore) setAttention(roleID, id int64, expected *time.Time, read boo
 	if (before.DeferredAt == nil) != (i.DeferredAt == nil) {
 		s.emitChanges(ctx, roleID, boardChange{id, "deferred"})
 	}
-	return projectItem(roleID, i)
+	return s.projectOwnedItem(roleID, i)
 }
 
 func presetFields(kind string, prior *db.HeraBoardItem, p db.HeraBoardMetadataPatch, structure []*db.HeraBoardStructure) (fields, error) {

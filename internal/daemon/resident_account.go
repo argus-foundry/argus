@@ -410,7 +410,7 @@ func (m *residentManager) postBoard(task *model.Task, kind, subject, body string
 	}
 	// System notices repeat (every depletion episode, every move); refresh an
 	// open item with the same subject instead of stacking duplicates.
-	if _, err := m.db.PostOrRefreshHeraBoardItem(roles[0].ID, kind, subject, body); err != nil {
+	if _, err := m.board.PostOrRefreshHeraBoardItem(roles[0].ID, kind, subject, body); err != nil {
 		residentLog("[resident] board post failed: %v", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -131,36 +132,40 @@ func TestDecisionRequestValidation(t *testing.T) {
 }
 
 func TestDecisionMixedAnswers(t *testing.T) {
-	s, d, c, _, one := boardRESTFixture(t)
-	two, err := d.PostHeraBoardItem(c.ID, "decision", "Two", "Old")
-	testutil.NoError(t, err)
-	three, err := d.PostHeraBoardItem(c.ID, "decision", "Three", "Body")
-	testutil.NoError(t, err)
-	_, err = d.UpdateHeraBoardItem(c.ID, two.ID, "decision", "Two", "Changed")
-	testutil.NoError(t, err)
-	testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, three.ID, "agent", ""))
-	body, err := json.Marshal(map[string]any{"answers": []db.HeraBoardAnswer{{ItemID: one.ID, ExpectedUpdatedAt: one.UpdatedAt, Choice: "other", Note: "Answer"}, {ItemID: two.ID, ExpectedUpdatedAt: two.UpdatedAt, Choice: "other", Note: "Draft"}, {ItemID: three.ID, ExpectedUpdatedAt: three.UpdatedAt, Choice: "other", Note: "Too late"}}})
-	testutil.NoError(t, err)
-	handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes()))
-	call := func() *httptest.ResponseRecorder {
-		t.Helper()
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest("POST", fmt.Sprintf("/api/hera/roles/%d/board/answers", c.ID), strings.NewReader(string(body)))
-		r.Header.Set("Authorization", "Bearer test-token")
-		handler.ServeHTTP(w, r)
-		return w
-	}
-	w := call()
-	testutil.Equal(t, w.Code, 200)
-	var result struct{ Results []db.HeraBoardAnswerResult }
-	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-	testutil.Equal(t, result.Results[0].Outcome, "resolved")
-	testutil.Equal(t, result.Results[1].Outcome, "conflict")
-	testutil.Equal(t, result.Results[1].Item.Body, "Changed")
-	testutil.Equal(t, result.Results[2].Outcome, "already_resolved")
-	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
-	testutil.Equal(t, call().Code, 200)
-	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
+	boardtest.Each(t, func(t *testing.T, backend string) {
+		s, d, c, _, one := boardRESTFixture(t, backend)
+		two, err := s.board.PostHeraBoardItem(c.ID, "decision", "Two", "Old")
+		testutil.NoError(t, err)
+		three, err := s.board.PostHeraBoardItem(c.ID, "decision", "Three", "Body")
+		testutil.NoError(t, err)
+		_, err = s.board.UpdateHeraBoardItem(c.ID, two.ID, "decision", "Two", "Changed")
+		testutil.NoError(t, err)
+		testutil.NoError(t, s.board.ResolveHeraBoardItem(c.ID, three.ID, "agent", ""))
+		body, err := json.Marshal(map[string]any{"answers": []db.HeraBoardAnswer{{ItemID: one.ID, ExpectedUpdatedAt: one.UpdatedAt, Choice: "other", Note: "Answer"}, {ItemID: two.ID, ExpectedUpdatedAt: two.UpdatedAt, Choice: "other", Note: "Draft"}, {ItemID: three.ID, ExpectedUpdatedAt: three.UpdatedAt, Choice: "other", Note: "Too late"}}})
+		testutil.NoError(t, err)
+		handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes()))
+		call := func() *httptest.ResponseRecorder {
+			t.Helper()
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", fmt.Sprintf("/api/hera/roles/%d/board/answers", c.ID), strings.NewReader(string(body)))
+			r.Header.Set("Authorization", "Bearer test-token")
+			handler.ServeHTTP(w, r)
+			return w
+		}
+		w := call()
+		testutil.Equal(t, w.Code, 200)
+		var result struct{ Results []db.HeraBoardAnswerResult }
+		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		testutil.Equal(t, result.Results[0].Outcome, "resolved")
+		testutil.Equal(t, result.Results[1].Outcome, "conflict")
+		testutil.Equal(t, result.Results[1].Item.Body, "Changed")
+		testutil.Equal(t, result.Results[2].Outcome, "already_resolved")
+		boardtest.Drain(t, s.board)
+		testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
+		testutil.Equal(t, call().Code, 200)
+		boardtest.Drain(t, s.board)
+		testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
+	})
 }
 
 func TestDecisionCredentialExpiryThroughHTTP(t *testing.T) {
@@ -186,91 +191,96 @@ func TestDecisionCredentialExpiryThroughHTTP(t *testing.T) {
 }
 
 func TestDecisionHTTP(t *testing.T) {
-	logPath := filepath.Join(t.TempDir(), "ux.log")
-	testutil.NoError(t, uxlog.Init(logPath))
-	t.Cleanup(uxlog.Close)
-	s, d, c, other, item := boardRESTFixture(t)
-	handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes(), "/decide", "/api/hera/board/decision-session"))
-	req := func(method, path, body, token string) *httptest.ResponseRecorder {
-		t.Helper()
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		if token != "" {
-			r.Header.Set("Authorization", "Bearer "+token)
+	boardtest.Each(t, func(t *testing.T, backend string) {
+		logPath := filepath.Join(t.TempDir(), "ux.log")
+		testutil.NoError(t, uxlog.Init(logPath))
+		t.Cleanup(uxlog.Close)
+		s, d, c, other, item := boardRESTFixture(t, backend)
+		handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes(), "/decide", "/api/hera/board/decision-session"))
+		req := func(method, path, body, token string) *httptest.ResponseRecorder {
+			t.Helper()
+			r := httptest.NewRequest(method, path, strings.NewReader(body))
+			if token != "" {
+				r.Header.Set("Authorization", "Bearer "+token)
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			return w
 		}
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w
-	}
-	base := fmt.Sprintf("/api/hera/roles/%d/board", c.ID)
-	w := req("POST", base+"/decision-link", "{}", "test-token")
-	testutil.Equal(t, w.Code, 200)
-	var link struct{ Ticket, Path string }
-	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &link))
-	testutil.Contains(t, link.Path, "/decide?role=")
-	w = req("POST", "/api/hera/board/decision-session", fmt.Sprintf(`{"ticket":%q}`, link.Ticket), "")
-	testutil.Equal(t, w.Code, 200)
-	var session struct{ Session string }
-	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &session))
-	defer func() {
-		data, err := os.ReadFile(logPath)
-		testutil.NoError(t, err)
-		testutil.Contains(t, string(data), "[decide] minted")
-		testutil.Contains(t, string(data), "outcome=resolved")
-		testutil.Equal(t, strings.Contains(string(data), link.Ticket), false)
-		testutil.Equal(t, strings.Contains(string(data), session.Session), false)
-		testutil.Equal(t, strings.Contains(string(data), "Use a custom answer"), false)
-	}()
-	testutil.Equal(t, req("POST", "/api/hera/board/decision-session", fmt.Sprintf(`{"ticket":%q}`, link.Ticket), "").Code, 401)
-	for _, tc := range []struct {
-		method, path string
-		status       int
-	}{{"GET", base + "/decisions", 200}, {"GET", base, 403}, {"GET", fmt.Sprintf("/api/hera/roles/%d/board/decisions", other.ID), 403}, {"POST", base + "/decision-link", 403}, {"GET", "/api/tasks", 403}, {"POST", "/api/mcp/tools", 403}, {"GET", "/api/plugin-views", 403}} {
-		t.Run(tc.method+tc.path, func(t *testing.T) { testutil.Equal(t, req(tc.method, tc.path, "{}", session.Session).Code, tc.status) })
-	}
-	for _, body := range []string{`{}`, `{"answers":[]}`, `{"answers":[{"item_id":1}]}`, `{} {}`, "{}" + strings.Repeat(" ", 500000)} {
-		testutil.Equal(t, req("POST", base+"/answers", body, session.Session).Code, 400)
-	}
-	body := fmt.Sprintf(`{"answers":[{"item_id":%d,"expected_updated_at":%q,"choice":"other","note":"Use a custom answer"}]}`, item.ID, ts(item.UpdatedAt))
-	w = req("POST", base+"/answers", body, session.Session)
-	testutil.Equal(t, w.Code, 200)
-	testutil.Contains(t, w.Body.String(), `"outcome":"resolved"`)
-	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
-	w = req("GET", "/decide", "", "")
-	testutil.Equal(t, w.Code, http.StatusOK)
-	testutil.Equal(t, strings.Contains(w.Body.String(), "Use a custom answer"), false)
-	w = req("GET", base+"?include_resolved=true", "", "test-token")
-	testutil.Equal(t, w.Code, 200)
-	testutil.Contains(t, w.Body.String(), `"structured":null`)
-	testutil.Contains(t, w.Body.String(), `"resolution_choice":"other"`)
+		base := fmt.Sprintf("/api/hera/roles/%d/board", c.ID)
+		w := req("POST", base+"/decision-link", "{}", "test-token")
+		testutil.Equal(t, w.Code, 200)
+		var link struct{ Ticket, Path string }
+		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &link))
+		testutil.Contains(t, link.Path, "/decide?role=")
+		w = req("POST", "/api/hera/board/decision-session", fmt.Sprintf(`{"ticket":%q}`, link.Ticket), "")
+		testutil.Equal(t, w.Code, 200)
+		var session struct{ Session string }
+		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &session))
+		defer func() {
+			data, err := os.ReadFile(logPath)
+			testutil.NoError(t, err)
+			testutil.Contains(t, string(data), "[decide] minted")
+			testutil.Contains(t, string(data), "outcome=resolved")
+			testutil.Equal(t, strings.Contains(string(data), link.Ticket), false)
+			testutil.Equal(t, strings.Contains(string(data), session.Session), false)
+			testutil.Equal(t, strings.Contains(string(data), "Use a custom answer"), false)
+		}()
+		testutil.Equal(t, req("POST", "/api/hera/board/decision-session", fmt.Sprintf(`{"ticket":%q}`, link.Ticket), "").Code, 401)
+		for _, tc := range []struct {
+			method, path string
+			status       int
+		}{{"GET", base + "/decisions", 200}, {"GET", base, 403}, {"GET", fmt.Sprintf("/api/hera/roles/%d/board/decisions", other.ID), 403}, {"POST", base + "/decision-link", 403}, {"GET", "/api/tasks", 403}, {"POST", "/api/mcp/tools", 403}, {"GET", "/api/plugin-views", 403}} {
+			t.Run(tc.method+tc.path, func(t *testing.T) { testutil.Equal(t, req(tc.method, tc.path, "{}", session.Session).Code, tc.status) })
+		}
+		for _, body := range []string{`{}`, `{"answers":[]}`, `{"answers":[{"item_id":1}]}`, `{} {}`, "{}" + strings.Repeat(" ", 500000)} {
+			testutil.Equal(t, req("POST", base+"/answers", body, session.Session).Code, 400)
+		}
+		body := fmt.Sprintf(`{"answers":[{"item_id":%d,"expected_updated_at":%q,"choice":"other","note":"Use a custom answer"}]}`, item.ID, ts(item.UpdatedAt))
+		w = req("POST", base+"/answers", body, session.Session)
+		testutil.Equal(t, w.Code, 200)
+		testutil.Contains(t, w.Body.String(), `"outcome":"resolved"`)
+		boardtest.Drain(t, s.board)
+		testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
+		w = req("GET", "/decide", "", "")
+		testutil.Equal(t, w.Code, http.StatusOK)
+		testutil.Equal(t, strings.Contains(w.Body.String(), "Use a custom answer"), false)
+		w = req("GET", base+"?include_resolved=true", "", "test-token")
+		testutil.Equal(t, w.Code, 200)
+		testutil.Contains(t, w.Body.String(), `"structured":null`)
+		testutil.Contains(t, w.Body.String(), `"resolution_choice":"other"`)
+	})
 }
 
 func TestDecisionStructuredJSON(t *testing.T) {
-	s, d, c, _, item := boardRESTFixture(t)
-	structure := &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "retry", Label: "Retry"}, {ID: "wait", Label: "Wait"}}, Recommended: "retry", Reason: "Recover"}
-	item, err := d.UpdateHeraBoardItem(c.ID, item.ID, item.Kind, item.Subject, item.Body, structure)
-	testutil.NoError(t, err)
-	_, err = d.PostHeraBoardItem(c.ID, "fyi", "Only a notice", "Body")
-	testutil.NoError(t, err)
-	handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes()))
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", fmt.Sprintf("/api/hera/roles/%d/board/decisions", c.ID), nil)
-	r.Header.Set("Authorization", "Bearer test-token")
-	handler.ServeHTTP(w, r)
-	testutil.Equal(t, w.Code, 200)
-	var response struct {
-		RoleID      int64               `json:"role_id"`
-		Coordinator string              `json:"coordinator"`
-		Items       []*db.HeraBoardItem `json:"items"`
-	}
-	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	testutil.Equal(t, response.RoleID, c.ID)
-	testutil.Equal(t, response.Coordinator, c.Name)
-	testutil.Equal(t, len(response.Items), 1)
-	testutil.DeepEqual(t, response.Items[0].Structured, structure)
-	testutil.Equal(t, response.Items[0].ResolutionChoice, "")
-	testutil.Equal(t, response.Items[0].UpdatedAt, item.UpdatedAt)
-	count, _, err := d.HeraBoardUnread(c.ID)
-	testutil.NoError(t, err)
-	testutil.Equal(t, count, 2)
-	testutil.Equal(t, response.Items[0].Read, false)
+	boardtest.Each(t, func(t *testing.T, backend string) {
+		s, d, c, _, item := boardRESTFixture(t, backend)
+		structure := &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "retry", Label: "Retry"}, {ID: "wait", Label: "Wait"}}, Recommended: "retry", Reason: "Recover"}
+		item, err := s.board.UpdateHeraBoardItem(c.ID, item.ID, item.Kind, item.Subject, item.Body, structure)
+		testutil.NoError(t, err)
+		_, err = s.board.PostHeraBoardItem(c.ID, "fyi", "Only a notice", "Body")
+		testutil.NoError(t, err)
+		handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes()))
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", fmt.Sprintf("/api/hera/roles/%d/board/decisions", c.ID), nil)
+		r.Header.Set("Authorization", "Bearer test-token")
+		handler.ServeHTTP(w, r)
+		testutil.Equal(t, w.Code, 200)
+		var response struct {
+			RoleID      int64               `json:"role_id"`
+			Coordinator string              `json:"coordinator"`
+			Items       []*db.HeraBoardItem `json:"items"`
+		}
+		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		testutil.Equal(t, response.RoleID, c.ID)
+		testutil.Equal(t, response.Coordinator, c.Name)
+		testutil.Equal(t, len(response.Items), 1)
+		testutil.DeepEqual(t, response.Items[0].Structured, structure)
+		testutil.Equal(t, response.Items[0].ResolutionChoice, "")
+		testutil.Equal(t, response.Items[0].UpdatedAt, item.UpdatedAt)
+		count, _, err := s.board.HeraBoardUnread(c.ID)
+		testutil.NoError(t, err)
+		testutil.Equal(t, count, 2)
+		testutil.Equal(t, response.Items[0].Read, false)
+	})
 }

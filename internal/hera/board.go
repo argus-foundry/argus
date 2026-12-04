@@ -1,6 +1,7 @@
 package hera
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -17,6 +18,11 @@ import (
 func DeliverBoardNotices(store interface {
 	PendingHeraBoardNotices() ([]*db.HeraMessage, error)
 }, svc *Service) {
+	if bridge, ok := store.(interface{ DrainNotices(context.Context) error }); ok {
+		if err := bridge.DrainNotices(context.Background()); err != nil {
+			uxlog.Log("[board] notice bridge failed: %v", err)
+		}
+	}
 	msgs, err := store.PendingHeraBoardNotices()
 	if err != nil {
 		uxlog.Log("[board] notice outbox failed: %v", err)

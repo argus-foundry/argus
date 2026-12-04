@@ -40,30 +40,48 @@ type takkStore struct {
 	mappingGate chan struct{}
 	configured  map[int64]bool
 
-	refreshMu       sync.Mutex
-	noticesMu       sync.Mutex
-	foreignNotices  map[int64]bool
-	inboxAfterBoard int64
+	attentionMu      sync.RWMutex
+	attentionRefresh sync.Mutex
+	attentionCursor  string
+	attention        map[int64]boardAttention
+	attentionErr     error
+	attentionVersion uint64
+	approvalsMu      sync.Mutex
+	jobsMu           sync.Mutex
+	refreshMu        sync.Mutex
+	eventMu          sync.Mutex
+	responseEvents   map[responseEventKey]time.Time
+	noticesMu        sync.Mutex
+	foreignNotices   map[int64]bool
+	inboxAfterBoard  int64
 }
 
 // NewTakkStore publishes the pinned Task definition and loads the board mapping.
 func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client, humanID string) (*takkStore, error) {
 	ctx, cancel := boardContext(ctx)
 	defer cancel()
-	if humanID == "" {
-		humanID = humanPrincipal
-	}
-	s := &takkStore{
-		database: database, client: conn, humanID: humanID,
-		mappingGate: make(chan struct{}, 1), configured: make(map[int64]bool),
-	}
+	s := newTakkStore(database, conn, humanID)
 	if err := s.reloadBoards(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := conn.PublishKind(ctx, taskKind()); err != nil && !apiCode(err, "conflict") {
 		return nil, unavailable("publish Task kind", err)
 	}
+	database.UseExternalBoard()
+	s.refreshAttention(ctx)
 	return s, nil
+}
+
+func newTakkStore(database *db.DB, conn *client.Client, humanID string) *takkStore {
+	if humanID == "" {
+		humanID = humanPrincipal
+	}
+	return &takkStore{
+		database: database, client: conn, humanID: humanID,
+		mappingGate: make(chan struct{}, 1), configured: make(map[int64]bool),
+		attention:      make(map[int64]boardAttention),
+		responseEvents: make(map[responseEventKey]time.Time),
+	}
 }
 
 func boardContext(ctx context.Context) (context.Context, context.CancelFunc) {

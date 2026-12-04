@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/backendtier"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/daemon"
 	dclient "github.com/argus-foundry/argus/internal/daemon/client"
 	"github.com/argus-foundry/argus/internal/db"
@@ -350,8 +352,9 @@ func runTUI() {
 		go func() {
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
+			store := board.ForServer(context.Background(), database, database.Config().Board, nil)
 			for range ticker.C {
-				hera.DeliverBoardNotices(database, hera.New(database, n))
+				hera.DeliverBoardNotices(store, hera.New(database, n))
 				n.Reconcile(time.Now())
 			}
 		}()

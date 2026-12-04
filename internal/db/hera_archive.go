@@ -66,6 +66,8 @@ type ArchiveUnitInput struct {
 	// error rolls the whole unit back; return an *ArchiveRefusedError to surface
 	// a reason.
 	PreCommit func(taskID string) error
+	// BoardBlocks reads the external snapshot before the local write lock.
+	BoardBlocks func() (map[int64]string, error)
 }
 
 // ArchiveHeraUnit is the single-transaction done-done archive
@@ -85,6 +87,32 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 	}
 	if in.Kind == ArchiveKindForced && strings.TrimSpace(in.Reason) == "" {
 		return "", archiveRefuse("forced archive requires a non-empty reason")
+	}
+	var boardBlocks map[int64]string
+	if d.externalBoard.Load() && in.Kind != ArchiveKindForced {
+		role, err := d.HeraRole(in.RoleID)
+		if err != nil {
+			return "", err
+		}
+		binding, err := d.HeraLiveBindingByRole(in.RoleID)
+		if err != nil {
+			return "", archiveRefuse("no live binding")
+		}
+		d.mu.Lock()
+		kids, err := archiveChildOrchs(d.conn, role, binding.ArgusTaskID)
+		d.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		if len(kids) > 0 {
+			if in.BoardBlocks == nil {
+				return "", archiveRefuse("board unavailable")
+			}
+			boardBlocks, err = in.BoardBlocks()
+			if err != nil {
+				return "", archiveRefuse("board unreadable (%v)", err)
+			}
+		}
 	}
 	var (
 		taskID                 string
@@ -123,7 +151,7 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 		if err != nil {
 			return err
 		}
-		if err := archiveUnitKidChecks(tx, kids, in.Kind == ArchiveKindForced); err != nil {
+		if err := d.archiveUnitKidChecks(tx, kids, in.Kind == ArchiveKindForced, boardBlocks); err != nil {
 			return err
 		}
 		allowed := map[int64]bool{}
@@ -149,7 +177,11 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 		if err := archiveStep("merge_notices"); err != nil {
 			return err
 		}
-		postedParent, resolved, err = archivePushFyiUp(tx, role, kids)
+		if d.externalBoard.Load() {
+			err = enqueueArchiveFYIs(tx, role, kids)
+		} else {
+			postedParent, resolved, err = archivePushFyiUp(tx, role, kids)
+		}
 		if err != nil {
 			return fmt.Errorf("push fyi to parent: %w", err)
 		}
@@ -181,7 +213,7 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 		if err := archiveStep("child_orch"); err != nil {
 			return err
 		}
-		oldArchived, oldPinned, err = setArchivedTx(tx, taskID, true)
+		oldArchived, oldPinned, err = d.setArchivedTx(tx, taskID, true)
 		if err != nil {
 			return fmt.Errorf("archive task: %w", err)
 		}
@@ -295,7 +327,9 @@ func (d *DB) archiveUnitChecks(tx *sql.Tx, role *HeraRole, taskID string, mode A
 
 // archiveChildOrchs mirrors hera.childOrchs: explicit links plus bridged
 // coordinator hats (live or accepted-ended) on the same task.
-func archiveChildOrchs(tx *sql.Tx, role *HeraRole, taskID string) ([]int64, error) {
+func archiveChildOrchs(tx interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, role *HeraRole, taskID string) ([]int64, error) {
 	rows, err := tx.Query(`SELECT child_orchestrator_id FROM hera_orch_links WHERE parent_role_id=?
 		UNION
 		SELECT b.orchestrator_id FROM hera_bindings b JOIN hera_roles r ON r.id=b.role_id
@@ -317,7 +351,7 @@ func archiveChildOrchs(tx *sql.Tx, role *HeraRole, taskID string) ([]int64, erro
 	return out, rows.Err()
 }
 
-func archiveUnitKidChecks(tx *sql.Tx, kids []int64, forced bool) error {
+func (d *DB) archiveUnitKidChecks(tx *sql.Tx, kids []int64, forced bool, boardBlocks map[int64]string) error {
 	for _, k := range kids {
 		var orchName string
 		if err := tx.QueryRow(`SELECT name FROM hera_orchestrators WHERE id=?`, k).Scan(&orchName); err == nil && orchName == ResidentOrchestratorName {
@@ -334,6 +368,21 @@ func archiveUnitKidChecks(tx *sql.Tx, kids []int64, forced bool) error {
 			return archiveRefuse("child role %q is not archived", name)
 		case !errors.Is(err, sql.ErrNoRows):
 			return archiveRefuse("child roles unreadable (%v)", err)
+		}
+		if d.externalBoard.Load() {
+			if boardBlocks == nil {
+				return archiveRefuse("board unavailable")
+			}
+			coords, err := archiveBoardRoles(tx, k, false)
+			if err != nil {
+				return archiveRefuse("board owner unreadable (%v)", err)
+			}
+			for _, coord := range coords {
+				if reason := boardBlocks[coord]; reason != "" {
+					return archiveRefuse("%s", reason)
+				}
+			}
+			continue
 		}
 		var subj, kind string
 		err = tx.QueryRow(`SELECT i.subject,i.kind FROM hera_board_items i JOIN hera_roles r ON r.id=i.role_id
@@ -373,6 +422,46 @@ func archiveUnitBindingCheck(tx *sql.Tx, roleID int64, taskID string, bridged ma
 // archivePushFyiUp re-posts each open fyi item on a child orchestrator's
 // coordinator board to the parent orchestrator's first coordinator, then
 // resolves the original. Idempotent via a body marker.
+func archiveBoardRoles(tx *sql.Tx, orchID int64, all bool) ([]int64, error) {
+	rows, err := tx.Query(`SELECT id FROM hera_roles WHERE orchestrator_id=? AND kind='coordinator'
+		AND (? OR (archived_at IS NULL AND nuked_at IS NULL AND cancelled_at IS NULL)) ORDER BY id`, orchID, all)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func enqueueArchiveFYIs(tx *sql.Tx, role *HeraRole, kids []int64) error {
+	if len(kids) == 0 {
+		return nil
+	}
+	parent, err := coordinatorForOrch(tx, role.OrchestratorID)
+	if err != nil {
+		return err
+	}
+	for _, kid := range kids {
+		children, err := archiveBoardRoles(tx, kid, true)
+		if err != nil {
+			return err
+		}
+		for _, child := range children {
+			if err := enqueueBoardJob(tx, BoardJob{Op: "move_fyi", RoleID: child, Target: parent, Subject: role.Name}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func archivePushFyiUp(tx *sql.Tx, role *HeraRole, kids []int64) (posted, resolved []boardTouch, err error) {
 	var parentID int64
 	perr := tx.QueryRow(`SELECT id FROM hera_roles WHERE orchestrator_id=? AND kind='coordinator' AND archived_at IS NULL ORDER BY name ASC LIMIT 1`, role.OrchestratorID).Scan(&parentID)

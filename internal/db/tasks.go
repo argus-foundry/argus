@@ -192,7 +192,7 @@ func (d *DB) Update(t *model.Task) error {
 	var old *model.Task
 	err = d.WithTx(func(tx *sql.Tx) error {
 		var err error
-		old, err = updateTaskTx(tx, t)
+		old, err = d.updateTaskTx(tx, t)
 		return err
 	})
 	if err != nil {
@@ -236,7 +236,7 @@ func (d *DB) ResultAt(id string) time.Time {
 	return parseTime(at)
 }
 
-func updateTaskTx(tx *sql.Tx, t *model.Task) (*model.Task, error) {
+func (d *DB) updateTaskTx(tx *sql.Tx, t *model.Task) (*model.Task, error) {
 	// Snapshot the row BEFORE the write so the post-unlock emission sees the
 	// transition. A missing row (old=nil) falls through to ErrTaskNotFound
 	// below and suppresses events.
@@ -286,7 +286,7 @@ func updateTaskTx(tx *sql.Tx, t *model.Task) (*model.Task, error) {
 		return old, fmt.Errorf("%w: %s", ErrTaskNotFound, t.ID)
 	}
 	if old != nil && old.Archived != t.Archived {
-		if err := updateTaskBoardArchive(tx, t.ID, t.Archived); err != nil {
+		if err := d.updateTaskBoardArchive(tx, t.ID, t.Archived); err != nil {
 			return old, err
 		}
 	}
@@ -492,7 +492,7 @@ func (d *DB) setArchived(id string, archived bool) error {
 				return err
 			}
 		}
-		oldArchived, oldPinned, err = setArchivedTx(tx, id, archived)
+		oldArchived, oldPinned, err = d.setArchivedTx(tx, id, archived)
 		return err
 	})
 	if err == nil {
@@ -504,7 +504,7 @@ func (d *DB) setArchived(id string, archived bool) error {
 // setArchivedTx is the archive write body, usable inside a caller's
 // transaction (ArchiveHeraUnit). It returns the prior archived/pinned flags
 // for emitArchivedEvents, which the caller runs AFTER commit.
-func setArchivedTx(tx *sql.Tx, id string, archived bool) (oldArchived, oldPinned int, err error) {
+func (d *DB) setArchivedTx(tx *sql.Tx, id string, archived bool) (oldArchived, oldPinned int, err error) {
 	if gerr := residentGuard(tx, id); gerr != nil {
 		return 0, 0, gerr
 	}
@@ -530,7 +530,7 @@ func setArchivedTx(tx *sql.Tx, id string, archived bool) (oldArchived, oldPinned
 		return 0, 0, fmt.Errorf("%w: %s", ErrTaskNotFound, id)
 	}
 	if (oldArchived != 0) != archived {
-		if err := updateTaskBoardArchive(tx, id, archived); err != nil {
+		if err := d.updateTaskBoardArchive(tx, id, archived); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -738,6 +738,9 @@ func (d *DB) Delete(id string) error {
 			return err
 		}
 		if err := heraReclaimAdmissionGuard(tx, id); err != nil {
+			return err
+		}
+		if err := d.queuePurgedTaskBoard(tx, id); err != nil {
 			return err
 		}
 		res, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id)
@@ -1020,6 +1023,11 @@ func (d *DB) pruneTasksLocked(ids []string, reclaim bool) (pruned []*model.Task,
 	deleteLinksQ := `DELETE FROM task_pr_links WHERE task_id IN (SELECT id FROM tasks WHERE ` + inClause + ` AND ` + notLiveHeraBound + `)`
 	if _, err := tx.Exec(deleteLinksQ, args...); err != nil {
 		return nil, 0, err
+	}
+	for _, task := range pruned {
+		if err := d.queuePurgedTaskBoard(tx, task.ID); err != nil {
+			return nil, 0, err
+		}
 	}
 	//nolint:gosec // G202: predicates contain constants and placeholders; IDs are bound.
 	deleteQ := `DELETE FROM tasks WHERE ` + inClause + ` AND ` + notLiveHeraBound

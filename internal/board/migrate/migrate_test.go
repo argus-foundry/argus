@@ -548,7 +548,7 @@ func TestMigrationRejectsOversizedItemEnvelope(t *testing.T) {
 		}})
 	}
 	var largest int
-	err := importBatches(t.Context(), nil, []client.ImportItem{item}, &largest)
+	err := importBatches(t.Context(), nil, []client.ImportItem{item}, &largest, nil)
 	testutil.Contains(t, err.Error(), "item 7 and its historical receipts exceed")
 }
 

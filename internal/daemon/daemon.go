@@ -23,6 +23,7 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/api"
 	"github.com/argus-foundry/argus/internal/backendtier"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/buildid"
 	"github.com/argus-foundry/argus/internal/clipboard"
 	"github.com/argus-foundry/argus/internal/codexcost"
@@ -170,6 +171,7 @@ func (e ExitInfo) NoEvidenceOfExit() bool {
 // core's maps AND the daemon-local mcpPort/apiPort/listener fields below — one
 // mutex, exactly as before the extraction.
 type Daemon struct {
+	board board.Store
 	*sessionCore
 	db       *db.DB
 	listener net.Listener
@@ -181,21 +183,22 @@ type Daemon struct {
 	// and stop (nil = the real agent functions). Test seams, set before Serve.
 	devStackScan       func() ([]agent.DevStackProc, error)
 	devStackStop       func(worktree string, o agent.StopOptions)
-	devStackReapEvery  time.Duration     // test override; zero uses the production interval
-	shutdownOnce       sync.Once         // closes done exactly once across concurrent Shutdown callers
-	ready              chan struct{}     // closed when Serve has set listener (or failed)
-	sockPath           string            // set by Serve, used by cleanup
-	pidPath            string            // set by Serve, used by cleanup
-	lockFile           *os.File          // singleton flock held for the daemon's lifetime
-	mcpPort            int               // actual MCP HTTP port in use (set after listen)
-	apiPort            int               // actual REST API HTTP port in use (set after listen)
-	mcpServer          *mcp.Server       // set when KB is enabled, shut down in cleanup
-	kbIndexer          *kb.Indexer       // set when KB is enabled, stopped in cleanup
-	apiServer          *api.Server       // set when API is enabled, shut down in cleanup
-	boardDataDir       string            // wired by the daemon entry point before Serve
-	boardHost          *boardHost        // owned by Serve and drained in cleanup
-	voiceHook          *voice.Webhook    // optional loopback notify-back; stopped in cleanup
-	voiceWatchDone     chan struct{}     // detector when the API server is absent
+	devStackReapEvery  time.Duration  // test override; zero uses the production interval
+	shutdownOnce       sync.Once      // closes done exactly once across concurrent Shutdown callers
+	ready              chan struct{}  // closed when Serve has set listener (or failed)
+	sockPath           string         // set by Serve, used by cleanup
+	pidPath            string         // set by Serve, used by cleanup
+	lockFile           *os.File       // singleton flock held for the daemon's lifetime
+	mcpPort            int            // actual MCP HTTP port in use (set after listen)
+	apiPort            int            // actual REST API HTTP port in use (set after listen)
+	mcpServer          *mcp.Server    // set when KB is enabled, shut down in cleanup
+	kbIndexer          *kb.Indexer    // set when KB is enabled, stopped in cleanup
+	apiServer          *api.Server    // set when API is enabled, shut down in cleanup
+	boardDataDir       string         // wired by the daemon entry point before Serve
+	boardHost          *boardHost     // owned by Serve and drained in cleanup
+	voiceHook          *voice.Webhook // optional loopback notify-back; stopped in cleanup
+	voiceWatchDone     chan struct{}  // detector when the API server is absent
+	boardNoticeDone    chan struct{}
 	runtimeSource      api.RuntimeSource // wired by main before Serve; backs /api/runtime
 	restoreBridgeUsage func()
 	scheduler          *scheduler.Scheduler // recurring scheduled-task firer; always started
@@ -378,6 +381,7 @@ func New(database *db.DB) *Daemon {
 	exitCtx, endExits := context.WithCancel(context.Background()) //nolint:gosec // G118: Shutdown calls endExits
 	d := &Daemon{
 		db:        database,
+		board:     board.SQLite(database),
 		done:      make(chan struct{}),
 		exitCtx:   exitCtx,
 		endExits:  endExits,
@@ -1190,7 +1194,7 @@ func (d *Daemon) settleHandoffFromPR(taskID string, res gitutil.PRResult) {
 	default:
 		return
 	}
-	settled, err := d.db.SettleHandoff(taskID, outcome, res.URL)
+	settled, err := d.board.SettleHandoff(taskID, outcome, res.URL)
 	if err != nil {
 		uxlog.Log("[pr] handoff settle failed task=%s outcome=%s: %v", taskID, outcome, err)
 		return
@@ -1617,6 +1621,10 @@ func (d *Daemon) Serve(sockPath string) error {
 	// in-process mode flips every stale InProgress→InReview and replays bounce
 	// signals from the live-tasks file; supervisor mode re-attaches the agents the
 	// supervisor kept alive and flips only the true orphans.
+	cfg := d.db.Config()
+	if cfg.Board.Backend == "takk" {
+		d.db.UseExternalBoard()
+	}
 	d.ReconcileOnStartup()
 
 	ln, err := net.Listen("unix", sockPath)
@@ -1632,7 +1640,7 @@ func (d *Daemon) Serve(sockPath string) error {
 		ln.Close()
 		return fmt.Errorf("pid file: %w", err)
 	}
-	cfg := d.db.Config()
+	var boardErr error
 	if d.boardDataDir != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		d.boardHost, err = startBoard(ctx, cfg.Board, d.boardDataDir)
@@ -1645,6 +1653,7 @@ func (d *Daemon) Serve(sockPath string) error {
 			migrationErr := d.migrateBoardOnStartup(ctx, cfg.Board, err)
 			cancel()
 			if migrationErr != nil {
+				boardErr = migrationErr
 				slog.Error("[board] board unavailable after migration failure", "err", migrationErr)
 				if d.boardHost != nil {
 					d.boardHost.stop()
@@ -1656,6 +1665,8 @@ func (d *Daemon) Serve(sockPath string) error {
 			defer d.boardHost.stop() // also cover an early Serve error
 		}
 	}
+
+	d.board = board.ForServer(context.Background(), d.db, cfg.Board, boardErr)
 
 	// Push manager — best-effort, single instance shared between the API
 	// server's idle watcher and the scheduler's kick-off hook so both use
@@ -1856,6 +1867,7 @@ func (d *Daemon) Serve(sockPath string) error {
 
 		ar, ag, ah := d.heraArchiver()
 		d.heraReapNudger = hera.NewReapNudger(d.db, ar, ag, ah, d.heraNotifyService().Deliver)
+		d.heraReapNudger.Archive = hera.ArchiveWithBoard(d.db, d.board)
 		d.heraReapPoke = d.heraReapNudger.Poke
 		go d.heraReapNudger.Start()
 		d.graduation = newGraduationWatcher(d.db, d.runner, d.cfgFn, d.notifier)
@@ -1897,6 +1909,7 @@ func (d *Daemon) Serve(sockPath string) error {
 
 	if cfg.KB.Enabled {
 		mcpSrv := mcp.New(d.db, cfg.KB.HTTPPort, cfg.KB.MetisVaultPath)
+		mcpSrv.SetBoardStore(d.board)
 		mcpSrv.SetTaskManager(
 			func(input mcp.TaskCreateInput) (*model.Task, error) {
 				return HeadlessCreateTask(d.db, d.runner, headlessInputFromMCP(input))
@@ -1993,6 +2006,7 @@ func (d *Daemon) Serve(sockPath string) error {
 					Account:         account,
 				})
 			}, pushMgr)
+			apiSrv.SetBoardStore(d.board)
 			apiSrv.SetScheduler(sch)
 			apiSrv.SetClipboard(d.clipboard)
 			apiSrv.SetResidentPermissionHook(func(id string) bool {
@@ -2054,6 +2068,10 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 
 	if d.apiServer == nil {
+		if cfg.Board.Backend == "takk" {
+			d.boardNoticeDone = make(chan struct{})
+			go d.watchBoardNotices()
+		}
 		d.voiceWatchDone = make(chan struct{})
 		go func() {
 			defer close(d.voiceWatchDone)
@@ -2187,6 +2205,9 @@ func (d *Daemon) cleanup() {
 	}
 	if d.voiceWatchDone != nil {
 		<-d.voiceWatchDone
+	}
+	if d.boardNoticeDone != nil {
+		<-d.boardNoticeDone
 	}
 
 	// Shut down the API HTTP server if running.
