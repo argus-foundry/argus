@@ -75,7 +75,9 @@ func TestRPCLaunchTask(t *testing.T) {
 	testutil.NoError(t, os.Mkdir(nested, 0o700))
 	mustGit(t, repo, "init", "-q")
 	mustGit(t, repo, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "--allow-empty", "-qm", "init")
-	testutil.NoError(t, d.db.SetBackend("test", config.Backend{Command: "sleep 30"}))
+	// Argus appends the task prompt to the backend command. Have the shell
+	// take those extra arguments instead of passing them to sleep.
+	testutil.NoError(t, d.db.SetBackend("test", config.Backend{Command: "sh -c 'exec sleep 30'"}))
 	testutil.NoError(t, d.db.SetConfigValue("defaults.backend", "test"))
 	testutil.NoError(t, d.db.SetProject("dotfiles", config.Project{Path: repo, Branch: "HEAD"}))
 	alias := filepath.Join(t.TempDir(), "alias")
