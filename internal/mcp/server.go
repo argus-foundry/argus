@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
@@ -245,7 +246,8 @@ type Server struct {
 	// confinedOpen; set via SetPathPolicy (nil = config-free default).
 	pathPolicy func(task *model.Task) (write, deny []string)
 	heraSvc    *hera.Service // optional; set via SetHeraService
-	heraStore  HeraStore     // optional; set via SetHeraService
+	board      board.Store
+	heraStore  HeraStore // optional; set via SetHeraService
 	// residentTokenHashPath locates the current resident token hash
 	// (nil = agent.ResidentMCPTokenHashPath). A seam so tests never touch ~/.argus.
 	residentTokenHashPath func() (string, error)
@@ -341,6 +343,8 @@ func New(db KBQuerier, port int, vaultPath string) *Server {
 // SetTaskManager wires in task management capabilities.
 // When set, the server exposes task_create, task_list, task_get, task_stop,
 // and task_archive tools.
+func (s *Server) SetBoardStore(store board.Store) { s.board = store }
+
 func (s *Server) SetTaskManager(creator TaskCreator, taskDB TaskStore, stopper TaskStopper) {
 	s.createTask = creator
 	s.taskDB = taskDB
@@ -2290,7 +2294,7 @@ func (s *Server) toolTaskArchive(id interface{}, args json.RawMessage) *Response
 	// un-archives) its role in the same step (add-hera-handoff-archive).
 	if store, ok := s.heraStore.(hera.ArchiveStore); ok && s.heraEnabled() {
 		if newArchived {
-			switch out, res := hera.ArchiveTaskGuard(store, s.heraArchiveRunner, s.heraGitCheck, s.heraHandoffCheck, task.ID, false, ""); out {
+			switch out, res := hera.ArchiveTaskGuard(hera.ArchiveWithBoard(store, s.board), s.heraArchiveRunner, s.heraGitCheck, s.heraHandoffCheck, task.ID, false, ""); out {
 			case hera.GuardArchived:
 				log.Printf("[mcp] task_archive ok via hera: id=%s kind=%s", task.ID, res.Kind)
 				return toolResult(id, fmt.Sprintf("Archived task %s (%s) and its hera role (%s).", task.ID, task.Name, strings.ReplaceAll(string(res.Kind), "_", " ")))

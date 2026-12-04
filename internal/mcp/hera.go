@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/mcplimits"
@@ -483,6 +484,9 @@ type callerRoleResult struct {
 func (s *Server) SetHeraService(svc *hera.Service, store HeraStore, spawner HeraSpawner) {
 	s.heraSvc = svc
 	s.heraStore = store
+	if database, ok := store.(*db.DB); ok && s.board == nil {
+		s.board = board.SQLite(database)
+	}
 	s.heraSpawn = spawner
 }
 
@@ -724,12 +728,17 @@ func (s *Server) toolHeraNewOrchestrator(id interface{}, args json.RawMessage) *
 	if rolePrompt == "" {
 		rolePrompt = task.Prompt
 	}
-	if promoter, ok := s.heraStore.(interface {
-		PromoteHeraTaskBoard(string, string, string, string, string) (*db.HeraOrchestrator, *db.HeraRole, *db.HeraBinding, error)
-	}); ok {
-		orch, role, binding, err := promoter.PromoteHeraTaskBoard(task.ID, p.Name, p.BaseBranch, p.CoordinatorRoleName, rolePrompt)
+	if s.board != nil {
+		// Creating a team without a solo board does not need Takk.
+		_, err := s.board.HeraTaskBoard(task.ID)
 		if err == nil {
-			return s.finishHeraCoordinator(id, task, orch, role, binding)
+			var orch *db.HeraOrchestrator
+			var role *db.HeraRole
+			var binding *db.HeraBinding
+			orch, role, binding, err = s.board.PromoteHeraTaskBoard(task.ID, p.Name, p.BaseBranch, p.CoordinatorRoleName, rolePrompt)
+			if err == nil {
+				return s.finishHeraCoordinator(id, task, orch, role, binding)
+			}
 		}
 		if !errors.Is(err, db.ErrHeraNotFound) {
 			return toolError(id, fmt.Sprintf("promote task board: %v", err))
@@ -879,7 +888,7 @@ func (s *Server) toolHeraJoin(id interface{}, args json.RawMessage) *Response {
 		fmt.Fprintf(&b, "- **kind**: %s\n", caller.role.Kind)
 		fmt.Fprintf(&b, "- **binding_id**: %d\n", caller.binding.ID)
 		fmt.Fprintf(&b, "- **unread_message_count**: %d\n", unread)
-		b.WriteString(hera.BoardSummary(s.heraStore, caller.role))
+		b.WriteString(hera.BoardSummary(s.board, caller.role))
 		return toolResult(id, b.String())
 	}
 
@@ -1750,7 +1759,7 @@ func (s *Server) toolHeraStatus(id interface{}, args json.RawMessage) *Response 
 	fmt.Fprintf(&b, "- **role**: %s\n", caller.role.Name)
 	fmt.Fprintf(&b, "- **status**: %s\n", p.Status)
 	fmt.Fprintf(&b, "- **orchestrator**: %s\n", caller.orch.Name)
-	b.WriteString(hera.BoardSummary(s.heraStore, caller.role))
+	b.WriteString(hera.BoardSummary(s.board, caller.role))
 	if p.HandoffNote != "" {
 		fmt.Fprintf(&b, "- **handoff_note**: recorded\n")
 	}
@@ -2012,7 +2021,7 @@ func (s *Server) toolHeraArchive(id interface{}, args json.RawMessage) *Response
 			remaining++
 			continue
 		}
-		results = append(results, hera.ArchiveRoleWith(store, s.heraArchiveRunner, s.heraGitCheck, t, hera.ArchiveOptions{
+		results = append(results, hera.ArchiveRoleWith(hera.ArchiveWithBoard(store, s.board), s.heraArchiveRunner, s.heraGitCheck, t, hera.ArchiveOptions{
 			DryRun: p.DryRun, Handoff: s.heraHandoffCheck, Force: p.Force, Reason: p.Reason, ActorRoleID: caller.role.ID,
 			OnDigest: func(m *db.HeraMessage) {
 				if s.heraSvc != nil {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
@@ -22,6 +23,7 @@ import (
 // directly since the TUI's hera mutation layer already operates on *db.DB +
 // agent.SessionRunner in local mode, same pattern as its other hera ops).
 type HeraRecycleRunner struct {
+	board            board.Store
 	database         *db.DB
 	runner           agent.SessionRunner
 	cfgFn            func() config.Config
@@ -36,7 +38,7 @@ type HeraRecycleRunner struct {
 // rail keybinding share the identical kill/restart implementation rather than
 // each hand-rolling their own.
 func NewHeraRecycleRunner(database *db.DB, runner agent.SessionRunner, cfgFn func() config.Config) *HeraRecycleRunner {
-	return &HeraRecycleRunner{database: database, runner: runner, cfgFn: cfgFn, now: time.Now}
+	return &HeraRecycleRunner{database: database, board: board.SQLite(database), runner: runner, cfgFn: cfgFn, now: time.Now}
 }
 
 var _ hera.RecycleRunner = (*HeraRecycleRunner)(nil)
@@ -131,7 +133,7 @@ func (r *HeraRecycleRunner) Restart(taskID string, roleID int64) error {
 		return fmt.Errorf("recycle restart: resolve binding for role %d: %w", roleID, err)
 	}
 
-	seedPrompt, err := hera.BuildRecycleSeedPrompt(r.database, binding.RoleID, recycleExchangeSection(task, r.cfgFn()))
+	seedPrompt, err := hera.BuildRecycleSeedPrompt(r.database, binding.RoleID, recycleExchangeSection(task, r.cfgFn()), r.board)
 	if err != nil {
 		return fmt.Errorf("recycle restart: build seed prompt for role %d: %w", binding.RoleID, err)
 	}

@@ -1,14 +1,19 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board"
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
@@ -117,6 +122,151 @@ func TestMigrateExternalBoardOnStartup(t *testing.T) {
 	testutil.Equal(t, appended.Subject, second.Subject)
 	host.stop()
 	testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
+}
+
+func TestTakkDaemonWritesKeepLegacyBoardDigest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	team, err := database.CreateHeraOrchestrator("migration cycle", "")
+	testutil.NoError(t, err)
+	coord, err := database.CreateHeraRole(db.CreateHeraRoleInput{
+		OrchestratorID: team.ID, Kind: db.HeraKindCoordinator, Name: "coord",
+	})
+	testutil.NoError(t, err)
+	legacy, err := board.SQLite(database).PostHeraBoardItem(coord.ID, "fyi", "Before cutover", "")
+	testutil.NoError(t, err)
+	before, err := database.ReadLegacyBoards(ctx)
+	testutil.NoError(t, err)
+	dir := t.TempDir()
+	host, err := startBoard(ctx, config.BoardConfig{HumanName: "Aaron"}, dir)
+	testutil.NoError(t, err)
+	t.Cleanup(host.stop)
+	cfg := config.BoardConfig{Backend: "takk", URL: host.endpoint.URL, TokenFile: filepath.Join(dir, takkconn.TokenFileName)}
+	d := New(database)
+	testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
+	d.board = board.ForServer(ctx, database, cfg, nil)
+	item, err := d.board.PostHeraBoardItem(coord.ID, "decision", "After cutover", "")
+	testutil.NoError(t, err)
+	testutil.True(t, item.ID > legacy.ID)
+	result, err := d.board.AnswerHeraBoardItems(coord.ID, []db.HeraBoardAnswer{
+		{ActionID: "cutover-test", ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Choice: "other", Note: "Continue"},
+	})
+	testutil.NoError(t, err)
+	testutil.Equal(t, result[0].Outcome, "resolved")
+	testutil.NoError(t, d.board.ResolveHeraBoardItem(coord.ID, legacy.ID, "agent", "Settled"))
+	closed, err := d.board.ListHeraBoardItems(coord.ID, true)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(closed), 2)
+	testutil.True(t, closed[0].Resolved && closed[1].Resolved)
+	after, err := database.ReadLegacyBoards(ctx)
+	testutil.NoError(t, err)
+	beforeDigest, err := before.Digest()
+	testutil.NoError(t, err)
+	afterDigest, err := after.Digest()
+	testutil.NoError(t, err)
+	testutil.Equal(t, beforeDigest, afterDigest)
+	testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
+}
+
+func TestTakkStartupAfterSoloPurge(t *testing.T) {
+	for _, change := range []string{"purge only", "new legacy row", "changed legacy row", "live Takk changes"} {
+		t.Run(change, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			ctx := t.Context()
+			database, err := db.OpenInMemory()
+			testutil.NoError(t, err)
+			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+			legacy := board.SQLite(database)
+			task := &model.Task{ID: "purged", Name: "Purged task"}
+			testutil.NoError(t, database.Add(task))
+			solo, err := legacy.PostHeraTaskBoardItem(task.ID, "fyi", "Keep this history", "", db.HeraBoardMetadataPatch{})
+			testutil.NoError(t, err)
+			team, err := database.CreateHeraOrchestrator("Remaining team", "")
+			testutil.NoError(t, err)
+			role, err := database.CreateHeraRole(db.CreateHeraRoleInput{
+				OrchestratorID: team.ID, Kind: db.HeraKindCoordinator, Name: "coord",
+			})
+			testutil.NoError(t, err)
+			retained, err := legacy.PostHeraBoardItem(role.ID, "decision", "Continue rollout", "")
+			testutil.NoError(t, err)
+
+			dir := t.TempDir()
+			host, err := startBoard(ctx, config.BoardConfig{HumanName: "Aaron"}, dir)
+			testutil.NoError(t, err)
+			t.Cleanup(host.stop)
+			cfg := config.BoardConfig{Backend: "takk", URL: host.endpoint.URL, TokenFile: filepath.Join(dir, takkconn.TokenFileName)}
+			d := New(database)
+			testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
+			d.board = board.ForServer(ctx, database, cfg, nil)
+			conn, err := takkconn.Open(cfg)
+			testutil.NoError(t, err)
+			purgedItem, err := conn.GetItem(ctx, solo.ID)
+			testutil.NoError(t, err)
+			testutil.NoError(t, database.Delete(task.ID))
+			_, err = database.HeraRole(solo.RoleID)
+			testutil.ErrorIs(t, err, db.ErrHeraNotFound)
+			target := takkconn.MigrationTarget(cfg, "")
+			needed, err := migrate.NeedsRun(ctx, database, target)
+			testutil.NoError(t, err)
+			testutil.True(t, needed)
+
+			wantRetained, wantNative := 1, 0
+			switch change {
+			case "new legacy row":
+				_, err := legacy.PostHeraBoardItem(role.ID, "fyi", "Legacy append", "")
+				testutil.NoError(t, err)
+				wantRetained++
+			case "changed legacy row":
+				_, err := legacy.UpdateHeraBoardItem(role.ID, retained.ID, retained.Kind, retained.Subject, "Edited on rollback")
+				testutil.NoError(t, err)
+			case "live Takk changes":
+				testutil.NoError(t, d.board.ResolveHeraBoardItem(role.ID, retained.ID, "agent", "Resolved in Takk"))
+				_, err := d.board.PostHeraBoardItem(role.ID, "fyi", "Native Takk item", "")
+				testutil.NoError(t, err)
+				wantNative++
+			}
+
+			// Restart Argus while the external Takk service remains running.
+			restarted := New(database)
+			err = restarted.migrateBoardOnStartup(ctx, cfg, nil)
+			if change == "changed legacy row" {
+				testutil.Error(t, err)
+				testutil.Contains(t, err.Error(), fmt.Sprintf("import item %d", retained.ID))
+				restarted.board = board.ForServer(ctx, database, cfg, err)
+				_, err = restarted.board.ListHeraBoardItems(role.ID, true)
+				testutil.ErrorIs(t, err, board.ErrBoardUnavailable)
+				return
+			}
+			testutil.NoError(t, err)
+			marker, err := database.BoardMigrationStatus(ctx, target)
+			testutil.NoError(t, err)
+			testutil.True(t, marker.Done)
+			var counts migrate.Report
+			testutil.NoError(t, json.Unmarshal(marker.Counts, &counts))
+			testutil.Equal(t, counts.Retained, wantRetained)
+			testutil.Equal(t, counts.DeletedAtSource, 1)
+			testutil.Equal(t, counts.Native, wantNative)
+
+			restarted.board = board.ForServer(ctx, database, cfg, nil)
+			boardtest.Drain(t, restarted.board)
+			purgedBoard, err := conn.GetBoard(ctx, purgedItem.BoardID)
+			testutil.NoError(t, err)
+			testutil.True(t, purgedBoard.Hidden)
+			kept, err := conn.GetItem(ctx, solo.ID)
+			testutil.NoError(t, err)
+			testutil.DeepEqual(t, kept, purgedItem)
+			items, err := restarted.board.ListHeraBoardItems(role.ID, true)
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(items), wantRetained+wantNative)
+			if change == "live Takk changes" {
+				testutil.True(t, items[0].Resolved)
+				testutil.Equal(t, items[0].ResolutionNote, "Resolved in Takk")
+			}
+		})
+	}
 }
 
 func TestRehearsalRejectsInvalidTargetPaths(t *testing.T) {

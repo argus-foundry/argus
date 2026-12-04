@@ -502,7 +502,7 @@ func (d *DB) resolveHeraBoardItem(roleID, id int64, by, note, expected string) (
 		if by != "agent" {
 			return false, residentApprovalStateErrTx(tx, id, time.Now())
 		}
-		if err := withdrawResidentApprovalTx(tx, id, note, time.Now()); err != nil {
+		if err := d.withdrawResidentApprovalTx(tx, id, note, time.Now()); err != nil {
 			return false, err
 		}
 		if err := tx.Commit(); err != nil {

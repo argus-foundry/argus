@@ -12,6 +12,7 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/backendkind"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/lastexchange"
@@ -72,6 +73,7 @@ type residentNotifier interface {
 // restarts it with the normal backoff, because "enabled" means "kept running".
 // The way to stop it is to disable it.
 type residentManager struct {
+	board     board.Store
 	db        *db.DB
 	runner    residentRunner
 	cfgFn     func() config.Config
@@ -132,6 +134,7 @@ type residentManager struct {
 func newResidentManager(database *db.DB, runner residentRunner, cfgFn func() config.Config) *residentManager {
 	return &residentManager{
 		db:        database,
+		board:     board.SQLite(database),
 		runner:    runner,
 		cfgFn:     cfgFn,
 		recycling: func(string) bool { return false },
@@ -453,7 +456,7 @@ func (m *residentManager) sweepApprovals() {
 	} else if l, err := agent.ReadResidentApprovalLaunch(); err == nil {
 		launch = l.Generation
 	}
-	n, err := m.db.SweepResidentApprovals(launch, m.now())
+	n, err := m.board.SweepResidentApprovals(launch, m.now())
 	if err != nil {
 		residentLog("[resident-approval] sweep failed: %v", err)
 		return
@@ -585,6 +588,7 @@ func (m *residentManager) Send(text, deliveryID string) error {
 func (d *Daemon) residentMgr() *residentManager {
 	d.residentOnce.Do(func() {
 		m := newResidentManager(d.db, d.runner, d.cfgFn)
+		m.board = d.board
 		m.notifier = func() residentNotifier {
 			if d.notifier == nil {
 				return nil

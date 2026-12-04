@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/takk/client"
 )
@@ -79,7 +80,7 @@ func TestImportRejectsInvalidTakkResponse(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(res)
 				})
 			})
-			err := importBatch(t.Context(), conn, []client.ImportItem{{Item: client.Item{ID: 7}}})
+			err := importBatch(t.Context(), conn, []client.ImportItem{{Item: client.Item{ID: 7}}}, nil)
 			testutil.Contains(t, err.Error(), tc.want)
 		})
 	}
@@ -158,12 +159,100 @@ func TestMigrationChecksEveryPageOfTargetItems(t *testing.T) {
 	testutil.NoError(t, err)
 	b, err := conn.GetBoard(ctx, 1)
 	testutil.NoError(t, err)
-	item, err := conn.PostItem(ctx, b.ID, client.PostInput{Kind: "fyi", Subject: "New authored item", Assignee: assignee})
+	_, err = conn.PostItem(ctx, b.ID, client.PostInput{Kind: "fyi", Subject: "New authored item", Assignee: assignee})
 	testutil.NoError(t, err)
-	// The extra item is beyond the first page.
-	_, err = Run(ctx, database, conn, testTarget, "")
-	testutil.Contains(t, err.Error(), fmt.Sprintf("already contains item %d", item.ID))
+	// The native item is counted even though it is beyond the first page.
+	report, err := Run(ctx, database, conn, testTarget, "")
+	testutil.NoError(t, err)
+	testutil.Equal(t, report.Native, 1)
+	testutil.Equal(t, report.Retained, 21)
 	failRead.Store(true)
 	_, err = Run(ctx, database, conn, testTarget, "")
 	testutil.Contains(t, err.Error(), "inspect Takk board 1")
+}
+
+func TestMigrationKeepsVerifiedHistoryWhenAllSourceRowsArePurged(t *testing.T) {
+	database := migrationDB(t)
+	ctx := t.Context()
+	task := &model.Task{ID: "solo", Name: "Solo"}
+	testutil.NoError(t, database.Add(task))
+	item, err := database.PostHeraTaskBoardItem(task.ID, "decision", "Check rollout", "", db.HeraBoardMetadataPatch{})
+	testutil.NoError(t, err)
+	var missingTarget atomic.Bool
+	conn := migrationClient(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if missingTarget.Load() && r.URL.Path == "/api/v1/boards/counts" {
+				_ = json.NewEncoder(w).Encode(client.BoardCountsResult{})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	_, err = Run(ctx, database, conn, testTarget, "")
+	testutil.NoError(t, err)
+	wire, err := conn.GetItem(ctx, item.ID)
+	testutil.NoError(t, err)
+	_, err = conn.SetAttention(ctx, wire.ID, client.AttentionRequest{
+		Read: new(true), AsHuman: "argus-human", ExpectedRevision: wire.Revision,
+	})
+	testutil.NoError(t, err)
+	_, err = Run(ctx, database, conn, testTarget, "")
+	testutil.NoError(t, err)
+	testutil.NoError(t, database.Delete(task.ID))
+	for range 2 {
+		report, err := Run(ctx, database, conn, testTarget, "")
+		testutil.NoError(t, err)
+		testutil.Equal(t, report.Retained, 0)
+		testutil.Equal(t, report.DeletedAtSource, 1)
+	}
+	wire, err = conn.GetItem(ctx, item.ID)
+	testutil.NoError(t, err)
+	testutil.True(t, wire.Read)
+	missingTarget.Store(true)
+	_, err = Run(ctx, database, conn, testTarget, "")
+	testutil.Error(t, err)
+	testutil.Contains(t, err.Error(), fmt.Sprintf("verified item %d is missing from Takk", item.ID))
+}
+
+func TestMigrationRefusesAnImportedIDUnderADifferentOwner(t *testing.T) {
+	database := migrationDB(t)
+	role := migrationRole(t, database, "Original team")
+	item, err := database.PostHeraBoardItem(role.ID, "fyi", "Keep provenance", "")
+	testutil.NoError(t, err)
+	ctx := t.Context()
+	conn := migrationClient(t, nil)
+	_, err = Run(ctx, database, conn, testTarget, "")
+	testutil.NoError(t, err)
+	wire, err := conn.GetItem(ctx, item.ID)
+	testutil.NoError(t, err)
+	foreign := "argus:role:999"
+	_, err = conn.UpdateBoard(ctx, wire.BoardID, client.BoardPatch{ExternalKey: &foreign})
+	testutil.NoError(t, err)
+	_, err = Run(ctx, database, conn, testTarget, "")
+	testutil.Error(t, err)
+	testutil.Contains(t, err.Error(), fmt.Sprintf("verified item %d moved", item.ID))
+	marker, err := database.BoardMigrationStatus(ctx, testTarget)
+	testutil.NoError(t, err)
+	testutil.False(t, marker.Done)
+}
+
+func TestMigrationRejectsUnreadableVerifiedCounts(t *testing.T) {
+	database := migrationDB(t)
+	ctx := t.Context()
+	conn := migrationClient(t, nil)
+	_, err := Run(ctx, database, conn, testTarget, "")
+	testutil.NoError(t, err)
+	marker, err := database.BoardMigrationStatus(ctx, testTarget)
+	testutil.NoError(t, err)
+	marker.Counts = []byte(`[]`)
+	testutil.NoError(t, database.SetBoardMigrationStatus(ctx, testTarget, marker))
+	_, err = NeedsRun(ctx, database, testTarget)
+	testutil.Error(t, err)
+	testutil.Contains(t, err.Error(), "decode migration counts")
+	_, err = Run(ctx, database, conn, testTarget, "")
+	testutil.Error(t, err)
+	testutil.Contains(t, err.Error(), "decode migration counts")
+	marker, err = database.BoardMigrationStatus(ctx, testTarget)
+	testutil.NoError(t, err)
+	testutil.False(t, marker.Done)
 }

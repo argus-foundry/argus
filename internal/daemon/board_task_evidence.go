@@ -27,7 +27,7 @@ func (d *Daemon) pollBoardTaskEvidence(ctx context.Context) {
 			uxlog.Log("[board] task PR lookup paused")
 		}
 	}
-	items, err := d.db.ListOpenHeraBoardTasks()
+	items, err := d.board.ListOpenHeraBoardTasks()
 	if err != nil {
 		uxlog.Log("[board] task evidence list failed: %v", err)
 		slog.Warn("[board] task evidence list failed", "err", err)
@@ -46,7 +46,7 @@ func (d *Daemon) pollBoardTaskEvidence(ctx context.Context) {
 		old := task.Evidence
 		r := refresh{item: item}
 		if task.WorkLink != nil {
-			r.sample, err = d.db.ReadHeraBoardTaskWork(item.RoleID, *task.WorkLink)
+			r.sample, err = d.board.ReadHeraBoardTaskWork(item.RoleID, *task.WorkLink)
 			if err != nil {
 				uxlog.Log("[board] task work lookup failed role=%d item=%d: %v", item.RoleID, item.ID, err)
 				slog.Warn("[board] task work lookup failed", "role", item.RoleID, "item", item.ID, "err", err)
@@ -96,7 +96,7 @@ func (d *Daemon) pollBoardTaskEvidence(ctx context.Context) {
 				CIState: p.CIState, ObservedAt: observedAt, Available: ok,
 			}
 		}
-		if wrote, _ := d.db.UpdateHeraBoardTaskEvidence(r.item, r.sample); wrote {
+		if wrote, _ := d.board.UpdateHeraBoardTaskEvidence(r.item, r.sample); wrote {
 			changed++
 		} // DB logs the outcome and publishes after commit.
 	}

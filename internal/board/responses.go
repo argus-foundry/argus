@@ -213,7 +213,7 @@ func (s *takkStore) humanBatch(roleID int64, actions []db.HeraBoardFYIAction, de
 			// Item revision conflicts always include the current item.
 			r.Outcome = "invalid"
 		}
-		if wire.Receipt != nil {
+		if wire.Receipt != nil && (r.Outcome == "resolved" || r.Outcome == "started") && s.claimResponseEvent(b.ID, wire.ActionID) {
 			switch r.Outcome {
 			case "resolved":
 				changes = append(changes, boardChange{r.ItemID, "resolved"})
@@ -252,7 +252,7 @@ func (s *takkStore) prepareResponse(ctx context.Context, roleID int64, a db.Hera
 	if err != nil {
 		return r, nil, err
 	}
-	i, err := projectItem(roleID, wire)
+	i, err := s.projectOwnedItem(roleID, wire)
 	if err != nil {
 		return r, nil, err
 	}
@@ -360,9 +360,19 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 	if err != nil {
 		return nil, err
 	}
-	i, err := projectItem(roleID, wire)
+	i, err := s.projectOwnedItem(roleID, wire)
 	if err != nil {
 		return nil, err
+	}
+	if i.ResidentApproval {
+		if by != "agent" || outcome != "" {
+			return nil, s.database.ResidentApprovalResponseError(id, time.Now())
+		}
+		if err := s.database.WithdrawResidentApproval(id, note, time.Now()); err != nil {
+			return nil, err
+		}
+		s.retryLifecycleJobs()
+		return s.projectOwnedItem(roleID, wire)
 	}
 	if outcome != "" && i.Kind != db.HeraBoardKindTask && !db.BoardWorkOutcome(i.Kind, outcome) {
 		return nil, db.ErrHeraBoardInvalid
@@ -389,6 +399,12 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 		return nil, db.ErrHeraBoardConflict
 	}
 	r := client.Response{ActionID: rand.Text(), ItemID: id, ExpectedRevision: wire.Revision, Note: note}
+	if strings.ContainsRune(note, 0) && by == "human" && (i.Kind == "decision" || i.Kind == "fyi") {
+		r.Note = boardNotePrefix + r.ActionID
+		if err := s.database.SaveBoardNote(roleID, id, r.Note, note); err != nil {
+			return nil, err
+		}
+	}
 	switch i.Kind {
 	case db.HeraBoardKindTask:
 		task, err := s.database.ResolveHeraBoardTaskState(i, outcome, note, time.Now())
@@ -436,6 +452,8 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 			return nil, db.ErrHeraBoardInvalid
 		}
 	}
-	s.emitChanges(ctx, roleID, boardChange{id, "resolved"})
-	return projectItem(roleID, result.Receipt.Item)
+	if s.claimResponseEvent(wire.BoardID, r.ActionID) {
+		s.emitChanges(ctx, roleID, boardChange{id, "resolved"})
+	}
+	return s.projectNote(roleID, result.Receipt.Item)
 }

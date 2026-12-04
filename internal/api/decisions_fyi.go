@@ -92,7 +92,7 @@ func (s *Server) handleFYIActions(w http.ResponseWriter, r *http.Request) {
 		writeCodedErr(w, 400, "invalid_request", "FYI actions require 1-16 unique IDs/items, revisions, notes up to 4 KiB, and at most 20 valid annotations with unique annotation_id values and comments up to 4 KiB")
 		return
 	}
-	results, err := s.db.FYIHeraBoardItems(role, p.Actions)
+	results, err := s.board.FYIHeraBoardItems(role, p.Actions)
 	if errors.Is(err, db.ErrHeraBoardNotFound) {
 		writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
 		return
@@ -102,7 +102,7 @@ func (s *Server) handleFYIActions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "FYI actions unavailable", nil)
 		return
 	}
-	count, _, err := s.db.HeraBoardUnread(role)
+	count, _, err := s.board.HeraBoardUnread(role)
 	if err != nil {
 		writeErr(w, 500, "board unavailable", nil)
 		return
@@ -124,7 +124,7 @@ func (s *Server) handleFYIReceipt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid role id", nil)
 		return
 	}
-	receipt, err := s.db.HeraBoardFYIReceipt(role, r.PathValue("action_id"))
+	receipt, err := s.board.HeraBoardFYIReceipt(role, r.PathValue("action_id"))
 	if errors.Is(err, db.ErrHeraBoardNotFound) {
 		writeErr(w, 404, "receipt not found", nil)
 		return

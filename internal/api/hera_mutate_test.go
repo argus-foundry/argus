@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board"
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -174,6 +176,48 @@ func TestHeraArchiveUnarchive(t *testing.T) {
 	testutil.Equal(t, getHera(t, srv).Orchestrators[0].Archived, false)
 
 	testutil.Equal(t, heraPost(srv, idp("roles", 999, "archive"), "", "device").Code, http.StatusNotFound)
+}
+
+type recordingTeamTargetStore struct {
+	board.Store
+	targets []heraTarget
+}
+
+func (s *recordingTeamTargetStore) IsHeraTaskBoardTarget(id int64, orch bool) (bool, error) {
+	s.targets = append(s.targets, heraTarget{orch: orch, id: id})
+	return s.Store.IsHeraTaskBoardTarget(id, orch)
+}
+
+func TestHeraArchiveRejectsTakkSoloBoardTargets(t *testing.T) {
+	srv, database := testServer(t)
+	store := &recordingTeamTargetStore{Store: boardtest.Open(t, database, "takk")}
+	srv.SetBoardStore(store)
+	task := &model.Task{Name: "Solo", Status: model.StatusInProgress}
+	testutil.NoError(t, database.Add(task))
+	item, err := store.PostHeraTaskBoardItem(task.ID, "fyi", "Keep on solo board", "", db.HeraBoardMetadataPatch{})
+	testutil.NoError(t, err)
+	owner, err := store.HeraTaskBoard(task.ID)
+	testutil.NoError(t, err)
+
+	for _, path := range []string{
+		idp("orchestrators", owner.OrchestratorID, "archive"),
+		idp("roles", owner.RoleID, "archive"),
+	} {
+		rr := heraPost(srv, path, "", "device")
+		testutil.Equal(t, rr.Code, http.StatusNotFound)
+		testutil.Contains(t, rr.Body.String(), "team target not found")
+	}
+	if len(store.targets) != 2 {
+		t.Fatalf("got %d adapter target checks, want 2", len(store.targets))
+	}
+	testutil.Equal(t, store.targets[0], heraTarget{orch: true, id: owner.OrchestratorID})
+	testutil.Equal(t, store.targets[1], heraTarget{id: owner.RoleID})
+	stillBound, err := store.HeraTaskBoard(task.ID)
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, stillBound, owner)
+	items, err := store.ListHeraBoardItems(owner.RoleID, false)
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, items, []*db.HeraBoardItem{item})
 }
 
 func TestHeraPinRename(t *testing.T) {

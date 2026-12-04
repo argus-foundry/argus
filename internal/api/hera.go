@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/db"
 
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/hera/tiering"
@@ -15,19 +16,27 @@ import (
 // Hera tab. It mirrors the fields the TUI rail's RoleView carries (status,
 // bound task, ready_to_close) plus the bound task's name/status so the SPA can
 // render a roster row and drill into the task without a second round-trip.
+// heraRosterReader exposes the role tree, including explicit links. Board
+// attention is read from the adapter's snapshot separately.
+type heraRosterReader interface {
+	heramodel.HeraReader
+	ListHeraOrchLinks() ([]db.HeraOrchLink, error)
+}
+
 type heraRoleJSON struct {
-	BoardUnread  int    `json:"board_unread"`
-	RoleID       int64  `json:"role_id"`
-	OrchID       int64  `json:"orch_id"`
-	Name         string `json:"name"`
-	Kind         string `json:"kind"`           // coordinator | worker | freelance
-	Status       string `json:"status"`         // idle | working | blocked | done; "" when no status row
-	TaskID       string `json:"task_id"`        // live binding's argus task, or "" when unbound
-	TaskName     string `json:"task_name"`      // bound task's display name, or ""
-	TaskStatus   string `json:"task_status"`    // bound task's workflow status, or ""
-	Live         bool   `json:"live"`           // has a live binding
-	ReadyToClose bool   `json:"ready_to_close"` // bound task carries meta:hera.ready_to_close=true
-	Archived     bool   `json:"archived"`       // role archived_at set
+	BoardUnread      int    `json:"board_unread"`
+	BoardUnavailable bool   `json:"board_unavailable,omitempty"`
+	RoleID           int64  `json:"role_id"`
+	OrchID           int64  `json:"orch_id"`
+	Name             string `json:"name"`
+	Kind             string `json:"kind"`           // coordinator | worker | freelance
+	Status           string `json:"status"`         // idle | working | blocked | done; "" when no status row
+	TaskID           string `json:"task_id"`        // live binding's argus task, or "" when unbound
+	TaskName         string `json:"task_name"`      // bound task's display name, or ""
+	TaskStatus       string `json:"task_status"`    // bound task's workflow status, or ""
+	Live             bool   `json:"live"`           // has a live binding
+	ReadyToClose     bool   `json:"ready_to_close"` // bound task carries meta:hera.ready_to_close=true
+	Archived         bool   `json:"archived"`       // role archived_at set
 	// NeedsInput (add-mac-hera-rail-toggle) mirrors the same daemon-authoritative
 	// idle-detection signal that drives GET /api/tasks and the SSE events
 	// stream — sourced from heramodel.RoleView.NeedsInput, itself fed by
@@ -171,7 +180,7 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 	// own per-tick agent.ResumeActivityTick debounce (App-level, in-memory) —
 	// passing nil is the documented, accepted cosmetic gap (design.md D2): it
 	// only affects a rail-dimming nuance in the TUI, never correctness.
-	m, err := heramodel.BuildModel(s.db, needsInputSet, idleSet, runningSet, nil)
+	m, err := heramodel.BuildModel(struct{ heraRosterReader }{s.db}, needsInputSet, idleSet, runningSet, nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to build hera model", err)
 		return
@@ -209,6 +218,15 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 
 			for _, rv := range o.Roles {
 				rj := heraRoleJSONFrom(rv)
+				if rv.Kind == db.HeraKindCoordinator {
+					count, _, err := s.board.HeraBoardRailUnread(rv.RoleID)
+					if err != nil {
+						rj.BoardUnavailable = true
+						uxlog.Log("[board] rail unread unavailable role=%d: %v", rv.RoleID, err)
+					} else {
+						rj.BoardUnread = count
+					}
+				}
 				applyRoleTiering(&rj, rv, resolver, tierCfg)
 				if tokErr == nil {
 					if t, ok := tokensByRole[rv.RoleID]; ok {

@@ -25,7 +25,7 @@ func (r *taskRecycleRunner) residentTeamSection(taskID string) string {
 		if err != nil || !standing {
 			continue
 		}
-		b.WriteString(hera.BoardTasksSummary(r.database, binding.RoleID))
+		b.WriteString(hera.BoardTasksSummary(r.board, binding.RoleID))
 		tasksRestored = true
 		roles, err := r.database.ListHeraRoles(binding.OrchestratorID, true)
 		if err != nil {

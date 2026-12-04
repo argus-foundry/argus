@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -22,7 +23,34 @@ func (s *takkStore) PendingHeraBoardNotices() ([]*db.HeraMessage, error) {
 
 const noticeBatchLimit = 100
 
+// WatchNotices keeps external calls off the pane delivery tick.
+func WatchNotices(ctx context.Context, store Store, interval time.Duration) {
+	drainer, ok := store.(interface{ DrainNotices(context.Context) error })
+	if !ok {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := drainer.DrainNotices(ctx); err != nil {
+				uxlog.Log("[board] notice bridge failed: %v", err)
+			}
+		}
+	}
+}
+
 func (s *takkStore) DrainNotices(ctx context.Context) error {
+	jobsErr := s.drainLifecycleJobs(ctx)
+	noticesErr := s.drainTakkNotices(ctx)
+	s.refreshAttention(ctx)
+	return errors.Join(jobsErr, noticesErr)
+}
+
+func (s *takkStore) drainTakkNotices(ctx context.Context) error {
 	ctx, cancel := boardContext(ctx)
 	defer cancel()
 	inbox, err := s.client.Inbox(ctx, client.InboxQuery{Limit: noticeBatchLimit})
@@ -106,6 +134,17 @@ func (s *takkStore) logForeignNotices(current map[int64]bool) {
 
 func (s *takkStore) drainNotice(ctx context.Context, b client.Board, notice client.Notice) error {
 	role, _ := noticeRole(b)
+	originalRefs := len(notice.Feedback)
+	notice.Feedback = slices.DeleteFunc(notice.Feedback, func(ref client.ReceiptRef) bool {
+		return ref.PrincipalID == administrator && strings.HasPrefix(ref.ActionID, archiveResponsePrefix)
+	})
+	if originalRefs != 0 && len(notice.Feedback) == 0 {
+		_, err := s.client.AcknowledgeInbox(ctx, client.AckInboxRequest{NoticeIDs: []int64{notice.ID}})
+		if err != nil {
+			return unavailable("acknowledge archive notice", err)
+		}
+		return nil
+	}
 	stored, err := s.database.HasTakkBoardNotice(notice.ID)
 	if err != nil {
 		return err
@@ -125,9 +164,13 @@ func (s *takkStore) drainNotice(ctx context.Context, b client.Board, notice clie
 		if err := s.database.InsertTakkBoardNotice(role, notice.ID, notice.At, messages); err != nil {
 			return err
 		}
-		if len(notice.Feedback) > 0 {
-			s.emitChanges(ctx, role, boardChange{notice.Feedback[0].ItemID, "notice"})
+		var changes []boardChange
+		for _, feedback := range notice.Feedback {
+			if feedback.Result != "commented" && s.claimResponseEvent(b.ID, feedback.ActionID) {
+				changes = append(changes, boardChange{feedback.ItemID, "notice"})
+			}
 		}
+		s.emitChanges(ctx, role, changes...)
 	}
 	if _, err := s.client.AcknowledgeInbox(ctx, client.AckInboxRequest{NoticeIDs: []int64{notice.ID}}); err != nil {
 		return unavailable("acknowledge integration notice", err)
@@ -157,15 +200,20 @@ func (s *takkStore) renderNotice(ctx context.Context, roleID int64, b client.Boa
 			}
 			return nil, unavailable("read notice receipt", err)
 		}
-		i, err := projectItem(roleID, r.Item)
+		i, err := s.projectOwnedItem(roleID, r.Item)
 		if err != nil {
 			return nil, err
+		}
+		if i.ResidentApproval {
+			add(fmt.Sprintf("[argus] Board feedback on deferred call #%d did not grant permission. Use Approve or Deny in Argus to decide the exact call.", i.ID),
+				fmt.Sprintf("Deferred call #%d requires an Argus approval decision", i.ID))
+			continue
 		}
 		switch i.Kind {
 		case "decision":
 			switch r.Action {
 			case "dismiss", "drop":
-				add(db.RenderBoardDroppedDecision(i, r.Note))
+				add(db.RenderBoardDroppedDecision(i, i.ResolutionNote))
 			case "answer", "comment":
 				actionID := r.ActionID
 				if strings.HasPrefix(actionID, legacyAnswerPrefix) {

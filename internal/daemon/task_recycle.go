@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
@@ -59,6 +60,7 @@ const (
 // now/sleep/idlePoll/idleTimeout are overridable so tests can drive
 // awaitIdleAndRestart's poll loop deterministically, with no real sleeping.
 type taskRecycleRunner struct {
+	board    board.Store
 	database *db.DB
 	runner   agent.SessionRunner
 	cfgFn    func() config.Config
@@ -87,6 +89,7 @@ type taskRecycleRunner struct {
 func newTaskRecycleRunner(database *db.DB, runner agent.SessionRunner, cfgFn func() config.Config) *taskRecycleRunner {
 	return &taskRecycleRunner{
 		database:    database,
+		board:       board.SQLite(database),
 		runner:      runner,
 		cfgFn:       cfgFn,
 		now:         time.Now,
@@ -104,6 +107,7 @@ func (d *Daemon) taskRecycleRunner() *taskRecycleRunner {
 	defer d.mu.Unlock()
 	if d.taskRecycler == nil {
 		d.taskRecycler = newTaskRecycleRunner(d.db, d.runner, d.cfgFn)
+		d.taskRecycler.board = d.board
 		d.taskRecycler.repick = func(t *model.Task) string { return d.residentMgr().repickForRecycle(t) }
 	}
 	return d.taskRecycler
@@ -111,6 +115,7 @@ func (d *Daemon) taskRecycleRunner() *taskRecycleRunner {
 
 func (d *Daemon) heraRecycleRunner() *HeraRecycleRunner {
 	r := NewHeraRecycleRunner(d.db, d.runner, d.cfgFn)
+	r.board = d.board
 	r.residentRecycler = d.taskRecycleRunner()
 	r.daemonOwned = true
 	return r
@@ -244,7 +249,7 @@ func (r *taskRecycleRunner) restart(taskID string, buildSeed func(*model.Task) s
 		role = db.InitialPTYRoleResident
 	}
 	seed := buildSeed(task)
-	seed += hera.TaskBoardSummary(r.database, task.ID)
+	seed += hera.TaskBoardSummary(r.board, task.ID)
 	if task.IsResident() && r.repick != nil {
 		if note := r.repick(task); note != "" {
 			seed += "\n\n" + note

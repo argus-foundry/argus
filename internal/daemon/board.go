@@ -17,6 +17,7 @@ import (
 	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/inject/atomicfile"
 	"github.com/argus-foundry/takk/embed"
 )
@@ -191,3 +192,19 @@ func (w *boardResponse) Write(body []byte) (int, error) {
 }
 
 func (w *boardResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (d *Daemon) watchBoardNotices() {
+	defer close(d.boardNoticeDone)
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	service := d.heraNotifyService()
+	for {
+		select {
+		case <-d.done:
+			return
+		case now := <-ticker.C:
+			hera.DeliverBoardNotices(d.board, service)
+			d.notifier.Reconcile(now)
+		}
+	}
+}

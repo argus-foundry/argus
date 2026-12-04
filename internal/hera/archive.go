@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -27,6 +28,38 @@ type ArchiveStore interface {
 	IsResidentWorker(taskID string) (bool, error)
 	ArchiveHeraUnit(in db.ArchiveUnitInput) (string, error)
 	UnarchiveHeraUnit(in db.UnarchiveUnitInput) (string, error)
+}
+
+// ArchiveWithBoard supplies the selected board persistence to archive callers
+// while all role and task data still comes from the existing archive store.
+func ArchiveWithBoard(store ArchiveStore, boards board.Store) ArchiveStore {
+	if boards == nil {
+		return store
+	}
+	return archiveWithBoard{ArchiveStore: store, boards: boards}
+}
+
+type archiveWithBoard struct {
+	ArchiveStore
+	boards board.Store
+}
+
+func (s archiveWithBoard) ArchiveHeraUnit(in db.ArchiveUnitInput) (string, error) {
+	return s.boards.ArchiveHeraUnit(in)
+}
+
+func (s archiveWithBoard) ListHeraBoardItems(roleID int64, resolved bool) ([]*db.HeraBoardItem, error) {
+	return s.boards.ListHeraBoardItems(roleID, resolved)
+}
+
+func (s archiveWithBoard) boardBlocks() (map[int64]string, bool, error) {
+	if external, ok := s.boards.(interface {
+		ArchiveBoardSnapshot() (db.ArchiveBoardSnapshot, error)
+	}); ok {
+		snapshot, err := external.ArchiveBoardSnapshot()
+		return snapshot.Blocks, true, err
+	}
+	return nil, false, nil
 }
 
 // ArchiveRunner is the daemon-side session seam ArchiveRole uses; injected so
@@ -270,6 +303,14 @@ func childrenVerdict(store ArchiveStore, role *db.HeraRole, taskID string) Archi
 	if err != nil {
 		return refuse("orchestrator links unreadable (%v)", err)
 	}
+	var blocks map[int64]string
+	var hasSnapshot bool
+	if withBoard, ok := store.(archiveWithBoard); ok && len(kids) > 0 {
+		blocks, hasSnapshot, err = withBoard.boardBlocks()
+		if err != nil {
+			return refuse("board unreadable (%v)", err)
+		}
+	}
 	for _, oid := range kids {
 		roles, err := store.ListHeraRoles(oid, false)
 		if err != nil {
@@ -281,6 +322,9 @@ func childrenVerdict(store ArchiveStore, role *db.HeraRole, taskID string) Archi
 			}
 			if cr.Kind != db.HeraKindCoordinator {
 				return refuse("child role %q is not archived", cr.Name)
+			}
+			if hasSnapshot && blocks[cr.ID] == "" {
+				continue
 			}
 			items, err := store.ListHeraBoardItems(cr.ID, false)
 			if err != nil {

@@ -187,7 +187,7 @@ func (s *Server) decisionRole(w http.ResponseWriter, r *http.Request) (int64, bo
 	return role, true
 }
 func (s *Server) openDecisions(role int64) ([]*db.HeraBoardItem, error) {
-	items, err := s.db.ListHeraBoardItems(role, false)
+	items, err := s.board.ListHeraBoardItems(role, false)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeDecisionJSON(w, r, &p, 2048) {
 		return
 	}
-	items, err := s.db.ListHeraBoardDecideItems(role, p.Focus != 0)
+	items, err := s.board.ListHeraBoardDecideItems(role, p.Focus != 0)
 	if err != nil {
 		writeErr(w, 500, "decisions unavailable", nil)
 		return
@@ -314,7 +314,7 @@ func (s *Server) handleDecisionAnswers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"code": "invalid_request", "error": "answers require 1-16 unique items, revisions, notes up to 4 KiB, and at most 20 valid annotations; feedback requires a unique action_id"})
 		return
 	}
-	results, err := s.db.AnswerHeraBoardItems(role, p.Answers)
+	results, err := s.board.AnswerHeraBoardItems(role, p.Answers)
 	if errors.Is(err, db.ErrHeraBoardNotFound) {
 		writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
 		return
@@ -324,7 +324,7 @@ func (s *Server) handleDecisionAnswers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "answers unavailable", nil)
 		return
 	}
-	count, _, err := s.db.HeraBoardUnread(role)
+	count, _, err := s.board.HeraBoardUnread(role)
 	if err != nil {
 		writeErr(w, 500, "board unavailable", nil)
 		return
