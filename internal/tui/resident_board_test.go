@@ -163,7 +163,7 @@ func TestResidentBoardPalette(t *testing.T) {
 	a.heraPage.Machine().SetRegion(hera.FocusAgent)
 	rows = a.paletteApplicableActions()
 	for _, act := range keymap.ContextOrder(keymap.CtxHeraBoard) {
-		testutil.Equal(t, labelsOf(rows)[label(act)], act != keymap.ActBoardShowFinished)
+		testutil.Equal(t, labelsOf(rows)[label(act)], keymap.BoardOptionIndex(act) < 0)
 	}
 	for _, row := range rows {
 		if row.Label == label(keymap.ActBoardToggle) {
