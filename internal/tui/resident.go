@@ -418,10 +418,7 @@ func (a *App) syncResidentBox() {
 		name = a.db.Config().Resident.Name
 	}
 	st := a.residentSt
-	if name != "" && st.boardUnavailable {
-		name += " · board unavailable"
-	}
-	a.residentBox.Set(name, st.unread || st.boardUnread > 0, st.waiting, st.preview, suppressed)
+	a.residentBox.Set(name, st.unread || st.boardUnread > 0, st.waiting, st.preview, suppressed, st.boardUnavailable)
 }
 
 // refreshResidentLabelOnly re-derives display labels (including the header

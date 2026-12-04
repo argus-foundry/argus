@@ -29,10 +29,11 @@ func ResidentMarker(unread, waiting bool) string {
 // (read and not waiting) or suppressed (the resident tab itself is showing).
 type ResidentBox struct {
 	*tview.Box
-	name, preview   string
-	unread, waiting bool
-	suppressed      bool
-	lastHeight      int
+	name, preview    string
+	unread, waiting  bool
+	suppressed       bool
+	boardUnavailable bool
+	lastHeight       int
 	// OnHeightChange fires when DesiredHeight changes so the parent flex can
 	// resize only the left column. It never touches any PTY pane.
 	OnHeightChange func()
@@ -42,8 +43,9 @@ type ResidentBox struct {
 func NewResidentBox() *ResidentBox { return &ResidentBox{Box: tview.NewBox()} }
 
 // Set replaces the displayed state and fires OnHeightChange on a height edge.
-func (b *ResidentBox) Set(name string, unread, waiting bool, preview string, suppressed bool) {
+func (b *ResidentBox) Set(name string, unread, waiting bool, preview string, suppressed, boardUnavailable bool) {
 	b.name, b.unread, b.waiting, b.preview, b.suppressed = name, unread, waiting, preview, suppressed
+	b.boardUnavailable = boardUnavailable
 	if h := b.DesiredHeight(); h != b.lastHeight {
 		b.lastHeight = h
 		if b.OnHeightChange != nil {
@@ -53,7 +55,13 @@ func (b *ResidentBox) Set(name string, unread, waiting bool, preview string, sup
 }
 
 // Marker returns the box's current marker (empty when quiet).
-func (b *ResidentBox) Marker() string { return ResidentMarker(b.unread, b.waiting) }
+func (b *ResidentBox) Marker() string {
+	marker := ResidentMarker(b.unread, b.waiting)
+	if marker == "" && b.boardUnavailable {
+		return "!"
+	}
+	return marker
+}
 
 // DesiredHeight is 1 when a marker is showing and the box is not suppressed.
 func (b *ResidentBox) DesiredHeight() int {
@@ -76,6 +84,9 @@ func (b *ResidentBox) Draw(screen tcell.Screen) {
 		style = theme.StyleNeedsInput
 	}
 	line := b.Marker() + " " + b.name
+	if b.boardUnavailable {
+		line += " · board unavailable"
+	}
 	if b.preview != "" {
 		line += ": " + b.preview
 	}

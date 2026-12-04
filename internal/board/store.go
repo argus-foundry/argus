@@ -90,6 +90,10 @@ var ErrBoardUnavailable = errors.New("board unavailable")
 
 func unavailable(operation string, err error) error {
 	uxlog.Log("[board] Takk %s failed: %v", operation, err)
+	return boardUnavailable(operation, err)
+}
+
+func boardUnavailable(operation string, err error) error {
 	return fmt.Errorf("%w: %s: %w", ErrBoardUnavailable, operation, err)
 }
 

@@ -68,19 +68,22 @@ func (a *App) refreshBoardAfterMutation() {
 func (a *App) startTakkBoardFeed() context.CancelFunc {
 	ctx, cancel := context.WithCancel(context.Background())
 	if a.takkBoard != nil {
-		go a.runTakkBoardFeed(ctx, a.db.(*db.DB))
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			a.runTakkBoardFeed(ctx, a.db.(*db.DB), ticker.C)
+		}()
 	}
 	return cancel
 }
 
 // The feed has one owner and publishes immutable snapshots. Reopen discovery
 // after a failure so a bounced daemon can advertise a fresh listener.
-func (a *App) runTakkBoardFeed(ctx context.Context, database *db.DB) {
+func (a *App) runTakkBoardFeed(ctx context.Context, database *db.DB, ticks <-chan time.Time) {
 	feed := a.takkBoard
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
 	var source *board.TUIStore
 	var previous *board.TUISnapshot
+	var offline bool
 	for ctx.Err() == nil {
 		var err error
 		if source == nil {
@@ -94,9 +97,14 @@ func (a *App) runTakkBoardFeed(ctx context.Context, database *db.DB) {
 			return
 		}
 		if err != nil {
-			uxlog.Log("[board] TUI feed unavailable: %v", err)
+			if !offline {
+				uxlog.Log("[board] TUI feed unavailable: %v", err)
+			}
 			source = nil
+		} else if offline {
+			uxlog.Log("[board] TUI feed recovered")
 		}
+		offline = err != nil
 		feed.store.Store(source)
 		if next.Revision() != previous.Revision() {
 			feed.snapshot.Store(next)
@@ -111,7 +119,7 @@ func (a *App) runTakkBoardFeed(ctx context.Context, database *db.DB) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticks:
 		case <-feed.wake:
 		}
 	}

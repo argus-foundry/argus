@@ -40,13 +40,16 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 	body := fmt.Sprintf(`{"focus_item_id":%d}`, focusItemID)
 	err = client.do(context.Background(), "POST", fmt.Sprintf("/api/hera/roles/%d/board/decision-link", roleID), strings.NewReader(body), &link)
 	if err != nil {
-		if strings.Contains(err.Error(), "no_decisions") {
-			uxlog.Log("[board] browser no decisions role=%d", roleID)
-			return "No open decisions"
-		}
-		if strings.Contains(err.Error(), "decisions unavailable") || strings.Contains(err.Error(), "board_unavailable") {
-			uxlog.Log("[board] browser board unavailable role=%d", roleID)
-			return "Board unavailable"
+		var response *maintenanceResponseError
+		if errors.As(err, &response) {
+			switch response.code {
+			case "no_decisions":
+				uxlog.Log("[board] browser no decisions role=%d", roleID)
+				return "No open decisions"
+			case "board_unavailable":
+				uxlog.Log("[board] browser board unavailable role=%d", roleID)
+				return "Board unavailable"
+			}
 		}
 		uxlog.Log("[board] browser mint failed role=%d", roleID)
 		return "Could not open decisions; check the API in Settings"

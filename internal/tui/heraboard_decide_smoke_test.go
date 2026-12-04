@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -36,8 +37,11 @@ func smokeBoardNumberAnswersDecision(t *testing.T, backend string) {
 	app := New(d, agent.NewRunner(nil), false)
 	sim, stop := wireApp(t, app)
 	defer stop()
-	stopBoard := app.startTakkBoardFeed()
-	defer stopBoard()
+	if backend == "takk" {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go app.runTakkBoardFeed(ctx, d, nil)
+	}
 	sim.SetSize(180, 52)
 	readUI(t, app.tapp, func() {
 		app.switchTab(widget.TabHera)
@@ -53,6 +57,10 @@ func smokeBoardNumberAnswersDecision(t *testing.T, backend string) {
 	wantNotice := fmt.Sprintf("Answered #%d: Send the referral ask", item.ID)
 	waitForCond(t, app.tapp, "answer confirmation", func() bool {
 		return strings.Contains(screenText(sim, 180, 52), wantNotice)
+	})
+	waitForCond(t, app.tapp, "answer published without a periodic tick", func() bool {
+		m := app.heraPage.Rail().Model()
+		return m.OrchByID(oid).CoordRole().BoardUnread == 0
 	})
 	items, err := store.ListHeraBoardItems(coord.ID, true)
 	testutil.NoError(t, err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/model"
@@ -154,6 +155,27 @@ func TestAsyncRefresh_BuildsOffThreadAndPublishesOnPump(t *testing.T) {
 
 	testutil.DeepEqual(t, railOrchNames(p), []string{"alpha"})
 	testutil.Equal(t, p.asyncStats.published, 1)
+}
+
+func TestAsyncRefresh_BoardSnapshotSupersedesInFlightBuild(t *testing.T) {
+	p, d, q := asyncPage(t)
+	seedTeam(t, d, "alpha")
+	p.UseBoardSnapshots()
+	g := gate(p)
+	p.RefreshBoardSnapshot()
+	g.waitStarted(t)
+	p.SetBoardSnapshot(&board.TUISnapshot{})
+	p.RefreshBoardSnapshot()
+	close(g.release)
+	q.pump(t)
+
+	testutil.Equal(t, p.asyncStats.staleDrops, 1)
+	testutil.Equal(t, p.asyncStats.published, 0)
+	testutil.Equal(t, len(railOrchNames(p)), 0)
+	q.pump(t)
+	testutil.Equal(t, p.asyncStats.published, 1)
+	testutil.False(t, p.rail.Model().BoardUnavailable)
+	testutil.DeepEqual(t, railOrchNames(p), []string{"alpha"})
 }
 
 // --- snapshot isolation ----------------------------------------------------

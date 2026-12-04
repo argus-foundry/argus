@@ -428,7 +428,10 @@ func (p *HeraPage) SetResidentReader(r heramodel.HeraReader) { p.residentReader 
 
 // UseBoardSnapshots selects the off-thread Takk feed. A nil snapshot means
 // the board is unavailable, including while connecting for the first time.
-func (p *HeraPage) UseBoardSnapshots() { p.boardSnapshotted = true }
+func (p *HeraPage) UseBoardSnapshots() {
+	p.boardSnapshotted = true
+	p.rail.model.BoardUnavailable = true
+}
 
 func (p *HeraPage) SetBoardSnapshot(snapshot *board.TUISnapshot) {
 	if p.boardSnapshot == snapshot {

@@ -38,7 +38,7 @@ Each coordinator role that owns a board maps to one Takk board, created on first
 
 This departs from routing TUI reads through the daemon's board REST routes. Those routes return one board at a time, while the rail model needs every board's counts on each rebuild, which Takk's cross-board counts call answers in one request. The remote TUI keeps its existing no-board gap.
 
-The local TUI polls Takk's cross-board event cursor off the UI goroutine. A changed cursor refreshes the cross-board counts once and reloads only affected board contents. The published snapshot is shared by the rail, board panes and jump switcher, and its revision participates in the rail rebuild gate alongside SQLite's data version. Failed snapshots display board unavailable and retry without replacing the rest of the Hera model.
+The local TUI polls Takk's cross-board event cursor off the UI goroutine. A full snapshot starts from the current event head. A changed cursor refreshes the cross-board counts once and reloads only affected boards. Requests have independent deadlines. Each board fetch includes open and deferred items, eight recent finished non-Task items, and all finished Tasks. The published snapshot is shared by the rail, board panes and jump switcher, and its revision participates in the rail rebuild gate alongside SQLite's data version. Failed snapshots display board unavailable and retry without replacing the rest of the Hera model.
 
 ### D6. Argus-specific kinds
 

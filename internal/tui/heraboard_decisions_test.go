@@ -22,7 +22,7 @@ func TestOpenBoardDecisions(t *testing.T) {
 		{"empty", true, 409, `{"code":"no_decisions"}`, "No open decisions"},
 		{"disabled", false, 200, `{}`, "Turn the API on"},
 		{"failure", true, 500, `{}`, "Could not open"},
-		{"unavailable", true, 500, `{"error":"decisions unavailable"}`, "Board unavailable"},
+		{"unavailable", true, 500, `{"code":"board_unavailable","error":"decisions unavailable"}`, "Board unavailable"},
 		{"bad link", true, 200, `{"path":"https://evil","ticket":"s"}`, "Could not open"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

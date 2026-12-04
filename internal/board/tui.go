@@ -27,14 +27,14 @@ func OpenTUI(ctx context.Context, database *db.DB, cfg config.BoardConfig) (*TUI
 	target := takkconn.MigrationTarget(cfg, takkconn.DataDir())
 	marker, err := database.BoardMigrationStatus(ctx, target)
 	if err != nil {
-		return nil, unavailable("read migration status", err)
+		return nil, boardUnavailable("read migration status", err)
 	}
 	if !marker.Done {
-		return nil, unavailable("migration", errors.New("legacy board migration has not been verified"))
+		return nil, boardUnavailable("migration", errors.New("legacy board migration has not been verified"))
 	}
 	conn, endpoint, err := takkconn.OpenWithEndpoint(cfg)
 	if err != nil {
-		return nil, unavailable("connect", err)
+		return nil, boardUnavailable("connect", err)
 	}
 	s := newTakkStore(database, conn, endpoint.HumanID)
 	return &TUIStore{Store: s, takk: s}, nil
@@ -71,12 +71,18 @@ func (s *TUISnapshot) Revision() uint64 {
 // Refresh advances the event cursor only after all affected boards have been
 // read. The normal idle path is one bounded cross-board events request.
 func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnapshot, error) {
-	ctx, cancel := boardContext(ctx)
-	defer cancel()
 	full := previous == nil
-	cursor := ""
 	changed := make(map[int64]bool)
-	if previous != nil {
+	var cursor string
+	if full {
+		requestCtx, cancel := boardContext(ctx)
+		head, err := s.takk.client.EventsHead(requestCtx, client.EventsHeadQuery{})
+		cancel()
+		if err != nil {
+			return nil, boardUnavailable("read TUI board event head", err)
+		}
+		cursor = head.Cursor
+	} else {
 		cursor = previous.cursor
 		now := time.Now()
 		for _, b := range previous.byRole {
@@ -84,19 +90,21 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 				changed[b.id] = true
 			}
 		}
-	}
-	for {
-		page, err := s.takk.client.Events(ctx, client.EventsQuery{Cursor: cursor, Limit: 100})
-		if err != nil {
-			return nil, unavailable("read TUI board changes", err)
-		}
-		cursor = page.Cursor
-		full = full || page.Resnapshot
-		for _, event := range page.Events {
-			changed[event.BoardID] = true
-		}
-		if !page.More {
-			break
+		for {
+			requestCtx, cancel := boardContext(ctx)
+			page, err := s.takk.client.Events(requestCtx, client.EventsQuery{Cursor: cursor, Limit: 100})
+			cancel()
+			if err != nil {
+				return nil, boardUnavailable("read TUI board changes", err)
+			}
+			cursor = page.Cursor
+			full = page.Resnapshot
+			for _, event := range page.Events {
+				changed[event.BoardID] = true
+			}
+			if full || !page.More {
+				break
+			}
 		}
 	}
 	if !full && len(changed) == 0 {
@@ -108,21 +116,25 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 	if err != nil {
 		return nil, err
 	}
-	counts, err := s.takk.client.BoardCounts(ctx, nil)
+	requestCtx, cancel := boardContext(ctx)
+	counts, err := s.takk.client.BoardCounts(requestCtx, nil)
+	cancel()
 	if err != nil {
-		return nil, unavailable("count TUI boards", err)
+		return nil, boardUnavailable("count TUI boards", err)
 	}
 	next := &TUISnapshot{cursor: cursor, revision: 1, byRole: make(map[int64]tuiBoard)}
 	if !full {
 		next.byRole = maps.Clone(previous.byRole)
 	}
 	// Keep finished Tasks and human history even on boards with no open work.
-	populated := make(map[int64]bool, len(counts.Boards))
+	populated := make(map[int64]client.BoardCount, len(counts.Boards))
 	for _, count := range counts.Boards {
-		populated[count.BoardID] = count.Open+count.Closed+count.Deferred > 0
+		if count.Open+count.Closed+count.Deferred > 0 {
+			populated[count.BoardID] = count
+		}
 	}
 	for role, b := range next.byRole {
-		if boards[role].ID != b.id || !populated[b.id] {
+		if boards[role].ID != b.id || populated[b.id].BoardID == 0 {
 			delete(next.byRole, role)
 		}
 	}
@@ -134,11 +146,15 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 	group, readCtx := errgroup.WithContext(ctx)
 	group.SetLimit(8)
 	for role, b := range boards {
-		if !populated[b.ID] || (!full && !changed[b.ID] && next.byRole[role].id == b.ID) {
+		if readCtx.Err() != nil {
+			break
+		}
+		count := populated[b.ID]
+		if count.BoardID == 0 || (!full && !changed[b.ID] && next.byRole[role].id == b.ID) {
 			continue
 		}
 		group.Go(func() error {
-			items, err := s.takk.list(readCtx, b, role, client.ListFilter{IncludeClosed: true})
+			items, err := s.takk.readTUIItems(readCtx, b, role, count)
 			if err != nil {
 				return err
 			}
@@ -157,7 +173,10 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return nil, unavailable("read TUI snapshot", err)
+		return nil, boardUnavailable("read TUI snapshot", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	close(results)
 	for entry := range results {
@@ -171,4 +190,49 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 	}
 	uxlog.Log("[board] TUI snapshot boards=%d changed=%d revision=%d", len(next.byRole), len(changed), next.revision)
 	return next, nil
+}
+
+// readTUIItems preserves all finished Tasks but bounds the human history at
+// the server. The shared counts let empty sections skip their list calls.
+func (s *takkStore) readTUIItems(ctx context.Context, b client.Board, role int64, count client.BoardCount) ([]*db.HeraBoardItem, error) {
+	var items []*db.HeraBoardItem
+	if count.Open+count.Deferred > 0 {
+		// Keep locally resolved approval rows until their Takk close job
+		// reaches the service. They are still open in the wire projection.
+		open, err := s.listPages(ctx, b, role, client.ListFilter{}, boardListOptions{keepProjectedClosed: true})
+		if err != nil {
+			return nil, err
+		}
+		items = open
+	}
+	var closed []*db.HeraBoardItem
+	finishedTasks := count.ByKind[takkTaskKind].Closed
+	if count.Closed > finishedTasks {
+		history, err := s.listPages(ctx, b, role, client.ListFilter{
+			Order: client.OrderRecentTerminal, ExcludeKind: takkTaskKind, Limit: 8,
+		}, boardListOptions{firstPageOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		closed = history
+	}
+	if finishedTasks > 0 {
+		finished, err := s.list(ctx, b, role, client.ListFilter{
+			Order: client.OrderRecentTerminal, Kind: takkTaskKind,
+		})
+		if err != nil {
+			return nil, err
+		}
+		closed = append(closed, finished...)
+	}
+	// A response can land between the open and history requests. Keep the
+	// finished projection when both requests returned the same item.
+	if len(closed) > 0 {
+		finishedIDs := make(map[int64]bool, len(closed))
+		for _, item := range closed {
+			finishedIDs[item.ID] = true
+		}
+		items = slices.DeleteFunc(items, func(item *db.HeraBoardItem) bool { return finishedIDs[item.ID] })
+	}
+	return append(items, closed...), nil
 }
