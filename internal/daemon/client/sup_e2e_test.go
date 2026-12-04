@@ -449,10 +449,33 @@ func TestSupLateExit(t *testing.T) {
 		t.Fatal("outgoing supervisor exit was not delivered")
 	}
 
+	// EOF can reach the relay before the runner retires the old slot.
+	// Wait only for that reservation to clear; keep the relay blocked until
+	// the replacement is recorded so the stale-exit race still gets tested.
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		existing, err := sc.AttachableSession(task.ID)
+		if !errors.Is(err, agent.ErrSessionStarting) {
+			if err != nil || existing != nil {
+				t.Fatalf("check old session retirement: handle=%T, err=%v", existing, err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("outgoing session slot was not retired")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
 	unlock, err := database.LockSessionMutation(t.Context(), task.ID)
-	testutil.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	next, attached, err := sc.StartOrReattach(task, database.Config(), 24, 80, false)
-	testutil.NoError(t, err)
+	if err != nil {
+		unlock()
+		t.Fatalf("start replacement session: %v", err)
+	}
 	testutil.False(t, attached)
 	testutil.True(t, next.PID() != oldPID)
 	testutil.NoError(t, database.RecordResumedSession(task.ID, next.PID(), "", ""))

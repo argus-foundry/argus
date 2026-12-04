@@ -644,36 +644,37 @@ func (p *HeraPage) IsBoundToTask(taskID string) bool {
 // disambiguator. 6b only feeds panes; it implements no mutations.
 func (p *HeraPage) SelectionContext() heramodel.Selection { return p.sel }
 
-// forwardKey routes a key to a focused terminal pane: PgUp/PgDn scroll its
-// scrollback; everything else is encoded (shared keyenc, identical to the main
-// agent PTY path) and written to the live session so the pane is interactive.
+// forwardKey routes a key to a focused terminal pane. Page keys normally
+// browse local scrollback; a live alternate-screen agent owns plain page keys
+// and receives them through the same PTY input path as other agent input.
 func (p *HeraPage) forwardKey(tp *terminal.TerminalPane, ev *tcell.EventKey) {
 	var entered time.Time
 	if p.OnForwardKey != nil {
 		entered = time.Now()
 	}
+	sess := tp.Session()
+	live := sess != nil && sess.Alive()
 	switch ev.Key() {
-	case tcell.KeyPgUp:
-		// BUG-031: a full-screen agent (alt-screen) has no linear scrollback;
-		// entering argus's scroll mode would replay its in-place frames as
-		// garbage. Suppress + surface the pane's own affordance (a LIVE agent
-		// can be scrolled within — the mouse wheel is forwarded to it, BUG-026;
-		// a pane REPLAYING such an agent's recording has nothing to defer to,
-		// BUG-082). ScrollUp also self-guards.
-		if hint := tp.NoScrollbackHint(); hint != "" {
+	case tcell.KeyPgUp, tcell.KeyPgDn:
+		if ev.Modifiers() == tcell.ModNone && live && tp.InAltScreen() {
+			_, label := p.paneBinding(tp)
+			uxlog.Log("[hera-view] routing %v to %s pane's alternate-screen agent", ev.Key(), label)
+			break
+		}
+		if ev.Key() == tcell.KeyPgDn {
+			tp.ScrollDown(paneScrollStep)
+		} else if hint := tp.NoScrollbackHint(); hint != "" {
+			// BUG-031/082: never enter local scrollback for alternate-screen
+			// content, including recordings with no live agent to scroll.
 			if p.OnInfo != nil {
 				p.OnInfo(hint)
 			}
-			return
+		} else {
+			tp.ScrollUp(paneScrollStep)
 		}
-		tp.ScrollUp(paneScrollStep)
-		return
-	case tcell.KeyPgDn:
-		tp.ScrollDown(paneScrollStep)
 		return
 	}
-	sess := tp.Session()
-	if sess == nil || !sess.Alive() {
+	if !live {
 		// BUG-013: the bound session is missing, or its stream died while the agent
 		// process is still alive (daemon tore the stream down on a StreamLost relay
 		// or bounce). This used to drop the keystroke SILENTLY and the pane stayed
@@ -698,9 +699,9 @@ func (p *HeraPage) forwardKey(tp *terminal.TerminalPane, ev *tcell.EventKey) {
 	if b := keyenc.Encode(ev); len(b) > 0 {
 		// BUG-008: real input snaps the pane to the live tail. If the user
 		// scrolled up to browse history, the keystroke echoes at the live
-		// bottom (off-screen) unless we reset scroll first; PgUp/PgDn already
-		// returned above, so only genuine input reaches here. Output-driven
-		// growth is unaffected (anchor-lock still pins scrolled-up content).
+		// bottom (off-screen) unless we reset scroll first. Local navigation
+		// returned above, so only PTY input reaches here. Output-driven growth
+		// is unaffected (anchor-lock still pins scrolled-up content).
 		tp.ResetScroll()
 		var queued func()
 		if p.OnForwardKey != nil {

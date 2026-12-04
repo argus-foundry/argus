@@ -39,23 +39,23 @@ func TestHelpModal_InputHandler(t *testing.T) {
 	}
 }
 
-func TestHelpModal_Draw(t *testing.T) {
-	// Height must clear the full section list (the modal scrolls when it can't);
-	// 180 leaves headroom so every section — including the last ones, Hera plan
-	// DAG and Modals & Forms — renders without scrolling.
-	sim := drawAt(t, 100, 180)
+// drawFullHelpBody gives every help row room on the simulated screen, with
+// headroom for the border and footer independent of the production size logic.
+func drawFullHelpBody(t *testing.T) string {
+	t.Helper()
 	m := NewHelpModal()
-	m.SetRect(0, 0, 100, 180)
+	const width = 100
+	height := len(helpRows(m.sectionsFor())) + 8
+	sim := drawAt(t, width, height)
+	m.SetRect(0, 0, width, height)
 	m.Draw(sim)
 	sim.Sync()
-
-	// Guard against silent under-testing: if a future section pushes the content
-	// past the window, the body-substring asserts below would pass only because
-	// the overflowed rows scrolled off. Require everything to fit (no scroll) so
-	// such an overflow fails loudly here instead.
 	testutil.Equal(t, m.maxScroll, 0)
+	return screenString(sim)
+}
 
-	body := screenString(sim)
+func TestHelpModal_Draw(t *testing.T) {
+	body := drawFullHelpBody(t)
 	testutil.Contains(t, body, "Keybindings")
 	testutil.Contains(t, body, "Coordinator board")
 	testutil.Contains(t, body, "open Decide in browser (task or coordinator board)")
@@ -171,6 +171,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	// Hera focused-pane ctrl+y copy-staged-clipboard binding must be discoverable
 	// — fail the build if it's ever silently dropped.
 	testutil.Contains(t, body, "copy staged text (focused pane)")
+	testutil.Contains(t, body, "PgUp / PgDn       terminal history; sent to live fullscreen agents")
 	// The `J` adopt/reparent rail key must be discoverable in the overlay so a
 	// future removal of the binding fails the build (keybinding-help contract).
 	testutil.Contains(t, body, "adopt freelancer / reparent coordinator")
@@ -372,13 +373,7 @@ func TestHelpModal_DrawShowsScrollPositionWhenOverflow(t *testing.T) {
 }
 
 func TestHelpModal_DrawHidesScrollHintWhenFits(t *testing.T) {
-	// Give the modal enough room that every row fits.
-	sim := drawAt(t, 100, 180)
-	m := NewHelpModal()
-	m.SetRect(0, 0, 100, 180)
-	m.Draw(sim)
-	sim.Sync()
-	body := screenString(sim)
+	body := drawFullHelpBody(t)
 	testutil.Contains(t, body, "[esc / ?] close")
 	if strings.Contains(body, "[↑↓ / jk]") {
 		t.Errorf("scroll position indicator should not render when all rows fit")

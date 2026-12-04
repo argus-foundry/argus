@@ -1,0 +1,4 @@
+- [x] Add regression coverage for focused Hera terminal page navigation on live alternate-screen and main-screen content, screen transitions, and replay-only content.
+- [x] Route unmodified page keys to the live alternate-screen agent, preserving normal input bookkeeping and logging; leave local scrollback and wheel routing unchanged.
+- [x] Update Hera help, README reference, and terminal gotchas; run focused TUI tests.
+- [x] Merge the delta into the base terminal-rendering spec and archive the change before merge.

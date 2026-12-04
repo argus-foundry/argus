@@ -266,6 +266,7 @@ The Projects tab (`2`) has three regions: a left **rail**, a middle **coordinato
 | `Space`         | Collapse / expand an orchestrator, or the Freelance / Archive section                  |
 | `/`             | Filter the rail by name (substring, ancestry-preserving); `↑`/`↓` navigate the filtered rows while typing, `Enter` accepts, `Esc` clears |
 | `Tab`           | Enter a pane from the rail. **Once a terminal pane is focused, `Tab` / `Shift+Tab` pass through to the agent's PTY** so its autocomplete works (e.g. `/plugi`+`Tab` → `/plugin`) — they no longer cycle focus |
+| `PgUp` / `PgDn` (terminal focused) | Scroll terminal history, or pass the keys to a live fullscreen agent such as Pi so it can scroll its own transcript |
 | `ctrl+alt+←` / `ctrl+alt+→` | Move focus between panes once you're in one (the focus ladder; `Tab` is reserved for the agent there). `ctrl+q` steps back to the rail |
 | `ctrl+z`        | Fullscreen the focused content pane (rail stays; the other pane hides). Also traps `^Z` so it can never suspend the pane's agent |
 | `ctrl+j`        | Open the jump switcher — works from the rail AND from a focused pane (never reaches the PTY). See the Task List table above |
