@@ -24,18 +24,19 @@ type heraRosterReader interface {
 }
 
 type heraRoleJSON struct {
-	BoardUnread  int    `json:"board_unread"`
-	RoleID       int64  `json:"role_id"`
-	OrchID       int64  `json:"orch_id"`
-	Name         string `json:"name"`
-	Kind         string `json:"kind"`           // coordinator | worker | freelance
-	Status       string `json:"status"`         // idle | working | blocked | done; "" when no status row
-	TaskID       string `json:"task_id"`        // live binding's argus task, or "" when unbound
-	TaskName     string `json:"task_name"`      // bound task's display name, or ""
-	TaskStatus   string `json:"task_status"`    // bound task's workflow status, or ""
-	Live         bool   `json:"live"`           // has a live binding
-	ReadyToClose bool   `json:"ready_to_close"` // bound task carries meta:hera.ready_to_close=true
-	Archived     bool   `json:"archived"`       // role archived_at set
+	BoardUnread      int    `json:"board_unread"`
+	BoardUnavailable bool   `json:"board_unavailable,omitempty"`
+	RoleID           int64  `json:"role_id"`
+	OrchID           int64  `json:"orch_id"`
+	Name             string `json:"name"`
+	Kind             string `json:"kind"`           // coordinator | worker | freelance
+	Status           string `json:"status"`         // idle | working | blocked | done; "" when no status row
+	TaskID           string `json:"task_id"`        // live binding's argus task, or "" when unbound
+	TaskName         string `json:"task_name"`      // bound task's display name, or ""
+	TaskStatus       string `json:"task_status"`    // bound task's workflow status, or ""
+	Live             bool   `json:"live"`           // has a live binding
+	ReadyToClose     bool   `json:"ready_to_close"` // bound task carries meta:hera.ready_to_close=true
+	Archived         bool   `json:"archived"`       // role archived_at set
 	// NeedsInput (add-mac-hera-rail-toggle) mirrors the same daemon-authoritative
 	// idle-detection signal that drives GET /api/tasks and the SSE events
 	// stream — sourced from heramodel.RoleView.NeedsInput, itself fed by
@@ -220,6 +221,7 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 				if rv.Kind == db.HeraKindCoordinator {
 					count, _, err := s.board.HeraBoardRailUnread(rv.RoleID)
 					if err != nil {
+						rj.BoardUnavailable = true
 						uxlog.Log("[board] rail unread unavailable role=%d: %v", rv.RoleID, err)
 					} else {
 						rj.BoardUnread = count

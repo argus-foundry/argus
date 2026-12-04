@@ -16,15 +16,16 @@ import (
 )
 
 type bridgeUIBinding struct {
-	BindingID    int64  `json:"binding_id"`
-	Role         string `json:"role"`
-	Kind         string `json:"kind"`
-	Orchestrator string `json:"orchestrator"`
-	Status       string `json:"status"`
-	Unread       int    `json:"unread"`
-	Budget       int    `json:"budget"`
-	BoardUnread  int    `json:"board_unread,omitempty"`
-	BoardSubject string `json:"board_subject,omitempty"`
+	BindingID        int64  `json:"binding_id"`
+	Role             string `json:"role"`
+	Kind             string `json:"kind"`
+	Orchestrator     string `json:"orchestrator"`
+	Status           string `json:"status"`
+	Unread           int    `json:"unread"`
+	Budget           int    `json:"budget"`
+	BoardUnread      int    `json:"board_unread,omitempty"`
+	BoardSubject     string `json:"board_subject,omitempty"`
+	BoardUnavailable bool   `json:"board_unavailable,omitempty"`
 	// Workers rolls up a coordinator's worker roles; nil for other kinds.
 	Workers *bridgeUIWorkers `json:"workers,omitempty"`
 }
@@ -108,10 +109,12 @@ func (s *Server) handleBridgeUI(w http.ResponseWriter, r *http.Request) {
 		}
 		if role.Kind == db.HeraKindCoordinator {
 			item.Budget = cfg.Hera.CoordinatorContextBudget
-			item.BoardUnread, item.BoardSubject, err = s.board.HeraBoardRailUnread(role.ID)
+			count, subject, err := s.board.HeraBoardRailUnread(role.ID)
 			if err != nil {
-				fail(err)
-				return
+				item.BoardUnavailable = true
+				uxlog.Log("[bridge-ui] board unavailable role=%d: %v", role.ID, err)
+			} else {
+				item.BoardUnread, item.BoardSubject = count, subject
 			}
 			workers, err := s.bridgeUIWorkers(orch.ID)
 			if err != nil {

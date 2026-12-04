@@ -1,6 +1,9 @@
 package board
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,6 +17,113 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/takk/client"
 )
+
+func TestPermanentLifecycleJobDoesNotBlockFreshBoardWork(t *testing.T) {
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	conn, _ := embeddedClient(t)
+	store, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	role := coordinator(t, database, "lifecycle")
+	_, err = store.PostHeraBoardItem(role, "fyi", "Original FYI", "")
+	testutil.NoError(t, err)
+	testutil.NoError(t, database.WithTx(func(tx *sql.Tx) error {
+		for _, job := range []db.BoardJob{
+			{Op: "move_fyi", RoleID: role},
+			{Op: "post", RoleID: role, Kind: "decision", Subject: "Handoff reopened"},
+		} {
+			payload, err := json.Marshal(job)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO board_jobs(payload) VALUES(?)`, string(payload)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	testutil.NoError(t, store.DrainNotices(t.Context()))
+	testutil.NoError(t, store.DrainNotices(t.Context()))
+	items, err := store.ListHeraBoardItems(role, false)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(items), 2)
+	testutil.Equal(t, items[1].Subject, "Handoff reopened")
+	jobs, err := database.PendingBoardJobs()
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(jobs), 0)
+	testutil.NoError(t, database.WithTx(func(tx *sql.Tx) error {
+		var failure string
+		var attempts int
+		err := tx.QueryRow(`SELECT failure,attempts FROM board_jobs WHERE id=1`).Scan(&failure, &attempts)
+		testutil.NoError(t, err)
+		testutil.Contains(t, failure, "no parent coordinator")
+		testutil.Equal(t, attempts, 1)
+		return err
+	}))
+}
+
+func TestTakkHumanFeedbackDoesNotGrantAResidentApproval(t *testing.T) {
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	conn, _ := embeddedClient(t)
+	store, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	resident, _, err := database.EnsureResidentTask(t.TempDir())
+	testutil.NoError(t, err)
+	_, err = database.EnsureResidentOrchestrator(resident.ID)
+	testutil.NoError(t, err)
+	call := db.ApprovalCall{TaskID: resident.ID, Launch: "launch", Session: "session", Cwd: resident.Worktree,
+		Tool: "Read", Input: []byte(`{"file_path":"notes.txt"}`)}
+	approval, allow, err := store.RequestResidentApproval(call, time.Now())
+	testutil.NoError(t, err)
+	testutil.False(t, allow)
+	item, err := conn.GetItem(t.Context(), approval.BoardID)
+	testutil.NoError(t, err)
+	out, err := conn.RespondAsHuman(t.Context(), item.BoardID, humanPrincipal, []client.Response{
+		{ItemID: item.ID, ActionID: "raw-approval-answer", Action: "answer", ExpectedRevision: item.Revision, Choice: "other", Note: "maybe"},
+	})
+	testutil.NoError(t, err)
+	testutil.Equal(t, out.Results[0].Outcome, "resolved")
+	testutil.NoError(t, store.DrainNotices(t.Context()))
+	mail, err := database.HeraInbox(approval.RoleID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(mail), 1)
+	testutil.Contains(t, mail[0].Body, "did not grant permission")
+	cached, allow, err := store.RequestResidentApproval(call, time.Now())
+	testutil.NoError(t, err)
+	testutil.False(t, allow)
+	testutil.Equal(t, cached.State, db.ApprovalPending)
+}
+
+type blockingNoticeStore struct {
+	Store
+	started chan struct{}
+}
+
+func (s blockingNoticeStore) DrainNotices(ctx context.Context) error {
+	select {
+	case s.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestBoardNoticeWatcherCancelsABlockedDrain(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := blockingNoticeStore{started: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchNotices(ctx, store, time.Nanosecond)
+	}()
+	<-store.started
+	cancel()
+	<-done
+}
 
 func TestTakkArchiveMoveAndHandoffSettlement(t *testing.T) {
 	database, err := db.OpenInMemory()
@@ -61,6 +171,14 @@ func TestTakkArchiveMoveAndHandoffSettlement(t *testing.T) {
 	wire, err := conn.GetItem(t.Context(), fyi.ID)
 	testutil.NoError(t, err)
 	sourceResponses = fmt.Sprintf("/api/v1/boards/%d/responses", wire.BoardID)
+	testutil.NoError(t, database.ArchiveHeraRole(parentID))
+	_, err = store.ArchiveHeraUnit(in)
+	testutil.Error(t, err)
+	testutil.Contains(t, err.Error(), "no parent coordinator to receive fyi item")
+	local, err := database.Get(task.ID)
+	testutil.NoError(t, err)
+	testutil.False(t, local.Archived)
+	testutil.NoError(t, database.UnarchiveHeraRole(parentID))
 	blockFYIResolve.Store(true)
 	archivedID, err := store.ArchiveHeraUnit(in)
 	testutil.NoError(t, err)
@@ -217,7 +335,7 @@ func TestResidentApprovalStoreLifecycle(t *testing.T) {
 			testutil.ErrorIs(t, store.DecideResidentApproval(i.ID, i.UpdatedAt, "wrong", true, now), db.ErrResidentApproval)
 
 			offline.Store(true)
-			testutil.NoError(t, RecordResidentApprovalDecision(database, config.BoardConfig{Backend: backend}, i.ID, i.UpdatedAt, call.Launch, true, now))
+			testutil.NoError(t, RecordResidentApprovalDecision(database, i.ID, i.UpdatedAt, call.Launch, true, now))
 			if backend == "takk" {
 				jobs, err := database.PendingBoardJobs()
 				testutil.NoError(t, err)
@@ -303,5 +421,11 @@ func TestTakkSoloArchiveClosesAllKinds(t *testing.T) {
 		testutil.Equal(t, item.ResolvedBy, "task_archive")
 		testutil.True(t, item.Read)
 		testutil.Equal(t, item.ResolutionNote, "Task archived")
+		if item.Kind == "action" {
+			testutil.Equal(t, item.ResolutionChoice, "dropped")
+			raw, err := conn.GetItem(t.Context(), item.ID)
+			testutil.NoError(t, err)
+			testutil.Equal(t, raw.Outcome, "done")
+		}
 	}
 }

@@ -45,6 +45,11 @@ func TruncateUTF8(s string, max int) string {
 }
 
 // ArchiveUnitInput names the role to archive and the last-step hook.
+type ArchiveBoardSnapshot struct {
+	Blocks map[int64]string
+	FYIs   map[int64]int
+}
+
 type ArchiveUnitInput struct {
 	RoleID int64
 	// Kind selects which DB-side clauses apply (design D1): merged (default,
@@ -66,8 +71,8 @@ type ArchiveUnitInput struct {
 	// error rolls the whole unit back; return an *ArchiveRefusedError to surface
 	// a reason.
 	PreCommit func(taskID string) error
-	// BoardBlocks reads the external snapshot before the local write lock.
-	BoardBlocks func() (map[int64]string, error)
+	// BoardSnapshot reads the external snapshot before the local write lock.
+	BoardSnapshot func() (ArchiveBoardSnapshot, error)
 }
 
 // ArchiveHeraUnit is the single-transaction done-done archive
@@ -88,8 +93,9 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 	if in.Kind == ArchiveKindForced && strings.TrimSpace(in.Reason) == "" {
 		return "", archiveRefuse("forced archive requires a non-empty reason")
 	}
-	var boardBlocks map[int64]string
-	if d.externalBoard.Load() && in.Kind != ArchiveKindForced {
+	var boards ArchiveBoardSnapshot
+	forced := in.Kind == ArchiveKindForced
+	if d.externalBoard.Load() && (!forced || in.BoardSnapshot != nil) {
 		role, err := d.HeraRole(in.RoleID)
 		if err != nil {
 			return "", err
@@ -105,11 +111,11 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 			return "", err
 		}
 		if len(kids) > 0 {
-			if in.BoardBlocks == nil {
+			if in.BoardSnapshot == nil {
 				return "", archiveRefuse("board unavailable")
 			}
-			boardBlocks, err = in.BoardBlocks()
-			if err != nil {
+			boards, err = in.BoardSnapshot()
+			if err != nil && !forced {
 				return "", archiveRefuse("board unreadable (%v)", err)
 			}
 		}
@@ -151,7 +157,7 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 		if err != nil {
 			return err
 		}
-		if err := d.archiveUnitKidChecks(tx, kids, in.Kind == ArchiveKindForced, boardBlocks); err != nil {
+		if err := d.archiveUnitKidChecks(tx, kids, forced, boards.Blocks); err != nil {
 			return err
 		}
 		allowed := map[int64]bool{}
@@ -178,7 +184,7 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 			return err
 		}
 		if d.externalBoard.Load() {
-			err = enqueueArchiveFYIs(tx, role, kids)
+			err = enqueueArchiveFYIs(tx, role, kids, boards.FYIs)
 		} else {
 			postedParent, resolved, err = archivePushFyiUp(tx, role, kids)
 		}
@@ -440,7 +446,7 @@ func archiveBoardRoles(tx *sql.Tx, orchID int64, all bool) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-func enqueueArchiveFYIs(tx *sql.Tx, role *HeraRole, kids []int64) error {
+func enqueueArchiveFYIs(tx *sql.Tx, role *HeraRole, kids []int64, openFYIs map[int64]int) error {
 	if len(kids) == 0 {
 		return nil
 	}
@@ -454,6 +460,12 @@ func enqueueArchiveFYIs(tx *sql.Tx, role *HeraRole, kids []int64) error {
 			return err
 		}
 		for _, child := range children {
+			if parent == 0 && openFYIs != nil {
+				if openFYIs[child] > 0 {
+					return archiveRefuse("no parent coordinator to receive fyi item")
+				}
+				continue
+			}
 			if err := enqueueBoardJob(tx, BoardJob{Op: "move_fyi", RoleID: child, Target: parent, Subject: role.Name}); err != nil {
 				return err
 			}

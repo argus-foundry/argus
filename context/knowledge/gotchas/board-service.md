@@ -31,3 +31,7 @@
 - **Keep exact dismissal notes through the Argus API.** SQLite accepted NUL bytes in dismissal notes. Takk rejects them in response text, so an opaque transport marker references the original Argus note for those responses.
 
 - **Purging a solo task cascades through its legacy board ownership foreign keys.** The purge queues a Takk hide and can change the source digest. A restart verifies retained source rows by import fingerprint and keeps previously verified history whose source owner was purged.
+
+- **The Takk action preset only supports a done receipt.** Argus projects task-archive closure as dropped. Takk’s raw receipt and Decide history show done until the action preset supports a dropped transition.
+
+- **Takk network calls run off the local pane delivery tick.** Board jobs, remote notices and attention have independent request budgets. A bridge or Hera roster response uses `board_unavailable` when its board attention read fails and preserves its other data.

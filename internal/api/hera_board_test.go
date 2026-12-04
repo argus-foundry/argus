@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -31,6 +32,10 @@ func TestHTTPBoardOutageKeepsTasksAvailable(t *testing.T) {
 	testutil.Equal(t, rr.Code, 500)
 	testutil.Contains(t, rr.Body.String(), "boards unavailable")
 	testutil.Equal(t, doBoard(s, "GET", "/api/tasks", "").Code, 200)
+	bridge := store.(interface{ DrainNotices(context.Context) error })
+	testutil.Error(t, bridge.DrainNotices(t.Context()))
+	roster := getHera(t, s)
+	testutil.True(t, roster.Orchestrators[0].Roles[0].BoardUnavailable)
 }
 
 func TestHandleHeraBoard(t *testing.T) {

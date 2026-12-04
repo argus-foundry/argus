@@ -40,6 +40,8 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 	}
 	if wire.Terminal {
 		i.ResolvedBy = resolvedBy(wire)
+		// The Takk action preset records done for task-archive closure.
+		// Argus projects the archive outcome as dropped.
 		if wire.Note == "Task archived" && i.ResolvedBy == "agent" {
 			i.ResolvedBy, i.Read = "task_archive", true
 			i.ResolutionChoice = "dropped"

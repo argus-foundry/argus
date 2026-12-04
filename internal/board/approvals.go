@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/argus-foundry/takk/client"
@@ -83,10 +82,7 @@ func (s *takkStore) postApproval(ctx context.Context, roleID int64, subject, bod
 // RecordResidentApprovalDecision is the local human entry point. The
 // notification tick owns network retries, including decisions made from a
 // separate TUI process.
-func RecordResidentApprovalDecision(database *db.DB, cfg config.BoardConfig, id int64, expected time.Time, launch string, approve bool, now time.Time) error {
-	if cfg.Backend == "takk" {
-		database.UseExternalBoard()
-	}
+func RecordResidentApprovalDecision(database *db.DB, id int64, expected time.Time, launch string, approve bool, now time.Time) error {
 	return database.DecideResidentApproval(id, expected, launch, approve, now)
 }
 

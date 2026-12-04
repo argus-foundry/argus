@@ -14,22 +14,22 @@ func TestExternalArchiveChecksBeforeTransactionAndQueuesForward(t *testing.T) {
 	f := newUnitFixture(t)
 	f.d.UseExternalBoard()
 	unavailable := errors.New("board unavailable")
-	in := ArchiveUnitInput{RoleID: f.sub.ID, BoardBlocks: func() (map[int64]string, error) {
+	in := ArchiveUnitInput{RoleID: f.sub.ID, BoardSnapshot: func() (ArchiveBoardSnapshot, error) {
 		// A callback under the transaction mutex would deadlock on this read.
 		_, err := f.d.Get(f.task.ID)
 		testutil.NoError(t, err)
-		return nil, unavailable
+		return ArchiveBoardSnapshot{}, unavailable
 	}}
 	_, err := f.d.ArchiveHeraUnit(in)
 	testutil.Contains(t, err.Error(), "board unavailable")
 	f.assertUntouched(t)
-	in.BoardBlocks = func() (map[int64]string, error) {
-		return map[int64]string{f.cc.ID: "open deferred decision"}, nil
+	in.BoardSnapshot = func() (ArchiveBoardSnapshot, error) {
+		return ArchiveBoardSnapshot{Blocks: map[int64]string{f.cc.ID: "open deferred decision"}}, nil
 	}
 	_, err = f.d.ArchiveHeraUnit(in)
 	testutil.Contains(t, err.Error(), "open deferred decision")
 	f.assertUntouched(t)
-	in.BoardBlocks = func() (map[int64]string, error) { return map[int64]string{}, nil }
+	in.BoardSnapshot = func() (ArchiveBoardSnapshot, error) { return ArchiveBoardSnapshot{Blocks: map[int64]string{}}, nil }
 	in.PreCommit = func(string) error { return errors.New("busy again") }
 	_, err = f.d.ArchiveHeraUnit(in)
 	testutil.Contains(t, err.Error(), "busy again")

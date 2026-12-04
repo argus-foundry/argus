@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,7 @@ func TestBoardDismissalNotifyTick(t *testing.T) {
 				if live {
 					s.bridgeHub.Ingest(task.ID, []bridge.Event{{Type: bridge.TypeTurnComplete, Generation: "launch", SessionID: "session", Boot: "b", Seq: 1}}, time.Now())
 				}
+				boardtest.Drain(t, s.board)
 				s.idleWatcherTick(newIdleWatcherState())
 				mail, err := s.db.HeraInbox(role.ID)
 				testutil.NoError(t, err)
@@ -105,4 +107,41 @@ func TestBridgeUIBoardSeparateFromMail(t *testing.T) {
 		testutil.Equal(t, got.Bindings[0].BoardUnread, 0)
 		testutil.Equal(t, got.Bindings[0].BoardSubject, "")
 	})
+}
+
+func TestBridgeUIKeepsMailAndContextDuringBoardOutage(t *testing.T) {
+	s, _, task := bridgeAuthorityServer(t)
+	orch, err := s.db.CreateHeraOrchestrator("board", "")
+	testutil.NoError(t, err)
+	role, _, err := s.db.CreateHeraRoleWithBinding(db.CreateHeraRoleInput{
+		OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator,
+	}, task.ID, task.Worktree)
+	testutil.NoError(t, err)
+	worker, err := s.db.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: orch.ID, Name: "worker", Kind: db.HeraKindWorker})
+	testutil.NoError(t, err)
+	_, err = s.db.SendHeraMessage(worker.ID, role.ID, "Still visible", "Worker handoff", nil)
+	testutil.NoError(t, err)
+	store, listener := boardtest.Takk(t, s.db)
+	s.SetBoardStore(store)
+	_, err = store.PostHeraBoardItem(role.ID, "decision", "Unavailable choice", "")
+	testutil.NoError(t, err)
+	listener.Close()
+	bridgeStore := store.(interface{ DrainNotices(context.Context) error })
+	testutil.Error(t, bridgeStore.DrainNotices(t.Context()))
+	s.bridgeHub.Ingest(task.ID, []bridge.Event{{Type: bridge.TypeMeasure, Generation: "launch", SessionID: "session",
+		Boot: "b", Seq: 1, Context: &bridge.Context{Tokens: new(int64(21)), Window: 100},
+	}}, time.Now())
+	w := httptest.NewRecorder()
+	s.routes().ServeHTTP(w, authedReq("GET", "/api/tasks/"+task.ID+"/bridge/ui", ""))
+	testutil.Equal(t, w.Code, 200)
+	var got bridgeUISnapshot
+	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	testutil.Equal(t, got.Settings.Band, s.db.Config().Bridge.Band)
+	testutil.NotNil(t, got.Context)
+	testutil.Equal(t, *got.Context.Tokens, int64(21))
+	testutil.Equal(t, got.Unread, 1)
+	testutil.Equal(t, got.Messages[0].Tldr, "Worker handoff")
+	testutil.True(t, got.Bindings[0].BoardUnavailable)
+	testutil.Equal(t, got.Bindings[0].BoardSubject, "")
+	testutil.NotNil(t, got.Bindings[0].Workers)
 }

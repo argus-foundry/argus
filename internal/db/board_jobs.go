@@ -20,7 +20,9 @@ type BoardJob struct {
 
 const boardJobsSchema = `CREATE TABLE IF NOT EXISTS board_jobs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	payload TEXT NOT NULL
+	payload TEXT NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ failure TEXT NOT NULL DEFAULT ''
 )`
 
 func enqueueBoardJob(tx *sql.Tx, job BoardJob) error {
@@ -35,7 +37,7 @@ func enqueueBoardJob(tx *sql.Tx, job BoardJob) error {
 func (d *DB) PendingBoardJobs() ([]BoardJob, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	rows, err := d.conn.Query(`SELECT id,payload FROM board_jobs ORDER BY id LIMIT 100`)
+	rows, err := d.conn.Query(`SELECT id,payload FROM board_jobs WHERE failure='' ORDER BY attempts,id LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +57,15 @@ func (d *DB) PendingBoardJobs() ([]BoardJob, error) {
 		jobs = append(jobs, job)
 	}
 	return jobs, rows.Err()
+}
+
+// RetryBoardJob moves a transient failure behind fresh work. Permanent
+// failures remain recorded for diagnosis and leave the runnable queue.
+func (d *DB) RetryBoardJob(id int64, failure string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err := d.conn.Exec(`UPDATE board_jobs SET attempts=attempts+1,failure=? WHERE id=? AND failure=''`, failure, id)
+	return err
 }
 
 func (d *DB) CompleteBoardJob(id int64) error {

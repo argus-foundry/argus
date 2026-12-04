@@ -12,36 +12,38 @@ import (
 	"github.com/argus-foundry/takk/client"
 )
 
-func (s *takkStore) ArchiveBoardBlocks() (map[int64]string, error) {
+func (s *takkStore) ArchiveBoardSnapshot() (db.ArchiveBoardSnapshot, error) {
 	ctx, cancel := boardContext(context.Background())
 	defer cancel()
 	boards, err := s.boardSnapshot(ctx, false)
 	if err != nil {
-		return nil, err
+		return db.ArchiveBoardSnapshot{}, err
 	}
 	snapshot, err := s.client.BoardCounts(ctx, nil)
 	if err != nil {
-		return nil, unavailable("check archive boards", err)
+		return db.ArchiveBoardSnapshot{}, unavailable("check archive boards", err)
 	}
-	blocks := make(map[int64]string)
+	boardsForArchive := db.ArchiveBoardSnapshot{Blocks: make(map[int64]string), FYIs: make(map[int64]int)}
 	for _, count := range snapshot.Boards {
 		b, known := boards[count.BoardID]
 		if !known {
 			continue
 		}
 		role, _ := RoleForExternalKey(b.ExternalKey)
+		fyis := count.ByKind["fyi"]
+		boardsForArchive.FYIs[role] = fyis.Open + fyis.Deferred
 		for _, kind := range []string{"decision", "action", "todo", takkTaskKind} {
 			if c := count.ByKind[kind]; c.Open+c.Deferred > 0 {
-				blocks[role] = "open " + strings.TrimPrefix(kind, "argus/") + " board item"
+				boardsForArchive.Blocks[role] = "open " + strings.TrimPrefix(kind, "argus/") + " board item"
 				break
 			}
 		}
 	}
-	return blocks, nil
+	return boardsForArchive, nil
 }
 
 func (s *takkStore) ArchiveHeraUnit(in db.ArchiveUnitInput) (string, error) {
-	in.BoardBlocks = s.ArchiveBoardBlocks
+	in.BoardSnapshot = s.ArchiveBoardSnapshot
 	task, err := s.database.ArchiveHeraUnit(in)
 	if err == nil {
 		s.retryLifecycleJobs()
@@ -63,6 +65,8 @@ func (s *takkStore) retryLifecycleJobs() {
 	}
 }
 
+var errPermanentBoardJob = errors.New("permanent board job failure")
+
 func (s *takkStore) drainLifecycleJobs(ctx context.Context) error {
 	if !s.jobsMu.TryLock() {
 		return nil
@@ -83,9 +87,20 @@ func (s *takkStore) drainLifecycleJobs(ctx context.Context) error {
 		if err == nil {
 			err = s.database.CompleteBoardJob(job.ID)
 		}
-		if err != nil {
-			failures = append(failures, fmt.Errorf("board job %d: %w", job.ID, err))
+		if err == nil {
+			continue
 		}
+		var parked string
+		if errors.Is(err, errPermanentBoardJob) || errors.Is(err, db.ErrHeraBoardInvalid) || errors.Is(err, db.ErrHeraBoardNotFound) {
+			parked = err.Error()
+		}
+		if retryErr := s.database.RetryBoardJob(job.ID, parked); retryErr != nil {
+			err = errors.Join(err, retryErr)
+		} else if parked != "" {
+			uxlog.Log("[board] lifecycle job parked id=%d role=%d: %v", job.ID, job.RoleID, err)
+			continue
+		}
+		failures = append(failures, fmt.Errorf("board job %d: %w", job.ID, err))
 	}
 	return errors.Join(failures...)
 }
@@ -147,7 +162,7 @@ func (s *takkStore) applyBoardJob(ctx context.Context, job db.BoardJob) error {
 				continue
 			}
 			if job.Target == 0 {
-				return errors.New("no parent coordinator to receive fyi item")
+				return fmt.Errorf("%w: no parent coordinator to receive fyi item", errPermanentBoardJob)
 			}
 			marker := fmt.Sprintf("— moved from %s fyi #%d", job.Subject, item.ID)
 			subject := db.TruncateUTF8("["+job.Subject+"] "+item.Subject, 240)
@@ -161,7 +176,7 @@ func (s *takkStore) applyBoardJob(ctx context.Context, job db.BoardJob) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("unknown board job %q", job.Op)
+		return fmt.Errorf("%w: unknown board job %q", errPermanentBoardJob, job.Op)
 	}
 }
 

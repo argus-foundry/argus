@@ -26,6 +26,9 @@ None in behavior. `coordinator-board`, `board-decision-page`, `resident-approval
 
 ## Non-goals
 
+- macOS board availability display is a follow-up. The roster signals unavailable board attention through `board_unavailable`.
+- Takk’s raw receipt and Decide history show task-archive-closed actions as done. Argus surfaces show dropped. A `dropped` action transition is a Takk follow-up.
+
 - The remote TUI (`--remote`) still has no board, as today. That gap is pre-existing and stays a named follow-up.
 - Argus does not use Takk's Claude Code plugin, board mod, band or wake-on-idle. It keeps its own Hera doorbell.
 - macOS gets no client changes. It keeps using the same Argus REST routes, which are now backed by Takk.

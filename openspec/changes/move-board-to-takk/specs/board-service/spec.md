@@ -109,7 +109,7 @@ The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to th
 
 ### Requirement: Board unavailability
 
-If Takk cannot be reached or returns an error, every board surface SHALL report the board as unavailable and SHALL NOT present an empty, successful or archivable state. An archive guarded by open board items SHALL be refused while the board is unavailable, unless forced. Non-board Argus features SHALL keep working.
+If Takk cannot be reached or returns an error, every board surface SHALL report the board as unavailable and SHALL NOT present an empty, successful or archivable state. An archive guarded by open board items SHALL be refused while the board is unavailable, unless forced. Non-board Argus features SHALL keep working. Coordinator roles in the Hera roster and bridge snapshots SHALL expose `board_unavailable` when they cannot read board attention.
 
 #### Scenario: Archive while unavailable
 

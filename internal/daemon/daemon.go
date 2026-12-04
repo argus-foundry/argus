@@ -199,6 +199,7 @@ type Daemon struct {
 	voiceHook          *voice.Webhook // optional loopback notify-back; stopped in cleanup
 	voiceWatchDone     chan struct{}  // detector when the API server is absent
 	boardNoticeDone    chan struct{}
+	boardDrainDone     chan struct{}
 	runtimeSource      api.RuntimeSource // wired by main before Serve; backs /api/runtime
 	restoreBridgeUsage func()
 	scheduler          *scheduler.Scheduler // recurring scheduled-task firer; always started
@@ -1667,6 +1668,13 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 
 	d.board = board.ForServer(context.Background(), d.db, cfg.Board, boardErr)
+	if cfg.Board.Backend == "takk" {
+		d.boardDrainDone = make(chan struct{})
+		go func() {
+			defer close(d.boardDrainDone)
+			board.WatchNotices(d.exitCtx, d.board, 5*time.Second)
+		}()
+	}
 
 	// Push manager — best-effort, single instance shared between the API
 	// server's idle watcher and the scheduler's kick-off hook so both use
@@ -2208,6 +2216,9 @@ func (d *Daemon) cleanup() {
 	}
 	if d.boardNoticeDone != nil {
 		<-d.boardNoticeDone
+	}
+	if d.boardDrainDone != nil {
+		<-d.boardDrainDone
 	}
 
 	// Shut down the API HTTP server if running.

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -22,9 +23,27 @@ func (s *takkStore) PendingHeraBoardNotices() ([]*db.HeraMessage, error) {
 
 const noticeBatchLimit = 100
 
+// WatchNotices keeps external calls off the pane delivery tick.
+func WatchNotices(ctx context.Context, store Store, interval time.Duration) {
+	drainer, ok := store.(interface{ DrainNotices(context.Context) error })
+	if !ok {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := drainer.DrainNotices(ctx); err != nil {
+				uxlog.Log("[board] notice bridge failed: %v", err)
+			}
+		}
+	}
+}
+
 func (s *takkStore) DrainNotices(ctx context.Context) error {
-	ctx, cancel := boardContext(ctx)
-	defer cancel()
 	jobsErr := s.drainLifecycleJobs(ctx)
 	noticesErr := s.drainTakkNotices(ctx)
 	s.refreshAttention(ctx)
@@ -181,9 +200,14 @@ func (s *takkStore) renderNotice(ctx context.Context, roleID int64, b client.Boa
 			}
 			return nil, unavailable("read notice receipt", err)
 		}
-		i, err := s.projectNote(roleID, r.Item)
+		i, err := s.projectOwnedItem(roleID, r.Item)
 		if err != nil {
 			return nil, err
+		}
+		if i.ResidentApproval {
+			add(fmt.Sprintf("[argus] Board feedback on deferred call #%d did not grant permission. Use Approve or Deny in Argus to decide the exact call.", i.ID),
+				fmt.Sprintf("Deferred call #%d requires an Argus approval decision", i.ID))
+			continue
 		}
 		switch i.Kind {
 		case "decision":

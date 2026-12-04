@@ -74,7 +74,7 @@ func (a *App) confirmResidentApproval(d *db.DB, item *db.HeraBoardItem, approve 
 			if approve && readErr != nil {
 				err = readErr
 			} else {
-				err = board.RecordResidentApprovalDecision(d, d.Config().Board, item.ID, item.UpdatedAt, launch.Generation, approve, time.Now())
+				err = board.RecordResidentApprovalDecision(d, item.ID, item.UpdatedAt, launch.Generation, approve, time.Now())
 			}
 			uxlog.Log("[resident-approval] human decision item=%d approve=%t err=%v", item.ID, approve, err)
 			a.tapp.QueueUpdateDraw(func() {

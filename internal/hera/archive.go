@@ -54,10 +54,10 @@ func (s archiveWithBoard) ListHeraBoardItems(roleID int64, resolved bool) ([]*db
 
 func (s archiveWithBoard) boardBlocks() (map[int64]string, bool, error) {
 	if external, ok := s.boards.(interface {
-		ArchiveBoardBlocks() (map[int64]string, error)
+		ArchiveBoardSnapshot() (db.ArchiveBoardSnapshot, error)
 	}); ok {
-		blocks, err := external.ArchiveBoardBlocks()
-		return blocks, true, err
+		snapshot, err := external.ArchiveBoardSnapshot()
+		return snapshot.Blocks, true, err
 	}
 	return nil, false, nil
 }
