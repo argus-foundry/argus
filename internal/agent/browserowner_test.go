@@ -96,6 +96,63 @@ func TestManagedScopedStopPreservesSurvivingOwner(t *testing.T) {
 	}
 }
 
+func TestManagedScopedStopPublishesPreservationBeforeSnapshot(t *testing.T) {
+	for _, scope := range []StopScope{StopAgentOnly, StopRerender} {
+		t.Run(scope.String(), func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			wt := t.TempDir()
+			policy := browserPolicyFixture(t, "task", "old", wt)
+			cmd := exec.Command("unused")
+			cmd.Dir, cmd.Env = wt, []string{"ARGUS_BROWSER_POLICY_FILE=" + policy}
+			done := make(chan struct{})
+			close(done)
+			s := &Session{TaskID: "task", Cmd: cmd, done: done, browsers: newSessionBrowserOwner("task", cmd)}
+			oldManaged, oldRaw, oldStop, oldWait := captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace
+			t.Cleanup(func() {
+				captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace = oldManaged, oldRaw, oldStop, oldWait
+			})
+			entered, release := make(chan struct{}), make(chan struct{})
+			captureManagedBrowsers = func(string, string, string, string, string) []browserproc.Process {
+				close(entered)
+				<-release
+				return []browserproc.Process{{PID: 20, Started: 100}}
+			}
+			captureBrowsers = func(string, string) []browserproc.Process { return nil }
+			stopped := make(chan struct{}, 1)
+			stopCapturedBrowsers = func([]browserproc.Process, browserproc.Options) { stopped <- struct{}{} }
+			browserCloseGrace = func() {}
+			stopDone := make(chan error, 1)
+			go func() { stopDone <- s.StopScoped(scope) }()
+			<-entered
+			// The stop is blocked inside snapshot. Natural exit must already
+			// see the preservation intent when it joins the same once gate.
+			testutil.Equal(t, s.browsers.preserve.Load(), true)
+			exitStarted, exitDone := make(chan struct{}), make(chan struct{})
+			go func() {
+				close(exitStarted)
+				s.closeBrowsersOnExit()
+				close(exitDone)
+			}()
+			<-exitStarted
+			close(release)
+			testutil.NoError(t, <-stopDone)
+			<-exitDone
+			_, err := os.Stat(filepath.Join(filepath.Dir(policy), "owners", "close-request"))
+			testutil.Equal(t, os.IsNotExist(err), true)
+			if err == nil {
+				// Drain an erroneous asynchronous cleanup before restoring hooks.
+				<-stopped
+				t.Error("natural exit stopped the preserved browser")
+			}
+			select {
+			case <-stopped:
+				t.Error("scoped stop signaled the preserved browser")
+			default:
+			}
+		})
+	}
+}
+
 func TestManagedFullStopIncludesRecordlessSnapshot(t *testing.T) {
 	for _, mode := range []string{"full stop", "natural exit", "PID scoped stop"} {
 		t.Run(mode, func(t *testing.T) {

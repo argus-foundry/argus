@@ -613,13 +613,15 @@ func (s *Session) StopScoped(scope StopScope) error {
 
 func (s *Session) stopScoped(scope StopScope, cleanWorktreeBrowsers bool) error {
 	if s.browsers != nil {
+		if scope != StopTree {
+			// Rerender/recycle can preserve an MCP owner outside the agent PID.
+			// EOF handling in that owner still closes genuinely ended transports.
+			// Publish intent before snapshot can block natural-exit cleanup.
+			s.browsers.preserve.Store(true)
+		}
 		s.browsers.snapshot()
 		if scope == StopTree {
 			s.browsers.closeScope("full_stop", cleanWorktreeBrowsers)
-		} else {
-			// Rerender/recycle can preserve an MCP owner outside the agent PID.
-			// EOF handling in that owner still closes genuinely ended transports.
-			s.browsers.preserve.Store(true)
 		}
 	} else if scope == StopTree && cleanWorktreeBrowsers && s.Cmd != nil {
 		cleanupSessionBrowsers(s.WorkDir())
