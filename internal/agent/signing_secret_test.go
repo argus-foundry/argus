@@ -30,7 +30,7 @@ func TestSigningSecret_ServiceAccountOnly(t *testing.T) {
 			signingSecretCommand = func(_ context.Context, name string, _ []string, env []string, _ time.Duration) (string, error) {
 				calls++
 				testutil.Equal(t, name, "op")
-				for _, value := range []string{"OP_SERVICE_ACCOUNT_TOKEN=exported", "OP_BIOMETRIC_UNLOCK_ENABLED=false", "OP_CACHE=false", "OP_CONNECT_HOST=", "OP_CONNECT_TOKEN="} {
+				for _, value := range []string{"OP_SERVICE_ACCOUNT_TOKEN=exported", "OP_BIOMETRIC_UNLOCK_ENABLED=false", "OP_CACHE=false"} {
 					testutil.True(t, slices.Contains(env, value))
 				}
 				return "key field", tc.readErr
@@ -92,9 +92,46 @@ func TestSigningSecret_KeychainFailureAndRecovery(t *testing.T) {
 func TestRunSecretSubprocess_ReportsSafeCause(t *testing.T) {
 	path := t.TempDir()
 	t.Setenv("PATH", path)
-	script := "#!/bin/sh\nprintf '%s\\n' 'test private material: invalid service account token' >&2\nexit 1\n"
+	executable := filepath.Join(path, "op")
+	for _, tc := range []struct {
+		name, stderr, want string
+	}{
+		{"rejected credential", "invalid service account token", "service-account authentication was rejected"},
+		{"empty Connect variables", `could not retrieve item: Get "/v1/vaults?filter=private": unsupported protocol scheme ""`, "1Password CLI selected Connect without a valid server URL"},
+		{"unknown", "new CLI error", "1Password CLI exited with status 1 (unrecognized error detail suppressed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "#!/bin/sh\nprintf '%s\\n' 'test private material: " + tc.stderr + "' >&2\nexit 1\n"
+			testutil.NoError(t, os.WriteFile(executable, []byte(script), 0o700))
+			value, err := runSecretSubprocess(context.Background(), "op", nil, nil, time.Second)
+			testutil.Equal(t, value, "")
+			testutil.Equal(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestSigningSecret_OmitsCompetingAuthentication(t *testing.T) {
+	path := t.TempDir()
+	t.Setenv("PATH", path)
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test-service-account")
+	t.Setenv("OP_CONNECT_HOST", "test-host")
+	t.Setenv("OP_CONNECT_TOKEN", "test-connect")
+	t.Setenv("OP_ACCOUNT", "test-account")
+	t.Setenv("OP_SESSION", "test-session")
+	t.Setenv("OP_SESSION_test", "legacy-session")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "true")
+	t.Setenv("OP_CACHE", "true")
+
+	script := `#!/bin/sh
+if [ "${OP_CONNECT_HOST+x}${OP_CONNECT_TOKEN+x}${OP_ACCOUNT+x}${OP_SESSION+x}${OP_SESSION_test+x}" != "" ]; then
+  printf '%s\n' 'could not retrieve item fake-secret: Get "/v1/vaults?filter=fake-secret": unsupported protocol scheme ""' >&2
+  exit 1
+fi
+[ "$OP_BIOMETRIC_UNLOCK_ENABLED" = false ] && [ "$OP_CACHE" = false ] && [ "$OP_SERVICE_ACCOUNT_TOKEN" = test-service-account ] || exit 2
+printf '%s\n' 'public key fixture'
+`
 	testutil.NoError(t, os.WriteFile(filepath.Join(path, "op"), []byte(script), 0o700))
-	value, err := runSecretSubprocess(context.Background(), "op", nil, nil, time.Second)
-	testutil.Equal(t, value, "")
-	testutil.Equal(t, err.Error(), "service-account authentication was rejected")
+	value, err := ResolveSigningSecret(config.SecretsConfig{}, "op://vault/item/public key")
+	testutil.NoError(t, err)
+	testutil.Equal(t, value, "public key fixture")
 }

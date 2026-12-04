@@ -327,7 +327,8 @@ const (
 	// for saving HTML to the current task (add-argus-artifact-skill).
 	// 69: signing-key public lookups use service-account-only authentication
 	// and carry the safe cause of a lookup failure into the helper.
-	SupervisorSpawnSurface = 69
+	// 70: signing lookups omit competing 1Password authentication settings.
+	SupervisorSpawnSurface = 70
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -417,7 +418,9 @@ const (
 	// retiring session's exit callback publishes its receipt.
 	// v29: slot observations and exit baselines are captured together.
 	// v30: live agents sign through the supervisor's memory-only signer.
-	SupervisorStreamSurface = 30
+	// v31: the signer uses the corrected service-account environment shared
+	// with public-key lookups on the spawn surface.
+	SupervisorStreamSurface = 31
 )
 
 // SurfaceVersion is a supervisor's declared executed-surface identity: the pair
@@ -684,7 +687,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "89492c0de8d7ff6aafbc602a6cb54e88b2781a07ce5f9be52c89e21f4e45ac63"
+	SpawnSurfaceDigest  = "63892ffdeeed3ced4a855f5461a3782b31bab7d81d62fb894f98ad498831b1aa"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 
