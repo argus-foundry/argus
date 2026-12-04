@@ -627,6 +627,8 @@ It is strictly **read-only** (never touches a symlink, binary, `PATH`, or proces
 
 `doctor` also lists orphaned Argus Playwright Chrome/Chromium browsers (parent PID 1), with their PIDs and worktrees. The daemon cleans up verified task browsers after full session stops or worktree removal, and sweeps browsers of finished or missing tasks after roughly a minute without a live session. Personal Chrome and shared crashpad processes are excluded; an unavailable process inspection is reported as **UNKNOWN**. Doctor never stops browsers.
 
+`doctor` reports whether the configured Takk endpoint is reachable and its reported version. This advisory check uses the public health endpoint and leaves the binary-coherence exit code independent.
+
 ### Typing latency diagnostics
 
 Launch the TUI with `ARGUS_TYPING_LOG=1 argus` to write keystroke timing and slow tick lines to `~/.argus/ux.log`. Input content and length are never logged. Normal launches leave this diagnostic off.
@@ -1581,6 +1583,18 @@ Full enable/verify walkthrough: **[docs/knowledge-base.md](docs/knowledge-base.m
 |-----|------|---------|-------------|
 | `enabled` | bool | `false` | Run the HTTP REST API + PWA for remote control. |
 | `http_port` | int | `7743` | API port (binds `127.0.0.1` + the Tailscale IP only — never `0.0.0.0`). |
+
+#### `[board]`
+
+The daemon reads these settings at startup. Argus board operations continue to use SQLite during this rollout stage.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `port` | int | `7745` | Embedded Takk listener on `127.0.0.1`. Use `0` for an OS-assigned port reported in `~/.argus/takk/endpoint.json`. |
+| `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener. |
+| `token_file` | string | `""` | File containing the credential for the external server. A leading `~/` expands to your home directory. |
+| `human_name` | string | `"Aaron"` | Display name of the human principal on the embedded server. |
+| `backend` | string | `"sqlite"` | Temporary rollout setting for `sqlite` or `takk`. The adapter will enable the `takk` option in a follow-up. |
 
 #### `[voice]`
 

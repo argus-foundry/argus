@@ -28,6 +28,7 @@ type Config struct {
 	API             APIConfig            `toml:"api"`
 	Voice           VoiceConfig          `toml:"voice"`
 	Hera            HeraConfig           `toml:"hera"`
+	Board           BoardConfig          `toml:"board" json:"-"`
 	Resident        ResidentConfig       `toml:"resident"`
 	DevStack        DevStackConfig       `toml:"devstack"`
 	BounceRecovery  BounceRecoveryConfig `toml:"bounce_recovery"`
@@ -632,6 +633,7 @@ func DefaultConfig() Config {
 		API: APIConfig{
 			HTTPPort: 7743,
 		},
+		Board: BoardConfig{Port: 7745, HumanName: "Aaron", Backend: "sqlite"},
 		Hera: HeraConfig{
 			Enabled:                   true, // default on; only explicit "false" in DB/toml disables it
 			CoordinatorContextBudget:  300000,
