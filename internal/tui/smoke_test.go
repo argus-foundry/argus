@@ -62,12 +62,14 @@ func TestSmoke_HeraBoardWheelScrollTallItem(t *testing.T) {
 		return event
 	})
 	// A queued key is a FIFO barrier for mouse bursts; QueueUpdate alone can
-	// overtake pending events when the race/coverage suite loads the machine.
-	syncEvents := func() {
+	// overtake pending events. A 40-event burst can draw 40 frames before
+	// reaching the barrier, so use the CI-safe event-loop budget.
+	syncEvents := func(t *testing.T) {
+		t.Helper()
 		app.QueueEvent(tcell.NewEventKey(tcell.KeyF12, 0, 0))
 		select {
 		case <-processed:
-		case <-time.After(uiTimeout):
+		case <-time.After(barrierTimeout):
 			t.Fatal("board events did not drain")
 		}
 	}
@@ -76,7 +78,7 @@ func TestSmoke_HeraBoardWheelScrollTallItem(t *testing.T) {
 	stop := runApp(t, app)
 	defer stop()
 	app.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
-	syncEvents()
+	syncEvents(t)
 	// Locate the actual drawn board, independent of roster height and pane split.
 	var boardX, boardY int
 	readText := func() string {
@@ -104,47 +106,48 @@ func TestSmoke_HeraBoardWheelScrollTallItem(t *testing.T) {
 	testutil.Contains(t, initial, "body-line-000")
 	testutil.Equal(t, strings.Contains(initial, "body-line-079"), false)
 	testutil.Equal(t, boardY > 2, true)
-	wheel := func(button tcell.ButtonMask, count int, y int) {
+	wheel := func(t *testing.T, button tcell.ButtonMask, count int, y int) {
+		t.Helper()
 		for range count {
 			app.QueueEvent(tcell.NewEventMouse(boardX, y, button, 0))
 		}
-		syncEvents()
+		syncEvents(t)
 	}
 	for _, focus := range []hera.Focus{hera.FocusRail, hera.FocusCoord, hera.FocusAgent} {
 		t.Run(fmt.Sprint(focus), func(t *testing.T) {
 			app.QueueUpdateDraw(func() { p.Machine().SetRegion(focus) })
-			wheel(tcell.WheelDown, 2, boardY)
+			wheel(t, tcell.WheelDown, 2, boardY)
 			after := readText()
 			testutil.Equal(t, strings.Contains(after, "body-line-000"), false)
 			testutil.Contains(t, after, "body-line-003")
-			wheel(tcell.WheelDown, 40, boardY)
+			wheel(t, tcell.WheelDown, 40, boardY)
 			bottom := readText()
 			testutil.Contains(t, bottom, "body-line-079")
-			wheel(tcell.WheelDown, 1, boardY)
+			wheel(t, tcell.WheelDown, 1, boardY)
 			testutil.Equal(t, readText(), bottom)
 			readUI(t, app, func() {
 				testutil.Equal(t, p.Machine().State(), focus)
 				testutil.Equal(t, app.GetFocus(), tview.Primitive(p))
 			})
-			wheel(tcell.WheelUp, 40, boardY)
+			wheel(t, tcell.WheelUp, 40, boardY)
 			testutil.Contains(t, readText(), "body-line-000")
-			wheel(tcell.WheelUp, 1, boardY)
+			wheel(t, tcell.WheelUp, 1, boardY)
 			top := readText()
-			wheel(tcell.WheelDown, 1, boardY-3) // roster above board
+			wheel(t, tcell.WheelDown, 1, boardY-3) // roster above board
 			testutil.Equal(t, readText(), top)
 		})
 	}
 	app.QueueEvent(tcell.NewEventKey(tcell.KeyPgDn, 0, 0))
-	syncEvents()
+	syncEvents(t)
 	testutil.Equal(t, strings.Contains(readText(), "body-line-000"), false)
 	app.QueueEvent(tcell.NewEventKey(tcell.KeyPgUp, 0, 0))
-	syncEvents()
+	syncEvents(t)
 	testutil.Contains(t, readText(), "body-line-000")
 	app.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
-	syncEvents()
+	syncEvents(t)
 	testutil.Equal(t, strings.Contains(readText(), "body-line-000"), false)
 	app.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
-	syncEvents()
+	syncEvents(t)
 	testutil.Contains(t, readText(), "body-line-000")
 }
 
