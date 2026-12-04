@@ -46,6 +46,7 @@ func (b *TaskBoard) SetUnavailable(unavailable bool) { b.view.unavailable = unav
 
 func (b *TaskBoard) Reset() {
 	b.view = newBoardView()
+	b.view.titleCountPill = true
 	b.tabSelected = false
 }
 

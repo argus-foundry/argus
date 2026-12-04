@@ -138,7 +138,12 @@ func TestBoardCountPills(t *testing.T) {
 					}
 					_, countStyle, _ := sim.Get(countColumn, 0)
 					_, countBG, _ := countStyle.Decompose()
-					testutil.Equal(t, countBG, theme.ColorInReview)
+					if surface.name == "coordinator" {
+						testutil.Contains(t, string(title), "Plan · Board 4")
+						testutil.Equal(t, countStyle, theme.StyleFocusedBorder.Bold(true))
+					} else {
+						testutil.Equal(t, countBG, theme.ColorInReview)
+					}
 
 					tabs := []rune(boardSnapshotRow(sim, 1, width))
 					labelEnd := 2 + 4 + len("Decisions")
@@ -151,9 +156,9 @@ func TestBoardCountPills(t *testing.T) {
 						_, style, _ := sim.Get(col, 1)
 						fg, bg, _ := style.Decompose()
 						if icons && col != labelEnd+2 {
-							testutil.Equal(t, fg, countBG)
+							testutil.Equal(t, fg, theme.ColorInReview)
 						} else {
-							testutil.Equal(t, bg, countBG)
+							testutil.Equal(t, bg, theme.ColorInReview)
 						}
 					}
 				})
@@ -162,6 +167,69 @@ func TestBoardCountPills(t *testing.T) {
 			panel.Draw(sim)
 			sim.Show()
 			testutil.False(t, strings.ContainsAny(boardSnapshotRow(sim, 0, width), "0123456789"))
+		})
+	}
+}
+
+func TestCoordinatorTitleCountFollowsVisiblePane(t *testing.T) {
+	const width, height = 60, 15
+	for _, icons := range []bool{true, false} {
+		t.Run(fmt.Sprintf("icons=%t", icons), func(t *testing.T) {
+			sim := tcell.NewSimulationScreen("UTF-8")
+			testutil.NoError(t, sim.Init())
+			t.Cleanup(sim.Fini)
+			sim.SetSize(width, height)
+			p := NewHeraPage(memDB(t))
+			p.BoardIcons = icons
+			p.board.allItems = []*db.HeraBoardItem{{ID: 1, Kind: "decision"}}
+
+			for _, state := range []struct {
+				name      string
+				showBoard bool
+				focus     Focus
+				border    tcell.Style
+			}{
+				{"focused plan", false, FocusAgent, theme.StyleFocusedBorder},
+				{"unfocused plan", false, FocusCoord, theme.StyleBorder},
+				{"unfocused board", true, FocusCoord, theme.StyleBorder},
+				{"focused board", true, FocusAgent, theme.StyleFocusedBorder},
+			} {
+				t.Run(state.name, func(t *testing.T) {
+					p.showBoard = state.showBoard
+					p.focus.SetRegion(state.focus)
+					p.drawDetailsRegion(sim, 0, width, height)
+					_, y, _, _ := p.plan.GetRect()
+					if state.showBoard {
+						y = p.board.rect.Y
+					}
+					row := boardSnapshotRow(sim, y, width)
+					col := slices.Index([]rune(row), '1')
+					if col < 0 {
+						t.Fatalf("attention count missing from %q", row)
+					}
+					_, style, _ := sim.Get(col, y)
+					if state.showBoard {
+						testutil.Contains(t, row, "Plan · Board 1")
+						testutil.Equal(t, style, state.border.Bold(true))
+					} else {
+						testutil.Contains(t, row, "Plan ")
+						_, bg, _ := style.Decompose()
+						testutil.Equal(t, bg, theme.ColorInReview)
+						testutil.Equal(t, strings.ContainsRune(row, '\ue0b6'), icons)
+					}
+				})
+			}
+			p.board.allItems = nil
+			for _, showBoard := range []bool{false, true} {
+				p.showBoard = showBoard
+				p.drawDetailsRegion(sim, 0, width, height)
+				_, y, _, _ := p.plan.GetRect()
+				if showBoard {
+					y = p.board.rect.Y
+				}
+				row := boardSnapshotRow(sim, y, width)
+				testutil.False(t, strings.ContainsAny(row, "0123456789\ue0b6\ue0b4"))
+			}
 		})
 	}
 }
