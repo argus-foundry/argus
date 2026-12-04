@@ -1594,7 +1594,9 @@ The daemon reads these settings at startup. Argus board operations continue to u
 | `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener. |
 | `token_file` | string | `""` | File containing the credential for the external server. A leading `~/` expands to your home directory. |
 | `human_name` | string | `"Aaron"` | Display name of the human principal on the embedded server. |
-| `backend` | string | `"sqlite"` | Temporary rollout setting for `sqlite` or `takk`. The adapter will enable the `takk` option in a follow-up. |
+| `backend` | string | `"sqlite"` | Temporary rollout setting. `takk` triggers the one-time import at daemon start. Keep `sqlite` for live use until board callers are wired to the Takk adapter. |
+
+Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to print per-board counts from an offline `data.sql` copy. Omit `--dry-run` to import and verify that copy. The live Takk directory requires `--allow-live-target` and a stopped daemon.
 
 #### `[voice]`
 

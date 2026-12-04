@@ -66,6 +66,18 @@ func Open(ctx context.Context, database *db.DB, cfg config.BoardConfig) (Store, 
 	case "", "sqlite":
 		return sqliteStore{database}, nil
 	case "takk":
+		target := takkconn.MigrationTarget(cfg, takkconn.DataDir())
+		marker, err := database.BoardMigrationStatus(ctx, target)
+		if err != nil {
+			return nil, unavailable("read migration status", err)
+		}
+		if !marker.Done {
+			reason := marker.Error
+			if reason == "" {
+				reason = "legacy board migration has not been verified"
+			}
+			return nil, unavailable("migration", errors.New(reason))
+		}
 		conn, endpoint, err := takkconn.OpenWithEndpoint(cfg)
 		if err != nil {
 			return nil, unavailable("connect", err)

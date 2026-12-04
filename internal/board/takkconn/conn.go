@@ -34,6 +34,36 @@ func DataDir() string {
 	return filepath.Join(home, ".argus", "takk")
 }
 
+// MigrationTarget is stable across embedded listener restarts and distinct
+// from a rehearsal store or a configured external service.
+func MigrationTarget(cfg config.BoardConfig, dir string) string {
+	if cfg.URL != "" {
+		return "url:" + strings.TrimRight(cfg.URL, "/")
+	}
+	if resolved, err := CanonicalPath(dir); err == nil {
+		dir = resolved
+	}
+	return "dir:" + dir
+}
+
+// CanonicalPath resolves symlinks in existing ancestors of a missing path.
+func CanonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	parent := filepath.Dir(abs)
+	if err == nil || !errors.Is(err, os.ErrNotExist) || parent == abs {
+		return resolved, err
+	}
+	parent, err = CanonicalPath(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
+}
+
 func LoadEndpoint(cfg config.BoardConfig) (Endpoint, error) {
 	endpoint := Endpoint{URL: cfg.URL}
 	if cfg.URL == "" {
@@ -99,6 +129,16 @@ func OpenWithEndpoint(cfg config.BoardConfig) (*client.Client, Endpoint, error) 
 	}
 	conn, err := client.New(endpoint.URL, token, boardHTTP)
 	return conn, endpoint, err
+}
+
+// OpenLocal connects to a listener in a specified data directory, including
+// offline rehearsal directories.
+func OpenLocal(dir string, endpoint Endpoint) (*client.Client, error) {
+	token, err := ReadToken(filepath.Join(dir, TokenFileName))
+	if err != nil {
+		return nil, err
+	}
+	return client.New(endpoint.URL, token, boardHTTP)
 }
 
 // Health reads the advertised version without loading or sending a credential.

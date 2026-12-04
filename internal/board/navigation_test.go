@@ -1,15 +1,50 @@
 package board
 
 import (
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/takk/client"
 )
+
+func TestTakkDuplicateBoardsKeepBothOpenHistories(t *testing.T) {
+	conn, _ := embeddedClient(t)
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	role := coordinator(t, database, "duplicate")
+	for n, solo := range []bool{true, false} {
+		b, err := conn.CreateBoard(t.Context(), client.CreateBoardRequest{
+			Name: fmt.Sprintf("duplicate-%t", solo), ExternalKey: roleKey(role, solo),
+		})
+		testutil.NoError(t, err)
+		now := time.Now().UTC()
+		_, err = conn.ImportItems(t.Context(), []client.ImportItem{{Item: client.Item{
+			ID: int64(n + 1), BoardID: b.ID, Kind: "fyi", KindVersion: 2, Subject: "Keep this history",
+			State: "open", CreatedAt: now, UpdatedAt: now,
+		}}})
+		testutil.NoError(t, err)
+	}
+	_, err = NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, err.Error(), "has open items on boards")
+	list, err := conn.ListBoards(t.Context(), client.BoardListQuery{})
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(list.Boards), 2)
+	for _, b := range list.Boards {
+		owner, ok := keyRole(b.ExternalKey)
+		testutil.Equal(t, ok, true)
+		testutil.Equal(t, owner, role)
+		testutil.Equal(t, b.Hidden, false)
+	}
+}
 
 func TestTakkPromotionRecoversFailedRekey(t *testing.T) {
 	var fail atomic.Bool

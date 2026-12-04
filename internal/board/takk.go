@@ -216,13 +216,23 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 	if err != nil {
 		return client.Board{}, unavailable("count duplicate boards", err)
 	}
-	withItems := make(map[int64]bool, len(ids))
+	rank := make(map[int64]int, len(ids))
+	var openBoard int64
 	for _, b := range counts.Boards {
-		withItems[b.BoardID] = b.Open+b.Deferred+b.Closed > 0
+		if b.Open+b.Deferred > 0 {
+			if openBoard != 0 {
+				return client.Board{}, unavailable("reconcile duplicate boards",
+					fmt.Errorf("role %d has open items on boards %d and %d", role, openBoard, b.BoardID))
+			}
+			openBoard = b.BoardID
+			rank[b.BoardID] = 2
+		} else if b.Closed > 0 {
+			rank[b.BoardID] = 1
+		}
 	}
 	winner := candidates[0]
 	for _, b := range candidates[1:] {
-		if withItems[b.ID] && !withItems[winner.ID] || withItems[b.ID] == withItems[winner.ID] && b.ID < winner.ID {
+		if rank[b.ID] > rank[winner.ID] || rank[b.ID] == rank[winner.ID] && b.ID < winner.ID {
 			winner = b
 		}
 	}
@@ -236,7 +246,7 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 			return client.Board{}, unavailable("hide duplicate board", err)
 		}
 		aliases[alias.ID] = alias
-		uxlog.Log("[board] Takk hid duplicate role=%d board=%d canonical=%d contains_items=%v", role, b.ID, winner.ID, withItems[b.ID])
+		uxlog.Log("[board] Takk hid duplicate role=%d board=%d canonical=%d contains_items=%v", role, b.ID, winner.ID, rank[b.ID] > 0)
 	}
 	return winner, nil
 }
@@ -331,6 +341,10 @@ func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
 func (s *takkStore) SyncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
 	ctx, cancel := boardContext(ctx)
 	defer cancel()
+	return s.syncNavigation(ctx, navigation)
+}
+
+func (s *takkStore) syncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
 	unlock, err := s.lockMapping(ctx)
 	if err != nil {
 		return err

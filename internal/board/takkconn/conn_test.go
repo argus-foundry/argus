@@ -84,6 +84,32 @@ func TestOpenBoardClient(t *testing.T) {
 	}
 }
 
+func TestMigrationTargetThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	alias := filepath.Join(dir, "alias")
+	real := t.TempDir()
+	testutil.NoError(t, os.Symlink(real, alias))
+	target := MigrationTarget(config.BoardConfig{}, filepath.Join(alias, "new", "takk"))
+	expected, err := filepath.EvalSymlinks(real)
+	testutil.NoError(t, err)
+	testutil.Equal(t, target, "dir:"+filepath.Join(expected, "new", "takk"))
+	testutil.Equal(t, MigrationTarget(config.BoardConfig{URL: "http://example.test/"}, real), "url:http://example.test")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		testutil.Equal(t, r.Header.Get("Authorization"), "Bearer scratch-token")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	endpoint := Endpoint{URL: srv.URL}
+	_, err = OpenLocal(real, endpoint)
+	testutil.ErrorIs(t, err, os.ErrNotExist)
+	testutil.NoError(t, os.WriteFile(filepath.Join(real, TokenFileName), []byte("scratch-token\n"), 0o600))
+	api, err := OpenLocal(real, endpoint)
+	testutil.NoError(t, err)
+	_, err = api.ListBoards(t.Context(), client.BoardListQuery{})
+	testutil.NoError(t, err)
+}
+
 func TestHealth(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	_, err := Health(t.Context(), config.BoardConfig{})

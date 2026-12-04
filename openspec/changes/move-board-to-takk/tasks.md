@@ -12,7 +12,7 @@
 
 ## 3. Migration
 
-- [ ] 3.1 Implement and test the importer (D8) on a seeded copy of `data.sql`, including re-run, mismatch and count verification.
+- [x] 3.1 Implement and test the importer (D8) on a seeded copy of `data.sql`, including re-run, mismatch and count verification.
 
 ## 4. Caller cutover
 

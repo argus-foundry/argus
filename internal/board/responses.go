@@ -26,7 +26,7 @@ func resolvedBy(wire client.Item) string {
 	case client.Human:
 		return "human"
 	}
-	if wire.ResolvedBy == "agent" || wire.ResolvedBy == "human" || wire.ResolvedBy == "task_archive" {
+	if wire.ResolvedBy == "agent" || wire.ResolvedBy == "human" || wire.ResolvedBy == "task_archive" || wire.ResolvedBy == "argus" {
 		return wire.ResolvedBy
 	}
 	if wire.UpdatedByPrincipal == administrator {

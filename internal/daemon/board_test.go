@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -196,6 +197,8 @@ func TestServeWithBoard(t *testing.T) {
 		wantHosted     bool
 	}{
 		{"embedded", "port = 0", true},
+		{"migration", "port = 0\nbackend = 'takk'", true},
+		{"failed", "port = -1\nbackend = 'takk'", false},
 		{"bad port", "port = -1", false},
 		{"external", "url = 'http://127.0.0.1:7337'", false},
 	} {
@@ -206,6 +209,15 @@ func TestServeWithBoard(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+			var item *db.HeraBoardItem
+			if tc.name == "migration" {
+				orch, err := database.CreateHeraOrchestrator("Import at startup", "")
+				testutil.NoError(t, err)
+				role, err := database.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator})
+				testutil.NoError(t, err)
+				item, err = database.PostHeraBoardItem(role.ID, "fyi", "Legacy item", "History")
+				testutil.NoError(t, err)
+			}
 			testutil.NoError(t, os.WriteFile(filepath.Join(db.DataDir(), config.FileName), []byte("[board]\n"+tc.settings+"\n"), 0o600))
 			d := New(database)
 			d.usageBudgetProbe = nil
@@ -222,6 +234,22 @@ func TestServeWithBoard(t *testing.T) {
 				version, err := takkconn.Health(t.Context(), database.Config().Board)
 				testutil.NoError(t, err)
 				testutil.Equal(t, version, embed.Version)
+			}
+			cfg := database.Config().Board
+			if item != nil {
+				store, err := board.Open(t.Context(), database, cfg)
+				testutil.NoError(t, err)
+				items, err := store.ListHeraBoardItems(item.RoleID, true)
+				testutil.NoError(t, err)
+				testutil.DeepEqual(t, items, []*db.HeraBoardItem{item})
+			}
+			if tc.name == "failed" {
+				marker, err := database.BoardMigrationStatus(t.Context(), takkconn.MigrationTarget(cfg, takkconn.DataDir()))
+				testutil.NoError(t, err)
+				testutil.Equal(t, marker.Done, false)
+				testutil.Contains(t, marker.Error, "listen")
+				_, err = board.Open(t.Context(), database, cfg)
+				testutil.ErrorIs(t, err, board.ErrBoardUnavailable)
 			}
 			d.Shutdown()
 			select {

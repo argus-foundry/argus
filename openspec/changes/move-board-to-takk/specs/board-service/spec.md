@@ -67,7 +67,7 @@ When the human responds to board items, Argus SHALL persist one batch of self-ad
 
 ### Requirement: One-time board migration
 
-On the first daemon start with Takk enabled, Argus SHALL import all existing board data from its SQLite database into Takk, preserving item IDs, kinds, content, structured options, answers, read, deferred, started and resolved state, outcomes, resolvers, timestamps, Task data and evidence, and FYI receipts. The import SHALL be idempotent, SHALL verify counts by board, kind and state, SHALL produce no new notices, and SHALL leave the legacy tables unchanged. A failed or mismatched import SHALL make the board report unavailable instead of empty.
+On the first daemon start with Takk enabled, Argus SHALL import all existing board data from its SQLite database into Takk, preserving item IDs, kinds, content, structured options, answers, read, deferred, started and resolved state, outcomes, resolvers, timestamps, Task data and evidence, work metadata, and FYI receipts. The import SHALL be idempotent, SHALL verify counts by board, kind and state, SHALL produce no new notices, and SHALL leave the legacy tables unchanged. A failed or mismatched import SHALL make the board report unavailable instead of empty. The migration SHALL require a target whose items, if any, match a prior import of the same source.
 
 #### Scenario: Re-run
 
@@ -78,6 +78,12 @@ On the first daemon start with Takk enabled, Argus SHALL import all existing boa
 
 - **WHEN** an item already in Takk differs from the legacy row with the same ID
 - **THEN** the migration stops with an error naming the item, and board surfaces report unavailable
+
+#### Scenario: Rehearse from an offline database copy
+
+- **WHEN** the operator runs `argus board migrate` with an offline database copy and a scratch Takk directory
+- **THEN** the CLI prints per-board counts by kind and state, and dry-run mode reads only the source
+- **AND** targeting the usual Takk directory requires explicit opt-in and an offline daemon
 
 ### Requirement: Decide through Argus
 

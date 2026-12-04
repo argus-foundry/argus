@@ -42,7 +42,9 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 		i.ResolvedBy = resolvedBy(wire)
 		switch wire.Kind {
 		case "action", "todo", takkTaskKind:
-			i.ResolutionChoice = wire.Outcome
+			if i.ResolutionChoice == "" {
+				i.ResolutionChoice = wire.Outcome
+			}
 		}
 	}
 	if wire.Kind == takkTaskKind {
