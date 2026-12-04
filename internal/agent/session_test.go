@@ -208,21 +208,13 @@ func TestSession_Resize(t *testing.T) {
 }
 
 func TestSession_TotalWritten(t *testing.T) {
-	cmd := exec.Command("echo", "hello")
+	// Keep the PTY open until the output has been counted. This test is
+	// about accounting, not the bounded drain after a one-shot child exits.
+	cmd := exec.Command("sh", "-c", `printf 'hello\n'; read -r hold`)
 	sess, err := StartSession("tw-1", cmd, 24, 80)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case <-sess.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("timeout")
-	}
-
-	if sess.TotalWritten() == 0 {
-		t.Error("expected TotalWritten > 0 after echo output")
-	}
+	testutil.NoError(t, err)
+	t.Cleanup(func() { _ = sess.Stop() })
+	waitForTotalAtLeast(t, sess, uint64(len("hello\n")), 5*time.Second)
 }
 
 func TestSession_WriteInput(t *testing.T) {
