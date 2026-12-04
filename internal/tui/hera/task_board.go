@@ -42,6 +42,8 @@ func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
 	b.view.filter(selected)
 }
 
+func (b *TaskBoard) SetUnavailable(unavailable bool) { b.view.unavailable = unavailable }
+
 func (b *TaskBoard) Reset() {
 	b.view = newBoardView()
 	b.tabSelected = false

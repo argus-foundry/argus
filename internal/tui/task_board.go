@@ -27,10 +27,11 @@ type taskBoardState struct {
 }
 
 type taskBoardSnapshot struct {
-	taskID   string
-	roleID   int64
-	items    []*db.HeraBoardItem
-	eligible bool
+	taskID      string
+	roleID      int64
+	items       []*db.HeraBoardItem
+	eligible    bool
+	unavailable bool
 }
 
 func taskBoardDisplayIndex(value string) int {
@@ -81,7 +82,8 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 	if !ok || id == "" {
 		return result, nil
 	}
-	binding, err := d.HeraTaskBoard(id)
+	// Board ownership is an Argus identity stored locally on either backend.
+	binding, err := a.boardStore.HeraTaskBoard(id)
 	if errors.Is(err, db.ErrHeraNotFound) {
 		task, findErr := d.Get(id)
 		if errors.Is(findErr, db.ErrTaskNotFound) {
@@ -103,7 +105,8 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 		return result, err
 	}
 	result.roleID, result.eligible = binding.RoleID, true
-	result.items, err = d.ListHeraBoardItemsForTUI(binding.RoleID)
+	result.items, err = a.readBoardItems(binding.RoleID)
+	result.unavailable = err != nil
 	return result, err
 }
 
@@ -134,6 +137,7 @@ func (a *App) applyTaskBoard(board taskBoardSnapshot) {
 	}
 	b.owner = board
 	b.panel.SetItems(board.items)
+	b.panel.SetUnavailable(board.unavailable)
 }
 
 // applyTaskBoardLayout runs before Flex arranges its children. Terminal size

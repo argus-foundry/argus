@@ -36,7 +36,7 @@ func TestSmoke_ResidentApprovalDecision(t *testing.T) {
 			readUI(t, a.tapp, func() {
 				a.switchTab(widget.TabResident)
 				a.heraPage.Machine().SetRegion(hera.FocusAgent)
-				a.confirmResidentApproval(d, &db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
+				a.confirmResidentApproval(&db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
 			})
 			sim.InjectKey(tcell.KeyEscape, 0, 0)
 			syncUI(t, a.tapp)
@@ -44,7 +44,7 @@ func TestSmoke_ResidentApprovalDecision(t *testing.T) {
 			testutil.NoError(t, err)
 			testutil.False(t, allow)
 			readUI(t, a.tapp, func() {
-				a.confirmResidentApproval(d, &db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
+				a.confirmResidentApproval(&db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
 			})
 			sim.InjectKey(tcell.KeyRune, 'y', 0)
 			waitForCond(t, a.tapp, "approval notice committed", func() bool { notices, err := d.PendingHeraBoardNotices(); return err == nil && len(notices) == 1 })
@@ -74,7 +74,7 @@ func TestSmoke_ResidentApprovalReclickExplainsState(t *testing.T) {
 	sim.SetSize(180, 45)
 	readUI(t, a.tapp, func() {
 		a.switchTab(widget.TabResident)
-		a.confirmResidentApproval(d, &db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true, ApprovalState: db.ApprovalPending}, true)
+		a.confirmResidentApproval(&db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true, ApprovalState: db.ApprovalPending}, true)
 	})
 	sim.InjectKey(tcell.KeyRune, 'y', 0)
 	waitForCond(t, a.tapp, "state error shown", func() bool { return a.statusbar.Error() != "" })

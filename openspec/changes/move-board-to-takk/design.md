@@ -38,6 +38,8 @@ Each coordinator role that owns a board maps to one Takk board, created on first
 
 This departs from routing TUI reads through the daemon's board REST routes. Those routes return one board at a time, while the rail model needs every board's counts on each rebuild, which Takk's cross-board counts call answers in one request. The remote TUI keeps its existing no-board gap.
 
+The local TUI polls Takk's cross-board event cursor off the UI goroutine. A changed cursor refreshes the cross-board counts once and reloads only affected board contents. The published snapshot is shared by the rail, board panes and jump switcher, and its revision participates in the rail rebuild gate alongside SQLite's data version. Failed snapshots display board unavailable and retry without replacing the rest of the Hera model.
+
 ### D6. Argus-specific kinds
 
 Takk's presets cover decision, FYI, action and todo, including structured options with `recommended` and `reason`, free-text decisions, `blocking`, `command`, `trigger` and `trigger_pending`. Argus publishes one custom kind, `argus/task`, at startup. Its integration-only fields match Decide's contract: `state`, `effective_state`, `blocker` (`kind` and `detail`), `work_link`, `pr_url`, `allow_no_ci`, `evidence` (Argus PR evidence keys), and optional `evidence_summary` and `ready_to_release`. Argus assigns each posted item to its administrator principal `argus` so the integration inbox receives human-response notices. The human and the coordinator resolve Tasks as done or dropped, and dropped requires a note. Evidence polling, expiry and the PR poller stay in the Argus daemon, which writes evidence with revision-guarded updates.

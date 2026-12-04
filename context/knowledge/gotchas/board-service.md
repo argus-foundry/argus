@@ -35,3 +35,7 @@
 - **The Takk action preset only supports a done receipt.** Argus projects task-archive closure as dropped. Takk’s raw receipt and Decide history show done until the action preset supports a dropped transition.
 
 - **Takk network calls run off the local pane delivery tick.** Board jobs, remote notices and attention have independent request budgets. A bridge or Hera roster response uses `board_unavailable` when its board attention read fails and preserves its other data.
+
+- **The local TUI advances its Takk cursor only after the affected board snapshots load.** Each changed batch uses one cross-board counts request. Keep closed-only boards in the snapshot for Task and decision history. Canceled and failed requests leave a visible unavailable state until discovery and a fresh snapshot succeed.
+
+- **TUI mutations wake the cursor poll.** A successful mutation can already be visible through the Store's event stream before its status callback runs. An unchanged projection keeps the same revision and skips another rail rebuild.

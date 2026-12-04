@@ -17,7 +17,14 @@ func TestOpenBoardDecisions(t *testing.T) {
 		enabled        bool
 		status         int
 		response, want string
-	}{{"opens", true, 200, `{"path":"/decide?role=7","ticket":"secret-ticket"}`, "Decisions opened"}, {"empty", true, 409, `{"code":"no_decisions"}`, "No open decisions"}, {"disabled", false, 200, `{}`, "Turn the API on"}, {"failure", true, 500, `{}`, "Could not open"}, {"bad link", true, 200, `{"path":"https://evil","ticket":"s"}`, "Could not open"}} {
+	}{
+		{"opens", true, 200, `{"path":"/decide?role=7","ticket":"secret-ticket"}`, "Decisions opened"},
+		{"empty", true, 409, `{"code":"no_decisions"}`, "No open decisions"},
+		{"disabled", false, 200, `{}`, "Turn the API on"},
+		{"failure", true, 500, `{}`, "Could not open"},
+		{"unavailable", true, 500, `{"error":"decisions unavailable"}`, "Board unavailable"},
+		{"bad link", true, 200, `{"path":"https://evil","ticket":"s"}`, "Could not open"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			d := testDB(t)

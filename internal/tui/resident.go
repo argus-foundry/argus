@@ -220,10 +220,11 @@ const residentPollInterval = 2 * time.Second
 // residentAttention is the UI-goroutine-owned copy of the daemon state that
 // drives the tab-label marker and the rail box.
 type residentAttention struct {
-	unread, waiting bool
-	boardUnread     int
-	preview         string
-	reason          string // daemon's "why isn't it running"; empty when healthy
+	unread, waiting  bool
+	boardUnread      int
+	boardUnavailable bool
+	preview          string
+	reason           string // daemon's "why isn't it running"; empty when healthy
 }
 
 // residentLabelWithMarker appends the marker to the tab label. The marker is
@@ -262,7 +263,9 @@ func (a *App) pollResidentState() {
 		boardUnread, boardErr := a.readResidentBoardUnread()
 		a.tapp.QueueUpdateDraw(func() {
 			a.residentPollPending = false
+			a.residentSt.boardUnavailable = boardErr != nil
 			if boardErr != nil {
+				a.residentSt.boardUnread = 0
 				uxlog.Log("[board] resident attention poll failed: %v", boardErr)
 			} else {
 				if a.residentSt.boardUnread != boardUnread {
@@ -302,7 +305,7 @@ func (a *App) readResidentBoardUnread() (int, error) {
 			if r.Kind != db.HeraKindCoordinator {
 				continue
 			}
-			items, err := d.ListHeraBoardItems(r.ID, false)
+			items, err := a.readBoardItems(r.ID)
 			if err != nil {
 				return 0, err
 			}
@@ -389,7 +392,7 @@ func (a *App) applyResidentState(resp daemon.ResidentStateResp) {
 	if !resp.Running {
 		reason = sanitizeResidentReason(resp.Reason)
 	}
-	next := residentAttention{unread: unread, boardUnread: a.residentSt.boardUnread, waiting: resp.Waiting, preview: resp.LastReply,
+	next := residentAttention{unread: unread, boardUnread: a.residentSt.boardUnread, boardUnavailable: a.residentSt.boardUnavailable, waiting: resp.Waiting, preview: resp.LastReply,
 		reason: reason}
 	if next != a.residentSt {
 		uxlog.Log("[resident] attention state unread=%v waiting=%v reason=%q", next.unread, next.waiting, next.reason)
@@ -415,6 +418,9 @@ func (a *App) syncResidentBox() {
 		name = a.db.Config().Resident.Name
 	}
 	st := a.residentSt
+	if name != "" && st.boardUnavailable {
+		name += " · board unavailable"
+	}
 	a.residentBox.Set(name, st.unread || st.boardUnread > 0, st.waiting, st.preview, suppressed)
 }
 

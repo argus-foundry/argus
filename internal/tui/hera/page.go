@@ -8,6 +8,7 @@ import (
 
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
@@ -214,6 +215,11 @@ type HeraPage struct {
 	BoardInFocus       bool
 	boardAuto          bool
 	boardHeight        int
+	boardStore         board.Store
+	boardSnapshot      *board.TUISnapshot
+	boardSnapshotted   bool
+	boardRevision      uint64
+	lastBoardRevision  uint64
 	OnBoardDecide      func(roleID, focusItemID int64)
 	OnBoardAnswer      func(*db.HeraBoardItem, db.HeraBoardOption)
 	OnBoardRead        func(roleID, itemID int64, updatedAt time.Time)
@@ -388,6 +394,9 @@ func NewHeraPage(reader heramodel.HeraReader) *HeraPage {
 		boardAuto: true,
 		summary:   widget.NewAttentionSummary(),
 	}
+	if database, ok := reader.(*db.DB); ok {
+		p.boardStore = board.SQLite(database)
+	}
 	// Show the Tasks view's LAUNCH splash while a role's task is launching.
 	p.coordPane.EnableLaunchSplash(true)
 	p.agentPane.EnableLaunchSplash(true)
@@ -416,6 +425,23 @@ func NewHeraPage(reader heramodel.HeraReader) *HeraPage {
 // SetResidentReader wires the reader resident mode builds its model from (the
 // standing orchestrator only). Nil leaves resident mode unavailable.
 func (p *HeraPage) SetResidentReader(r heramodel.HeraReader) { p.residentReader = r }
+
+// UseBoardSnapshots selects the off-thread Takk feed. A nil snapshot means
+// the board is unavailable, including while connecting for the first time.
+func (p *HeraPage) UseBoardSnapshots() { p.boardSnapshotted = true }
+
+func (p *HeraPage) SetBoardSnapshot(snapshot *board.TUISnapshot) {
+	if p.boardSnapshot == snapshot {
+		return
+	}
+	p.boardSnapshot = snapshot
+	p.boardRevision++
+	p.gen++
+}
+
+// RefreshBoardSnapshot gives a newly published board change an immediate
+// rebuild opportunity. The async rail gate coalesces concurrent tick work.
+func (p *HeraPage) RefreshBoardSnapshot() { p.doRefresh() }
 
 // ResidentMode reports whether the page is showing the standing team.
 func (p *HeraPage) ResidentMode() bool { return p.residentMode }
@@ -934,8 +960,11 @@ func (p *HeraPage) SetTasks(tasks []*model.Task) {
 // type-assertion against the original, unwrapped reader.
 type tuiModelReader struct {
 	heramodel.HeraReader
-	tasks      []*model.Task
-	tasksKnown bool
+	tasks            []*model.Task
+	tasksKnown       bool
+	boardStore       board.Store
+	boardSnapshot    *board.TUISnapshot
+	boardSnapshotted bool
 }
 
 func (r *tuiModelReader) Tasks() ([]*model.Task, error) {
@@ -951,6 +980,12 @@ type orchLinkReader interface {
 
 // The TUI snapshot carries finished Tasks so toggling history requires no I/O.
 func (r *tuiModelReader) ListHeraBoardItems(id int64, _ bool) ([]*db.HeraBoardItem, error) {
+	if r.boardSnapshotted {
+		return r.boardSnapshot.Items(id)
+	}
+	if r.boardStore != nil {
+		return r.boardStore.ListHeraBoardItemsForTUI(id)
+	}
 	if br, ok := r.HeraReader.(interface {
 		ListHeraBoardItemsForTUI(int64) ([]*db.HeraBoardItem, error)
 	}); ok {
@@ -1066,7 +1101,7 @@ func (p *HeraPage) dbFingerprint() (int64, bool) {
 // the DB is quiet but agents are still actively producing output (see
 // gotchas/hera-view.md and design.md Decision 4).
 func (p *HeraPage) shouldRebuild() bool {
-	if !p.fpKnown {
+	if !p.fpKnown || p.boardRevision != p.lastBoardRevision {
 		return true
 	}
 	fp, hasFP := p.dbFingerprint()
@@ -1097,6 +1132,7 @@ func (p *HeraPage) markRebuilt() { p.markRebuiltFrom(p.captureGate()) }
 
 // markRebuiltFrom records gs as the state the latest rebuild was based on.
 func (p *HeraPage) markRebuiltFrom(gs gateState) {
+	p.lastBoardRevision = gs.boardRevision
 	p.fpKnown = true
 	if gs.hasFP {
 		p.lastFingerprint = gs.fp

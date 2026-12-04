@@ -183,6 +183,10 @@ func (s *takkStore) ListHeraBoardDecideItems(roleID int64, includeFinishedTasks 
 
 func (s *takkStore) ListHeraBoardItemsForTUI(roleID int64) ([]*db.HeraBoardItem, error) {
 	items, err := s.listRole(roleID, true)
+	return tuiItems(items), err
+}
+
+func tuiItems(items []*db.HeraBoardItem) []*db.HeraBoardItem {
 	history := make([]*db.HeraBoardItem, 0)
 	for _, i := range items {
 		if i.Resolved && i.Kind != db.HeraBoardKindTask {
@@ -203,7 +207,7 @@ func (s *takkStore) ListHeraBoardItemsForTUI(roleID int64) ([]*db.HeraBoardItem,
 		})
 	}
 	sortItems(items, true)
-	return items, err
+	return items
 }
 
 func (s *takkStore) HeraBoardUnread(roleID int64) (int, string, error) {

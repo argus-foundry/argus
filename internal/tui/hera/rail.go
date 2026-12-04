@@ -2257,6 +2257,9 @@ func (r *Rail) Draw(screen tcell.Screen) {
 	if name == "" {
 		name = "Hera"
 	}
+	if r.model.BoardUnavailable {
+		name += " · board unavailable"
+	}
 	title := " " + name + " "
 	if r.filterActive() {
 		title = " " + name + " /" + r.filterQuery + " "
