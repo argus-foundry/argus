@@ -82,6 +82,11 @@ On the first daemon start after cutover, Argus SHALL import all existing board d
 - **WHEN** the migration runs again after a successful import
 - **THEN** it changes nothing and reports the same counts
 
+#### Scenario: Verified migration is visible in the daemon log
+
+- **WHEN** the daemon completes the import and persists the verified marker
+- **THEN** it logs the migration target and counts in `daemon.log`
+
 #### Scenario: Mismatch
 
 - **WHEN** an item already in Takk differs from the legacy row with the same ID
@@ -109,6 +114,13 @@ On the first daemon start after cutover, Argus SHALL import all existing board d
 ### Requirement: Decide through Argus
 
 The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to its embedded listener or a configured loopback Takk URL, so the existing decision-link flow, Tailscale access and mobile use keep working. The proxy SHALL forward only the routes the page needs, SHALL strip `Authorization` headers, and SHALL rely on Takk's scoped human session for authorization. Decide links SHALL cover the boards visible on the Hera rail and SHALL carry a return link to the Argus web app.
+
+The Argus board REST endpoints SHALL return `Cache-Control: no-store`, including on authorization failures.
+
+#### Scenario: Native board responses are private
+
+- **WHEN** a client requests a role board or aggregate board endpoint
+- **THEN** its response carries `Cache-Control: no-store` whether the request succeeds or authentication fails
 
 #### Scenario: Bearer token through the proxy
 

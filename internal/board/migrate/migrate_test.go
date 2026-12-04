@@ -1,10 +1,12 @@
 package migrate
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -123,8 +125,13 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.NoError(t, err)
 	msgCount := messageCount(t, database)
 	conn := migrationClient(t, nil)
+	var migrationLog bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&migrationLog, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	report, err := Run(ctx, database, conn, testTarget, "")
 	testutil.NoError(t, err)
+	testutil.Contains(t, migrationLog.String(), `level=INFO msg="[board] migration verified" target=test-target boards=2 items=6 retained=6 deleted_at_source=0 native=0 receipts=3`)
 	testutil.Equal(t, report.LargestItemBytes > longBody, true)
 	preview.LargestItemBytes = report.LargestItemBytes
 	testutil.DeepEqual(t, preview, report)

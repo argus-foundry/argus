@@ -41,6 +41,9 @@ func NewHeraRecycleRunner(database *db.DB, runner agent.SessionRunner, cfgFn fun
 	return &HeraRecycleRunner{database: database, board: board.Unavailable(database, board.ErrBoardUnavailable), runner: runner, cfgFn: cfgFn, now: time.Now}
 }
 
+// SetBoardStore selects the board used to build seed prompts before restarting sessions.
+func (r *HeraRecycleRunner) SetBoardStore(store board.Store) { r.board = store }
+
 var _ hera.RecycleRunner = (*HeraRecycleRunner)(nil)
 
 // IsIdle reports whether taskID's live session is currently idle. A missing

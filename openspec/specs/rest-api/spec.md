@@ -1418,52 +1418,21 @@ On `/api/tasks/{id}/stream`, the `clipboard` event SHALL be `{"text":""}` for a 
 
 ### Requirement: Board decision launch link
 
-The [board service](../board-service/spec.md) defines Decide launch and scoped browser authorization after the Takk cutover. Argus retains authenticated board routes for native clients.
-
-POST /api/hera/roles/{role_id}/board/decision-link SHALL require a master or device token and return `{path:"/decide?role=<id>[&focus=<item_id>]",ticket,expires_at}`. An optional focus_item_id body SHALL select initial focus. The ticket SHALL be 256 random bits hashed only in daemon memory, valid 90 seconds and single-use. It SHALL mint the same rail-board session class as phone launch; the role ID SHALL specify preselection only. Unknown targets SHALL return 404 board_item_not_found; non-coordinators SHALL return 400 invalid_request; hidden/archived/nuked targets SHALL be refused without granting access. Empty boards SHALL be valid launch targets. Decision sessions SHALL not mint tickets. No ticket SHALL be logged or persisted.
+`POST /api/hera/roles/{role_id}/board/decision-link` SHALL require a master or device token and return `{"url":"/decide#ticket=<opaque>&board=<board_id>[&item=<item_id>]"}` for an eligible coordinator. The optional `focus_item_id` body field SHALL select an item on that board, including a finished item. The Takk ticket SHALL be short-lived and single-use. The board and item fragment fields SHALL select initial focus. Unknown coordinators SHALL return 404 `board_item_not_found`, non-coordinators SHALL return 400 `invalid_request` and hidden, archived or nuked roles SHALL be refused. Empty boards SHALL be valid launch targets. The link SHALL be returned with `Cache-Control: no-store`, and the ticket SHALL stay out of logs.
 
 #### Scenario: TUI preselection
 
 - **WHEN** a master/device client launches an empty visible coordinator role
-- **THEN** it receives a common-page ticket whose initial_role_id selects that coordinator while navigation may reach other visible coordinators
+- **THEN** it receives a Takk launch URL that selects the coordinator's board and scopes access to boards visible on the rail
 
 #### Scenario: Invalid target
 
 - **WHEN** the target is unknown, non-coordinator or not visible under rail rules
 - **THEN** launch is rejected with no ticket or unauthorized board access
 
-### Requirement: Decision session exchange and auth class
-
-POST /api/hera/board/decision-session SHALL accept one ticket body without bearer authentication because the ticket is the credential, returning `{session,initial_role_id,expires_at}`. An unknown/expired/used ticket SHALL return 401. Sessions SHALL have 256 random bits, be stored only as hashes in daemon memory and expire absolutely eight hours after exchange. Both TUI and phone launches SHALL use an explicit rail-board auth class permitting only GET /api/hera/board/decision-navigation and the per-role GET board/decisions, POST board/answers, GET board/decide-items and POST board/fyi-actions routes for currently rail-visible coordinators. The launch role SHALL be initial selection only. Middleware SHALL not trust client-supplied internal auth tags. Each request SHALL use canonical rail visibility checks excluding hidden, archived, nuked or non-coordinator targets, including parent visibility restrictions. All other routes, including broad roster/count discovery, launch minting, receipt-history reads and privileged handlers, SHALL return 403 for this session class. Master/device/scope gates SHALL not admit a rail-board session implicitly. Daemon restart SHALL invalidate tickets/sessions. An empty visible roster SHALL yield an empty page, not broader permissions.
-
-#### Scenario: Ticket is single-use and short-lived
-
-- **WHEN** a ticket is exchanged a second time or after 90 seconds
-- **THEN** the response is 401
-
-#### Scenario: Shared TUI and phone scope
-
-- **WHEN** a session launched on role 12 requests another currently rail-visible coordinator’s allowed board route
-- **THEN** the request is authorized; the same request for a hidden/archived/nuked role or worker returns 403
-
-#### Scenario: Visibility changes
-
-- **WHEN** a coordinator is newly visible or becomes hidden during a session
-- **THEN** navigation refresh may include the new row and hidden-board requests fail immediately, regardless of stale client metadata
-
-#### Scenario: Privileged route rejected
-
-- **WHEN** a rail-board session requests link minting, aggregate counts, receipt history, general mutation or MCP tool registration
-- **THEN** it receives 403 with no side effects
-
-#### Scenario: Restart invalidates
-
-- **WHEN** the daemon restarts
-- **THEN** prior sessions return 401 while durable receipts remain available after a new authorized launch
-
 ### Requirement: Board decisions read endpoint
 
-The REST API SHALL expose `GET /api/hera/roles/{role_id}/board/decisions`, accepting a master or device token for any coordinator role or a decision session for its own role, returning `{"role_id":N,"coordinator":"<name>","items":[…]}` where `items` are the role's open `decision` items in ascending id order. Each item SHALL carry `id`, `subject`, `body`, `updated_at`, `structured` (null for a plain item) and `read`. The endpoint SHALL NOT mark items read and SHALL NOT include `fyi` or resolved items.
+The REST API SHALL expose `GET /api/hera/roles/{role_id}/board/decisions`, accepting a master or device token for an eligible coordinator role, returning `{"role_id":N,"coordinator":"<name>","items":[…]}` where `items` are the role's open `decision` items in ascending id order. Each item SHALL carry `id`, `subject`, `body`, `updated_at`, `structured` (null for a plain item) and `read`. The endpoint SHALL NOT mark items read and SHALL NOT include `fyi` or resolved items.
 
 #### Scenario: Round contents
 
@@ -1477,9 +1446,9 @@ The REST API SHALL expose `GET /api/hera/roles/{role_id}/board/decisions`, accep
 
 ### Requirement: Board answers endpoint
 
-The REST API SHALL expose `POST /api/hera/roles/{role_id}/board/answers`, accepting a master or device token for any coordinator role or a decision session for its own role, with body `{"answers":[{"item_id":N,"expected_updated_at":"<RFC3339>","choice":"<option id>|other","note":"<text>"}]}`. The body SHALL contain exactly one JSON value, at most 16 answers, notes of at most 4 KiB, a nonzero `expected_updated_at` per answer, and SHALL be consumed through EOF before any mutation. The endpoint SHALL return 200 with `{"results":[{"item_id":N,"outcome":"<outcome>","item":{…}}],"unread_count":N}` where each outcome is one of `resolved`, `conflict`, `already_resolved`, `not_found` or `invalid`, and `item` is the current item for `conflict` outcomes. A malformed body SHALL return 400 `invalid_request`. All `resolved` items and the single summary message described in `board-decision-page` SHALL commit in one transaction; non-`resolved` outcomes SHALL change nothing and SHALL NOT prevent other answers in the same request from resolving. A `hera.board_changed` event SHALL be emitted once per resolved item after commit.
+The REST API SHALL expose `POST /api/hera/roles/{role_id}/board/answers`, accepting a master or device token for an eligible coordinator role, with body `{"answers":[{"item_id":N,"expected_updated_at":"<RFC3339>","choice":"<option id>|other","note":"<text>"}]}`. The body SHALL contain exactly one JSON value, at most 16 answers, notes of at most 4 KiB, a nonzero `expected_updated_at` per answer, and SHALL be consumed through EOF before any mutation. The endpoint SHALL return 200 with `{"results":[{"item_id":N,"outcome":"<outcome>","item":{…}}],"unread_count":N}` where each outcome is one of `resolved`, `conflict`, `already_resolved`, `not_found` or `invalid`, and `item` is the current item for `conflict` outcomes. A malformed body SHALL return 400 `invalid_request`. All `resolved` items and the single summary message described in `board-decision-page` SHALL commit in one transaction; non-`resolved` outcomes SHALL change nothing and SHALL NOT prevent other answers in the same request from resolving. A `hera.board_changed` event SHALL be emitted once per resolved item after commit.
 
-For currently rail-visible coordinators, rail-board sessions SHALL retain their existing authorization. The answer payload SHALL additionally accept action (answer/comment; omitted means answer), action_id and annotations. Every annotation SHALL carry a unique annotation_id, type (COMMENT or DELETION), source-field start/end paths and UTF-16 rendered-text offsets, selected-text hash and prefix/suffix context bounded to 64 Unicode code points per boundary, plus optional comment; the server SHALL derive and persist its quote from the expected revision. Annotation-bearing answers and all comments SHALL require a valid unique action ID under the existing FYI ID grammar. Comment SHALL require empty choice and at least a non-whitespace note or annotation; it SHALL return commented without resolving. Answers SHALL retain choice and required-note validation. COMMENT annotations SHALL require non-whitespace comment text at most 4096 UTF-8 bytes; DELETION SHALL allow an empty comment with the same maximum when supplied. At most 20 annotations of all types combined SHALL be accepted per item; quote text SHALL be capped at 512 UTF-8 bytes. Unknown/excluded or out-of-bounds ranges, mismatched hashes/context, duplicate annotation IDs or unsupported types/replacement fields SHALL be invalid. Overlapping and identical ranges with distinct IDs SHALL be valid; no source edit SHALL be applied. Oversized fields, duplicate action/item IDs, trailing JSON and invalid envelopes SHALL return 400 before mutation. The bounded decoder SHALL accommodate sixteen maximum-size annotated actions including JSON escaping. Receipt replay SHALL precede staleness/closed checks; payload mismatch SHALL be invalid. New annotations on closed decisions SHALL return invalid, never already_resolved as a feedback success. Unannotated ordinary answers retain existing behavior. All successful results (including commented) and their single summary SHALL follow the durable coordinator-board contract. Only newly resolved items SHALL emit board_changed events. Logs SHALL contain IDs/counts/outcomes, never annotations or quotes.
+The answer payload SHALL additionally accept action (answer/comment; omitted means answer), action_id and annotations. Every annotation SHALL carry a unique annotation_id, type (COMMENT or DELETION), source-field start/end paths and UTF-16 rendered-text offsets, selected-text hash and prefix/suffix context bounded to 64 Unicode code points per boundary, plus optional comment; the server SHALL derive and persist its quote from the expected revision. Annotation-bearing answers and all comments SHALL require a valid unique action ID under the existing FYI ID grammar. Comment SHALL require empty choice and at least a non-whitespace note or annotation; it SHALL return commented without resolving. Answers SHALL retain choice and required-note validation. COMMENT annotations SHALL require non-whitespace comment text at most 4096 UTF-8 bytes; DELETION SHALL allow an empty comment with the same maximum when supplied. At most 20 annotations of all types combined SHALL be accepted per item; quote text SHALL be capped at 512 UTF-8 bytes. Unknown/excluded or out-of-bounds ranges, mismatched hashes/context, duplicate annotation IDs or unsupported types/replacement fields SHALL be invalid. Overlapping and identical ranges with distinct IDs SHALL be valid; no source edit SHALL be applied. Oversized fields, duplicate action/item IDs, trailing JSON and invalid envelopes SHALL return 400 before mutation. The bounded decoder SHALL accommodate sixteen maximum-size annotated actions including JSON escaping. Receipt replay SHALL precede staleness/closed checks; payload mismatch SHALL be invalid. New annotations on closed decisions SHALL return invalid, never already_resolved as a feedback success. Unannotated ordinary answers retain existing behavior. All successful results (including commented) and their single summary SHALL follow the durable coordinator-board contract. Only newly resolved items SHALL emit board_changed events. Logs SHALL contain IDs/counts/outcomes, never annotations or quotes.
 #### Scenario: Mixed annotated outcomes
 
 - **WHEN** one annotated answer resolves, one decision comment succeeds and another conflicts
@@ -1531,26 +1500,26 @@ Board item JSON returned by `GET /api/hera/roles/{id}/board` and the new decisio
 
 ### Requirement: Authenticated aggregate decision launch
 
-`POST /api/hera/board/decision-link` SHALL require a master or device token, reject other authenticated token classes with 403 and unauthenticated requests with 401, and return `{"path":"/decide","ticket":"<opaque>","expires_at":"<RFC3339>"}`. It SHALL accept an empty body or one empty JSON object and reject malformed/trailing JSON with 400 before minting. The server SHALL mint the rail-board auth class, whose permitted coordinator membership is resolved through current canonical rail visibility rules, including empty and unbound visible coordinators and nested sub-coordinators. Clients SHALL NOT supply authorization scope. The initial role SHALL be the first coordinator with an open visible human-facing item in rail order, or the first visible row when all are empty, or null when no rows exist. The ticket SHALL have 256 bits of randomness, be held only as a hash in daemon memory, expire in 90 seconds and exchange once through the existing session endpoint. The path SHALL be same-origin relative and contain no credentials. The role-specific launch endpoint SHALL use the same session class with its requested coordinator as preselection.
+`POST /api/hera/board/decision-link` SHALL require a master or device token, reject other authenticated token classes with 403 and unauthenticated requests with 401, and return `{"url":"/decide#ticket=<opaque>"}`. The endpoint SHALL accept an empty body or one empty JSON object and reject malformed or trailing JSON with 400 before minting. Argus SHALL compute the allowed boards from the canonical rail-visibility rules and Takk SHALL issue the scoped, short-lived, single-use ticket. The URL SHALL be same-origin relative and returned with `Cache-Control: no-store`. The role-specific launch endpoint SHALL use the same ticket contract and add the requested board as preselection.
 
 #### Scenario: Phone launch without the TUI
 
 - **WHEN** a device-authenticated PWA requests an aggregate launch
-- **THEN** it receives a ticket exchangeable for the rail-board session without any TUI action
+- **THEN** it receives a URL whose fragment ticket is exchangeable for the scoped Takk browser session without any TUI action
 
 #### Scenario: No eligible coordinators
 
 - **WHEN** the eligible role set is empty
-- **THEN** launch succeeds with no initial selection and the page shows no visible coordinators without broadening API access
+- **THEN** launch returns 409 `no_boards` and issues no ticket
 
 #### Scenario: Scoped credential rejected
 
-- **WHEN** a plugin scope token or decision session tries to mint an aggregate ticket
+- **WHEN** an Argus plugin scope token tries to mint an aggregate ticket
 - **THEN** it receives 403 and no ticket exists
 
 ### Requirement: Aggregate open board counts
 
-`GET /api/hera/board/decision-counts` SHALL require master/device authentication and return kind counts `decisions`, `fyis`, `actions`, `todos` and `tasks`, plus `ready_actions`, `total` and `roles` with per-role counts for the same canonical rail visibility/order policy as navigation, including visible empty and nested coordinators. Counts SHALL include open items regardless of read state, exclude resolved and human-deferred items and leave read state and timestamps unchanged. The Tasks count SHALL include coordinator-deferred work. The Decide CTA `total` SHALL sum decisions, FYIs and ready actions. Totals and per-role counts SHALL come from one consistent read snapshot. Decision sessions SHALL NOT call this discovery endpoint.
+`GET /api/hera/board/decision-counts` SHALL require master/device authentication and return kind counts `decisions`, `fyis`, `actions`, `todos` and `tasks`, plus `ready_actions`, `total` and `roles` with per-role counts for the same canonical rail visibility/order policy as navigation, including visible empty and nested coordinators. Counts SHALL include open items regardless of read state, exclude resolved and human-deferred items and leave read state and timestamps unchanged. The Tasks count SHALL include coordinator-deferred work. The Decide CTA `total` SHALL sum decisions, FYIs and ready actions. Totals and per-role counts SHALL come from one consistent read snapshot. The Takk browser cookie SHALL grant no access to this endpoint.
 
 #### Scenario: Count both kinds
 
@@ -1559,7 +1528,7 @@ Board item JSON returned by `GET /api/hera/roles/{id}/board` and the new decisio
 
 ### Requirement: Mixed decision page item reads
 
-`GET /api/hera/roles/{role_id}/board/decide-items` SHALL accept master/device tokens for an eligible coordinator or a rail-board session for a currently rail-visible coordinator. It SHALL return role ID, orchestrator and coordinator names, per-kind counts and `items` from a consistent snapshot, with all open board kinds in board order and human-deferred items excluded by default. Each item SHALL include existing decision fields plus `kind`; FYIs SHALL have null structured data. Task rows SHALL carry the shared task object. The decision-navigation response SHALL include the per-role open `tasks` count, including coordinator-deferred stories. The endpoint SHALL NOT mark items read or change timestamps. Existing `/board/decisions` SHALL retain its decision-only filter and response shape; a rail-board session SHALL access it only for currently rail-visible coordinators.
+`GET /api/hera/roles/{role_id}/board/decide-items` SHALL require a master or device token and an eligible coordinator. It SHALL return role ID, orchestrator and coordinator names, per-kind counts and `items` from a consistent snapshot, with all open board kinds in board order and human-deferred items excluded by default. Each item SHALL include existing decision fields plus `kind`; FYIs SHALL have null structured data. Task rows SHALL carry the shared task object. The decision-navigation response SHALL include the per-role open `tasks` count, including coordinator-deferred stories. The endpoint SHALL NOT mark items read or change timestamps. Existing `/board/decisions` SHALL retain its decision-only filter and response shape.
 
 #### Scenario: Mixed read
 
@@ -1568,12 +1537,12 @@ Board item JSON returned by `GET /api/hera/roles/{id}/board` and the new decisio
 
 #### Scenario: Wrong role
 
-- **WHEN** a session requests decide-items for a role not visible under canonical rail rules
+- **WHEN** a master/device client requests decide-items for a role hidden under canonical rail rules
 - **THEN** it receives 403 and no board data
 
 ### Requirement: Retry-safe FYI actions endpoint
 
-`POST /api/hera/roles/{role_id}/board/fyi-actions` SHALL accept master/device tokens or a rail-board session for a currently rail-visible coordinator. The body SHALL be `{"actions":[{"action_id":"<opaque client ID>","item_id":N,"expected_updated_at":"<RFC3339>","action":"comment|dismiss|comment_and_dismiss|done|dropped|start","note":"…"}]}` with one to sixteen actions. Each action ID SHALL be 1–128 ASCII letters, digits, hyphens or underscores, unique within the request; item IDs SHALL also be unique within the request. Timestamps SHALL be nonzero, notes SHALL be at most 4 KiB UTF-8 and comment actions SHALL require non-whitespace notes; dismiss SHALL require an empty note. Invalid envelope, duplicate IDs/items, oversized notes or trailing JSON SHALL return 400 `invalid_request` before any mutation. An unsupported action or empty required comment SHALL yield a per-action invalid result. The whole body SHALL be consumed through EOF before mutation.
+`POST /api/hera/roles/{role_id}/board/fyi-actions` SHALL require a master or device token and a currently rail-visible coordinator. The body SHALL be `{"actions":[{"action_id":"<opaque client ID>","item_id":N,"expected_updated_at":"<RFC3339>","action":"comment|dismiss|comment_and_dismiss|done|dropped|start","note":"…"}]}` with one to sixteen actions. Each action ID SHALL be 1–128 ASCII letters, digits, hyphens or underscores, unique within the request; item IDs SHALL also be unique within the request. Timestamps SHALL be nonzero, notes SHALL be at most 4 KiB UTF-8 and comment actions SHALL require non-whitespace notes; dismiss SHALL require an empty note. Invalid envelope, duplicate IDs/items, oversized notes or trailing JSON SHALL return 400 `invalid_request` before any mutation. An unsupported action or empty required comment SHALL yield a per-action invalid result. The whole body SHALL be consumed through EOF before mutation.
 
 The response SHALL be `{"results":[{"action_id":"…","item_id":N,"outcome":"commented|started|resolved|already_resolved|conflict|not_found|invalid","item":{…}}],"unread_count":N}`; conflict SHALL include current item content. Missing items, items owned by another board, and decision items SHALL return not_found without leaking content; resident approvals SHALL be invalid. Current revision mismatch SHALL return conflict. Already-resolved FYIs SHALL return already_resolved for dismiss/comment_and_dismiss without storing a new comment or notice; comment-only SHALL return invalid because feedback was not delivered. Successful receipt replay SHALL precede these item-state checks and return the original result. Successful outcomes SHALL obey the coordinator-board durable FYI contract; other outcomes SHALL not mutate or block unrelated successful actions. All successful receipts, resolutions and at most one FYI summary SHALL commit atomically per request. After commit, each newly resolved or started item SHALL emit one `hera.board_changed` event; comment-only SHALL not pretend the item changed revision. Decision answers SHALL retain their existing endpoint, payload and summary semantics.
 
@@ -1597,7 +1566,7 @@ The batch SHALL also accept `done` for actions and unstarted todos and `dropped`
 
 #### Scenario: Replay after restart
 
-- **WHEN** a newly authorized session retries an identical committed action ID after daemon restart
+- **WHEN** an authenticated native client retries an identical committed action ID after daemon restart
 - **THEN** it receives the stored outcome and no duplicate comment, resolution event or notice
 
 #### Scenario: ID reused with changed payload
@@ -1617,22 +1586,22 @@ The batch SHALL also accept `done` for actions and unstarted todos and `dropped`
 
 #### Scenario: Start leaves the todo in the open snapshot
 
-- **WHEN** a human session successfully submits a todo start
+- **WHEN** an authenticated native client successfully submits a todo start
 - **THEN** the response contains a started receipt and Decide items still lists the todo with its start timestamp
 
 ### Requirement: Scoped decision navigation metadata
 
-GET /api/hera/board/decision-navigation SHALL accept master/device tokens or a rail-board session and return `{roles:[{role_id,parent_role_id,orchestrator,coordinator,decisions,fyis}]}` from a consistent snapshot. Rows SHALL be exactly the canonical Hera rail-visible coordinator projection in depth-first rail order, excluding hidden/archived/nuked branches and workers, including nested sub-coordinators and empty or unbound visible coordinators. parent_role_id SHALL reference the canonical visible coordinator parent or null. Counts SHALL include open items regardless of read state; reads SHALL not mutate item state. The endpoint SHALL share visibility/order policy with the TUI rather than inventing a name/ID sort. It SHALL expose no task/session bodies or broad roster details. Kanban section headings and collapse controls are omitted while their ordering is preserved.
+GET /api/hera/board/decision-navigation SHALL require a master or device token and return `{roles:[{role_id,parent_role_id,orchestrator,coordinator,decisions,fyis}]}` from a consistent snapshot. Rows SHALL be exactly the canonical Hera rail-visible coordinator projection in depth-first rail order, excluding hidden/archived/nuked branches and workers, including nested sub-coordinators and empty or unbound visible coordinators. parent_role_id SHALL reference the canonical visible coordinator parent or null. Counts SHALL include open items regardless of read state; reads SHALL not mutate item state. The endpoint SHALL share visibility/order policy with the TUI rather than inventing a name/ID sort. It SHALL expose no task/session bodies or broad roster details. Kanban section headings and collapse controls are omitted while their ordering is preserved.
 
 #### Scenario: Canonical tree and counts
 
 - **WHEN** the rail includes a parent, its sub-coordinator, an empty coordinator, plain workers and hidden/archived branches
 - **THEN** metadata contains only the visible coordinator rows in rail order with canonical parent IDs and accurate kind counts, including the empty row
 
-#### Scenario: Session cannot use broad roster
+#### Scenario: Takk cookie grants no Argus access
 
-- **WHEN** a rail-board session calls scoped navigation then the general Hera roster
-- **THEN** scoped navigation succeeds and the general roster is forbidden
+- **WHEN** a browser presents only a Takk review cookie to decision navigation or the general Hera roster
+- **THEN** both requests are denied without board or roster data
 
 ### Requirement: Project rename
 
@@ -1654,7 +1623,7 @@ rewrite all stored references to it.
 
 ### Requirement: Full board response receipt recovery
 
-The existing master/device-only GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id} receipt read path SHALL be extended to return full durable decision response receipts as well as FYI receipts, with explicit item kind/action and full annotations. IDs SHALL be unique across response kinds within the owning role. Unknown/wrong-role receipts SHALL return 404; rail-board sessions and scope tokens SHALL remain forbidden (403). Coordinator recovery through the authenticated API proxy SHALL be documented with the role/action pointer emitted in summaries. No new transport SHALL be introduced.
+The existing master/device-only GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id} receipt read path SHALL be extended to return full durable decision response receipts as well as FYI receipts, with explicit item kind/action and full annotations. IDs SHALL be unique across response kinds within the owning role. Unknown/wrong-role receipts SHALL return 404; scope tokens SHALL remain forbidden (403), and a Takk browser cookie SHALL grant no Argus API access. Coordinator recovery through the authenticated API proxy SHALL be documented with the role/action pointer emitted in summaries. No new transport SHALL be introduced.
 
 #### Scenario: Full feedback recovery
 
@@ -1663,7 +1632,7 @@ The existing master/device-only GET /api/hera/roles/{role_id}/board/fyi-actions/
 
 #### Scenario: Receipt auth boundary
 
-- **WHEN** a rail-board session requests stored annotation receipt history
+- **WHEN** an Argus plugin scope token requests stored annotation receipt history
 - **THEN** 403 is returned even when that role is visible
 
 ### Requirement: Range annotation validation and replay
@@ -1713,34 +1682,20 @@ The retry-safe FYI actions endpoint SHALL accept `comment` with a non-whitespace
 - **WHEN** a new work comment targets an already-resolved action or todo
 - **THEN** the response is invalid with the resolved item and no new feedback delivery.
 
-### Requirement: Scoped Decide change notifications
-
-The daemon SHALL offer a same-origin Decide SSE endpoint using the existing event bus and rail-board bearer-session scope. The endpoint SHALL emit payload-free invalidations after connection and on committed board changes, and close when the session expires. Scoped navigation and mixed-item reads SHALL continue to enforce current board visibility.
-
-#### Scenario: Board change signal
-
-- **WHEN** an authenticated Decide client is connected and an item is committed
-- **THEN** it receives a change signal carrying no role or item data and can load the latest authorized snapshot
-
-#### Scenario: Scoped access
-
-- **WHEN** a client uses a Decide session
-- **THEN** it can open the Decide stream and remains denied on the general event stream
-
 ### Requirement: Board task read fields and scope
 
-Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a `task` object for Tasks. The object SHALL include `state`, `effective_state`, `state_detail` when they differ, optional `blocker` with kind and detail, optional `work_link` with kind and ID, optional authored `pr_url`, `allow_no_ci` and `evidence` with link availability, role/node statuses and tracked PR URL, source, state, draft flag, head SHA, CI classification, observation timestamp, freshness and `no_ci_override_active` where applicable. Other kinds SHALL omit `task`. Role-scoped history SHALL honor `include_resolved=true` under existing credentials. Decide sessions SHALL retain existing exact route and rail-role scope. On `GET /api/hera/roles/{role_id}/board/decide-items`, `include_finished_tasks=true` SHALL include the authorized role's resolved Tasks with their outcomes and notes. Default reads SHALL exclude them. Opting in SHALL leave open counts unchanged and SHALL NOT include historical rows from other kinds. Human board mutation routes SHALL reject Task targets under all credential classes.
+Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a `task` object for Tasks. The object SHALL include `state`, `effective_state`, `state_detail` when they differ, optional `blocker` with kind and detail, optional `work_link` with kind and ID, optional authored `pr_url`, `allow_no_ci` and `evidence` with link availability, role/node statuses and tracked PR URL, source, state, draft flag, head SHA, CI classification, observation timestamp, freshness and `no_ci_override_active` where applicable. Other kinds SHALL omit `task`. Role-scoped history SHALL honor `include_resolved=true` under existing credentials. Native Decide item reads SHALL require a master or device token and a currently visible coordinator. On `GET /api/hera/roles/{role_id}/board/decide-items`, `include_finished_tasks=true` SHALL include the authorized role's resolved Tasks with their outcomes and notes. Default reads SHALL exclude them. Opting in SHALL leave open counts unchanged and SHALL NOT include historical rows from other kinds. Human board mutation routes SHALL reject Task targets under all credential classes.
 
-#### Scenario: Read Tasks without broadening a session
+#### Scenario: Task state and evidence are read-only
 
-- **WHEN** a rail-board session reads Decide items for a rail-visible coordinator with an open Task
-- **THEN** it receives its task state and evidence under that coordinator's scope, with mutation and the general resolved-history route denied
+- **WHEN** a master/device client reads Decide items for a rail-visible coordinator with an open Task
+- **THEN** it receives the Task's state and evidence, and human board mutation routes reject that Task
 
 #### Scenario: Opt in to finished tasks
 
-- **WHEN** a rail-board session requests `include_finished_tasks=true` for a visible coordinator with open and resolved items of several kinds
+- **WHEN** a master/device client requests `include_finished_tasks=true` for a visible coordinator with open and resolved items of several kinds
 - **THEN** the result includes the ordinary open rows and only resolved Tasks, with outcome and note, and leaves open counts unchanged
-- **AND** a request with the same flag for an out-of-scope coordinator returns 403
+- **AND** a request with the same flag for a hidden coordinator returns 403
 
 #### Scenario: Evidence refresh preserves the authored revision
 

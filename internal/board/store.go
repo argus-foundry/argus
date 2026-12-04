@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -64,6 +65,9 @@ func ForServer(ctx context.Context, database *db.DB, cfg config.BoardConfig, sta
 		store, startupErr = Open(ctx, database, cfg)
 		if startupErr == nil {
 			return store
+		}
+		if cfg.URL != "" {
+			slog.Warn("[board] external Takk unavailable", "err", startupErr)
 		}
 	}
 	return Unavailable(database, startupErr)

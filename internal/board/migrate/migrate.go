@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -186,6 +187,7 @@ func record(ctx context.Context, database *db.DB, target string, report Report, 
 	if migrationErr != nil {
 		marker.Error = migrationErr.Error()
 		uxlog.Log("[board] migration failed: %v", migrationErr)
+		slog.Error("[board] migration failed", "err", migrationErr)
 	}
 	if err := database.SetBoardMigrationStatus(ctx, target, marker); err != nil {
 		saveErr := fmt.Errorf("save board migration marker: %w", err)
@@ -196,10 +198,13 @@ func record(ctx context.Context, database *db.DB, target string, report Report, 
 			uxlog.Log("[board] migration failed: %v", saveErr)
 			err = database.SetBoardMigrationStatus(ctx, target, marker)
 		}
+		slog.Error("[board] migration marker save failed", "err", errors.Join(saveErr, err))
 		return errors.Join(migrationErr, saveErr, err)
 	}
 	if marker.Done {
 		uxlog.Log("[board] migration verified boards=%d retained=%d deleted_at_source=%d native=%d receipts=%d", len(report.Boards), report.Retained, report.DeletedAtSource, report.Native, report.Receipts)
+		slog.Info("[board] migration verified", "target", target, "boards", len(report.Boards), "items", report.Items,
+			"retained", report.Retained, "deleted_at_source", report.DeletedAtSource, "native", report.Native, "receipts", report.Receipts)
 	}
 	return migrationErr
 }

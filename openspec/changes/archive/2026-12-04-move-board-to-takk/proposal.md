@@ -22,7 +22,10 @@ Argus's coordinator board (decisions, FYIs, actions, todos, Tasks, the Decide pa
 
 ### Modified capabilities
 
-None in behavior. `coordinator-board`, `board-decision-page`, `resident-approvals`, `hera-auto-archive`, `rest-api`, `mcp-server`, `hera-view` and `macos-app` keep their requirements. Only their storage changes, and that is captured by `board-service`.
+- `board-decision-page` uses the proxied Takk shell and Takk's browser session.
+- `rest-api` retires Argus's browser session exchange and Decide event stream. It retains master/device board endpoints and returns the proxied Takk launch URL.
+
+The board behavior in `coordinator-board`, `resident-approvals`, `hera-auto-archive`, `mcp-server`, `hera-view` and `macos-app` keeps its existing requirements with storage specified by `board-service`.
 
 ## Non-goals
 

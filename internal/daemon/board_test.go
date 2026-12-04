@@ -308,6 +308,15 @@ func TestServeWithBoard(t *testing.T) {
 				t.Fatal("Serve did not stop")
 			}
 			testutil.Equal(t, d.boardHost != nil, tc.wantHosted)
+			if tc.name == "occupied" || tc.name == "changed" {
+				_, _, err := d.board.HeraBoardRailUnread(0)
+				testutil.ErrorIs(t, err, board.ErrBoardUnavailable)
+				if tc.name == "occupied" {
+					testutil.Contains(t, err.Error(), "already contains item")
+				} else {
+					testutil.Contains(t, err.Error(), fmt.Sprintf("import item %d:", item.ID))
+				}
+			}
 			_, err = os.Stat(filepath.Join(takkconn.DataDir(), takkconn.EndpointFileName))
 			testutil.ErrorIs(t, err, os.ErrNotExist)
 		})

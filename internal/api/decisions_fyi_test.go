@@ -21,6 +21,27 @@ func decideCall(t *testing.T, s *Server, method, path, body, token string) *http
 	return w
 }
 
+func TestNativeBoardResponsesAreNotCached(t *testing.T) {
+	s, _, role, _, _ := boardRESTFixture(t)
+	base := fmt.Sprintf("/api/hera/roles/%d/board", role.ID)
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{base, "test-token", 200},
+		{base + "/decisions", "test-token", 200},
+		{"/api/hera/board/decision-counts", "test-token", 200},
+		{base, "invalid", 401},
+		{"/api/hera/board/decision-counts", "invalid", 401},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.path, tc.status), func(t *testing.T) {
+			w := decideCall(t, s, "GET", tc.path, "", tc.token)
+			testutil.Equal(t, w.Code, tc.status)
+			testutil.DeepEqual(t, w.Header().Values("Cache-Control"), []string{"no-store"})
+		})
+	}
+}
+
 func TestFYIHTTPActionsAndReceipts(t *testing.T) {
 	s, d, c, _, decision := boardRESTFixture(t)
 	i, err := s.board.PostHeraBoardItem(c.ID, "fyi", "Notice", "Body")

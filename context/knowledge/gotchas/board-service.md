@@ -54,6 +54,6 @@
 
 - **A request already in flight when an archive commits can finish against the prior metadata.** The next request observes the committed archive before it can reach Takk.
 
-- **Remove the old `[board] backend` key when editing config.** Argus ignores it and logs a warning once per config loader. Verify cutover using the `board_migration` marker in `data.sql` and the `[board] migration verified` line in `ux.log`. Keep the source tables until the later cleanup.
+- **Remove the old `[board] backend` key when editing config.** Argus ignores it and logs a warning once per config loader. Verify cutover using the `board_migration` marker in `data.sql` and `rg -F '[board] migration verified' "$HOME/.argus/daemon.log"`. Keep the source tables until the later cleanup.
 
 - **Roll back with the previous Argus build and the pre-cutover `data.sql` backup.** Board writes made after cutover live only in Takk and will be missing from the restored SQLite board.

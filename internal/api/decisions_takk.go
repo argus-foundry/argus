@@ -46,6 +46,7 @@ func (n *takkDecideNavigation) lock(ctx context.Context) (func(), error) {
 }
 
 var (
+	nativeBoardRoute   = regexp.MustCompile(`^/api/hera/(roles/[^/]+/)?board(/|$)`)
 	takkItemRoute      = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
 	takkAttentionRoute = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
 	takkItemsRoute     = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
@@ -153,6 +154,9 @@ func takkDecideRoute(method, path string) bool {
 func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if nativeBoardRoute.MatchString(path) {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		switch {
 		case path == "/decide", strings.HasPrefix(path, "/decide/"),
 			path == "/api/v1", strings.HasPrefix(path, "/api/v1/"),
