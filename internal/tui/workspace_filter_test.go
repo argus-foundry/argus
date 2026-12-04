@@ -99,7 +99,15 @@ func TestSmoke_WorkspaceFilter(t *testing.T) {
 			})
 			sim.InjectKey(tcell.KeyEnter, 0, 0)
 			waitForCond(t, app.tapp, "filtered file opens a diff", app.agentPane.InDiffMode)
-			sim.InjectKey(tcell.KeyEscape, 0, 0)           // Close diff.
+			sim.InjectKey(tcell.KeyEscape, 0, 0) // Close diff.
+			syncUI(t, app.tapp)
+			readUI(t, app.tapp, func() {
+				var focus tview.Primitive = app.agentPane
+				if tc.rail == "true" {
+					focus = app.tasksRailPage
+				}
+				testutil.Equal(t, app.tapp.GetFocus(), focus)
+			})
 			sim.InjectKey(tcell.KeyRight, 0, tcell.ModAlt) // Focus Workspace again.
 			sim.InjectKey(tcell.KeyEscape, 0, 0)           // Clear the confirmed query.
 			syncUI(t, app.tapp)

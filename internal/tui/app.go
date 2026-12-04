@@ -4358,6 +4358,16 @@ func (a *App) activeKeymap() *keymap.Keymap {
 
 func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 	a.repaint.noteKey() // echo frames keep the fast cap; nil-safe before the pump exists
+	if a.filePanel != nil && a.filePanel.HasFocus() {
+		// Restore classic paste ownership after leaving Workspace by key. Do
+		// not do this in updateFocusIndicators: layout calls it during Draw,
+		// while tview already holds its application lock.
+		defer func() {
+			if a.mode == modeAgent && a.agentFocus != focusFiles && a.filePanel.HasFocus() {
+				a.tapp.SetFocus(a.agentPane)
+			}
+		}()
+	}
 	// Filter input owns text before global/agent commands can interpret it.
 	// Keep the structural Ctrl+Q back ladder available.
 	if event.Key() != tcell.KeyCtrlQ && a.editingWorkspaceFilter() {
@@ -4931,9 +4941,6 @@ func (a *App) updateFocusIndicators() {
 	if a.taskBoard.panel != nil {
 		a.taskBoard.panel.Focused = a.agentFocus == focusBoard
 		a.checklist.panel.focused = a.agentFocus == focusChecklist
-	}
-	if a.agentFocus != focusFiles && a.tapp.GetFocus() == a.filePanel {
-		a.tapp.SetFocus(a.agentPane)
 	}
 }
 
