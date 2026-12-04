@@ -359,6 +359,10 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Keep the phone Decide submit bar outside the board scroll area.** A sticky footer over the document can intercept a tap even after the browser scrolls a choice into the viewport. Board navigation and live updates must use the same scroll container as the cards.
 
+- **Check phone Decide tab contents as well as their button bounds.** Shrinking a button below its intrinsic width can leave its box inside the strip while its label or badge spills out. Use two-digit counts and exercise each selection, since the selected label is heavier.
+
+- **Decide's phone overflow depends on available actions as well as the queue length.** Deferred items can keep it reachable with an empty queue, and the active filter can still be turned off after restoring the last deferred item. Focus the first visible, enabled sheet action.
+
 - **Let the phone board flex to the footer's rendered height.** The queue can switch between a single line and a row of touch targets while the board remains open. A fixed inset can cover options or waste space.
 
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
