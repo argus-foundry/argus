@@ -173,6 +173,7 @@ Argus SHALL ship a portable `argus-artifact` Agent Skill whose description inclu
 
 - **WHEN** the requested artifact MCP tool is missing
 - **THEN** the skill directs the agent to explain the limitation and provide any generated local file path without claiming registration, opening, or publication
+
 ### Requirement: Argus handoff transfers context without prescribing skills
 
 The builtin `argus-handoff` skill SHALL NOT select or require a skill for the receiving agent. It SHALL omit "Invoke First" from the generated handoff and present the transferred context as reference data in both KB and direct modes. It MAY preserve user-supplied workflow context as reference, without making it a prerequisite imposed by Argus. This does not override independent user or project instructions.
