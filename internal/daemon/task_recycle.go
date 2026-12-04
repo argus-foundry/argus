@@ -89,7 +89,7 @@ type taskRecycleRunner struct {
 func newTaskRecycleRunner(database *db.DB, runner agent.SessionRunner, cfgFn func() config.Config) *taskRecycleRunner {
 	return &taskRecycleRunner{
 		database:    database,
-		board:       board.SQLite(database),
+		board:       board.Unavailable(database, board.ErrBoardUnavailable),
 		runner:      runner,
 		cfgFn:       cfgFn,
 		now:         time.Now,

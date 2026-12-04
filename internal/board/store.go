@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -15,12 +16,13 @@ import (
 )
 
 // Store is the board persistence surface. Hera roles and task ownership
-// remain in Argus, while items are owned by the selected backend.
+// remain in Argus, while items are owned by Takk.
 type Store interface {
 	HeraBoardRailUnread(int64) (int, string, error)
 	RequestResidentApproval(db.ApprovalCall, time.Time) (*db.ResidentApproval, bool, error)
 	DecideResidentApproval(int64, time.Time, string, bool, time.Time) error
 	SweepResidentApprovals(string, time.Time) (int, error)
+	ArchiveBoardSnapshot() (db.ArchiveBoardSnapshot, error)
 	ArchiveHeraUnit(db.ArchiveUnitInput) (string, error)
 	SettleHandoff(string, db.HandoffOutcome, string) (bool, error)
 	PostHeraBoardItem(int64, string, string, string, ...*db.HeraBoardStructure) (*db.HeraBoardItem, error)
@@ -55,27 +57,27 @@ type Store interface {
 	PromoteHeraTaskBoard(string, string, string, string, string) (*db.HeraOrchestrator, *db.HeraRole, *db.HeraBinding, error)
 }
 
-type sqliteStore struct{ *db.DB }
-
-func SQLite(database *db.DB) Store { return sqliteStore{database} }
-
 // ForServer preserves the startup failure on the board surface while other
 // daemon features continue to use local state.
 func ForServer(ctx context.Context, database *db.DB, cfg config.BoardConfig, startupErr error) Store {
-	if cfg.Backend == "takk" {
-		database.UseExternalBoard()
-	}
 	if startupErr == nil {
 		var store Store
 		store, startupErr = Open(ctx, database, cfg)
 		if startupErr == nil {
 			return store
 		}
+		if cfg.URL != "" {
+			slog.Warn("[board] external Takk unavailable", "err", startupErr)
+		}
 	}
-	uxlog.Log("[board] startup unavailable: %v", startupErr)
-	conn, _ := client.New("http://127.0.0.1", "", &http.Client{Transport: failedTransport{startupErr}})
+	return Unavailable(database, startupErr)
+}
+
+// Unavailable preserves local lifecycle operations when no board connection is configured.
+func Unavailable(database *db.DB, err error) Store {
+	conn, _ := client.New("http://127.0.0.1", "", &http.Client{Transport: failedTransport{err}})
 	s := newTakkStore(database, conn, "")
-	s.attentionErr = unavailable("start", startupErr)
+	s.attentionErr = boardUnavailable("start", err)
 	return s
 }
 
@@ -83,7 +85,6 @@ type failedTransport struct{ err error }
 
 func (t failedTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, t.err }
 
-var _ Store = sqliteStore{}
 var _ Store = (*takkStore)(nil)
 
 var ErrBoardUnavailable = errors.New("board unavailable")
@@ -97,36 +98,28 @@ func boardUnavailable(operation string, err error) error {
 	return fmt.Errorf("%w: %s: %w", ErrBoardUnavailable, operation, err)
 }
 
-// Open selects the configured backend. Startup failures propagate to the
-// caller so an unavailable Takk can never silently fall back to legacy data.
+// Open opens the verified Takk endpoint.
 func Open(ctx context.Context, database *db.DB, cfg config.BoardConfig) (Store, error) {
-	switch cfg.Backend {
-	case "", "sqlite":
-		return SQLite(database), nil
-	case "takk":
-		target := takkconn.MigrationTarget(cfg, takkconn.DataDir())
-		marker, err := database.BoardMigrationStatus(ctx, target)
-		if err != nil {
-			return nil, unavailable("read migration status", err)
-		}
-		if !marker.Done {
-			reason := marker.Error
-			if reason == "" {
-				reason = "legacy board migration has not been verified"
-			}
-			return nil, unavailable("migration", errors.New(reason))
-		}
-		conn, endpoint, err := takkconn.OpenWithEndpoint(cfg)
-		if err != nil {
-			return nil, unavailable("connect", err)
-		}
-		return NewTakkStore(ctx, database, conn, endpoint.HumanID)
-	default:
-		return nil, fmt.Errorf("unknown board backend %q", cfg.Backend)
+	target := takkconn.MigrationTarget(cfg, takkconn.DataDir())
+	marker, err := database.BoardMigrationStatus(ctx, target)
+	if err != nil {
+		return nil, boardUnavailable("read migration status", err)
 	}
+	if !marker.Done {
+		reason := marker.Error
+		if reason == "" {
+			reason = "legacy board migration has not been verified"
+		}
+		return nil, boardUnavailable("migration", errors.New(reason))
+	}
+	conn, endpoint, err := takkconn.OpenWithEndpoint(cfg)
+	if err != nil {
+		return nil, boardUnavailable("connect", err)
+	}
+	return NewTakkStore(ctx, database, conn, endpoint.HumanID)
 }
 
-// CompareHeraBoardTasks orders Task projections identically on both backends.
+// CompareHeraBoardTasks orders Task projections.
 func CompareHeraBoardTasks(a, b *db.HeraBoardItem) int {
 	return db.CompareHeraBoardTasks(a, b)
 }

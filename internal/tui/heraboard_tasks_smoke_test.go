@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -18,7 +20,7 @@ import (
 
 func TestSmoke_BoardTaskEvidenceRefreshesFromAnotherConnection(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	path := filepath.Join(t.TempDir(), "board.sqlite")
+	path := filepath.Join(t.TempDir(), "argus-data.sql")
 	reader, err := db.Open(path)
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, reader.Close()) })
@@ -28,13 +30,17 @@ func TestSmoke_BoardTaskEvidenceRefreshesFromAnotherConnection(t *testing.T) {
 	oid := seedHeraOrch(t, writer, "evidence")
 	coord := seedHeraBoundRole(t, writer, oid, "coord", db.HeraKindCoordinator, "tc")
 	const pr = "https://github.com/owner/repo/pull/13"
-	item, err := writer.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Ship the pilot", "Pilot scope", db.HeraBoardMetadataPatch{
+
+	store := boardtest.TakkForTUI(t, writer, nil)
+	item, err := store.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Ship the pilot", "Pilot scope", db.HeraBoardMetadataPatch{
 		Task: &db.HeraBoardTaskPatch{State: new(db.HeraBoardTaskReadyToRelease), PRURL: db.HeraBoardTaskField[string]{Set: true, Value: new(pr)}},
 	})
 	testutil.NoError(t, err)
 	app := New(reader, agent.NewRunner(nil), false)
+	primeTakkBoard(t, app, reader)
 	sim, stop := wireApp(t, app)
 	defer stop()
+	defer app.startTakkBoardFeed()()
 	sim.SetSize(180, 52)
 	readUI(t, app.tapp, func() {
 		app.enableAsyncHeraRefresh()
@@ -50,7 +56,7 @@ func TestSmoke_BoardTaskEvidenceRefreshesFromAnotherConnection(t *testing.T) {
 		return contents
 	}
 	testutil.Contains(t, snapshot(), "[In progress]")
-	changed, err := writer.UpdateHeraBoardTaskEvidence(item, db.HeraBoardTaskObservation{PR: &db.HeraBoardTaskPRObservation{
+	changed, err := store.UpdateHeraBoardTaskEvidence(item, db.HeraBoardTaskObservation{PR: &db.HeraBoardTaskPRObservation{
 		URL: pr, State: "open", HeadSHA: "board-live-head", CIState: "passing", ObservedAt: time.Now(), Available: true,
 	}})
 	testutil.NoError(t, err)
@@ -69,9 +75,11 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	d := testDB(t)
 	oid := seedHeraOrch(t, d, "tasks")
 	c := seedHeraBoundRole(t, d, oid, "coord", db.HeraKindCoordinator, "tc")
+	store := boardtest.TakkForTUI(t, d, nil)
 	post := func(state, subject, body string, blocker *db.HeraBoardTaskBlocker) *db.HeraBoardItem {
 		t.Helper()
-		item, err := d.PostHeraBoardItemWithMetadata(c.ID, db.HeraBoardKindTask, subject, body, db.HeraBoardMetadataPatch{
+
+		item, err := store.PostHeraBoardItemWithMetadata(c.ID, db.HeraBoardKindTask, subject, body, db.HeraBoardMetadataPatch{
 			Task: &db.HeraBoardTaskPatch{State: &state, Blocker: db.HeraBoardTaskField[db.HeraBoardTaskBlocker]{Set: blocker != nil, Value: blocker}},
 		})
 		testutil.NoError(t, err)
@@ -79,10 +87,12 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	}
 	open := post(db.HeraBoardTaskBlocked, "Roll out", "Release checklist", &db.HeraBoardTaskBlocker{Kind: "aaron", Detail: "Approve the pilot account rollout"})
 	finished := post(db.HeraBoardTaskPending, "Older story", "Original scope", nil)
-	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, finished.ID, "dropped", "Transferred to the platform team"))
+	testutil.NoError(t, store.ResolveHeraBoardWorkItem(c.ID, finished.ID, "dropped", "Transferred to the platform team"))
 	app := New(d, agent.NewRunner(nil), false)
+	primeTakkBoard(t, app, d)
 	sim, stop := wireApp(t, app)
 	defer stop()
+	defer app.startTakkBoardFeed()()
 	sim.SetSize(180, 52)
 	keys, warnings := keymap.Build(config.Keybindings{HeraBoard: map[string]string{"show_finished": "V"}})
 	testutil.Equal(t, len(warnings), 0)
@@ -175,9 +185,9 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 
 	// A separately posted human-facing item becomes the target, even when
 	// the current board selection is an expanded Task.
-	fyi, err := d.PostHeraBoardItem(c.ID, "fyi", "Release announcement", "Human attention")
+	fyi, err := store.PostHeraBoardItem(c.ID, "fyi", "Release announcement", "Human attention")
 	testutil.NoError(t, err)
-	readUI(t, app.tapp, func() { app.heraPage.Refresh() })
+	waitForCond(t, app.tapp, "FYI appears in the board snapshot", func() bool { return app.heraPage.Rail().NeedsInputCount() == 1 })
 	press(tcell.KeyCtrlG, 0)
 	testutil.Contains(t, screen(), "Release announcement")
 	testutil.Contains(t, screen(), "V show finished")
@@ -188,7 +198,7 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	})
 	press(tcell.KeyEnter, 0)
 	press(tcell.KeyRune, 'o')
-	rows, err := d.ListHeraBoardItems(c.ID, true)
+	rows, err := store.ListHeraBoardItems(c.ID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(rows), 3)
 	readUI(t, app.tapp, func() {

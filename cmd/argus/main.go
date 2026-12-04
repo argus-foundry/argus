@@ -332,9 +332,6 @@ func runTUI() {
 	}
 
 	boardCfg := database.Config().Board
-	if boardCfg.Backend == "takk" {
-		database.UseExternalBoard()
-	}
 	app := tui.New(database, runner, daemonConnected)
 	app.EnableTypingLog(os.Getenv("ARGUS_TYPING_LOG") == "1")
 	app.SetSkew(skewResult)

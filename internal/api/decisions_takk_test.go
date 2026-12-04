@@ -42,7 +42,7 @@ func TestTakkDecideProxy(t *testing.T) {
 	}))
 	defer upstream.Close()
 	s, database := testServer(t)
-	s.SetBoardStore(decideNavigationFixture{board.SQLite(database)})
+	s.SetBoardStore(decideNavigationFixture{board.Unavailable(database, board.ErrBoardUnavailable)})
 	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
 	fallback := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
@@ -265,7 +265,7 @@ func TestTakkDecideExternalLoopback(t *testing.T) {
 func TestTakkDecisionLinkWithoutBoards(t *testing.T) {
 	s, database := testServer(t)
 	store, upstream := boardtest.Takk(t, database)
-	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	testutil.NoError(t, s.SetTakkDecide(""))
 	handler := s.httpHandler()
 	req := func() *httptest.ResponseRecorder {
 		t.Helper()
@@ -276,6 +276,7 @@ func TestTakkDecisionLinkWithoutBoards(t *testing.T) {
 	w := req()
 	testutil.Equal(t, w.Code, http.StatusServiceUnavailable)
 	testutil.Equal(t, codeOf(t, w), "board_unavailable")
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
 	s.SetBoardStore(store)
 	w = req()
 	testutil.Equal(t, w.Code, http.StatusConflict)

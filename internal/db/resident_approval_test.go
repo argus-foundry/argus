@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,20 +24,14 @@ func approvalFixture(t *testing.T) (*DB, ApprovalCall, time.Time) {
 
 func TestResidentApprovalExactGrant(t *testing.T) {
 	d, call, now := approvalFixture(t)
-	a, allow, err := d.RequestResidentApproval(call, now)
+	a, allow, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.False(t, allow)
-	b, _, err := d.RequestResidentApproval(call, now)
+	b, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.Equal(t, a.BoardID, b.BoardID)
-	items, err := d.ListHeraBoardItems(a.RoleID, false)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(items), 1)
-	testutil.True(t, items[0].ResidentApproval)
-	testutil.Contains(t, items[0].Body, "9007199254740993")
-	_, err = d.UpdateHeraBoardItem(a.RoleID, a.BoardID, "fyi", "different", "changed")
-	testutil.Error(t, err)
-	testutil.Error(t, d.ResolveHeraBoardItem(a.RoleID, a.BoardID, "human", "approved"))
+	i := approvalItem(t, d, a.RoleID, a.BoardID)
+	testutil.Contains(t, i.Body, "9007199254740993")
 	testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, true, now))
 	testutil.Error(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, true, now))
 	notices, err := d.PendingHeraBoardNotices()
@@ -44,10 +39,10 @@ func TestResidentApprovalExactGrant(t *testing.T) {
 	testutil.Equal(t, len(notices), 1)
 	testutil.Contains(t, notices[0].Body, "[argus] ")
 	call.Input = json.RawMessage(`{ "timeout":9007199254740993,"command":"echo probe" }`)
-	_, allow, err = d.RequestResidentApproval(call, now.Add(time.Second))
+	_, allow, err = requestApprovalFixture(d, call, now.Add(time.Second))
 	testutil.NoError(t, err)
 	testutil.True(t, allow)
-	_, allow, err = d.RequestResidentApproval(call, now.Add(2*time.Second))
+	_, allow, err = requestApprovalFixture(d, call, now.Add(2*time.Second))
 	testutil.NoError(t, err)
 	testutil.False(t, allow)
 }
@@ -56,7 +51,7 @@ func TestResidentApprovalMismatchAndExpiry(t *testing.T) {
 	for _, name := range []string{"tool", "input", "server", "cwd", "session", "launch", "expiry", "denied"} {
 		t.Run(name, func(t *testing.T) {
 			d, call, now := approvalFixture(t)
-			a, _, err := d.RequestResidentApproval(call, now)
+			a, _, err := requestApprovalFixture(d, call, now)
 			testutil.NoError(t, err)
 			testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, name != "denied", now))
 			original := call
@@ -76,11 +71,11 @@ func TestResidentApprovalMismatchAndExpiry(t *testing.T) {
 			case "expiry":
 				now = now.Add(ResidentApprovalWindow + time.Minute)
 			}
-			_, allow, err := d.RequestResidentApproval(call, now)
+			_, allow, err := requestApprovalFixture(d, call, now)
 			testutil.NoError(t, err)
 			testutil.False(t, allow)
 			if name != "expiry" && name != "denied" {
-				_, allow, err = d.RequestResidentApproval(original, now)
+				_, allow, err = requestApprovalFixture(d, original, now)
 				testutil.NoError(t, err)
 				testutil.True(t, allow)
 			}
@@ -90,14 +85,14 @@ func TestResidentApprovalMismatchAndExpiry(t *testing.T) {
 
 func TestResidentApprovalConcurrentConsume(t *testing.T) {
 	d, call, now := approvalFixture(t)
-	a, _, err := d.RequestResidentApproval(call, now)
+	a, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, true, now))
 	var wg sync.WaitGroup
 	results := make(chan bool, 8)
 	for range 8 {
 		wg.Go(func() {
-			_, allow, err := d.RequestResidentApproval(call, now)
+			_, allow, err := requestApprovalFixture(d, call, now)
 			testutil.NoError(t, err)
 			results <- allow
 		})
@@ -116,7 +111,7 @@ func TestResidentApprovalConcurrentConsume(t *testing.T) {
 func TestResidentApprovalBashDescriptionDoesNotChangeGrant(t *testing.T) {
 	d, call, now := approvalFixture(t)
 	call.Input = json.RawMessage(`{"command":"echo probe","description":"A","timeout":1000,"run_in_background":false}`)
-	a, _, err := d.RequestResidentApproval(call, now)
+	a, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, true, now))
 	notices, err := d.PendingHeraBoardNotices()
@@ -125,24 +120,24 @@ func TestResidentApprovalBashDescriptionDoesNotChangeGrant(t *testing.T) {
 	testutil.Contains(t, notices[0].Body, `"run_in_background":false`)
 	for _, input := range []string{`{"command":"echo different","description":"B","timeout":1000,"run_in_background":false}`, `{"command":"echo probe","timeout":1001,"run_in_background":false}`, `{"command":"echo probe","timeout":1000,"run_in_background":true}`} {
 		call.Input = json.RawMessage(input)
-		_, allow, err := d.RequestResidentApproval(call, now)
+		_, allow, err := requestApprovalFixture(d, call, now)
 		testutil.NoError(t, err)
 		testutil.False(t, allow)
 	}
 	call.Input = json.RawMessage(`{"command":"echo probe","description":"B","timeout":1000,"run_in_background":false}`)
-	_, allow, err := d.RequestResidentApproval(call, now)
+	_, allow, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.True(t, allow)
 }
 
 func TestResidentApprovalConsumeRequiresAffectedRow(t *testing.T) {
 	d, call, now := approvalFixture(t)
-	a, _, err := d.RequestResidentApproval(call, now)
+	a, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, true, now))
 	_, err = d.conn.Exec(`CREATE TRIGGER ignore_consume BEFORE UPDATE OF state ON resident_approvals WHEN NEW.state='consumed' BEGIN SELECT RAISE(IGNORE); END`)
 	testutil.NoError(t, err)
-	_, allow, err := d.RequestResidentApproval(call, now)
+	_, allow, err := requestApprovalFixture(d, call, now)
 	testutil.Error(t, err)
 	testutil.False(t, allow)
 }
@@ -152,7 +147,7 @@ func TestResidentApprovalRejectsMalformedAndStale(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			d, call, now := approvalFixture(t)
 			call.Input = json.RawMessage(input)
-			_, _, err := d.RequestResidentApproval(call, now)
+			_, _, err := requestApprovalFixture(d, call, now)
 			if input == "{}" {
 				testutil.NoError(t, err)
 			} else {
@@ -161,28 +156,26 @@ func TestResidentApprovalRejectsMalformedAndStale(t *testing.T) {
 		})
 	}
 	d, call, now := approvalFixture(t)
-	a, _, err := d.RequestResidentApproval(call, now)
+	a, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.Error(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, "other-launch", true, now))
 	testutil.Error(t, d.DecideResidentApproval(a.BoardID, now.Add(time.Second), call.Launch, true, now))
 	call.TaskID = "ordinary"
-	_, _, err = d.RequestResidentApproval(call, now)
+	_, _, err = requestApprovalFixture(d, call, now)
 	testutil.Error(t, err)
 }
 
 func TestResidentApprovalDecisionRollback(t *testing.T) {
 	d, call, now := approvalFixture(t)
-	a, _, err := d.RequestResidentApproval(call, now)
+	a, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	_, err = d.conn.Exec(`CREATE TRIGGER fail_approval_notice BEFORE INSERT ON hera_messages BEGIN SELECT RAISE(ABORT,'notice failed'); END`)
 	testutil.NoError(t, err)
 	testutil.Error(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, true, now))
-	_, allow, err := d.RequestResidentApproval(call, now)
+	_, allow, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.False(t, allow)
-	items, err := d.ListHeraBoardItems(a.RoleID, false)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(items), 1)
+	testutil.Equal(t, approvalItem(t, d, a.RoleID, a.BoardID).ApprovalState, ApprovalPending)
 	_, err = d.conn.Exec(`DROP TRIGGER fail_approval_notice`)
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, call.Launch, false, now))
@@ -213,7 +206,7 @@ func TestResidentApprovalDurableAcrossHandles(t *testing.T) {
 	testutil.NoError(t, err)
 	call := ApprovalCall{TaskID: r.ID, Launch: "launch", Session: "s", Cwd: r.Worktree, Tool: "Bash", Input: json.RawMessage(`{"command":"echo probe"}`)}
 	now := time.Now()
-	a, _, err := d.RequestResidentApproval(call, now)
+	a, _, err := requestApprovalFixture(d, call, now)
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.Close())
 	d, err = Open(path)
@@ -227,7 +220,7 @@ func TestResidentApprovalDurableAcrossHandles(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, handle := range []*DB{d, other} {
 		wg.Go(func() {
-			_, allow, err := handle.RequestResidentApproval(call, now)
+			_, allow, err := requestApprovalFixture(handle, call, now)
 			testutil.NoError(t, err)
 			results <- allow
 		})
@@ -244,4 +237,25 @@ func TestResidentApprovalDurableAcrossHandles(t *testing.T) {
 	notices, err := other.PendingHeraBoardNotices()
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(notices), 1)
+}
+
+var approvalFixtureSequence atomic.Int64
+
+func requestApprovalFixture(d *DB, call ApprovalCall, now time.Time) (*ResidentApproval, bool, error) {
+	return d.RequestResidentApprovalWithBoard(call, now, func(role int64, _, _ string) (*HeraBoardItem, error) {
+		return &HeraBoardItem{ID: approvalFixtureSequence.Add(1), RoleID: role, CreatedAt: now}, nil
+	})
+}
+
+func TestResidentApprovalOptionalServerRoundTrip(t *testing.T) {
+	d, call, now := approvalFixture(t)
+	raw, err := json.Marshal(call)
+	testutil.NoError(t, err)
+	var roundTripped ApprovalCall
+	testutil.NoError(t, json.Unmarshal(raw, &roundTripped))
+	item, _, err := requestApprovalFixture(d, roundTripped, now)
+	testutil.NoError(t, err)
+	same, _, err := requestApprovalFixture(d, call, now)
+	testutil.NoError(t, err)
+	testutil.Equal(t, same.BoardID, item.BoardID)
 }

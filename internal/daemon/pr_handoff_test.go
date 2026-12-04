@@ -37,60 +37,56 @@ func fetchReturning(res gitutil.PRResult, calls *[]string) func(context.Context,
 }
 
 func TestPollPR_HandedOffArchivedTaskIsWatched(t *testing.T) {
-	boardtest.Each(t, func(t *testing.T, backend string) {
-		d, _ := testDaemon(t)
-		d.board = boardtest.Open(t, d.db, backend)
-		taskID, _, coord := handedOffFixture(t, d)
-		var calls []string
-		d.prResolveRepo = resolveAll("drn/argus")
+	d, _ := testDaemon(t)
+	d.board = boardtest.Open(t, d.db)
+	taskID, _, coord := handedOffFixture(t, d)
+	var calls []string
+	d.prResolveRepo = resolveAll("drn/argus")
 
-		// Open PR: polled, nothing settles, no board item.
-		d.prBatchFetch = fetchReturning(gitutil.PRResult{State: model.PRApproved, URL: "https://example/pr/1"}, &calls)
-		d.pollPRStatesOnce(context.Background())
-		testutil.DeepEqual(t, calls, []string{"argus/ho"})
-		open, _ := d.db.OpenHandoffRecords()
-		testutil.Equal(t, len(open), 1)
-		items, _ := d.board.ListHeraBoardItems(coord.ID, false)
-		testutil.Equal(t, len(items), 0)
+	// Open PR: polled, nothing settles, no board item.
+	d.prBatchFetch = fetchReturning(gitutil.PRResult{State: model.PRApproved, URL: "https://example/pr/1"}, &calls)
+	d.pollPRStatesOnce(context.Background())
+	testutil.DeepEqual(t, calls, []string{"argus/ho"})
+	open, _ := d.db.OpenHandoffRecords()
+	testutil.Equal(t, len(open), 1)
+	items, _ := d.board.ListHeraBoardItems(coord.ID, false)
+	testutil.Equal(t, len(items), 0)
 
-		// Merged: record settles, task completes, board fyi, no role-mail notices.
-		d.prBatchFetch = fetchReturning(gitutil.PRResult{State: model.PRMergedClosed, URL: "https://example/pr/1", Merged: true}, nil)
-		d.pollPRStatesOnce(context.Background())
-		open, _ = d.db.OpenHandoffRecords()
-		testutil.Equal(t, len(open), 0)
-		got, _ := d.db.Get(taskID)
-		testutil.Equal(t, got.Status, model.StatusComplete)
-		testutil.Equal(t, got.Archived, true)
-		items, _ = d.board.ListHeraBoardItems(coord.ID, false)
-		testutil.Equal(t, len(items), 1)
-		testutil.Equal(t, items[0].Kind, "fyi")
-		in, _ := d.db.HeraInbox(coord.ID)
-		testutil.Equal(t, len(in), 0) // no merge-notice mail for an archived role
-	})
+	// Merged: record settles, task completes, board fyi, no role-mail notices.
+	d.prBatchFetch = fetchReturning(gitutil.PRResult{State: model.PRMergedClosed, URL: "https://example/pr/1", Merged: true}, nil)
+	d.pollPRStatesOnce(context.Background())
+	open, _ = d.db.OpenHandoffRecords()
+	testutil.Equal(t, len(open), 0)
+	got, _ := d.db.Get(taskID)
+	testutil.Equal(t, got.Status, model.StatusComplete)
+	testutil.Equal(t, got.Archived, true)
+	items, _ = d.board.ListHeraBoardItems(coord.ID, false)
+	testutil.Equal(t, len(items), 1)
+	testutil.Equal(t, items[0].Kind, "fyi")
+	in, _ := d.db.HeraInbox(coord.ID)
+	testutil.Equal(t, len(in), 0) // no merge-notice mail for an archived role
 }
 
 func TestPollPR_HandedOffClosedUnmergedRevivesAndPostsDecision(t *testing.T) {
-	boardtest.Each(t, func(t *testing.T, backend string) {
-		d, _ := testDaemon(t)
-		d.board = boardtest.Open(t, d.db, backend)
-		taskID, worker, coord := handedOffFixture(t, d)
-		d.prResolveRepo = resolveAll("drn/argus")
-		d.prBatchFetch = fetchReturning(gitutil.PRResult{State: model.PRMergedClosed, URL: "https://example/pr/1", Merged: false}, nil)
-		d.pollPRStatesOnce(context.Background())
+	d, _ := testDaemon(t)
+	d.board = boardtest.Open(t, d.db)
+	taskID, worker, coord := handedOffFixture(t, d)
+	d.prResolveRepo = resolveAll("drn/argus")
+	d.prBatchFetch = fetchReturning(gitutil.PRResult{State: model.PRMergedClosed, URL: "https://example/pr/1", Merged: false}, nil)
+	d.pollPRStatesOnce(context.Background())
 
-		got, _ := d.db.Get(taskID)
-		testutil.Equal(t, got.Archived, false)
-		testutil.Equal(t, got.Status, model.StatusInProgress)
-		role, _ := d.db.HeraRole(worker.ID)
-		testutil.Nil(t, role.ArchivedAt)
-		items, _ := d.board.ListHeraBoardItems(coord.ID, false)
-		testutil.Equal(t, len(items), 1)
-		testutil.Equal(t, items[0].Kind, "decision")
-		// A second poll is a no-op (the task is live again and the record settled).
-		d.pollPRStatesOnce(context.Background())
-		items, _ = d.board.ListHeraBoardItems(coord.ID, false)
-		testutil.Equal(t, len(items), 1)
-	})
+	got, _ := d.db.Get(taskID)
+	testutil.Equal(t, got.Archived, false)
+	testutil.Equal(t, got.Status, model.StatusInProgress)
+	role, _ := d.db.HeraRole(worker.ID)
+	testutil.Nil(t, role.ArchivedAt)
+	items, _ := d.board.ListHeraBoardItems(coord.ID, false)
+	testutil.Equal(t, len(items), 1)
+	testutil.Equal(t, items[0].Kind, "decision")
+	// A second poll is a no-op (the task is live again and the record settled).
+	d.pollPRStatesOnce(context.Background())
+	items, _ = d.board.ListHeraBoardItems(coord.ID, false)
+	testutil.Equal(t, len(items), 1)
 }
 
 func TestPollPR_SettledForcedAndMergedArchivesAreNotPolled(t *testing.T) {
@@ -132,6 +128,7 @@ func TestSettleHandoffFromPR_IgnoresOpenAndUnknown(t *testing.T) {
 
 func TestPollManualPR_HandedOffArchiveSettlesOnMerge(t *testing.T) {
 	d, _ := testDaemon(t)
+	d.board, _ = boardtest.Takk(t, d.db)
 	taskID, _, coord := handedOffFixture(t, d)
 	testutil.NoError(t, d.db.SetManualPR(taskID, manualURL))
 	d.prURLFetch = func(context.Context, string) (gitutil.PRResult, error) {
@@ -140,6 +137,6 @@ func TestPollManualPR_HandedOffArchiveSettlesOnMerge(t *testing.T) {
 	d.pollManualPRsOnce(context.Background())
 	open, _ := d.db.OpenHandoffRecords()
 	testutil.Equal(t, len(open), 0)
-	items, _ := d.db.ListHeraBoardItems(coord.ID, false)
+	items, _ := d.board.ListHeraBoardItems(coord.ID, false)
 	testutil.Equal(t, len(items), 1)
 }

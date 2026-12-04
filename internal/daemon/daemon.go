@@ -382,7 +382,7 @@ func New(database *db.DB) *Daemon {
 	exitCtx, endExits := context.WithCancel(context.Background()) //nolint:gosec // G118: Shutdown calls endExits
 	d := &Daemon{
 		db:        database,
-		board:     board.SQLite(database),
+		board:     board.Unavailable(database, board.ErrBoardUnavailable),
 		done:      make(chan struct{}),
 		exitCtx:   exitCtx,
 		endExits:  endExits,
@@ -1623,9 +1623,6 @@ func (d *Daemon) Serve(sockPath string) error {
 	// signals from the live-tasks file; supervisor mode re-attaches the agents the
 	// supervisor kept alive and flips only the true orphans.
 	cfg := d.db.Config()
-	if cfg.Board.Backend == "takk" {
-		d.db.UseExternalBoard()
-	}
 	d.ReconcileOnStartup()
 
 	ln, err := net.Listen("unix", sockPath)
@@ -1644,7 +1641,7 @@ func (d *Daemon) Serve(sockPath string) error {
 	var boardErr error
 	if d.boardDataDir != "" {
 		var trustedOrigins []string
-		if cfg.Board.Backend == "takk" && cfg.Board.URL == "" && cfg.API.Enabled {
+		if cfg.Board.URL == "" && cfg.API.Enabled {
 			trustedOrigins = api.TakkDecideOrigins(cfg.API.HTTPPort)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1653,17 +1650,15 @@ func (d *Daemon) Serve(sockPath string) error {
 		if err != nil {
 			slog.Warn("[board] embedded Takk unavailable", "err", err)
 		}
-		if cfg.Board.Backend == "takk" {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			migrationErr := d.migrateBoardOnStartup(ctx, cfg.Board, err)
-			cancel()
-			if migrationErr != nil {
-				boardErr = migrationErr
-				slog.Error("[board] board unavailable after migration failure", "err", migrationErr)
-				if d.boardHost != nil {
-					d.boardHost.stop()
-					d.boardHost = nil
-				}
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
+		migrationErr := d.migrateBoardOnStartup(ctx, cfg.Board, err)
+		cancel()
+		if migrationErr != nil {
+			boardErr = migrationErr
+			slog.Error("[board] board unavailable after migration failure", "err", migrationErr)
+			if d.boardHost != nil {
+				d.boardHost.stop()
+				d.boardHost = nil
 			}
 		}
 		if d.boardHost != nil {
@@ -1672,13 +1667,11 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 
 	d.board = board.ForServer(context.Background(), d.db, cfg.Board, boardErr)
-	if cfg.Board.Backend == "takk" {
-		d.boardDrainDone = make(chan struct{})
-		go func() {
-			defer close(d.boardDrainDone)
-			board.WatchNotices(d.exitCtx, d.board, 5*time.Second)
-		}()
-	}
+	d.boardDrainDone = make(chan struct{})
+	go func() {
+		defer close(d.boardDrainDone)
+		board.WatchNotices(d.exitCtx, d.board, 5*time.Second)
+	}()
 
 	// Push manager — best-effort, single instance shared between the API
 	// server's idle watcher and the scheduler's kick-off hook so both use
@@ -2019,14 +2012,12 @@ func (d *Daemon) Serve(sockPath string) error {
 				})
 			}, pushMgr)
 			apiSrv.SetBoardStore(d.board)
-			if cfg.Board.Backend == "takk" {
-				endpoint := cfg.Board.URL
-				if d.boardHost != nil {
-					endpoint = d.boardHost.endpoint.URL
-				}
-				if err := apiSrv.SetTakkDecide(endpoint); err != nil {
-					slog.Error("[decide] configure Takk proxy", "err", err)
-				}
+			endpoint := cfg.Board.URL
+			if d.boardHost != nil {
+				endpoint = d.boardHost.endpoint.URL
+			}
+			if err := apiSrv.SetTakkDecide(endpoint); err != nil {
+				slog.Error("[decide] configure Takk proxy", "err", err)
 			}
 			apiSrv.SetScheduler(sch)
 			apiSrv.SetClipboard(d.clipboard)
@@ -2089,10 +2080,8 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 
 	if d.apiServer == nil {
-		if cfg.Board.Backend == "takk" {
-			d.boardNoticeDone = make(chan struct{})
-			go d.watchBoardNotices()
-		}
+		d.boardNoticeDone = make(chan struct{})
+		go d.watchBoardNotices()
 		d.voiceWatchDone = make(chan struct{})
 		go func() {
 			defer close(d.voiceWatchDone)

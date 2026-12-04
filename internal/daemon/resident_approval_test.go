@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -27,13 +29,14 @@ func TestResidentPermissionAuthenticatedQueueAndRetry(t *testing.T) {
 	testutil.NoError(t, os.MkdirAll(filepath.Dir(agent.ResidentApprovalLaunchPath()), 0o700))
 	testutil.NoError(t, os.WriteFile(agent.ResidentApprovalLaunchPath(), raw, 0o600))
 	da := New(d)
+	da.board, _ = boardtest.Takk(t, d)
 	svc := &RPCService{daemon: da}
 	req := ResidentPermissionReq{Token: launch.Token, Call: db.ApprovalCall{TaskID: r.ID, Launch: launch.Generation, Session: "s", Cwd: r.Worktree, Tool: "mcp__test__write", Input: json.RawMessage(`{"body":"exact"}`)}}
 	var resp ResidentPermissionResp
 	testutil.NoError(t, svc.ResidentPermission(&req, &resp))
 	testutil.Equal(t, resp.Error, "")
 	testutil.False(t, resp.Allow)
-	a, _, err := d.RequestResidentApproval(req.Call, time.Now())
+	a, _, err := da.board.RequestResidentApproval(req.Call, time.Now())
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.DecideResidentApproval(a.BoardID, a.CreatedAt, launch.Generation, true, time.Now()))
 	testutil.NoError(t, svc.ResidentPermission(&req, &resp))

@@ -52,7 +52,7 @@ case "$1" in
 	decide-browser)
 		shift
 		cd web-tests
-		exec ./node_modules/.bin/playwright test --config playwright.decide-live.config.ts "$@"
+		exec ./node_modules/.bin/playwright test --config playwright.decide-api.config.ts "$@"
 		;;
 	*)
 		echo "unknown check: $1" >&2

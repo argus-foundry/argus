@@ -1,7 +1,9 @@
 package board
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -35,7 +37,7 @@ func TestTakkFactoryUsesEndpointHuman(t *testing.T) {
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, takkconn.EndpointFileName), endpoint, 0o600))
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, takkconn.TokenFileName), []byte(auth.AdministratorToken), 0o600))
 
-	cfg := config.BoardConfig{Backend: "takk"}
+	cfg := config.BoardConfig{}
 	_, err = Open(t.Context(), database, cfg)
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
 	target := takkconn.MigrationTarget(cfg, dir)
@@ -63,7 +65,7 @@ func TestTakkFactoryReportsUnavailableWhenVerifiedTargetDisappears(t *testing.T)
 	t.Setenv("HOME", t.TempDir())
 	database, err := db.OpenInMemory()
 	testutil.NoError(t, err)
-	cfg := config.BoardConfig{Backend: "takk"}
+	cfg := config.BoardConfig{}
 	takkTarget := takkconn.MigrationTarget(cfg, takkconn.DataDir())
 	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), takkTarget, db.BoardMigrationMarker{Done: true}))
 	_, err = Open(t.Context(), database, cfg)
@@ -73,4 +75,23 @@ func TestTakkFactoryReportsUnavailableWhenVerifiedTargetDisappears(t *testing.T)
 	_, err = Open(t.Context(), database, cfg)
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
 	testutil.Contains(t, err.Error(), "read migration status")
+}
+
+func TestForServerWarnsWhenExternalTakkIsUnavailable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	cfg := config.BoardConfig{URL: "http://127.0.0.1:7745", TokenFile: filepath.Join(t.TempDir(), "missing-token")}
+	target := takkconn.MigrationTarget(cfg, "")
+	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), target, db.BoardMigrationMarker{Done: true}))
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	store := ForServer(t.Context(), database, cfg, nil)
+	_, _, err = store.HeraBoardRailUnread(0)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, logs.String(), `level=WARN msg="[board] external Takk unavailable"`)
 }

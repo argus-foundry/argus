@@ -45,10 +45,9 @@ type TaskCreator func(name, prompt, project, backend, taskModel, sandboxOverride
 
 // Server is the HTTP REST API server.
 type Server struct {
-	decisions       decisionStore
-	db              *db.DB
-	board           board.Store
-	takkDecide      bool
+	db    *db.DB
+	board board.Store
+
 	takkDecideProxy http.Handler
 	takkDecideError string
 	takkNavigation  *takkDecideNavigation
@@ -262,7 +261,7 @@ func New(database *db.DB, runner agent.SessionRunner, token string, creator Task
 		bridgeHub:       hub,
 		bridgeShadow:    bridge.NewShadow(hub, 0),
 		db:              database,
-		board:           board.SQLite(database),
+		board:           board.Unavailable(database, board.ErrBoardUnavailable),
 		runner:          runner,
 		token:           token,
 		createTask:      creator,
@@ -307,17 +306,15 @@ func (s *Server) httpHandler() http.Handler {
 	// Auth middleware skips the dashboard route (GET /) and /vendor/ static
 	// assets so the page can load and prompt for the token. All /api/* routes
 	// require auth.
-	handler := s.decisionMiddleware(authMiddleware(s.token, s.db, s.push, mux, "/",
+	handler := authMiddleware(s.token, s.db, s.push, mux, "/",
 		"/share",
-		"/decide",
-		"/api/hera/board/decision-session",
 		"/vendor/",
 		"/manifest.webmanifest",
 		"/sw.js",
 		"/icon-192.png",
 		"/icon-512.png",
 		"/apple-touch-icon.png",
-	))
+	)
 
 	// Add CORS headers for mobile browser access over Tailscale.
 	return s.takkDecideMiddleware(corsMiddleware(handler))

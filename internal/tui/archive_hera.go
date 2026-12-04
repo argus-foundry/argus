@@ -73,7 +73,13 @@ func (a *App) archiveTask(id, name string, archived bool) {
 func (a *App) guardedArchive(ldb *db.DB, runner agent.SessionProvider, id, name string, force bool, reason string) {
 	cfgFn := ldb.Config
 	git, handoff := archiveChecks(cfgFn)
-	out, res := hera.ArchiveTaskGuard(ldb, tuiArchiveRunner{runner}, git, handoff, id, force, reason)
+	archiveStore := hera.ArchiveStore(ldb)
+	if a.takkBoard != nil {
+		if store := a.takkBoard.store.Load(); store != nil {
+			archiveStore = hera.ArchiveWithBoard(ldb, store)
+		}
+	}
+	out, res := hera.ArchiveTaskGuard(archiveStore, tuiArchiveRunner{runner}, git, handoff, id, force, reason)
 	a.tapp.QueueUpdateDraw(func() {
 		switch out {
 		case hera.GuardNotBound:

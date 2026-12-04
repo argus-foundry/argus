@@ -1,10 +1,12 @@
 package migrate
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/argus-foundry/argus/internal/board/migrate/migrationtest"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
@@ -66,65 +70,44 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	database := migrationDB(t)
 	role := migrationRole(t, database, "Team")
 	const longBody = 64 << 10
-	decision, err := database.PostHeraBoardItem(role.ID, "decision", "Decide", strings.Repeat("x", longBody),
-		&db.HeraBoardStructure{
-			Options:     []db.HeraBoardOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}},
-			Recommended: "two", Reason: "Preserves history",
-		})
+	created := time.Now().UTC().Add(-time.Minute)
+	resolved := created.Add(time.Second)
+	put := func(item db.HeraBoardItem) *db.HeraBoardItem {
+		item.RoleID, item.CreatedAt = role.ID, created
+		got, err := migrationtest.Put(database, item)
+		testutil.NoError(t, err)
+		return got
+	}
+	decision := put(db.HeraBoardItem{Kind: "decision", Subject: "Decide", Body: strings.Repeat("x", longBody),
+		Structured: &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}}, Recommended: "two", Reason: "Preserves history"},
+		Resolved:   true, ResolvedBy: "human", ResolutionChoice: "other", ResolutionNote: "Use a third approach", UpdatedAt: resolved})
+	fyi := put(db.HeraBoardItem{Kind: "fyi", Subject: "Background", Body: "Details", Resolved: true, ResolvedBy: "human",
+		ResolutionNote: "Recorded", UpdatedAt: resolved})
+	action := put(db.HeraBoardItem{Kind: "action", Subject: "Release", Body: "Build it", Read: true, DeferredAt: &resolved,
+		Trigger: "after approval", TriggerPending: true, Command: "make release"})
+	todo := put(db.HeraBoardItem{Kind: "todo", Subject: "Schedule", Body: "Do later", StartedAt: &resolved, UpdatedAt: resolved})
+	pr := "https://github.com/argus-foundry/argus/pull/1"
+	authored := json.RawMessage(fmt.Sprintf(`{"state":"in_progress","pr_url":%q}`, pr))
+	evidence := json.RawMessage(fmt.Sprintf(`{"pr":{"url":%q,"head_sha":"abcdef","state":"open","ci_state":"passing","available":true,"observed_at":%q}}`, pr, created.Format(time.RFC3339Nano)))
+	projected, err := db.ProjectStoredBoardTask(authored, evidence, resolved, true)
 	testutil.NoError(t, err)
-	answer, err := database.AnswerHeraBoardItems(role.ID, []db.HeraBoardAnswer{{
-		ActionID: "other-answer", ItemID: decision.ID, ExpectedUpdatedAt: decision.UpdatedAt, Choice: "other", Note: "Use a third approach",
-		Annotations: []db.HeraBoardAnnotation{{
-			AnnotationID: "decision-context", Type: "COMMENT", StartPath: "body", EndPath: "body", EndOffset: 4,
-			SelectedTextHash: fmt.Sprintf("%x", sha256.Sum256([]byte(decision.Body[:4]))), Comment: "Keep the full record",
-		}},
-	}})
-	testutil.NoError(t, err)
-	testutil.Equal(t, answer[0].Outcome, "resolved")
-
-	fyi, err := database.PostHeraBoardItem(role.ID, "fyi", "Background", "Details")
-	testutil.NoError(t, err)
-	fyiResult, err := database.FYIHeraBoardItems(role.ID, []db.HeraBoardFYIAction{{
-		ActionID: "seen-fyi", ItemID: fyi.ID, ExpectedUpdatedAt: fyi.UpdatedAt, Action: "comment_and_dismiss", Note: "Recorded",
-		Annotations: []db.HeraBoardAnnotation{{
-			AnnotationID: "highlight", Type: "COMMENT", StartPath: "body", EndPath: "body", EndOffset: len(fyi.Body),
-			SelectedTextHash: fmt.Sprintf("%x", sha256.Sum256([]byte(fyi.Body))), Comment: "Keep this detail",
-		}},
-	}})
-	testutil.NoError(t, err)
-	testutil.Equal(t, fyiResult[0].Outcome, "resolved")
-
-	trigger, command := "after approval", "make release"
-	blocking := false
-	action, err := database.PostHeraBoardItemWithMetadata(role.ID, "action", "Release", "Build it",
-		db.HeraBoardMetadataPatch{Blocking: &blocking, Trigger: &trigger, Command: &command})
-	testutil.NoError(t, err)
-	action, _, err = database.SetHeraBoardItemRead(role.ID, action.ID, true, action.UpdatedAt)
-	testutil.NoError(t, err)
-	action, _, err = database.SetHeraBoardItemDeferred(role.ID, action.ID, true, action.UpdatedAt)
-	testutil.NoError(t, err)
-
-	todo, err := database.PostHeraBoardItem(role.ID, "todo", "Schedule", "Do later")
-	testutil.NoError(t, err)
-	todoResult, err := database.FYIHeraBoardItems(role.ID, []db.HeraBoardFYIAction{{
-		ActionID: "started-todo", ItemID: todo.ID, ExpectedUpdatedAt: todo.UpdatedAt, Action: "start",
-	}})
-	testutil.NoError(t, err)
-	testutil.Equal(t, todoResult[0].Outcome, "started")
-
-	state, pr := db.HeraBoardTaskInProgress, "https://github.com/argus-foundry/argus/pull/1"
-	task, err := database.PostHeraBoardItemWithMetadata(role.ID, "task", "Ship", "", db.HeraBoardMetadataPatch{
-		Task: &db.HeraBoardTaskPatch{State: &state, PRURL: db.HeraBoardTaskField[string]{Set: true, Value: &pr}},
-	})
-	testutil.NoError(t, err)
-	_, err = database.UpdateHeraBoardTaskEvidence(task, db.HeraBoardTaskObservation{PR: &db.HeraBoardTaskPRObservation{
-		URL: pr, Available: true, HeadSHA: "abcdef", State: "open", CIState: "passing", ObservedAt: time.Now(),
-	}})
-	testutil.NoError(t, err)
-	testutil.NoError(t, database.ResolveHeraBoardWorkItem(role.ID, task.ID, "dropped", "Moved to another release"))
-
+	task := put(db.HeraBoardItem{Kind: "task", Subject: "Ship", Resolved: true, ResolvedBy: "agent", ResolutionChoice: "dropped",
+		ResolutionNote: "Moved to another release", UpdatedAt: resolved, Task: projected})
+	saveReceipt := func(item *db.HeraBoardItem, actionID, action, outcome, choice, note, quote, comment string) {
+		receipt := db.HeraBoardFYIActionReceipt{RoleID: role.ID, Outcome: outcome, CreatedAt: resolved, Item: item,
+			HeraBoardFYIAction: db.HeraBoardFYIAction{ActionID: actionID, ItemID: item.ID, Action: action, ExpectedUpdatedAt: created, Choice: choice, Note: note}}
+		if quote != "" {
+			receipt.Annotations = []db.HeraBoardAnnotation{{AnnotationID: "legacy-note", Type: "COMMENT", StartPath: "body", EndPath: "body",
+				EndOffset: len(quote), SelectedTextHash: fmt.Sprintf("%x", sha256.Sum256([]byte(quote))), Quote: quote, Comment: comment}}
+			receipt.AnnotationOutcomes = []db.HeraBoardAnnotationOutcome{{AnnotationID: "legacy-note", Outcome: "applied"}}
+		}
+		testutil.NoError(t, migrationtest.Receipt(database, receipt))
+	}
+	saveReceipt(decision, "other-answer", "answer", "resolved", "other", "Use a third approach", decision.Body[:4], "Keep the full record")
+	saveReceipt(fyi, "seen-fyi", "comment_and_dismiss", "resolved", "", "Recorded", fyi.Body, "Keep this detail")
+	saveReceipt(todo, "started-todo", "start", "started", "", "", "", "")
 	testutil.NoError(t, database.Add(&model.Task{ID: "solo", Name: "Standalone", Status: model.StatusInProgress}))
-	solo, err := database.PostHeraTaskBoardItem("solo", "decision", "Approve run", "Full tool input", db.HeraBoardMetadataPatch{})
+	solo, err := migrationtest.Solo(database, "solo", "decision", "Approve run", "Full tool input")
 	testutil.NoError(t, err)
 	testutil.NoError(t, database.WithTx(func(tx *sql.Tx) error {
 		now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -142,8 +125,13 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.NoError(t, err)
 	msgCount := messageCount(t, database)
 	conn := migrationClient(t, nil)
+	var migrationLog bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&migrationLog, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	report, err := Run(ctx, database, conn, testTarget, "")
 	testutil.NoError(t, err)
+	testutil.Contains(t, migrationLog.String(), `level=INFO msg="[board] migration verified" target=test-target boards=2 items=6 retained=6 deleted_at_source=0 native=0 receipts=3`)
 	testutil.Equal(t, report.LargestItemBytes > longBody, true)
 	preview.LargestItemBytes = report.LargestItemBytes
 	testutil.DeepEqual(t, preview, report)
@@ -171,7 +159,7 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.Equal(t, got.KindVersion, 2)
 	testutil.Equal(t, got.Assignee, "argus")
 	testutil.Equal(t, got.CreatedAt.Equal(decision.CreatedAt), true)
-	testutil.Equal(t, got.UpdatedAt.Equal(answer[0].Item.UpdatedAt), true)
+	testutil.Equal(t, got.UpdatedAt.Equal(resolved), true)
 	testutil.Equal(t, got.CreatedAt.Location(), time.UTC)
 	testutil.Equal(t, got.UpdatedAt.Location(), time.UTC)
 	var options db.HeraBoardStructure
@@ -185,18 +173,16 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	r, err := conn.GetReceipt(ctx, got.BoardID, "seen-fyi", "argus-human")
 	testutil.NoError(t, err)
 	testutil.Equal(t, r.Note, "Recorded")
-	testutil.Equal(t, r.OriginalUpdatedAt.Equal(fyi.UpdatedAt), true)
+	testutil.Equal(t, r.OriginalUpdatedAt.Equal(created), true)
 	testutil.Equal(t, r.Item.ID, fyi.ID)
 	testutil.Equal(t, r.Item.Terminal, true)
 	testutil.Equal(t, r.Annotations[0].Quote, fyi.Body)
 	testutil.Equal(t, r.Annotations[0].Comment, "Keep this detail")
-	testutil.Equal(t, r.AnnotationOutcomes[0].Outcome, fyiResult[0].AnnotationOutcomes[0].Outcome)
+	testutil.Equal(t, r.AnnotationOutcomes[0].Outcome, "applied")
 	r, err = conn.GetReceipt(ctx, got.BoardID, "other-answer", "argus-human")
 	testutil.NoError(t, err)
 	testutil.Equal(t, r.Choice, "other")
-	legacyReceipt, err := database.HeraBoardFYIReceipt(role.ID, "other-answer")
-	testutil.NoError(t, err)
-	testutil.Equal(t, r.At.Equal(legacyReceipt.CreatedAt), true)
+	testutil.Equal(t, r.At.Equal(resolved), true)
 	testutil.Equal(t, r.At.Location(), time.UTC)
 	testutil.Equal(t, r.PrincipalID, "argus-human")
 	testutil.Equal(t, r.Actor, "argus-human")
@@ -216,7 +202,7 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, got.State, "started")
 	testutil.Equal(t, got.KindVersion, 3)
-	testutil.Equal(t, got.StartedAt.Equal(*todoResult[0].Item.StartedAt), true)
+	testutil.Equal(t, got.StartedAt.Equal(*todo.StartedAt), true)
 
 	got, err = conn.GetItem(ctx, task.ID)
 	testutil.NoError(t, err)
@@ -424,7 +410,7 @@ func TestMigrationResumesAfterFailedBatchAndRejectsChangedSource(t *testing.T) {
 	role := migrationRole(t, database, "Long items")
 	var last *db.HeraBoardItem
 	for i := range 18 {
-		item, err := database.PostHeraBoardItem(role.ID, "fyi", fmt.Sprintf("Item %d", i), strings.Repeat("\"", 64<<10))
+		item, err := migrationtest.Post(database, role.ID, "fyi", fmt.Sprintf("Item %d", i), strings.Repeat("\"", 64<<10))
 		testutil.NoError(t, err)
 		last = item
 	}
@@ -462,10 +448,10 @@ func TestMigrationResumesAfterFailedBatchAndRejectsChangedSource(t *testing.T) {
 	resumed, err := conn.GetItem(ctx, last.ID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, resumed.KindVersion, 2)
-	updated, err := database.UpdateHeraBoardItem(role.ID, last.ID, last.Kind, last.Subject, "changed source")
+	err = migrationtest.EditBody(database, last.ID, "changed source")
 	testutil.NoError(t, err)
 	_, err = Run(ctx, database, conn, testTarget, "")
-	testutil.Contains(t, err.Error(), fmt.Sprintf("import item %d:", updated.ID))
+	testutil.Contains(t, err.Error(), fmt.Sprintf("import item %d:", last.ID))
 	marker, err = database.BoardMigrationStatus(ctx, testTarget)
 	testutil.NoError(t, err)
 	testutil.Equal(t, marker.Done, false)
@@ -475,7 +461,7 @@ func TestMigrationResumesAfterFailedBatchAndRejectsChangedSource(t *testing.T) {
 func TestVerifyCountsRejectsMissingImport(t *testing.T) {
 	database := migrationDB(t)
 	role := migrationRole(t, database, "Wrong counts")
-	item, err := database.PostHeraBoardItem(role.ID, "fyi", "Expected item", "")
+	item, err := migrationtest.Post(database, role.ID, "fyi", "Expected item", "")
 	testutil.NoError(t, err)
 	conn := migrationClient(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -501,7 +487,7 @@ func TestMigrationRejectsForeignItems(t *testing.T) {
 	database := migrationDB(t)
 	conn := migrationClient(t, nil)
 	role := migrationRole(t, database, "Legacy")
-	row, err := database.PostHeraBoardItem(role.ID, "fyi", "Legacy item", "")
+	row, err := migrationtest.Post(database, role.ID, "fyi", "Legacy item", "")
 	testutil.NoError(t, err)
 	b, err := conn.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Other board", ExternalKey: fmt.Sprintf("argus:role:%d", role.ID)})
 	testutil.NoError(t, err)
@@ -523,12 +509,12 @@ func TestMigrationRejectsForeignItems(t *testing.T) {
 func TestMigrationRejectsSourceEditsDuringImport(t *testing.T) {
 	database := migrationDB(t)
 	role := migrationRole(t, database, "Changing history")
-	item, err := database.PostHeraBoardItem(role.ID, "fyi", "Expected item", "")
+	item, err := migrationtest.Post(database, role.ID, "fyi", "Expected item", "")
 	testutil.NoError(t, err)
 	conn := migrationClient(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1/items/import" {
-				if _, err := database.UpdateHeraBoardItem(role.ID, item.ID, item.Kind, item.Subject, "concurrent edit"); err != nil {
+				if err := migrationtest.EditBody(database, item.ID, "concurrent edit"); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}

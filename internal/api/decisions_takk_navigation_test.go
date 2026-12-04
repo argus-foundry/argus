@@ -58,7 +58,7 @@ func diskDecideNavigation(t testing.TB, endpoint string, count int) (*Server, *o
 		testutil.NoError(t, err)
 		lastOrch, lastRole = orch.ID, role.ID
 	}
-	store := &observedDecideNavigation{Store: board.SQLite(database)}
+	store := &observedDecideNavigation{Store: board.Unavailable(database, board.ErrBoardUnavailable)}
 	s := &Server{db: database, board: store, stopCh: make(chan struct{})}
 	testutil.NoError(t, s.SetTakkDecide(endpoint))
 	t.Cleanup(func() { testutil.NoError(t, s.Shutdown(context.Background())) })
@@ -179,7 +179,7 @@ func TestTakkDecideWaiterReceivesReplacementRefresh(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})
 		var first sync.Once
 		store := &observedDecideNavigation{
-			Store: board.SQLite(database),
+			Store: board.Unavailable(database, board.ErrBoardUnavailable),
 			before: func(context.Context) error {
 				first.Do(func() {
 					close(started)
@@ -220,7 +220,7 @@ func (s *deadlineDecideMinter) MintDecideTicket(ctx context.Context, _ []heramod
 
 func TestTakkDecisionLinkUsesProvisioningDeadline(t *testing.T) {
 	s, database := testServer(t)
-	store := &deadlineDecideMinter{Store: board.SQLite(database)}
+	store := &deadlineDecideMinter{Store: board.Unavailable(database, board.ErrBoardUnavailable)}
 	s.SetBoardStore(store)
 	testutil.NoError(t, s.SetTakkDecide("http://127.0.0.1:1"))
 	orch, err := database.CreateHeraOrchestrator("Provisioning", "")

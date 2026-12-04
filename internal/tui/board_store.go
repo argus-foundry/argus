@@ -23,12 +23,8 @@ func (a *App) initBoardStore() {
 	if !ok {
 		return
 	}
-	a.boardStore = board.SQLite(d)
-	if cfg := d.Config().Board; cfg.Backend == "takk" {
-		d.UseExternalBoard()
-		a.takkBoard = &takkBoardFeed{config: cfg, wake: make(chan struct{}, 1)}
-		a.heraPage.UseBoardSnapshots()
-	}
+	a.takkBoard = &takkBoardFeed{config: d.Config().Board, wake: make(chan struct{}, 1)}
+	a.heraPage.UseBoardSnapshots()
 }
 
 func (a *App) withBoardStore(fn func(board.Store) error) error {
@@ -38,25 +34,20 @@ func (a *App) withBoardStore(fn func(board.Store) error) error {
 		}
 		return board.ErrBoardUnavailable
 	}
-	if a.boardStore == nil {
-		return board.ErrBoardUnavailable
-	}
-	return fn(a.boardStore)
+	return board.ErrBoardUnavailable
 }
 
 func (a *App) readBoardItems(roleID int64) ([]*db.HeraBoardItem, error) {
 	if a.takkBoard != nil {
 		return a.takkBoard.snapshot.Load().Items(roleID)
 	}
-	return a.boardStore.ListHeraBoardItemsForTUI(roleID)
+	return nil, board.ErrBoardUnavailable
 }
 
-// refreshBoardAfterMutation is called on the UI goroutine. SQLite needs an
-// explicit invalidation for same-connection writes. Takk's cursor already
+// refreshBoardAfterMutation is called on the UI goroutine. Takk's event cursor
 // reports the change, so a mutation only wakes the poller.
 func (a *App) refreshBoardAfterMutation() {
 	if a.takkBoard == nil {
-		a.heraPage.Refresh()
 		return
 	}
 	select {

@@ -74,7 +74,3 @@ func (d *DB) CompleteBoardJob(id int64) error {
 	_, err := d.conn.Exec(`DELETE FROM board_jobs WHERE id=?`, id)
 	return err
 }
-
-// UseExternalBoard routes writes incidental to task transactions into the
-// durable outbox. Select it before publishing the database to server callers.
-func (d *DB) UseExternalBoard() { d.externalBoard.Store(true) }

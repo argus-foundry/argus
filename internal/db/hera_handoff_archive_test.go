@@ -292,7 +292,7 @@ func TestSettleHandoff_Merged(t *testing.T) {
 	g, _ := f.d.Get(f.task.ID)
 	testutil.Equal(t, g.Status, model.StatusComplete)
 	testutil.Equal(t, g.Archived, true)
-	items, _ := f.d.ListHeraBoardItems(f.coord.ID, false)
+	items, _ := f.d.PendingBoardJobs()
 	testutil.Equal(t, len(items), 1)
 	testutil.Equal(t, items[0].Kind, "fyi")
 	recs, _ := f.d.ArchiveRecordsForRole(f.worker.ID)
@@ -302,7 +302,7 @@ func TestSettleHandoff_Merged(t *testing.T) {
 	ok, err = f.d.SettleHandoff(f.task.ID, HandoffMerged, "https://x/pr/1")
 	testutil.NoError(t, err)
 	testutil.Equal(t, ok, false)
-	items, _ = f.d.ListHeraBoardItems(f.coord.ID, false)
+	items, _ = f.d.PendingBoardJobs()
 	testutil.Equal(t, len(items), 1)
 }
 
@@ -320,7 +320,7 @@ func TestSettleHandoff_ClosedUnmergedRevivesAndPostsDecision(t *testing.T) {
 	testutil.Nil(t, r.ArchivedAt)
 	rs, _ := f.d.HeraRoleStatusFor(f.worker.ID)
 	testutil.Equal(t, rs.Status, HeraStatusWorking)
-	items, _ := f.d.ListHeraBoardItems(f.coord.ID, false)
+	items, _ := f.d.PendingBoardJobs()
 	testutil.Equal(t, len(items), 1)
 	testutil.Equal(t, items[0].Kind, "decision")
 	testutil.Contains(t, items[0].Body, "WITHOUT merging")
@@ -340,7 +340,7 @@ func TestSettleHandoff_ReviveFailureStillPostsBoardItem(t *testing.T) {
 	ta, ra := archivedOf(t, f)
 	testutil.Equal(t, ta, true) // rolled back: still archived
 	testutil.Equal(t, ra, true)
-	items, _ := f.d.ListHeraBoardItems(f.coord.ID, false)
+	items, _ := f.d.PendingBoardJobs()
 	testutil.Equal(t, len(items), 1)
 	testutil.Equal(t, items[0].Kind, "decision")
 	testutil.Contains(t, items[0].Body, "still archived")

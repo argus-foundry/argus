@@ -95,7 +95,7 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 	}
 	var boards ArchiveBoardSnapshot
 	forced := in.Kind == ArchiveKindForced
-	if d.externalBoard.Load() && (!forced || in.BoardSnapshot != nil) {
+	if !forced || in.BoardSnapshot != nil {
 		role, err := d.HeraRole(in.RoleID)
 		if err != nil {
 			return "", err
@@ -123,8 +123,8 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 	var (
 		taskID                 string
 		oldArchived, oldPinned int
-		postedParent, resolved []boardTouch
-		digest                 *HeraMessage
+
+		digest *HeraMessage
 	)
 	err := d.WithTx(func(tx *sql.Tx) error {
 		// Take the write lock before reading (see heraRoleMutation).
@@ -183,12 +183,7 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 		if err := archiveStep("merge_notices"); err != nil {
 			return err
 		}
-		if d.externalBoard.Load() {
-			err = enqueueArchiveFYIs(tx, role, kids, boards.FYIs)
-		} else {
-			postedParent, resolved, err = archivePushFyiUp(tx, role, kids)
-		}
-		if err != nil {
+		if err := enqueueArchiveFYIs(tx, role, kids, boards.FYIs); err != nil {
 			return fmt.Errorf("push fyi to parent: %w", err)
 		}
 		if err := archiveStep("fyi"); err != nil {
@@ -248,20 +243,12 @@ func (d *DB) ArchiveHeraUnit(in ArchiveUnitInput) (string, error) {
 		return "", err
 	}
 	emitArchivedEvents(taskID, true, oldArchived, oldPinned)
-	for _, b := range postedParent {
-		d.emitBoardChanged(b.roleID, b.itemID, "posted")
-	}
-	for _, b := range resolved {
-		d.emitBoardChanged(b.roleID, b.itemID, "resolved")
-	}
 	uxlog.Log("[hera] archive unit committed role=%d task=%s kind=%s", in.RoleID, taskID, in.Kind)
 	if in.PostCommit != nil {
 		in.PostCommit(digest)
 	}
 	return taskID, nil
 }
-
-type boardTouch struct{ roleID, itemID int64 }
 
 func archiveStep(step string) error {
 	if archiveUnitStepHook != nil {
@@ -375,30 +362,17 @@ func (d *DB) archiveUnitKidChecks(tx *sql.Tx, kids []int64, forced bool, boardBl
 		case !errors.Is(err, sql.ErrNoRows):
 			return archiveRefuse("child roles unreadable (%v)", err)
 		}
-		if d.externalBoard.Load() {
-			if boardBlocks == nil {
-				return archiveRefuse("board unavailable")
-			}
-			coords, err := archiveBoardRoles(tx, k, false)
-			if err != nil {
-				return archiveRefuse("board owner unreadable (%v)", err)
-			}
-			for _, coord := range coords {
-				if reason := boardBlocks[coord]; reason != "" {
-					return archiveRefuse("%s", reason)
-				}
-			}
-			continue
+		if boardBlocks == nil {
+			return archiveRefuse("board unavailable")
 		}
-		var subj, kind string
-		err = tx.QueryRow(`SELECT i.subject,i.kind FROM hera_board_items i JOIN hera_roles r ON r.id=i.role_id
-			WHERE r.orchestrator_id=? AND r.kind='coordinator' AND r.archived_at IS NULL AND r.nuked_at IS NULL AND r.cancelled_at IS NULL
-			  AND i.kind IN ('decision','action','todo','task') AND i.resolved=0 LIMIT 1`, k).Scan(&subj, &kind)
-		switch {
-		case err == nil:
-			return archiveRefuse("open %s board item %q", kind, subj)
-		case !errors.Is(err, sql.ErrNoRows):
-			return archiveRefuse("board unreadable (%v)", err)
+		coords, err := archiveBoardRoles(tx, k, false)
+		if err != nil {
+			return archiveRefuse("board owner unreadable (%v)", err)
+		}
+		for _, coord := range coords {
+			if reason := boardBlocks[coord]; reason != "" {
+				return archiveRefuse("%s", reason)
+			}
 		}
 	}
 	return nil
@@ -472,65 +446,6 @@ func enqueueArchiveFYIs(tx *sql.Tx, role *HeraRole, kids []int64, openFYIs map[i
 		}
 	}
 	return nil
-}
-
-func archivePushFyiUp(tx *sql.Tx, role *HeraRole, kids []int64) (posted, resolved []boardTouch, err error) {
-	var parentID int64
-	perr := tx.QueryRow(`SELECT id FROM hera_roles WHERE orchestrator_id=? AND kind='coordinator' AND archived_at IS NULL ORDER BY name ASC LIMIT 1`, role.OrchestratorID).Scan(&parentID)
-	hasParent := perr == nil
-	if perr != nil && !errors.Is(perr, sql.ErrNoRows) {
-		return nil, nil, perr
-	}
-	for _, k := range kids {
-		rows, qerr := tx.Query(`SELECT i.id, i.role_id, i.subject, i.body FROM hera_board_items i JOIN hera_roles r ON r.id=i.role_id
-			WHERE r.orchestrator_id=? AND r.kind='coordinator' AND i.kind='fyi' AND i.resolved=0 ORDER BY i.id`, k)
-		if qerr != nil {
-			return nil, nil, qerr
-		}
-		type item struct {
-			id, roleID    int64
-			subject, body string
-		}
-		var items []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.roleID, &it.subject, &it.body); err != nil {
-				rows.Close()
-				return nil, nil, err
-			}
-			items = append(items, it)
-		}
-		rows.Close()
-		for _, it := range items {
-			if !hasParent {
-				return nil, nil, errors.New("no parent coordinator to receive fyi item")
-			}
-			marker := fmt.Sprintf("— moved from %s fyi #%d", role.Name, it.id)
-			var exists int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM hera_board_items WHERE role_id=? AND length(body) >= length(?) AND substr(body, -length(?)) = ?`, parentID, marker, marker, marker).Scan(&exists); err != nil {
-				return nil, nil, err
-			}
-			now := formatTime(time.Now())
-			if exists == 0 {
-				subject := TruncateUTF8("["+role.Name+"] "+it.subject, 240)
-				body := TruncateUTF8(it.body, maxFyiBody-len(marker)-2) + "\n\n" + marker
-				if !ValidBoardContent("fyi", subject, body) {
-					return nil, nil, ErrHeraBoardInvalid
-				}
-				res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES(?,?,?,?,?,?)`, parentID, "fyi", subject, body, now, now)
-				if err != nil {
-					return nil, nil, err
-				}
-				id, _ := res.LastInsertId()
-				posted = append(posted, boardTouch{parentID, id})
-			}
-			if _, err := tx.Exec(`UPDATE hera_board_items SET resolved=1,resolved_by=?,resolution_note=?,updated_at=? WHERE id=?`, "agent", "pushed to parent coordinator on archive", now, it.id); err != nil {
-				return nil, nil, err
-			}
-			resolved = append(resolved, boardTouch{it.roleID, it.id})
-		}
-	}
-	return posted, resolved, nil
 }
 
 // maxDigestLine bounds one forwarded message's first line.

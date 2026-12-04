@@ -8,7 +8,6 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/app/agentview"
-	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -22,16 +21,13 @@ import (
 // This exercises the actual app event loop and asynchronous DB callbacks; the
 // only substitute is the PTY adapter, so no real agent or daemon is involved.
 func TestSmoke_CoordinatorBoard(t *testing.T) {
-	boardtest.Each(t, smokeCoordinatorBoard)
+	smokeCoordinatorBoard(t)
 }
 
-func smokeCoordinatorBoard(t *testing.T, backend string) {
+func smokeCoordinatorBoard(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	d := testDBWithConfig(t, "[board]\nbackend = \""+backend+"\"\n")
-	store := board.SQLite(d)
-	if backend == "takk" {
-		store = boardtest.TakkForTUI(t, d, nil)
-	}
+	d := testDB(t)
+	store := boardtest.TakkForTUI(t, d, nil)
 	task := &model.Task{Name: "coord", Worktree: t.TempDir(), Status: model.StatusInProgress}
 	testutil.NoError(t, d.Add(task))
 	o, err := d.CreateHeraOrchestrator("board", "")

@@ -395,9 +395,6 @@ func NewHeraPage(reader heramodel.HeraReader) *HeraPage {
 		boardAuto: true,
 		summary:   widget.NewAttentionSummary(),
 	}
-	if database, ok := reader.(*db.DB); ok {
-		p.boardStore = board.SQLite(database)
-	}
 	// Show the Tasks view's LAUNCH splash while a role's task is launching.
 	p.coordPane.EnableLaunchSplash(true)
 	p.agentPane.EnableLaunchSplash(true)
@@ -1199,7 +1196,8 @@ func (p *HeraPage) Draw(screen tcell.Screen) {
 	if rw > 0 {
 		coordW = rw / 2
 		agentW = rw - coordW
-		if p.detailsMode && p.showBoard && rw >= 70 {
+		// The outage notice fits the normal split and leaves the PTY width stable.
+		if p.detailsMode && p.showBoard && !p.board.unavailable && rw >= 70 {
 			agentW = min(max(agentW, 44), rw-28)
 			coordW = rw - agentW
 		}

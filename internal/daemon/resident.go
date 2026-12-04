@@ -134,7 +134,7 @@ type residentManager struct {
 func newResidentManager(database *db.DB, runner residentRunner, cfgFn func() config.Config) *residentManager {
 	return &residentManager{
 		db:        database,
-		board:     board.SQLite(database),
+		board:     board.Unavailable(database, board.ErrBoardUnavailable),
 		runner:    runner,
 		cfgFn:     cfgFn,
 		recycling: func(string) bool { return false },

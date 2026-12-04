@@ -1,4 +1,4 @@
-// Package boardtest provisions disposable board backends for integration tests.
+// Package boardtest provisions disposable Takk stores for integration tests.
 package boardtest
 
 import (
@@ -19,18 +19,8 @@ import (
 	"github.com/argus-foundry/takk/embed"
 )
 
-func Each(t *testing.T, run func(*testing.T, string)) {
+func Open(t *testing.T, database *db.DB) board.Store {
 	t.Helper()
-	for _, name := range []string{"sqlite", "takk"} {
-		t.Run(name, func(t *testing.T) { run(t, name) })
-	}
-}
-
-func Open(t *testing.T, database *db.DB, backend string) board.Store {
-	t.Helper()
-	if backend == "sqlite" {
-		return board.SQLite(database)
-	}
 	store, _ := Takk(t, database)
 	return store
 }
@@ -49,7 +39,6 @@ func TakkForTUI(t testing.TB, database *db.DB, wrap func(http.Handler) http.Hand
 
 func embeddedTakk(t testing.TB, database *db.DB, discovery bool, wrap func(http.Handler) http.Handler, origins []string) (board.Store, *httptest.Server) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
 	embedded, err := embed.New(t.Context(), embed.Options{
 		DataDir: t.TempDir(), Settings: embed.Settings{AllowOverride: true},
 		TrustedOrigins: origins, TrustForwardedHeaders: len(origins) != 0,
@@ -67,6 +56,7 @@ func embeddedTakk(t testing.TB, database *db.DB, discovery bool, wrap func(http.
 	listener := httptest.NewServer(handler)
 	t.Cleanup(listener.Close)
 	if discovery {
+		t.Setenv("HOME", t.TempDir())
 		dir := takkconn.DataDir()
 		testutil.NoError(t, os.MkdirAll(dir, 0o700))
 		endpoint, err := json.Marshal(takkconn.Endpoint{URL: listener.URL, HumanID: "argus-human"})

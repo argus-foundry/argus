@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -621,7 +623,9 @@ func TestWorker_CoordinatorNoteReadsCurrentTasks(t *testing.T) {
 	coord, err := h.d.HeraRoleByName(orch.ID, "coord")
 	testutil.NoError(t, err)
 	record(h.d, []string{"c"}, nil, h.now, stateOf(map[string]transcriptstate.State{"c": midState()}))
-	item, err := h.d.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Release", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+	boards, _ := boardtest.Takk(t, h.d)
+	h.w.Boards = boards
+	item, err := boards.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Release", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 		State: new(db.HeraBoardTaskBlocked),
 		Blocker: db.HeraBoardTaskField[db.HeraBoardTaskBlocker]{
 			Set: true, Value: &db.HeraBoardTaskBlocker{Kind: "external", Detail: `Vendor grant for "pilot"`},

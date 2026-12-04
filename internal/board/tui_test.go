@@ -24,7 +24,7 @@ func TestOpenTUIReadsReplacedEndpointAndCredential(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, d.Close()) })
 	dir := takkconn.DataDir()
-	cfg := config.BoardConfig{Backend: "takk"}
+	cfg := config.BoardConfig{}
 	_, err = OpenTUI(ctx, d, cfg)
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
 	target := takkconn.MigrationTarget(cfg, dir)

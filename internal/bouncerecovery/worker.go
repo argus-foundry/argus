@@ -38,7 +38,6 @@ var retryBackoff = []time.Duration{10 * time.Second, 30 * time.Second}
 // TaskStore is the DB surface the worker needs (satisfied by *db.DB).
 type TaskStore interface {
 	Store
-	hera.BoardReader
 	Get(taskID string) (*model.Task, error)
 	HeraLiveBindingByTaskAndOrchestrator(taskID string, orchID int64) (*db.HeraBinding, error)
 }
@@ -85,7 +84,7 @@ type Worker struct {
 
 // NewWorker builds a Worker.
 func NewWorker(store TaskStore, runner Runner, n Notifier, cfgFn func() config.Config) *Worker {
-	return &Worker{store: store, Boards: store, runner: runner, notify: n, cfgFn: cfgFn, now: nowFn,
+	return &Worker{store: store, runner: runner, notify: n, cfgFn: cfgFn, now: nowFn,
 		inflight: map[string]time.Time{}, queued: map[string]queuedNote{}}
 }
 

@@ -18,9 +18,9 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
-func TestDaemonDecideBackends(t *testing.T) {
-	for _, backend := range []string{"sqlite", "takk"} {
-		t.Run(backend, func(t *testing.T) {
+func TestDaemonDecideWithTakk(t *testing.T) {
+	for range 1 {
+		t.Run("default", func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			database, err := db.Open(db.DefaultPath())
 			testutil.NoError(t, err)
@@ -29,7 +29,7 @@ func TestDaemonDecideBackends(t *testing.T) {
 			testutil.NoError(t, err)
 			port := listener.Addr().(*net.TCPAddr).Port
 			testutil.NoError(t, listener.Close())
-			conf := fmt.Sprintf("[board]\nbackend = %q\nport = 0\n[api]\nenabled = true\nhttp_port = %d\n[kb]\nenabled = false\n[resident]\nenabled = false\n", backend, port)
+			conf := fmt.Sprintf("[board]\nport = 0\n[api]\nenabled = true\nhttp_port = %d\n[kb]\nenabled = false\n[resident]\nenabled = false\n", port)
 			testutil.NoError(t, os.WriteFile(filepath.Join(db.DataDir(), config.FileName), []byte(conf), 0o600))
 			orch, err := database.CreateHeraOrchestrator("Decide wiring", "")
 			testutil.NoError(t, err)
@@ -79,16 +79,7 @@ func TestDaemonDecideBackends(t *testing.T) {
 			link, _ := call("POST", "/api/hera/board/decision-link", "{}", strings.TrimSpace(string(token)), http.StatusOK)
 			var launch struct{ Ticket, URL string }
 			testutil.NoError(t, json.Unmarshal([]byte(link), &launch))
-			if backend == "sqlite" {
-				testutil.Contains(t, page, `id="decision-logic"`)
-				testutil.True(t, launch.Ticket != "")
-				exchange, _ := call("POST", "/api/hera/board/decision-session", fmt.Sprintf(`{"ticket":%q}`, launch.Ticket), "", http.StatusOK)
-				var session struct{ Session string }
-				testutil.NoError(t, json.Unmarshal([]byte(exchange), &session))
-				rows, _ := call("GET", "/api/hera/board/decision-navigation", "", session.Session, http.StatusOK)
-				testutil.Contains(t, rows, "Decide wiring")
-				return
-			}
+
 			testutil.Contains(t, page, `src="/decide/app.js"`)
 			app, _ := call("GET", "/decide/app.js", "", "", http.StatusOK)
 			testutil.Contains(t, app, "/human-sessions")

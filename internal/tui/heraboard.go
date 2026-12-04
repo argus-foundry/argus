@@ -36,14 +36,14 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 		uxlog.Log("[board] browser client unavailable role=%d", roleID)
 		return "Turn the API on in Settings to answer decisions in the browser"
 	}
-	var link struct{ URL, Path, Ticket string }
+	var link struct{ URL string }
 	body := fmt.Sprintf(`{"focus_item_id":%d}`, focusItemID)
 	err = client.do(context.Background(), "POST", fmt.Sprintf("/api/hera/roles/%d/board/decision-link", roleID), strings.NewReader(body), &link)
 	if err != nil {
 		var response *maintenanceResponseError
 		if errors.As(err, &response) {
 			switch response.code {
-			case "no_decisions":
+			case "no_boards":
 				uxlog.Log("[board] browser no decisions role=%d", roleID)
 				return "No open decisions"
 			case "board_unavailable":
@@ -59,10 +59,7 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 	}
 	// Treat the response as a local daemon path, never an arbitrary open scheme.
 	path := link.URL
-	if path == "" && strings.HasPrefix(link.Path, "/decide?") && link.Ticket != "" {
-		path = link.Path + "#t=" + link.Ticket
-	}
-	if !strings.HasPrefix(path, "/decide#ticket=") && !strings.HasPrefix(path, "/decide?") {
+	if !strings.HasPrefix(path, "/decide#ticket=") {
 		uxlog.Log("[board] browser invalid link role=%d", roleID)
 		return "Could not open decisions"
 	}

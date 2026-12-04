@@ -12,7 +12,7 @@ import (
 )
 
 func TestBoardDeferREST(t *testing.T) {
-	s, d, c, c2, i := boardRESTFixture(t)
+	s, _, c, c2, i := boardRESTFixture(t)
 	path := fmt.Sprintf("/api/hera/roles/%d/board/%d/defer", c.ID, i.ID)
 	body := fmt.Sprintf(`{"deferred":true,"expected_updated_at":%q}`, ts(i.UpdatedAt))
 	w := doBoard(s, "PUT", path, body)
@@ -31,22 +31,21 @@ func TestBoardDeferREST(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"deferred":true}`, body + ` {}`, body + " garbage"} {
 		t.Run(bad, func(t *testing.T) { testutil.Equal(t, doBoard(s, "PUT", path, bad).Code, 400) })
 	}
-	_, err := d.UpdateHeraBoardItem(c.ID, i.ID, i.Kind, i.Subject, "new content")
+	_, err := s.board.UpdateHeraBoardItem(c.ID, i.ID, i.Kind, i.Subject, "new content")
 	testutil.NoError(t, err)
 	testutil.Equal(t, doBoard(s, "PUT", path, body).Code, 409)
 }
 
-func TestBoardDeferSessionAndDefaultList(t *testing.T) {
+func TestBoardDeferAccessAndDefaultList(t *testing.T) {
 	s, d, c, _, i := boardRESTFixture(t)
-	session, _, err := s.decisions.mint(c.ID, true)
-	testutil.NoError(t, err)
-	handler := s.decisionMiddleware(authMiddleware("test-token", d, nil, s.routes()))
+
+	handler := s.httpHandler()
 	path := fmt.Sprintf("/api/hera/roles/%d/board/%d/defer", c.ID, i.ID)
 	body := fmt.Sprintf(`{"deferred":true,"expected_updated_at":%q}`, ts(i.UpdatedAt))
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+session)
+		req.Header.Set("Authorization", "Bearer "+"test-token")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		return w
@@ -67,5 +66,5 @@ func TestBoardDeferSessionAndDefaultList(t *testing.T) {
 	w = call("GET", base+"/decide-items?include_deferred=true", "")
 	testutil.Contains(t, w.Body.String(), `"subject":"Pick"`)
 	testutil.NoError(t, d.ArchiveHeraRole(c.ID))
-	testutil.Equal(t, call("PUT", path, body).Code, 403)
+	testutil.Equal(t, call("GET", base+"/decide-items", "").Code, 403)
 }

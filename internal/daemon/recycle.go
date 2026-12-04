@@ -38,8 +38,11 @@ type HeraRecycleRunner struct {
 // rail keybinding share the identical kill/restart implementation rather than
 // each hand-rolling their own.
 func NewHeraRecycleRunner(database *db.DB, runner agent.SessionRunner, cfgFn func() config.Config) *HeraRecycleRunner {
-	return &HeraRecycleRunner{database: database, board: board.SQLite(database), runner: runner, cfgFn: cfgFn, now: time.Now}
+	return &HeraRecycleRunner{database: database, board: board.Unavailable(database, board.ErrBoardUnavailable), runner: runner, cfgFn: cfgFn, now: time.Now}
 }
+
+// SetBoardStore selects the board used to build seed prompts before restarting sessions.
+func (r *HeraRecycleRunner) SetBoardStore(store board.Store) { r.board = store }
 
 var _ hera.RecycleRunner = (*HeraRecycleRunner)(nil)
 

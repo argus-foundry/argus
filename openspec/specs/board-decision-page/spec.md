@@ -3,15 +3,19 @@
 ## Purpose
 
 Let a human answer a coordinator’s open board decisions as one round on a daemon-served page, with durable answers and one summarized coordinator message.
+
 ## Requirements
+
+The [board service](../board-service/spec.md) defines the shipping Decide transport. Takk owns the browser session, its event stream, and its allowed routes. The launch response uses the Takk ticket fragment. The requirements below describe the review experience.
+
 ### Requirement: Daemon-served decision page
 
-The daemon SHALL serve a standalone page at `GET /decide` from its REST server, without authentication because the page shell contains no data, listed as an exact path in the auth middleware's skip list. The page SHALL make no request to any host other than the daemon that served it. It SHALL render all text with text nodes (never `innerHTML`), supporting paragraphs, `- ` and `1. ` lists, paired `**bold**` spans and backtick code spans in situation text. It SHALL be usable at phone width.
+The daemon SHALL serve Takk's phone-width Decide page through the allowlisted same-origin proxy at `GET /decide`. The shell SHALL be available before the Takk browser session is established and SHALL contain no board data or credentials. The browser SHALL load page resources and make board requests through the same origin. It SHALL safely render authored board text including paragraphs, lists, paired bold spans and inline code.
 
 #### Scenario: Shell without data
 
 - **WHEN** a client requests `/decide` with no credentials
-- **THEN** the page shell is served and contains no board data, item ids or tokens
+- **THEN** the proxied Takk page shell is served and contains no board data, item ids or tokens
 
 #### Scenario: No third-party requests
 
@@ -25,27 +29,27 @@ The daemon SHALL serve a standalone page at `GET /decide` from its REST server, 
 
 ### Requirement: Scoped launch and session
 
-The page SHALL read a launch ticket from the URL fragment, remove it from address bar/history with history.replaceState before any network request, exchange it once for a decision session and store the session only in sessionStorage. A new ticket SHALL supersede old stored context. TUI and phone SHALL receive the same rail-board session class: eight-hour absolute lifetime and access limited to board navigation, payload-free change notifications and permitted board read/answer/FYI action endpoints for currently Decide-visible boards. A TUI role URL parameter SHALL choose initial selection, never restrict or grant authorization. The server SHALL recheck current board visibility on every request; hidden, archived, nuked, deleted, and non-board targets SHALL be denied. The page SHALL NOT read the PWA device credential. On expired/missing/rejected sessions it SHALL preserve drafts and Copy responses, offering Return to Argus for phone launches or press-o relaunch guidance for TUI launches. Neither ticket nor session SHALL appear in query strings, localStorage or logs.
+The browser SHALL remove the launch fragment from the address bar and history before exchanging the one-time ticket with Takk through the Argus proxy. Takk SHALL establish the browser session with its scoped HttpOnly cookie. A fresh ticket SHALL replace the previous session. TUI and phone launches SHALL use the same scoped Takk session contract. Optional board and item fragment fields SHALL select initial focus without granting access. The session SHALL cover only the boards visible at launch and requests SHALL continue to honor current board visibility. The page SHALL never read the Argus PWA device credential, and the ticket and session credential SHALL stay out of query strings, browser storage accessible to scripts, and logs. If the session is unavailable the page SHALL keep written drafts recoverable and offer a return to Argus when the launch provides that link.
 
 #### Scenario: Fragment removed
 
 - **WHEN** the page opens with a launch fragment
 - **THEN** it removes the fragment before exchange and neither address bar nor history entry retains it
 
-#### Scenario: TUI preselection is not a permission boundary
+#### Scenario: TUI preselection and scope
 
 - **WHEN** o opens coordinator 12 and the user selects another visible coordinator
-- **THEN** the same session may read and answer that visible board but no general API routes
+- **THEN** the same Takk session can review that board when it was in the launch scope and cannot use general Argus API routes
 
 #### Scenario: Visibility revoked
 
 - **WHEN** a selected coordinator becomes hidden or archived after page load
-- **THEN** further board requests are denied, choice-only drafts are dropped and written notes/annotations remain recoverable in a collapsed disclosure
+- **THEN** Takk denies subsequent requests for that board while retaining access to authorized visible siblings
 
 #### Scenario: Expired session and reload
 
 - **WHEN** the page reloads within its session lifetime
-- **THEN** it reuses the stored session and drafts; if rejected, drafts and Copy responses remain with relaunch guidance
+- **THEN** it uses the Takk session cookie and reloads the drafts, with written feedback recoverable if the session is rejected
 
 ### Requirement: Round contents and layout
 
@@ -232,8 +236,8 @@ Server-side visibility restrictions SHALL apply on every board read and write. D
 
 #### Scenario: Native relaunch renews live updates
 
-- **WHEN** a native relaunch reuses the current tab with a fresh decision session
-- **THEN** the page renews the stream using the fresh session and keeps the existing editor and drafts for work that remains in view
+- **WHEN** a native relaunch opens a fresh Takk launch ticket in the current tab
+- **THEN** the page exchanges the ticket for a new scoped Takk session, reconnects to the proxied Takk event stream and keeps the existing editor and drafts for work that remains in view
 
 #### Scenario: Connection interruption
 

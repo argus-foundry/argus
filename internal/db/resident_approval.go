@@ -220,15 +220,11 @@ func (d *DB) closeApprovalBoardTx(tx *sql.Tx, id int64, by, note string, now tim
 	if _, err := tx.Exec(`UPDATE resident_approvals SET board_note=?,board_resolver=?,board_updated_at=? WHERE board_id=?`, note, by, formatTime(now), id); err != nil {
 		return err
 	}
-	if d.externalBoard.Load() {
-		var roleID int64
-		if err := tx.QueryRow(`SELECT role_id FROM resident_approvals WHERE board_id=?`, id).Scan(&roleID); err != nil {
-			return err
-		}
-		return enqueueBoardJob(tx, BoardJob{Op: "approval", RoleID: roleID, ItemID: id})
+	var roleID int64
+	if err := tx.QueryRow(`SELECT role_id FROM resident_approvals WHERE board_id=?`, id).Scan(&roleID); err != nil {
+		return err
 	}
-	_, err := tx.Exec(`UPDATE hera_board_items SET resolved=1,resolved_by=?,resolution_note=?,updated_at=? WHERE id=?`, by, note, formatTime(now), id)
-	return err
+	return enqueueBoardJob(tx, BoardJob{Op: "approval", RoleID: roleID, ItemID: id})
 }
 
 func insertApprovalNoticeTx(tx *sql.Tx, roleID int64, body, tldr string, now time.Time) error {
@@ -244,10 +240,6 @@ func approvalBoardBody(call ApprovalCall, input []byte) string {
 // decision. The write lock precedes reads, including across DB handles.
 // Queuing a new request supersedes older pending requests for the same call
 // content on any launch or session.
-func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*ResidentApproval, bool, error) {
-	return d.RequestResidentApprovalWithBoard(call, now, nil)
-}
-
 // RequestResidentApprovalWithBoard posts an external decision between two
 // local transactions. The first pass consumes or reuses an existing request
 // when possible. The second rechecks state before associating the new item.
@@ -275,6 +267,9 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 		}
 		input = call.Input
 	}
+	if bytes.Equal(bytes.TrimSpace(call.Server), []byte("null")) {
+		call.Server = nil
+	}
 	if len(call.Server) > 0 {
 		call.Server, err = canonicalApprovalJSON(call.Server)
 		if err != nil {
@@ -300,7 +295,7 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 	callKey := hex.EncodeToString(csum[:])
 	var a ResidentApproval
 	allow := false
-	var changed []int64
+
 	var expiredID int64
 	var newItem *HeraBoardItem
 	var approvalRole int64
@@ -341,7 +336,7 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 					}
 					allow = true
 					a.State = ApprovalConsumed
-					changed = append(changed, r.id)
+
 					return nil
 				}
 				// The agent is retrying right now: the hook reply names the
@@ -354,35 +349,22 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 				if err := d.closeApprovalBoardTx(tx, r.id, approvalResolver, note, now); err != nil {
 					return err
 				}
-				changed = append(changed, r.id)
+
 			}
 		}
-		created := formatTime(now)
 		subject := "Approve call: " + call.Tool
 		body := approvalBoardBody(call, input)
 		if !ValidBoardContent("decision", subject, body) {
 			return ErrResidentApproval
 		}
-		var id int64
-		if d.externalBoard.Load() {
-			if newItem == nil {
-				approvalRole, approvalSubject, approvalBody = roleID, subject, body
-				return errApprovalNeedsItem
-			}
-			if newItem.RoleID != roleID {
-				return ErrResidentApproval
-			}
-			id, created = newItem.ID, formatTime(newItem.CreatedAt)
-		} else {
-			res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES (?,'decision',?,?,?,?)`, roleID, subject, body, created, created)
-			if err != nil {
-				return err
-			}
-			id, err = res.LastInsertId()
-			if err != nil {
-				return err
-			}
+		if newItem == nil {
+			approvalRole, approvalSubject, approvalBody = roleID, subject, body
+			return errApprovalNeedsItem
 		}
+		if newItem.RoleID != roleID {
+			return ErrResidentApproval
+		}
+		id, created := newItem.ID, formatTime(newItem.CreatedAt)
 		if _, err = tx.Exec(`INSERT INTO resident_approvals(board_id,role_id,identity,call_key,launch,created_at,state,expires_at,body) VALUES(?,?,?,?,?,?,?,'',?)`, id, roleID, key, callKey, call.Launch, created, ApprovalPending, body); err != nil {
 			return err
 		}
@@ -410,7 +392,7 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 			if err := d.closeApprovalBoardTx(tx, old, approvalResolver, fmt.Sprintf("superseded by #%d", id), now); err != nil {
 				return err
 			}
-			changed = append(changed, old)
+
 		}
 		return nil
 	}
@@ -418,7 +400,7 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 	if errors.Is(err, errApprovalNeedsItem) && post != nil {
 		newItem, err = post(approvalRole, approvalSubject, approvalBody)
 		if err == nil {
-			changed = nil
+
 			err = d.WithTx(request)
 		}
 	}
@@ -427,14 +409,6 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 		return nil, false, err
 	}
 	uxlog.Log("[resident-approval] request item=%d state=%s allow=%t reused=%t superseded=%v", a.BoardID, a.State, allow, a.Reused, a.Superseded)
-	if !d.externalBoard.Load() {
-		for _, id := range changed {
-			if id != a.BoardID {
-				d.emitBoardChanged(a.RoleID, id, "resolved")
-			}
-		}
-		d.emitBoardChanged(a.RoleID, a.BoardID, "updated")
-	}
 	return &a, allow, nil
 }
 
@@ -485,9 +459,6 @@ func (d *DB) DecideResidentApproval(id int64, expected time.Time, launch string,
 		return insertApprovalNoticeTx(tx, roleID, body, fmt.Sprintf("Deferred call #%d %s", id, state), now)
 	})
 	uxlog.Log("[resident-approval] decision item=%d approve=%t err=%v", id, approve, err)
-	if err == nil && !d.externalBoard.Load() {
-		d.emitBoardChanged(roleID, id, "resolved")
-	}
 	return err
 }
 
@@ -564,9 +535,6 @@ func (d *DB) SweepResidentApprovals(currentLaunch string, now time.Time) (int, e
 	}
 	for _, l := range lapsed {
 		uxlog.Log("[resident-approval] lapsed item=%d", l.id)
-		if !d.externalBoard.Load() {
-			d.emitBoardChanged(l.roleID, l.id, "resolved")
-		}
 	}
 	return len(lapsed), nil
 }

@@ -48,7 +48,7 @@ func TestArchiveMergeNotice(t *testing.T) {
 			if mode == "rollback" {
 				input.PreCommit = func(string) error { return errors.New("busy") }
 			}
-			_, err = f.d.ArchiveHeraUnit(input)
+			_, err = f.archive(input)
 			// Real unread mail no longer blocks (it is forwarded as a digest), so "same text" commits too.
 			commits := mode == "commit" || mode == "same text"
 			testutil.Equal(t, err == nil, commits)
@@ -110,7 +110,7 @@ func TestMergeNoticeFailsClosed(t *testing.T) {
 				_, err = f.d.HeraArchiveUnread(f.sub.ID)
 				testutil.Equal(t, err != nil, true)
 				testutil.NoError(t, f.d.SetStatus(f.task.ID, model.StatusComplete))
-				_, err = f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+				_, err = f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 				testutil.Contains(t, err.Error(), "inbox unreadable")
 				f.assertUntouched(t)
 				return

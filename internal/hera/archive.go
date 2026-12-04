@@ -24,13 +24,13 @@ type ArchiveStore interface {
 	ListHeraRoles(orchID int64, includeArchived bool) ([]*db.HeraRole, error)
 	ListHeraOrchLinks() ([]db.HeraOrchLink, error)
 	HeraBridgedChildOrchs(taskID string, parentOrchID int64) ([]int64, error)
-	ListHeraBoardItems(roleID int64, includeResolved bool) ([]*db.HeraBoardItem, error)
+
 	IsResidentWorker(taskID string) (bool, error)
 	ArchiveHeraUnit(in db.ArchiveUnitInput) (string, error)
 	UnarchiveHeraUnit(in db.UnarchiveUnitInput) (string, error)
 }
 
-// ArchiveWithBoard supplies the selected board persistence to archive callers
+// ArchiveWithBoard supplies Takk board persistence to archive callers
 // while all role and task data still comes from the existing archive store.
 func ArchiveWithBoard(store ArchiveStore, boards board.Store) ArchiveStore {
 	if boards == nil {
@@ -46,20 +46,6 @@ type archiveWithBoard struct {
 
 func (s archiveWithBoard) ArchiveHeraUnit(in db.ArchiveUnitInput) (string, error) {
 	return s.boards.ArchiveHeraUnit(in)
-}
-
-func (s archiveWithBoard) ListHeraBoardItems(roleID int64, resolved bool) ([]*db.HeraBoardItem, error) {
-	return s.boards.ListHeraBoardItems(roleID, resolved)
-}
-
-func (s archiveWithBoard) boardBlocks() (map[int64]string, bool, error) {
-	if external, ok := s.boards.(interface {
-		ArchiveBoardSnapshot() (db.ArchiveBoardSnapshot, error)
-	}); ok {
-		snapshot, err := external.ArchiveBoardSnapshot()
-		return snapshot.Blocks, true, err
-	}
-	return nil, false, nil
 }
 
 // ArchiveRunner is the daemon-side session seam ArchiveRole uses; injected so
@@ -304,9 +290,10 @@ func childrenVerdict(store ArchiveStore, role *db.HeraRole, taskID string) Archi
 		return refuse("orchestrator links unreadable (%v)", err)
 	}
 	var blocks map[int64]string
-	var hasSnapshot bool
+
 	if withBoard, ok := store.(archiveWithBoard); ok && len(kids) > 0 {
-		blocks, hasSnapshot, err = withBoard.boardBlocks()
+		snapshot, snapshotErr := withBoard.boards.ArchiveBoardSnapshot()
+		blocks, err = snapshot.Blocks, snapshotErr
 		if err != nil {
 			return refuse("board unreadable (%v)", err)
 		}
@@ -323,18 +310,13 @@ func childrenVerdict(store ArchiveStore, role *db.HeraRole, taskID string) Archi
 			if cr.Kind != db.HeraKindCoordinator {
 				return refuse("child role %q is not archived", cr.Name)
 			}
-			if hasSnapshot && blocks[cr.ID] == "" {
-				continue
+			if blocks == nil {
+				return refuse("board unavailable")
 			}
-			items, err := store.ListHeraBoardItems(cr.ID, false)
-			if err != nil {
-				return refuse("board unreadable (%v)", err)
+			if reason := blocks[cr.ID]; reason != "" {
+				return refuse("%s", reason)
 			}
-			for _, it := range items {
-				if (it.Kind == "decision" || it.Kind == "action" || it.Kind == "todo" || it.Kind == db.HeraBoardKindTask) && !it.Resolved {
-					return refuse("open %s board item %q", it.Kind, it.Subject)
-				}
-			}
+
 		}
 	}
 	return ArchiveVerdict{}

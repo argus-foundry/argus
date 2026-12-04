@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const html=readFileSync(new URL('../../internal/api/static/index.html',import.meta.url),'utf8');
 function decideEntry() {
  const calls=[],badge={textContent:''},entry={disabled:false},location={origin:'https://argus.test',assign:url=>calls.push(String(url))};
- const context={URL,URLSearchParams,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({path:'/decide',ticket:'ticket',total:3})};}};
+ const context={URL,URLSearchParams,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({url:'/decide#ticket=ticket',total:3})};}};
  const script=html.match(/\/\* Decide entry \*\/([\s\S]*?)\/\* End Decide entry \*\//)?.[1];assert.ok(script);
  vm.runInNewContext(script,context);
  return {calls,badge,entry,context};
@@ -15,11 +15,11 @@ function decideEntry() {
 test('phone Decide launch uses authenticated API headers and current same-origin context',async()=>{
  const {calls,badge,entry,context}=decideEntry();
  await context.refreshDecideCounts();assert.equal(badge.textContent,'3');
- await context.openDecide();assert.equal(calls.at(-1),'/decide#t=ticket');
+ await context.openDecide();assert.equal(calls.at(-1),'https://argus.test/decide#ticket=ticket');
  assert.equal(calls[1].path,'/api/hera/board/decision-link');assert.equal(calls[1].opts.method,'POST');
  context.api=async()=>({ok:false});await context.refreshDecideCounts();assert.equal(badge.textContent,'?');
  await context.openDecide();assert.match(calls.at(-1),/retry/i);assert.equal(entry.disabled,false);
- context.api=async()=>({ok:true,json:async()=>({path:'https://evil.test',ticket:'x'})});await context.openDecide();assert.match(calls.at(-1),/retry/i);
+ context.api=async()=>({ok:true,json:async()=>({url:'https://evil.test/decide#ticket=x'})});await context.openDecide();assert.match(calls.at(-1),/retry/i);
 });
 
 test('Decide opens the Takk fragment URL on the current origin',async()=>{

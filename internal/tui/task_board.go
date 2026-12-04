@@ -82,8 +82,8 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 	if !ok || id == "" {
 		return result, nil
 	}
-	// Board ownership is an Argus identity stored locally on either backend.
-	binding, err := a.boardStore.HeraTaskBoard(id)
+	// Board ownership is stored locally by Argus.
+	binding, err := d.HeraTaskBoard(id)
 	if errors.Is(err, db.ErrHeraNotFound) {
 		task, findErr := d.Get(id)
 		if errors.Is(findErr, db.ErrTaskNotFound) {

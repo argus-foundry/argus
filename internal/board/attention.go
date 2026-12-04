@@ -13,10 +13,6 @@ type boardAttention struct {
 	subject string
 }
 
-func (s sqliteStore) HeraBoardRailUnread(roleID int64) (int, string, error) {
-	return s.HeraBoardUnread(roleID)
-}
-
 // HeraBoardRailUnread is a memory-only read for REST roster and bridge polls.
 // The notification tick refreshes the snapshot for native Takk changes.
 func (s *takkStore) HeraBoardRailUnread(roleID int64) (int, string, error) {

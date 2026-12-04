@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/app/agentview"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -394,7 +396,9 @@ func TestBoardRefreshMailboxAndToggle(t *testing.T) {
 	testutil.Equal(t, selectOrchByName(p, "board"), true)
 	testutil.Equal(t, p.showBoard, false)
 	c := p.detailsOrch().CoordRole()
-	i, err := d.PostHeraBoardItem(c.RoleID, "fyi", "Ready", "body")
+	store, _ := boardtest.Takk(t, d)
+	p.boardStore = store
+	i, err := store.PostHeraBoardItem(c.RoleID, "fyi", "Ready", "body")
 	testutil.NoError(t, err)
 	p.Refresh()
 	testutil.Equal(t, p.showBoard, false)
@@ -405,7 +409,7 @@ func TestBoardRefreshMailboxAndToggle(t *testing.T) {
 	p.Keys = func() *keymap.Keymap { return keys }
 	p.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'b', 0), noFocus)
 	testutil.Equal(t, p.showBoard, true)
-	testutil.NoError(t, d.ReadHeraBoardItem(c.RoleID, i.ID))
+	testutil.NoError(t, store.ReadHeraBoardItem(c.RoleID, i.ID))
 	p.Refresh()
 	testutil.Equal(t, p.showBoard, true)
 	p.SetBoardAuto(true)

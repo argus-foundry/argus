@@ -67,7 +67,6 @@ func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client, hum
 	if _, err := conn.PublishKind(ctx, taskKind()); err != nil && !apiCode(err, "conflict") {
 		return nil, unavailable("publish Task kind", err)
 	}
-	database.UseExternalBoard()
 	s.refreshAttention(ctx)
 	return s, nil
 }

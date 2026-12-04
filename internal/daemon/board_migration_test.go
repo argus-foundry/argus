@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/migrate/migrationtest"
+
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/board/migrate"
@@ -94,7 +96,7 @@ func TestMigrateExternalBoardOnStartup(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(host.stop)
 	d := &Daemon{db: database}
-	cfg := config.BoardConfig{Backend: "takk", URL: host.endpoint.URL}
+	cfg := config.BoardConfig{URL: host.endpoint.URL}
 	err = d.migrateBoardOnStartup(ctx, cfg, nil)
 	testutil.Contains(t, err.Error(), "requires [board] token_file")
 	cfg.TokenFile = filepath.Join(dir, takkconn.TokenFileName)
@@ -103,7 +105,7 @@ func TestMigrateExternalBoardOnStartup(t *testing.T) {
 	testutil.NoError(t, err)
 	role, err := database.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 	testutil.NoError(t, err)
-	item, err := database.PostHeraBoardItem(role.ID, "fyi", "Created after first migration", "")
+	item, err := migrationtest.Post(database, role.ID, "fyi", "Created after first migration", "")
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
 	conn, err := takkconn.Open(cfg)
@@ -111,7 +113,7 @@ func TestMigrateExternalBoardOnStartup(t *testing.T) {
 	got, err := conn.GetItem(ctx, item.ID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, got.Subject, item.Subject)
-	second, err := database.PostHeraBoardItem(role.ID, "fyi", "Another legacy write", "")
+	second, err := migrationtest.Post(database, role.ID, "fyi", "Another legacy write", "")
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
 	kept, err := conn.GetItem(ctx, item.ID)
@@ -136,7 +138,7 @@ func TestTakkDaemonWritesKeepLegacyBoardDigest(t *testing.T) {
 		OrchestratorID: team.ID, Kind: db.HeraKindCoordinator, Name: "coord",
 	})
 	testutil.NoError(t, err)
-	legacy, err := board.SQLite(database).PostHeraBoardItem(coord.ID, "fyi", "Before cutover", "")
+	legacy, err := migrationtest.Post(database, coord.ID, "fyi", "Before cutover", "")
 	testutil.NoError(t, err)
 	before, err := database.ReadLegacyBoards(ctx)
 	testutil.NoError(t, err)
@@ -144,7 +146,7 @@ func TestTakkDaemonWritesKeepLegacyBoardDigest(t *testing.T) {
 	host, err := startBoard(ctx, config.BoardConfig{HumanName: "Aaron"}, dir)
 	testutil.NoError(t, err)
 	t.Cleanup(host.stop)
-	cfg := config.BoardConfig{Backend: "takk", URL: host.endpoint.URL, TokenFile: filepath.Join(dir, takkconn.TokenFileName)}
+	cfg := config.BoardConfig{URL: host.endpoint.URL, TokenFile: filepath.Join(dir, takkconn.TokenFileName)}
 	d := New(database)
 	testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
 	d.board = board.ForServer(ctx, database, cfg, nil)
@@ -179,10 +181,9 @@ func TestTakkStartupAfterSoloPurge(t *testing.T) {
 			database, err := db.OpenInMemory()
 			testutil.NoError(t, err)
 			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
-			legacy := board.SQLite(database)
 			task := &model.Task{ID: "purged", Name: "Purged task"}
 			testutil.NoError(t, database.Add(task))
-			solo, err := legacy.PostHeraTaskBoardItem(task.ID, "fyi", "Keep this history", "", db.HeraBoardMetadataPatch{})
+			solo, err := migrationtest.Solo(database, task.ID, "fyi", "Keep this history", "")
 			testutil.NoError(t, err)
 			team, err := database.CreateHeraOrchestrator("Remaining team", "")
 			testutil.NoError(t, err)
@@ -190,14 +191,14 @@ func TestTakkStartupAfterSoloPurge(t *testing.T) {
 				OrchestratorID: team.ID, Kind: db.HeraKindCoordinator, Name: "coord",
 			})
 			testutil.NoError(t, err)
-			retained, err := legacy.PostHeraBoardItem(role.ID, "decision", "Continue rollout", "")
+			retained, err := migrationtest.Post(database, role.ID, "decision", "Continue rollout", "")
 			testutil.NoError(t, err)
 
 			dir := t.TempDir()
 			host, err := startBoard(ctx, config.BoardConfig{HumanName: "Aaron"}, dir)
 			testutil.NoError(t, err)
 			t.Cleanup(host.stop)
-			cfg := config.BoardConfig{Backend: "takk", URL: host.endpoint.URL, TokenFile: filepath.Join(dir, takkconn.TokenFileName)}
+			cfg := config.BoardConfig{URL: host.endpoint.URL, TokenFile: filepath.Join(dir, takkconn.TokenFileName)}
 			d := New(database)
 			testutil.NoError(t, d.migrateBoardOnStartup(ctx, cfg, nil))
 			d.board = board.ForServer(ctx, database, cfg, nil)
@@ -216,11 +217,11 @@ func TestTakkStartupAfterSoloPurge(t *testing.T) {
 			wantRetained, wantNative := 1, 0
 			switch change {
 			case "new legacy row":
-				_, err := legacy.PostHeraBoardItem(role.ID, "fyi", "Legacy append", "")
+				_, err := migrationtest.Post(database, role.ID, "fyi", "Legacy append", "")
 				testutil.NoError(t, err)
 				wantRetained++
 			case "changed legacy row":
-				_, err := legacy.UpdateHeraBoardItem(role.ID, retained.ID, retained.Kind, retained.Subject, "Edited on rollback")
+				err := migrationtest.EditBody(database, retained.ID, "Edited on rollback")
 				testutil.NoError(t, err)
 			case "live Takk changes":
 				testutil.NoError(t, d.board.ResolveHeraBoardItem(role.ID, retained.ID, "agent", "Resolved in Takk"))

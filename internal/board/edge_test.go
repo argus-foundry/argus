@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/model"
@@ -190,8 +189,6 @@ func TestTakkReconcilesDuplicateRoleBoards(t *testing.T) {
 	for _, keepPopulated := range []bool{false, true} {
 		t.Run(fmt.Sprintf("populated=%t", keepPopulated), func(t *testing.T) {
 			s, role := takkFixture(t)
-			_, err := Open(t.Context(), s.database, config.BoardConfig{Backend: "invalid"})
-			testutil.Error(t, err)
 			team, err := s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Team", ExternalKey: roleKey(role, false)})
 			testutil.NoError(t, err)
 			solo, err := s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Solo", ExternalKey: roleKey(role, true)})

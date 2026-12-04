@@ -3,10 +3,14 @@ package tui
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/argus-foundry/argus/internal/uxlog"
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/board"
@@ -21,11 +25,18 @@ import (
 )
 
 func TestSmoke_TakkBoardOutageAndRecovery(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "board.log")
+	testutil.NoError(t, uxlog.Init(logPath))
+	t.Cleanup(uxlog.Close)
 	d := testDBWithConfig(t, "[board]\nbackend = \"takk\"\n")
 	var offline atomic.Bool
+	var failedPolls atomic.Int32
 	store := boardtest.TakkForTUI(t, d, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if offline.Load() {
+				if r.URL.Path == "/api/v1/events" || r.URL.Path == "/api/v1/events/head" {
+					failedPolls.Add(1)
+				}
 				http.Error(w, "temporarily offline", http.StatusServiceUnavailable)
 				return
 			}
@@ -85,11 +96,40 @@ func TestSmoke_TakkBoardOutageAndRecovery(t *testing.T) {
 		}), board.ErrBoardUnavailable)
 	})
 
+	readUI(t, app.tapp, app.refreshBoardAfterMutation)
+	waitForCond(t, app.tapp, "second failed Takk poll", func() bool { return failedPolls.Load() >= 2 })
 	offline.Store(false)
 	readUI(t, app.tapp, app.refreshBoardAfterMutation)
 	waitForCond(t, app.tapp, "Takk board recovered", func() bool {
 		return strings.Contains(frame(), "External arrival") && !strings.Contains(frame(), "board unavailable")
 	})
+	raw, err := os.ReadFile(logPath)
+	testutil.NoError(t, err)
+	testutil.Equal(t, strings.Count(string(raw), "TUI feed unavailable"), 1)
+	testutil.Equal(t, strings.Count(string(raw), "TUI feed recovered"), 1)
+}
+
+func TestHeraForceRecycleUsesTakkBoard(t *testing.T) {
+	d := testDBWithConfig(t, "")
+	store := boardtest.TakkForTUI(t, d, nil)
+	orch := seedHeraOrch(t, d, "recycle")
+	role := seedHeraBoundRole(t, d, orch, "coord", db.HeraKindCoordinator, "tc")
+	item, err := store.PostHeraBoardItem(role.ID, "fyi", "Pending review", "Board note")
+	testutil.NoError(t, err)
+	source, err := board.OpenTUI(t.Context(), d, d.Config().Board)
+	testutil.NoError(t, err)
+	runner := &recordStartRunner{Runner: agent.NewRunner(nil), started: make(chan *model.Task, 1)}
+	app := New(d, runner, false)
+	app.takkBoard.store.Store(source)
+
+	app.heraDoForceRecycle(&hera.RoleView{RoleID: role.ID})
+	select {
+	case restarted := <-runner.started:
+		testutil.Contains(t, restarted.Prompt, fmt.Sprintf("- #%d [fyi] Pending review", item.ID))
+		testutil.False(t, strings.Contains(restarted.Prompt, "Board unavailable"))
+	default:
+		t.Fatalf("force recycle never restarted: %s", app.statusbar.Error())
+	}
 }
 
 func TestSmoke_TakkBoardMutationErrors(t *testing.T) {
@@ -226,4 +266,26 @@ func TestSmoke_TakkBoardStartupKeepsNavigationResponsive(t *testing.T) {
 	case <-time.After(uiTimeout):
 		t.Fatal("TUI navigation waited for the blocked Takk service")
 	}
+}
+
+func primeTakkBoard(t *testing.T, app *App, d *db.DB) {
+	t.Helper()
+	source, err := board.OpenTUI(t.Context(), d, d.Config().Board)
+	testutil.NoError(t, err)
+	snapshot, err := source.Refresh(t.Context(), nil)
+	testutil.NoError(t, err)
+	app.takkBoard.store.Store(source)
+	app.takkBoard.snapshot.Store(snapshot)
+	app.heraPage.SetBoardSnapshot(snapshot)
+	app.heraPage.Refresh()
+}
+
+func primeTakkPage(t *testing.T, page *hera.HeraPage, d *db.DB) {
+	t.Helper()
+	source, err := board.OpenTUI(t.Context(), d, d.Config().Board)
+	testutil.NoError(t, err)
+	snapshot, err := source.Refresh(t.Context(), nil)
+	testutil.NoError(t, err)
+	page.UseBoardSnapshots()
+	page.SetBoardSnapshot(snapshot)
 }

@@ -4,7 +4,7 @@
 
 - **Verify both the embedded assets and the upgrade path on a disposable store.** Run `go test ./internal/daemon -run TestEmbeddedBoardLifecycle` to check the embedded Decide page and JavaScript and exercise bootstrap, writes and restart. For a release with asset changes, compare the assets served by the new binary with the tagged Takk sources. For schema changes, seed a temporary store using the previous tag, open that same store with the new build, and verify that the seeded boards and items are readable through the Takk client. Run `make pre-pr` before pushing.
 
-- **The daemon singleton owns the embedded listener and store.** Argus binds IPv4 loopback, publishes the actual bound address after bootstrap, and drains HTTP before closing Takk and releasing the singleton lock. An independent `takk serve` uses its own data directory and port. An external `[board] url` disables local hosting.
+- **The daemon singleton owns the embedded listener and store.** Argus binds IPv4 loopback, publishes the actual bound address after bootstrap, and drains HTTP before closing Takk and releasing the singleton lock. Fresh embedded startup creates no boards or items and skips standalone installation, puma-dev and onboarding. An independent `takk serve` uses its own data directory and port. An external `[board] url` disables local hosting.
 
 - **An external Decide listener must be on loopback.** Put Argus's browser-facing origins in standalone Takk's `trusted_origins` and enable `trust_forwarded_headers` for Tailscale Serve. These are Takk startup settings.
 
@@ -20,7 +20,7 @@
 
 - **Board mappings created by another process become visible after the two-second cache expires.** Board discovery never holds the cache lock across HTTP. If both keys have open or deferred items, return board unavailable and leave both visible. Otherwise keep the board with open items, then prefer the board with history and use the lowest ID to break ties.
 
-- **Keep SQLite writers stopped for the one-time Takk cutover.** With Takk enabled, the daemon allows up to five minutes for migration before accepting daemon RPCs, MCP, or REST traffic. It verifies the source digest in the success-marker transaction and checks for legacy writes on later starts.
+- **Keep SQLite writers stopped for the one-time Takk cutover.** The daemon allows up to five minutes for migration before accepting daemon RPCs, MCP, or REST traffic. It verifies the source digest in the success-marker transaction and checks for legacy writes on later starts.
 
 - **Persist the migration's kind versions before sending the first batch.** Takk fingerprints the item and all its receipts together. An upgrade can change the current preset version, and the full item envelope must fit under Takk's 2 MiB import cap.
 
@@ -53,3 +53,7 @@
 - **Read Decide's SQLite change fingerprint from a dedicated observer connection.** A writer's own `PRAGMA data_version` misses its writes. Coalesce concurrent refreshes and sample before reading navigation. After a publication error, discard the cached snapshot because the failing attempt may have updated only some boards.
 
 - **A request already in flight when an archive commits can finish against the prior metadata.** The next request observes the committed archive before it can reach Takk.
+
+- **Remove the old `[board] backend` key when editing config.** Argus ignores it and logs a warning once per config loader. Verify cutover using the `board_migration` marker in `data.sql` and `rg -F '[board] migration verified' "$HOME/.argus/daemon.log"`. Keep the source tables until the later cleanup.
+
+- **Roll back with the previous Argus build and the pre-cutover `data.sql` backup.** Board writes made after cutover live only in Takk and will be missing from the restored SQLite board.
