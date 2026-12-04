@@ -83,7 +83,9 @@ func Install(ctx context.Context, dataDir string, out io.Writer) error {
 		{"node", []string{filepath.Join(root, "node_modules", "playwright", "cli.js"), "install", "chromium"}},
 	}
 	for i, step := range steps {
-		fmt.Fprintf(out, "Installing managed browser runtime (%d/%d)\n", i+1, len(steps))
+		if _, err := fmt.Fprintf(out, "Installing managed browser runtime (%d/%d)\n", i+1, len(steps)); err != nil {
+			return err
+		}
 		cmd := exec.CommandContext(ctx, step.name, step.args...)
 		cmd.Dir, cmd.Env = root, env
 		if err := cmd.Run(); err != nil {
@@ -92,6 +94,6 @@ func Install(ctx context.Context, dataDir string, out io.Writer) error {
 		}
 	}
 	uxlog.Log("[browser] install complete runtime=%s", filepath.Base(root))
-	fmt.Fprintf(out, "Installed %s\n", filepath.Base(root))
-	return nil
+	_, err = fmt.Fprintf(out, "Installed %s\n", filepath.Base(root))
+	return err
 }

@@ -37,7 +37,9 @@ func runBrowserCommand(args []string) {
 	}
 	cmd.Env = append(cmd.Env, "ARGUS_BROWSER_HELPER="+executable)
 	// Replace this shim so stdio EOF and termination reach the runtime directly.
-	if err := syscall.Exec(cmd.Path, cmd.Args, cmd.Env); err != nil {
+	// Command resolves Node via LookPath, validates the policy and embedded entry
+	// point, and passes user script paths as argv, never through a shell.
+	if err := syscall.Exec(cmd.Path, cmd.Args, cmd.Env); err != nil { // #nosec G702 -- validated executable and argument vector, no shell interpretation
 		fmt.Fprintln(os.Stderr, "managed browser runtime could not start")
 		os.Exit(1)
 	}

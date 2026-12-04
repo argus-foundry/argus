@@ -61,7 +61,7 @@ func browserLauncherArgs(s browserServer) ([]string, browserServerKind) {
 		if len(args) == 0 {
 			return nil, browserOther
 		}
-		if args[0] != "exec" && !(base == "pnpm" && args[0] == "dlx") {
+		if args[0] != "exec" && (base != "pnpm" || args[0] != "dlx") {
 			if strings.HasPrefix(args[0], "-") {
 				return ambiguous()
 			}

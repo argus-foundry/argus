@@ -2,6 +2,7 @@ package browserproc
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,12 @@ func TestOwnProcessInspectionProbe(t *testing.T) {
 	if os.Getenv("ARGUS_BROWSER_INSPECT_PROBE") != "1" {
 		t.Skip("explicit own-process probe only")
 	}
-	p, err := process.NewProcess(int32(os.Getpid()))
+	pid := os.Getpid()
+	if pid <= 0 || pid > math.MaxInt32 {
+		t.Fatal("invalid test PID")
+		return
+	}
+	p, err := process.NewProcess(int32(pid))
 	testutil.NoError(t, err)
 	started, err := p.CreateTime()
 	testutil.NoError(t, err)
@@ -44,7 +50,12 @@ func TestOwnProcessInspectionProbe(t *testing.T) {
 	child := exec.Command("sleep", "30")
 	testutil.NoError(t, child.Start())
 	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
-	cp, err := process.NewProcess(int32(child.Process.Pid))
+	pid = child.Process.Pid
+	if pid <= 0 || pid > math.MaxInt32 {
+		t.Fatal("invalid child PID")
+		return
+	}
+	cp, err := process.NewProcess(int32(pid))
 	testutil.NoError(t, err)
 	exe, err := cp.Exe()
 	testutil.NoError(t, err)

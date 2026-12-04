@@ -191,7 +191,8 @@ func requestWorktreeBrowserClose(worktree string, captured []browserproc.Process
 				continue
 			}
 			managed := browserproc.AttributeManaged(captured, p.TaskID, p.Generation, p.OwnershipDir)
-			for i, candidate := range captured {
+			for i := 0; i < len(captured); i++ {
+				candidate := captured[i]
 				for _, owned := range managed {
 					if candidate.PID == owned.PID && candidate.Started == owned.Started {
 						captured[i] = owned

@@ -3,6 +3,8 @@ package browserruntime
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -154,6 +156,30 @@ func TestInstallUsesLockedPackagesAndSanitizesErrors(t *testing.T) {
 				testutil.False(t, strings.Contains(err.Error(), "sensitive-upstream-detail"))
 			}
 			testutil.False(t, strings.Contains(output.String(), "sensitive-upstream-detail"))
+		})
+	}
+}
+
+type installFailWriter struct{ remaining int }
+
+func (w *installFailWriter) Write(p []byte) (int, error) {
+	if w.remaining == 0 {
+		return 0, io.ErrClosedPipe
+	}
+	w.remaining--
+	return len(p), nil
+}
+
+func TestInstallReportsProgressWriteFailure(t *testing.T) {
+	for _, writes := range []int{0, 2} {
+		t.Run(fmt.Sprint(writes), func(t *testing.T) {
+			bin := t.TempDir()
+			for _, name := range []string{"node", "npm"} {
+				testutil.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0700))
+			}
+			t.Setenv("PATH", bin)
+			err := Install(context.Background(), t.TempDir(), &installFailWriter{remaining: writes})
+			testutil.ErrorIs(t, err, io.ErrClosedPipe)
 		})
 	}
 }

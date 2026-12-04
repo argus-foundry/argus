@@ -716,8 +716,8 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "b872cb5558a0a575534a9f3aaafdac3dec624f63c28749fa8964386672efa38b"
-	StreamSurfaceDigest = "afd0847167787641f948575cd07e07833b21090a0e6a53299d1c809b92a533c0"
+	SpawnSurfaceDigest  = "1c26263fb965026317c136812eaaf4725e4540592786a4a73968c18307d54817"
+	StreamSurfaceDigest = "cc3c75262ffbc832bed7de9b7fe767bfe4363a10171ea473a1426209369f02d7"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

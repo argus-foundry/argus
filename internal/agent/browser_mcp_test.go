@@ -24,6 +24,10 @@ func TestBrowserServerClassification(t *testing.T) {
 		{"binary", "/usr/local/bin/playwright-mcp", nil, browserOwned},
 		{"node", "node", []string{"/cache/node_modules/@playwright/mcp/cli.js"}, browserOwned},
 		{"attached", "npx", []string{"@playwright/mcp@latest", "--cdp-endpoint", "http://127.0.0.1:9222"}, browserAttached},
+		{"remote endpoint", "npx", []string{"@playwright/mcp", "--endpoint", "ws://127.0.0.1:9222"}, browserAttached},
+		{"remote endpoint equals", "npx", []string{"@playwright/mcp", "--endpoint=ws://127.0.0.1:9222"}, browserAttached},
+		{"empty endpoint", "npx", []string{"@playwright/mcp", "--endpoint", ""}, browserAmbiguous},
+		{"empty endpoint equals", "npx", []string{"@playwright/mcp", "--endpoint="}, browserAmbiguous},
 		{"extension", "npx", []string{"@playwright/mcp", "--extension"}, browserAttached},
 		{"unrelated", "npx", []string{"other-server"}, browserOther},
 		{"shell unknown", "sh", []string{"-c", "npx @playwright/mcp"}, browserAmbiguous},
@@ -111,6 +115,24 @@ func TestBrowserDiscoveryMalformedSources(t *testing.T) {
 				_, err = discoverCodexBrowsers(home, wt)
 			}
 			testutil.Error(t, err)
+		})
+	}
+}
+
+func TestCodexPluginAliasEnablement(t *testing.T) {
+	for _, reenable := range []bool{false, true} {
+		t.Run(strconv.FormatBool(reenable), func(t *testing.T) {
+			home, worktree := t.TempDir(), t.TempDir()
+			browserFixture(t, filepath.Join(home, "config.toml"), "[plugins.'browser@example']\nenabled=true\n[plugins.'browser@example'.mcp_servers.pw]\nenabled=false\n")
+			browserFixture(t, filepath.Join(home, "plugins", "cache", "example", "browser", "1.0", ".mcp.json"), `{"mcpServers":{"pw":{"command":"sh","args":["-c","npx @playwright/mcp"]},"other":{"command":"unrelated"}}}`)
+			if reenable {
+				browserFixture(t, filepath.Join(worktree, ".codex", "config.toml"), "[plugins.'browser@example'.mcp_servers.pw]\nenabled=true\n")
+			}
+			plan, err := discoverCodexBrowsers(home, worktree)
+			testutil.Equal(t, err != nil, reenable)
+			if !reenable {
+				testutil.Equal(t, len(plan.Plugins["browser@example"]), 0)
+			}
 		})
 	}
 }

@@ -44,14 +44,15 @@ func TestInspectOwnedNarrowIdentity(t *testing.T) {
 				r.CheckEmpty = true
 			}
 			got, err := selectOwned(r, list)
-			if tc == "valid" {
+			switch tc {
+			case "valid":
 				testutil.NoError(t, err)
 				testutil.Equal(t, got.BrowserPID, 20)
 				testutil.Equal(t, got.ProcessStart, "12345")
 				testutil.Equal(t, got.Generation, "gen")
-			} else if tc == "check empty" {
+			case "check empty":
 				testutil.NoError(t, err)
-			} else {
+			default:
 				testutil.Equal(t, err != nil, true)
 			}
 		})
@@ -184,7 +185,8 @@ func TestInspectOwnedCandidateFailuresStayLocal(t *testing.T) {
 	for _, tc := range []string{"valid", "vanished unrelated", "unreadable unrelated", "other parent", "other exe", "vanished exe", "exe", "args", "cwd", "started", "pids", "canceled", "empty canceled", "invalid"} {
 		t.Run(tc, func(t *testing.T) {
 			r, record, _, _ := closeFixture(t)
-			root := fakeOwnedProcess{parent: int32(r.OwnerPID), exe: r.Executable, cwd: r.Worktree, started: 12345, args: []string{r.Executable, "--remote-debugging-pipe", "--user-data-dir=" + record.Profile}}
+			testutil.Equal(t, r.OwnerPID, 19)
+			root := fakeOwnedProcess{parent: 19, exe: r.Executable, cwd: r.Worktree, started: 12345, args: []string{r.Executable, "--remote-debugging-pipe", "--user-data-dir=" + record.Profile}}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			ops := ownedInspectionOps{

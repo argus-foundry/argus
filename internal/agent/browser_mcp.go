@@ -151,13 +151,14 @@ func classifyBrowserServer(s browserServer) browserServerKind {
 		if arg == "--extension" {
 			return browserAttached
 		}
-		if arg == "--cdp-endpoint" {
+		if arg == "--cdp-endpoint" || arg == "--endpoint" {
 			if i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
 				return browserAmbiguous
 			}
 			return browserAttached
 		}
-		if value, found := strings.CutPrefix(arg, "--cdp-endpoint="); found {
+		if strings.HasPrefix(arg, "--cdp-endpoint=") || strings.HasPrefix(arg, "--endpoint=") {
+			_, value, _ := strings.Cut(arg, "=")
 			if value == "" {
 				return browserAmbiguous
 			}
@@ -416,12 +417,17 @@ func codexBrowserFlag(plan browserMCPPlan, executable, policy string) string {
 	return flags.String()
 }
 
-type codexBrowserConfig struct {
-	Profile    string                   `toml:"profile"`
-	MCPServers map[string]browserServer `toml:"mcp_servers"`
-	Plugins    map[string]struct {
+type codexBrowserPlugin struct {
+	Enabled    *bool `toml:"enabled"`
+	MCPServers map[string]struct {
 		Enabled *bool `toml:"enabled"`
-	} `toml:"plugins"`
+	} `toml:"mcp_servers"`
+}
+
+type codexBrowserConfig struct {
+	Profile    string                        `toml:"profile"`
+	MCPServers map[string]browserServer      `toml:"mcp_servers"`
+	Plugins    map[string]codexBrowserPlugin `toml:"plugins"`
 }
 
 func readBrowserTOML(path string, target any) (bool, error) {
@@ -453,9 +459,7 @@ func discoverCodexBrowsers(home, worktree string) (browserMCPPlan, error) {
 		config.MCPServers = map[string]browserServer{}
 	}
 	if config.Plugins == nil {
-		config.Plugins = map[string]struct {
-			Enabled *bool `toml:"enabled"`
-		}{}
+		config.Plugins = map[string]codexBrowserPlugin{}
 	}
 	var ancestors []string
 	for dir := worktree; ; dir = filepath.Dir(dir) {
@@ -503,9 +507,20 @@ func discoverCodexBrowsers(home, worktree string) (browserMCPPlan, error) {
 			config.MCPServers[alias] = old
 		}
 		for id, plugin := range project.Plugins {
-			if _, exists := config.Plugins[id]; !exists || plugin.Enabled != nil {
-				config.Plugins[id] = plugin
+			old := config.Plugins[id]
+			if plugin.Enabled != nil {
+				old.Enabled = plugin.Enabled
 			}
+			if old.MCPServers == nil {
+				old.MCPServers = plugin.MCPServers
+			} else {
+				for alias, server := range plugin.MCPServers {
+					if server.Enabled != nil {
+						old.MCPServers[alias] = server
+					}
+				}
+			}
+			config.Plugins[id] = old
 		}
 	}
 	aliases, err := classifyBrowserAliases(config.MCPServers)
@@ -558,6 +573,9 @@ func discoverCodexBrowsers(home, worktree string) (browserMCPPlan, error) {
 				return browserMCPPlan{}, err
 			}
 			for alias, server := range servers {
+				if enabled := config.Plugins[id].MCPServers[alias].Enabled; enabled != nil && !*enabled {
+					continue
+				}
 				kind := classifyBrowserServer(server)
 				if kind == browserAmbiguous {
 					return browserMCPPlan{}, errors.New("browser automation unavailable: plugin has an unsupported Playwright launcher")

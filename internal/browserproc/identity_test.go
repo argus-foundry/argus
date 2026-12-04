@@ -22,9 +22,10 @@ func TestStopRejectsReusedPIDWithIdenticalArguments(t *testing.T) {
 			var sent []syscall.Signal
 			signal = func(_ int, sig syscall.Signal) error { sent = append(sent, sig); return nil }
 			wait = func(time.Duration, <-chan struct{}) bool { started++; return true }
-			if phase == "before TERM" {
+			switch phase {
+			case "before TERM":
 				started++
-			} else if phase == "unavailable" {
+			case "unavailable":
 				processStarted = func(int) (int64, error) { return 0, errors.New("unavailable") }
 			}
 			Stop(found, Options{})
