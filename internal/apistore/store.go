@@ -76,6 +76,11 @@ func New(c *apiclient.Client) *Store {
 	return &Store{c: c}
 }
 
+// ProviderUsage reads the remote daemon's cached provider limits.
+func (s *Store) ProviderUsage(ctx context.Context) (model.ProviderUsage, error) {
+	return s.c.ProviderUsage(ctx)
+}
+
 // RefreshConfig fetches /api/config and caches the result for subsequent
 // Config() calls. The TUI store-adapter calls this on a background tick.
 // Returns the new snapshot for callers that want to observe immediately.

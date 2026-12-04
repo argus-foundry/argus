@@ -7,9 +7,38 @@ import (
 
 	"github.com/argus-foundry/argus/internal/backendtier"
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/argus/internal/usagebudget"
 )
+
+func TestCliProvUsage(t *testing.T) {
+	fd := newFakeDaemon(t)
+	zero := 0.0
+	expected := model.ProviderUsage{
+		Claude: []model.ClaudeUsageAccount{{Name: "default", Usage: &model.ClaudeUsageWindows{WeeklyPct: &zero}}},
+		Codex:  &model.CodexUsageWindow{WeeklyPct: 100},
+	}
+	fd.mu.Lock()
+	fd.providerUsage = expected
+	fd.mu.Unlock()
+	c := fakeClient(t, fd)
+	got, err := c.ProviderUsage()
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, got, expected)
+
+	testutil.NoError(t, c.rpc.Close())
+	got, err = c.ProviderUsage()
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, got, expected)
+
+	fd.mu.Lock()
+	fd.usageMissing = true
+	fd.mu.Unlock()
+	got, err = c.ProviderUsage()
+	testutil.Error(t, err)
+	testutil.DeepEqual(t, got, model.ProviderUsage{})
+}
 
 func TestCliUsage(t *testing.T) {
 	fd := newFakeDaemon(t)

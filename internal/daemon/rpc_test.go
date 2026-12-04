@@ -48,6 +48,23 @@ func startTestSession(t *testing.T, taskID, cmd string) (*Daemon, *rpc.Client) {
 	return d, c
 }
 
+func TestRPC_ProviderUsage(t *testing.T) {
+	d, sock := testDaemon(t)
+	testutil.NoError(t, d.db.SetConfigValue("api.enabled", "false"))
+	testutil.NoError(t, d.db.SetAccount("work", config.Account{Label: "Work", ClaudeConfigDir: t.TempDir()}))
+	serveTestServer(t, d, sock)
+	waitForSocket(t, sock)
+	c := dialRPC(t, sock)
+
+	var got model.ProviderUsage
+	testutil.NoError(t, c.Call("Daemon.ProviderUsage", &Empty{}, &got))
+	testutil.DeepEqual(t, got.Claude, []model.ClaudeUsageAccount{
+		{Name: "default", Label: "default"},
+		{Name: "work", Label: "Work"},
+	})
+	testutil.Nil(t, got.Codex)
+}
+
 func TestDaemon_DefaultPaths(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	sock := DefaultSocketPath()

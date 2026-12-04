@@ -12,6 +12,8 @@ import (
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/kb"
+	"github.com/argus-foundry/argus/internal/model"
+	"github.com/argus-foundry/argus/internal/providerusage"
 	"github.com/argus-foundry/argus/internal/selfupdate"
 	"github.com/argus-foundry/argus/internal/usagebudget"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -44,6 +46,12 @@ func (s *RPCService) BridgeStates(_ *Empty, resp *map[string]bridge.State) error
 // move target (the probe caches live only in the daemon).
 func (s *RPCService) AccountUsage(_ *Empty, resp *map[string]usagebudget.Reading) error {
 	*resp = agent.LocalAccountUsage(s.daemon.db.Config())
+	return nil
+}
+
+// ProviderUsage returns the cached display windows even when REST is disabled.
+func (s *RPCService) ProviderUsage(_ *Empty, resp *model.ProviderUsage) error {
+	*resp = providerusage.Cached(s.daemon.db.Config())
 	return nil
 }
 

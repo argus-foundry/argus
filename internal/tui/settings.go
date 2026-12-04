@@ -81,6 +81,7 @@ const (
 	srProjectAccount
 	srBridge
 	srResident
+	srUsageLimit
 )
 
 // settingsCategory groups related settings rows into a left-rail entry.
@@ -106,6 +107,7 @@ const (
 	// catAccounts edits work/personal accounts (add-accounts-settings-ui);
 	// see settings_accounts.go.
 	catAccounts
+	catUsageLimits
 	catDefaults
 	catSchedules
 	catKnowledgeBase
@@ -138,6 +140,8 @@ func (c settingsCategory) Label() string {
 		return "Backend Tiers"
 	case catAccounts:
 		return "Accounts"
+	case catUsageLimits:
+		return "Usage Limits"
 	case catDefaults:
 		return "Defaults"
 	case catSchedules:
@@ -169,8 +173,9 @@ func (c settingsCategory) Label() string {
 // builtinCategories is the fixed top portion of the rail. Plugins, when
 // present, render after a "Plugins" header below this list.
 var builtinCategories = []settingsCategory{
-	catSystem, catSandbox, catProjects, catBackends, catBackendTiers, catAccounts, catDefaults, catSchedules,
-	catKnowledgeBase, catRemoteAPI, catHera, catBridge, catResident, catTodo, catAppearance, catLogs,
+	catSystem, catSandbox, catProjects, catBackends, catBackendTiers, catAccounts, catUsageLimits,
+	catDefaults, catSchedules, catKnowledgeBase, catRemoteAPI, catHera, catBridge, catResident, catTodo,
+	catAppearance, catLogs,
 }
 
 // settingsFocus is which sub-panel currently owns input within the settings view.
@@ -235,6 +240,8 @@ type SettingsView struct {
 	activePlugin pluginKey        // identifies the plugin section when category == catPlugin
 	focus        settingsFocus    // which sub-panel owns input
 
+	onCategoryChange func()
+
 	rows      []settingsRow // rows for the active category only (no section headers)
 	cursor    int
 	scrollOff int
@@ -246,6 +253,8 @@ type SettingsView struct {
 	schedules      []*model.ScheduledTask
 	defaultBackend string
 	taskCounts     map[string]statusCounts
+	usageWindows   []usageLimitWindow
+	usageNotice    string
 
 	// Backend-tier routing (add-tiered-backend-routing). backendTiers is the
 	// resolved list (config.toml wins wholesale over the DB-persisted list,
@@ -1218,6 +1227,18 @@ func (sv *SettingsView) rebuildRows() {
 	case catAccounts:
 		sv.rows = append(sv.rows, sv.accountRows()...)
 
+	case catUsageLimits:
+		if len(sv.usageWindows) == 0 {
+			notice := sv.usageNotice
+			if notice == "" {
+				notice = usageLimitsUnavailable
+			}
+			sv.rows = append(sv.rows, settingsRow{kind: srUsageLimit, label: notice})
+		}
+		for _, window := range sv.usageWindows {
+			sv.rows = append(sv.rows, settingsRow{kind: srUsageLimit, label: window.label})
+		}
+
 	case catSchedules:
 		if len(sv.schedules) == 0 {
 			sv.rows = append(sv.rows, settingsRow{kind: srSchedule, label: "(no schedules — press n to add)"})
@@ -2106,7 +2127,7 @@ func (sv *SettingsView) setActiveFromRail(e railEntry) {
 		sv.rebuildRows()
 		sv.notifyStreamTransition(beforeStream)
 		if oldCat != catPlugin {
-			sv.notifyBranchChange()
+			sv.notifyCategoryChange()
 		}
 	}
 }
@@ -2185,7 +2206,14 @@ func (sv *SettingsView) setCategory(c settingsCategory) {
 	}
 	sv.rebuildRows()
 	sv.notifyStreamTransition(beforeStream)
+	sv.notifyCategoryChange()
+}
+
+func (sv *SettingsView) notifyCategoryChange() {
 	sv.notifyBranchChange()
+	if sv.onCategoryChange != nil {
+		sv.onCategoryChange()
+	}
 }
 
 // setFocus moves input focus between the rail and the pane. Fires
@@ -3203,6 +3231,10 @@ func (sv *SettingsView) renderPane(screen tcell.Screen, x, y, w, h int) {
 	// Title row.
 	widget.DrawText(screen, ix, iy, iw, sv.category.Label(), theme.StyleTitle)
 	row0 := 2 // title + blank line
+	if sv.category == catUsageLimits {
+		sv.renderUsageLimits(screen, ix, iy+row0, iw, ih-row0)
+		return
+	}
 
 	row := sv.SelectedRow()
 	useItems := len(sv.rows) > 1
@@ -3225,16 +3257,7 @@ func (sv *SettingsView) renderPane(screen tcell.Screen, x, y, w, h int) {
 			itemsCap = len(sv.rows)
 		}
 
-		// Scroll math — keep cursor in view.
-		if sv.cursor < sv.scrollOff {
-			sv.scrollOff = sv.cursor
-		}
-		if sv.cursor >= sv.scrollOff+itemsCap {
-			sv.scrollOff = sv.cursor - itemsCap + 1
-		}
-		if maxOff := max(0, len(sv.rows)-itemsCap); sv.scrollOff > maxOff {
-			sv.scrollOff = maxOff
-		}
+		sv.scrollRows(itemsCap)
 
 		for i := 0; i < itemsCap; i++ {
 			idx := sv.scrollOff + i
@@ -3285,6 +3308,17 @@ func (sv *SettingsView) renderPane(screen tcell.Screen, x, y, w, h int) {
 		return
 	}
 	sv.renderRowDetail(screen, ix, iy+row0, iw, detailH, row)
+}
+
+// scrollRows keeps the selected row visible in a viewport of size rows.
+func (sv *SettingsView) scrollRows(size int) {
+	if sv.cursor < sv.scrollOff {
+		sv.scrollOff = sv.cursor
+	}
+	if sv.cursor >= sv.scrollOff+size {
+		sv.scrollOff = sv.cursor - size + 1
+	}
+	sv.scrollOff = min(sv.scrollOff, max(0, len(sv.rows)-size))
 }
 
 // renderRowDetail dispatches to the per-row detail renderer.
