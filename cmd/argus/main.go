@@ -111,6 +111,8 @@ func main() {
 		case "artifact":
 			runArtifactCommand(os.Args[2:])
 			return
+		case "start":
+			os.Exit(startCommand(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 

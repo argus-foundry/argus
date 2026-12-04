@@ -561,6 +561,15 @@ The DB stores **only** the project→profile *name* – never a profile body, an
 
 Resolution reads `~/.argus/profiles/` and the worktree's `.argus/profiles/`, so it runs **daemon-side at spawn** – outside the sandbox, where global `~/.argus` reads would `EPERM`. The agent itself only ever reads the exported env vars (or its own in-repo `.argus/profiles/`).
 
+### Launch a task from the shell
+
+```sh
+argus start 'add kitlangton/tap/scrawl cask to Brewfile'
+argus start -p dotfiles 'add kitlangton/tap/scrawl cask to Brewfile'
+```
+
+`argus start` uses the running local daemon and prints the task ID and project once the agent starts. It neither opens the TUI nor waits for the agent's answer. Run it inside a configured checkout or Argus worktree to infer the project, or pass `-p` / `--project` with an exact project name to override inference. If no project can be inferred, the command asks for `-p` rather than guessing. If the daemon connection drops during launch, check the task list before retrying.
+
 ### Daemon & session-supervisor
 
 Argus splits agent supervision across **two** background processes:
