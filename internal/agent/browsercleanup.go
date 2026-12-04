@@ -20,5 +20,10 @@ var cleanupSessionBrowsers = func(worktree string) {
 }
 
 func stopBrowsersFor(worktree string) {
-	stopCapturedBrowsers(captureBrowsers(worktree, filepath.Join(db.DataDir(), "worktrees")), browserproc.Options{})
+	captured := captureBrowsers(worktree, filepath.Join(db.DataDir(), "worktrees"))
+	captured, requested := requestWorktreeBrowserClose(worktree, captured)
+	if requested {
+		browserCloseGrace()
+	}
+	stopCapturedBrowsers(captured, browserproc.Options{})
 }

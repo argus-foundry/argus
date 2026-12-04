@@ -122,6 +122,7 @@ func TestBrowserReaperChangedIdentityResetsGrace(t *testing.T) {
 		change func(*browserproc.Process)
 	}{
 		{"PID", func(p *browserproc.Process) { p.PID = 21 }},
+		{"start identity", func(p *browserproc.Process) { p.Started++ }},
 		{"command", func(p *browserproc.Process) { p.Command += " --new-profile" }},
 		{"cwd", func(p *browserproc.Process) { p.CWD += "/nested" }},
 		{"PGID", func(p *browserproc.Process) { p.PGID = 21 }},

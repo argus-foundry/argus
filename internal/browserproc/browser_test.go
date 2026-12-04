@@ -89,7 +89,9 @@ func TestStopRechecksBeforeEscalating(t *testing.T) {
 func fakeInspection(t *testing.T) (*map[int]Process, *[]string) {
 	t.Helper()
 	old := output
-	t.Cleanup(func() { output = old })
+	oldStart := processStarted
+	t.Cleanup(func() { output = old; processStarted = oldStart })
+	processStarted = func(int) (int64, error) { return 1000, nil }
 	procs := map[int]Process{
 		20: {PID: 20, PPID: 1, PGID: 20, Command: chrome + chromeArgs, CWD: testWT},
 		21: {PID: 21, PPID: 20, PGID: 20, Command: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper --type=renderer", CWD: testWT},

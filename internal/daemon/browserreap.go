@@ -119,7 +119,7 @@ func (r *browserReaper) tick() {
 }
 
 func browserGraceKey(p browserproc.Process) string {
-	return fmt.Sprintf("%d:%d:%t:%q:%q:%q", p.PID, p.PGID, p.Root, p.Command, p.CWD, p.Worktree)
+	return fmt.Sprintf("%d:%d:%d:%t:%q:%q:%q", p.PID, p.PGID, p.Started, p.Root, p.Command, p.CWD, p.Worktree)
 }
 
 func (d *Daemon) runBrowserReaper() {

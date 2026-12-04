@@ -73,6 +73,7 @@ type Session struct {
 	colorReplies  chan []byte
 	colorAnswered [2]bool              // OSC 10/11; guarded by mu
 	autoFallback  residentAutoFallback // sole owner: readLoop
+	browsers      *sessionBrowserOwner // generation ownership survives daemon reloads
 }
 
 // SessionsDir returns the directory where session logs are stored.
@@ -99,6 +100,7 @@ func ArtifactsDir(taskID string) string {
 // StartSession allocates a PTY with the given initial size, starts the command,
 // and begins reading output into a ring buffer.
 func StartSession(taskID string, cmd *exec.Cmd, rows, cols uint16) (*Session, error) {
+	browsers := newSessionBrowserOwner(taskID, cmd)
 	size := &pty.Winsize{Rows: rows, Cols: cols}
 	if rows == 0 || cols == 0 {
 		size = &pty.Winsize{Rows: DefaultTermRows, Cols: DefaultTermCols}
@@ -144,6 +146,7 @@ func StartSession(taskID string, cmd *exec.Cmd, rows, cols uint16) (*Session, er
 		logFile:       logFile,
 		colorReplies:  make(chan []byte, 8),
 		autoFallback:  residentAutoFallback{enabled: slices.Contains(cmd.Env, ResidentEnvMarker+"=1"), started: time.Now()},
+		browsers:      browsers,
 	}
 	go s.forwardColorReplies()
 
@@ -258,6 +261,7 @@ func (s *Session) readLoop() {
 // unblocks this goroutine; without that defer, Done() would deadlock.
 func (s *Session) waitLoop() {
 	s.err = s.Cmd.Wait()
+	s.closeBrowsersOnExit()
 	close(s.processExited)
 	select {
 	case <-s.readDone:
@@ -608,7 +612,15 @@ func (s *Session) StopScoped(scope StopScope) error {
 }
 
 func (s *Session) stopScoped(scope StopScope, cleanWorktreeBrowsers bool) error {
-	if scope == StopTree && cleanWorktreeBrowsers && s.Cmd != nil {
+	if s.browsers != nil {
+		if scope == StopTree {
+			s.browsers.close("full_stop")
+		} else {
+			// Rerender/recycle can preserve an MCP owner outside the agent PID.
+			// EOF handling in that owner still closes genuinely ended transports.
+			s.browsers.preserve.Store(true)
+		}
+	} else if scope == StopTree && cleanWorktreeBrowsers && s.Cmd != nil {
 		cleanupSessionBrowsers(s.WorkDir())
 	}
 	if !s.Alive() || s.Cmd.Process == nil {
