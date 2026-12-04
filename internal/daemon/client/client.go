@@ -1260,6 +1260,17 @@ func (c *Client) AccountUsage() (map[string]usagebudget.Reading, error) {
 	return usage, err
 }
 
+// ProviderUsage reads cached display windows and retries once after a daemon bounce.
+func (c *Client) ProviderUsage() (model.ProviderUsage, error) {
+	return resilient(c, func(conn *Client) (model.ProviderUsage, error) {
+		var out model.ProviderUsage
+		if err := conn.call("Daemon.ProviderUsage", &daemon.Empty{}, &out); err != nil {
+			return model.ProviderUsage{}, err
+		}
+		return out, nil
+	})
+}
+
 // RoutingUsage reads the daemon's tier-routing readings (Claude per account
 // plus Codex).
 func (c *Client) RoutingUsage() (backendtier.Usage, error) {

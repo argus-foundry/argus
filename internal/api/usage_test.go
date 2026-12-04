@@ -5,32 +5,32 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
-	"time"
 
-	"github.com/argus-foundry/argus/internal/backendtier"
 	"github.com/argus-foundry/argus/internal/claudeaccount"
+	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
-	"github.com/argus-foundry/argus/internal/usagebudget"
 )
 
 func TestHandleUsageReturnsCachedWindowsWithoutAuthLookups(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second) // readings expire against the wall clock, so a fixed date rots
-	oldCodex, oldClaude := codexUsageSnapshot, claudeUsageSnapshot
-	codexUsageSnapshot = func() (backendtier.Reading, bool) {
-		return backendtier.Reading{Percentage: 0, LastProbedAt: now}, true // depleted hold may have no reset
+	zero := 0.0
+	snapshot := model.ProviderUsage{
+		Claude: []model.ClaudeUsageAccount{
+			{Name: "default", Label: "default"},
+			{Name: "work", Label: "Work", Usage: &model.ClaudeUsageWindows{FiveHourPct: &zero}},
+		},
+		Codex: &model.CodexUsageWindow{WeeklyPct: 100},
 	}
-	claudeUsageSnapshot = func(account string, _ time.Time) (usagebudget.Reading, bool) {
-		if account != "work" {
-			return usagebudget.Reading{}, false
-		}
-		return usagebudget.Reading{
-			FiveHour:     &usagebudget.Window{Percentage: 0, ResetAt: now.Add(time.Hour), LastProbedAt: now},
-			SevenDay:     &usagebudget.Window{Percentage: 66, ResetAt: now.Add(48 * time.Hour), LastProbedAt: now},
-			LastProbedAt: now,
-		}, true
+	old := cachedProviderUsage
+	reads := 0
+	cachedProviderUsage = func(cfg config.Config) model.ProviderUsage {
+		testutil.True(t, slices.Contains(cfg.AccountNamesFor("claude"), "work"))
+		reads++
+		return snapshot
 	}
-	t.Cleanup(func() { codexUsageSnapshot, claudeUsageSnapshot = oldCodex, oldClaude })
+	t.Cleanup(func() { cachedProviderUsage = old })
 
 	claudeLookups, codexLookups := 0, 0
 	stubAuth(t, func(context.Context, string) (claudeaccount.Status, error) {
@@ -47,47 +47,36 @@ func TestHandleUsageReturnsCachedWindowsWithoutAuthLookups(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/usage", nil))
 	testutil.Equal(t, w.Code, http.StatusUnauthorized)
+	testutil.Equal(t, reads, 0)
 
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, authedReq("GET", "/api/usage", ""))
 	testutil.Equal(t, w.Code, http.StatusOK)
-	var got providerUsageJSON
+	testutil.Contains(t, w.Body.String(), `"five_hour_pct":0`)
+	testutil.Contains(t, w.Body.String(), `"weekly_pct":100`)
+	var got model.ProviderUsage
 	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	testutil.Equal(t, got.Codex.WeeklyPct, 0.0)
-	testutil.Equal(t, got.Codex.WeeklyResetsAt, "")
-	var work *claudeUsageAccountJSON
-	for i := range got.Claude {
-		if got.Claude[i].Name == "work" {
-			work = &got.Claude[i]
-		}
-	}
-	testutil.True(t, work != nil && work.Usage != nil)
-	testutil.Equal(t, *work.Usage.FiveHourPct, 0.0)
-	testutil.Equal(t, *work.Usage.WeeklyPct, 66.0)
+	testutil.DeepEqual(t, got, snapshot)
+	testutil.Equal(t, reads, 1)
 	testutil.Equal(t, claudeLookups, 0)
 	testutil.Equal(t, codexLookups, 0)
 }
 
 func TestHandleUsageRepresentsMissingSnapshots(t *testing.T) {
-	oldCodex, oldClaude := codexUsageSnapshot, claudeUsageSnapshot
-	codexUsageSnapshot = func() (backendtier.Reading, bool) { return backendtier.Reading{}, false }
-	claudeUsageSnapshot = func(string, time.Time) (usagebudget.Reading, bool) {
-		return usagebudget.Reading{}, false
+	old := cachedProviderUsage
+	cachedProviderUsage = func(config.Config) model.ProviderUsage {
+		return model.ProviderUsage{Claude: []model.ClaudeUsageAccount{{Name: "default", Label: "default"}}}
 	}
-	t.Cleanup(func() { codexUsageSnapshot, claudeUsageSnapshot = oldCodex, oldClaude })
+	t.Cleanup(func() { cachedProviderUsage = old })
 
 	srv, _ := accountsServer(t, twoAccountsTOML)
 	w := httptest.NewRecorder()
 	srv.routes().ServeHTTP(w, authedReq("GET", "/api/usage", ""))
 	testutil.Equal(t, w.Code, http.StatusOK)
-	var got struct {
-		Claude []claudeUsageAccountJSON `json:"claude"`
-		Codex  *codexUsageJSON          `json:"codex"`
-	}
+	var got model.ProviderUsage
+	testutil.Contains(t, w.Body.String(), `"codex":null`)
 	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
 	testutil.Nil(t, got.Codex)
-	testutil.True(t, len(got.Claude) > 0)
-	for _, account := range got.Claude {
-		testutil.Nil(t, account.Usage)
-	}
+	testutil.Equal(t, len(got.Claude), 1)
+	testutil.Nil(t, got.Claude[0].Usage)
 }

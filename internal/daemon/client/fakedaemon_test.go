@@ -40,10 +40,11 @@ type fakeDaemon struct {
 
 	usage          map[string]usagebudget.Reading // AccountUsage reply
 	usageMissing   bool                           // simulate an older daemon
-	routing        backendtier.Usage              // RoutingUsage reply
-	freshCalls     int                            // RoutingUsageFresh invocations
-	routingCalls   int                            // RoutingUsage invocations
-	accepts        int                            // connections accepted
+	providerUsage  model.ProviderUsage
+	routing        backendtier.Usage // RoutingUsage reply
+	freshCalls     int               // RoutingUsageFresh invocations
+	routingCalls   int               // RoutingUsage invocations
+	accepts        int               // connections accepted
 	resident       daemon.ResidentStateResp
 	residentViewed bool
 	residentSent   daemon.ResidentSendReq
@@ -108,6 +109,16 @@ func (s *FakeRPCService) AccountUsage(_ *daemon.Empty, resp *map[string]usagebud
 		return errors.New("rpc: can't find method Daemon.AccountUsage")
 	}
 	*resp = s.fd.usage
+	return nil
+}
+
+func (s *FakeRPCService) ProviderUsage(_ *daemon.Empty, resp *model.ProviderUsage) error {
+	s.fd.mu.Lock()
+	defer s.fd.mu.Unlock()
+	if s.fd.usageMissing {
+		return errors.New("rpc: can't find method Daemon.ProviderUsage")
+	}
+	*resp = s.fd.providerUsage
 	return nil
 }
 

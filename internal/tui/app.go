@@ -307,6 +307,7 @@ type App struct {
 	// in-process-runner fallback) leaves the status bar permanently showing
 	// unknown, which is the correct degradation (no daemon-local cache to ask).
 	lastUsageCheck time.Time
+	usageLimits    usageLimitRefresh // UI-thread owned
 
 	// Session-supervisor restart caution gate. Reused by two callers: the
 	// Settings → System row and the startup skew modal's "Restart supervisor"
@@ -898,6 +899,7 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 	app.settings.OnDeleteSchedule = func(id string) { app.deleteSchedule(id) }
 	app.settings.OnRunSchedule = func(id string) { app.runScheduleNow(id) }
 	app.settings.OnBranchChange = func() { app.forceRedraw("settings branch changed") }
+	app.settings.onCategoryChange = app.refreshUsageLimits
 	app.settings.OnHeraToggle = func(enabled bool) {
 		// The second tab is always the native Hera view now, so the toggle no
 		// longer relabels or re-routes it; it only flips cfg.Hera.Enabled, which
@@ -1945,6 +1947,7 @@ func (a *App) onTick() {
 		a.refreshResidentTab()
 		a.pollResidentState()
 		a.pollResidentUnread()
+		a.refreshUsageLimits()
 		a.reconcileTasksRail()
 
 		// Refresh task list side panels.
@@ -5736,6 +5739,7 @@ func (a *App) switchTab(t widget.Tab) {
 	a.agentCrossReturn = nil // any other navigation forgets the agent-view hop
 	a.residentReturn = nil
 	a.header.SetTab(t)
+	a.refreshUsageLimits()
 	a.statusbar.SetTab(t)
 	a.persistLastTab(t)
 	a.syncResidentBox()
