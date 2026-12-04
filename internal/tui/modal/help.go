@@ -78,7 +78,8 @@ var helpLayout = []helpGroup{
 		{"ctrl+q / Esc", "back (diff → workspace → list)"},
 	}},
 	{title: "Workspace", ctx: keymap.CtxFilePnl, extra: []HelpBinding{
-		{"Enter", "open diff, toggle folder, or open artifact"},
+		{"Enter", "keep filter, or open diff / artifact / folder"},
+		{"Esc", "clear file filter"},
 	}},
 	{title: "Diff View", ctx: keymap.CtxDiff, extra: []HelpBinding{
 		{"q", "exit diff"},

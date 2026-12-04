@@ -377,7 +377,7 @@ func TestApp_FetchGitStatus(t *testing.T) {
 	// gitutil.FetchGitStatus on a non-repo dir returns whatever — function still needs to QueueUpdateDraw.
 	done := make(chan struct{})
 	go func() {
-		app.fetchGitStatus("nonexistent-task", dir, "")
+		app.fetchGitStatus(nil, "nonexistent-task", dir, "")
 		close(done)
 	}()
 	select {
@@ -414,12 +414,10 @@ func TestApp_FetchDirChildren(t *testing.T) {
 	_, stop := wireApp(t, app)
 	t.Cleanup(stop)
 
-	app.worktreeDir = t.TempDir()
-	app.agentState.Reset("t1", "n")
-
+	dir := t.TempDir()
 	done := make(chan struct{})
 	go func() {
-		app.fetchDirChildren("any/path")
+		app.fetchDirChildren(nil, "t1", dir, "any/path")
 		close(done)
 	}()
 	select {

@@ -109,6 +109,8 @@ func (a *App) previewRailTask(task *model.Task) {
 		a.agentPane.ResetVT()
 		a.agentPane.ExitDiffMode()
 		a.tasksRailPage.Bound = false
+		a.filePanel.Clear()
+		a.workspaceGit = nil
 		a.worktreeDir = ""
 		uxlog.Log("[tasks-rail] selection cleared")
 		return

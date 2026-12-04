@@ -92,6 +92,7 @@ const (
 	ActAgentScrollEnd  Action = "agent.scroll_end"
 
 	// File panel
+	ActFileFilter   Action = "filepanel.filter"
 	ActFileDown     Action = "filepanel.nav_down"
 	ActFileUp       Action = "filepanel.nav_up"
 	ActFileFinder   Action = "filepanel.finder"
@@ -236,7 +237,7 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActAgentScrollEnd: "shift+end",
 	},
 	CtxFilePnl: {
-		ActFileDown: "j", ActFileUp: "k", ActFileFinder: "f",
+		ActFileFilter: "/", ActFileDown: "j", ActFileUp: "k", ActFileFinder: "f",
 		ActFileOpen: "o", ActFileEditor: "e", ActFileTerminal: "t",
 	},
 	CtxDiff: {
@@ -295,7 +296,7 @@ var actionLabels = map[Action]string{
 	ActAgentScrollUp: "scroll up", ActAgentScrollDown: "scroll down",
 	ActAgentScrollPgUp: "scroll page up", ActAgentScrollPgDn: "scroll page down", ActAgentScrollEnd: "scroll to bottom",
 
-	ActFileDown: "navigate down", ActFileUp: "navigate up", ActFileFinder: "reveal in Finder",
+	ActFileFilter: "filter changed files", ActFileDown: "navigate down", ActFileUp: "navigate up", ActFileFinder: "reveal in Finder",
 	ActFileOpen: "open file", ActFileEditor: "open in editor", ActFileTerminal: "open terminal",
 
 	ActDiffSplit: "toggle split/unified", ActDiffScrollDown: "scroll down", ActDiffScrollUp: "scroll up",
@@ -399,7 +400,7 @@ var contextOrder = map[Context][]Action{
 	CtxAgent: {ActAgentLinks, ActAgentArtifacts, ActAgentSession, ActAgentOpenPR, ActAgentZoom, ActAgentCopy, ActAgentRerender,
 		ActAgentPaneLeft, ActAgentPaneRight, ActAgentTaskPrev, ActAgentTaskNext,
 		ActAgentScrollUp, ActAgentScrollDown, ActAgentScrollPgUp, ActAgentScrollPgDn, ActAgentScrollEnd},
-	CtxFilePnl: {ActFileDown, ActFileUp, ActFileFinder, ActFileOpen, ActFileEditor, ActFileTerminal},
+	CtxFilePnl: {ActFileFilter, ActFileDown, ActFileUp, ActFileFinder, ActFileOpen, ActFileEditor, ActFileTerminal},
 	CtxDiff: {ActDiffSplit, ActDiffScrollDown, ActDiffScrollUp,
 		ActDiffFinder, ActDiffOpen, ActDiffEditor, ActDiffTerminal},
 	CtxSettings: {ActSettingsDown, ActSettingsUp, ActSettingsNew, ActSettingsEdit, ActSettingsDelete,
