@@ -462,6 +462,7 @@ func TestEnsureSandboxGrantDirsIn(t *testing.T) {
 }
 
 func TestBuildCmd_PrecreatesGrantDirsOnlyForOptedInFamilies(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	var got []string
 	old := ensureSandboxGrantDirsFn
 	ensureSandboxGrantDirsFn = func(f *Family, sb config.SandboxConfig) {
@@ -472,7 +473,7 @@ func TestBuildCmd_PrecreatesGrantDirsOnlyForOptedInFamilies(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Sandbox.Enabled = true
 	for _, backend := range []string{"antigravity", "cursor", "claude", "codex", "pi", "opencode", "omp"} {
-		task := &model.Task{Backend: backend, Prompt: "p", Worktree: t.TempDir()}
+		task := &model.Task{ID: "grant-fixture", Backend: backend, Prompt: "p", Worktree: t.TempDir()}
 		_, _, err := BuildCmd(task, cfg, false)
 		testutil.NoError(t, err)
 	}

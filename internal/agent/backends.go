@@ -201,6 +201,12 @@ type Family struct {
 	// MCPFlag returns the per-launch flag wiring Argus's MCP server, or nil
 	// when the CLI only reads MCP servers from global config (see InjectGlobal).
 	MCPFlag func(url string) string
+	// BrowserMCP resolves and overrides local browser launchers for this family.
+	// Nil means the family does not participate in managed browser delivery.
+	BrowserHome        func(*model.Task, config.Config) (string, error)
+	BrowserDiscover    func(configDir, home, worktree string) (browserMCPPlan, error)
+	BrowserFlag        func(browserMCPPlan, string, string) string
+	BrowserConfigFlags []string
 	// MCPConfigFile renders a file-deliverable MCP config whose argus server
 	// sends headers on every request, and MCPConfigFileFlag loads such a file.
 	// Nil means the family cannot; the resident then refuses to launch with
@@ -307,6 +313,7 @@ func claudeMCPConfigFileFlag(path string) string {
 // for the user-level pieces a restricted setting-sources drops.
 type ResidentPolicy struct {
 	Allow, Ask, Deny []string
+	BrowserDenied    []string
 	// HookCommand is the inline Stop hook (`<argus> coord-hook`) that replaces
 	// the user-level hook the restricted setting sources drop. Empty omits it.
 	HookCommand         string
@@ -340,6 +347,13 @@ func claudePermissionRulesFlag(p ResidentPolicy) string {
 		perms["deny"] = p.Deny
 	}
 	settings := map[string]any{"permissions": perms}
+	if len(p.BrowserDenied) > 0 {
+		denied := make([]map[string]string, 0, len(p.BrowserDenied))
+		for _, name := range p.BrowserDenied {
+			denied = append(denied, map[string]string{"serverName": name})
+		}
+		settings["deniedMcpServers"] = denied
+	}
 	if p.HookCommand != "" {
 		settings["hooks"] = map[string]any{"Stop": []any{
 			map[string]any{"hooks": []any{map[string]any{"type": "command", "command": p.HookCommand}}},
@@ -757,6 +771,10 @@ var families = []*Family{
 		SkillDelivery:        SkillsAddDir,
 		RoutingDelivery:      RoutingSystemPromptFile,
 		MCPFlag:              claudeMCPFlag,
+		BrowserHome:          browserClaudeHome,
+		BrowserDiscover:      discoverClaudeBrowsers,
+		BrowserFlag:          claudeBrowserFlag,
+		BrowserConfigFlags:   []string{"--mcp-config", "--strict-mcp-config", "--settings", "--setting-sources", "--plugin-dir"},
 		MCPConfigFile:        claudeMCPConfig,
 		MCPConfigFileFlag:    claudeMCPConfigFileFlag,
 		PermissionFlags:      config.PermissionModeFlags,
@@ -805,10 +823,14 @@ var families = []*Family{
 		ChecklistReader: readCodexChecklist,
 		// Keep this list synced with the Codex CLI's own `/model` picker and
 		// the seed diligence profiles' archetype.*.models.codex entries.
-		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra"},
-		ModelDelivery: ModelFlag,
-		SkillDelivery: SkillsCodexHome,
-		MCPFlag:       codexMCPFlag,
+		KnownModels:        []string{"gpt-6.2-sol", "gpt-6.2-astra"},
+		ModelDelivery:      ModelFlag,
+		SkillDelivery:      SkillsCodexHome,
+		MCPFlag:            codexMCPFlag,
+		BrowserHome:        browserCodexHome,
+		BrowserDiscover:    func(dir, _, worktree string) (browserMCPPlan, error) { return discoverCodexBrowsers(dir, worktree) },
+		BrowserFlag:        codexBrowserFlag,
+		BrowserConfigFlags: []string{"--config", "-c", "--profile", "-p"},
 		SandboxGrants: []SandboxGrant{
 			{HomeRel: "/.codex", Comment: "Codex auth, session DB (state_5.sqlite), history, sessions."},
 			{HomeRel: "/.local/share/argus/codex-home", Comment: "Argus-only CODEX_HOME overlay carrying builtin skills."},

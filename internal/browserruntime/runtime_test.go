@@ -11,9 +11,9 @@ import (
 
 func TestPolicyGeneration(t *testing.T) {
 	root := t.TempDir()
-	a, path, err := CreatePolicy(root, "task-1", 300, true)
+	a, path, err := CreatePolicy(root, "task-1", root, 300, true)
 	testutil.NoError(t, err)
-	b, second, err := CreatePolicy(root, "task-1", 60, false)
+	b, second, err := CreatePolicy(root, "task-1", root, 60, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, a.Generation == b.Generation, false)
 	testutil.Equal(t, path == second, false)
@@ -27,7 +27,7 @@ func TestPolicyGeneration(t *testing.T) {
 	testutil.Equal(t, info.Mode().Perm(), os.FileMode(0o600))
 	for _, id := range []string{"", "../escape", "/absolute", "a/b"} {
 		t.Run(id, func(t *testing.T) {
-			_, _, err := CreatePolicy(root, id, 300, true)
+			_, _, err := CreatePolicy(root, id, root, 300, true)
 			testutil.Error(t, err)
 		})
 	}
@@ -35,7 +35,7 @@ func TestPolicyGeneration(t *testing.T) {
 
 func TestInvalidPolicy(t *testing.T) {
 	root := t.TempDir()
-	p, path, err := CreatePolicy(root, "task", 300, true)
+	p, path, err := CreatePolicy(root, "task", root, 300, true)
 	testutil.NoError(t, err)
 	for _, tc := range []struct {
 		name  string
@@ -57,15 +57,15 @@ func TestInvalidPolicy(t *testing.T) {
 func TestMaterializeRefusesModifiedOrSymlinkAssets(t *testing.T) {
 	assets := fstest.MapFS{"cli.mjs": &fstest.MapFile{Data: []byte("export {};\n")}}
 	root := t.TempDir()
-	testutil.NoError(t, materialize(root, assets))
-	testutil.NoError(t, materialize(root, assets))
+	testutil.NoError(t, materialize(root, root, assets))
+	testutil.NoError(t, materialize(root, root, assets))
 	testutil.NoError(t, os.WriteFile(filepath.Join(root, "cli.mjs"), []byte("changed"), 0o600))
-	testutil.Error(t, materialize(root, assets))
+	testutil.Error(t, materialize(root, root, assets))
 	testutil.NoError(t, os.Remove(filepath.Join(root, "cli.mjs")))
 	target := filepath.Join(t.TempDir(), "other")
 	testutil.NoError(t, os.WriteFile(target, []byte("keep"), 0o600))
 	testutil.NoError(t, os.Symlink(target, filepath.Join(root, "cli.mjs")))
-	testutil.Error(t, materialize(root, assets))
+	testutil.Error(t, materialize(root, root, assets))
 	b, err := os.ReadFile(target)
 	testutil.NoError(t, err)
 	testutil.Equal(t, string(b), "keep")
