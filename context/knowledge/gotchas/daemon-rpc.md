@@ -1,5 +1,7 @@
 ## Daemon & RPC
 
+- **Never retry the CLI task-launch RPC on transport failure.** Closing or timing out the CLI connection does not cancel daemon-side worktree creation or session start; check the task list before resubmitting. Project inference must use canonical, directory-bounded checkout and recorded worktree roots from the daemon, since managed worktrees usually live outside the original checkout.
+
 - **Hold the task session lock through both the runner call and its database write.** The daemon and native TUI share this lock across processes so an old PTY's stop cannot overwrite a replacement's status. Keep the lock files in place to preserve inode identity, and capture the stop generation when queuing a deferred TUI restart so a confirmed stop can cancel it.
 
 - **Supervisor exit records, stream cursors, and scoped terminal changes follow the process PID.** The daemon checks the supervisor under the task session lock before persisting a relayed exit. A retiring stream removes only its own handle and writers, and a replacement starts with a fresh process cursor.
