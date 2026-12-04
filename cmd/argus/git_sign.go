@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/argus-foundry/argus/internal/daemon"
 	"github.com/argus-foundry/argus/internal/gitsign"
 )
 
@@ -47,8 +49,39 @@ type gitSignEnv struct {
 	taskID   string
 	// configError is the rejected config.toml load error the session was
 	// launched with (gitsign.ConfigErrorEnv); when set, every -Y sign fails.
-	configError string
+	configError    string
+	publicKeyError string
+	reportFailure  func(gitsign.FailureStep, gitsign.FailureReason)
 }
+
+type gitSignFailure struct {
+	step gitsign.FailureStep
+	err  error
+}
+
+func (f gitSignFailure) Error() string { return string(f.step) + ": " + f.err.Error() }
+func (f gitSignFailure) Unwrap() error { return f.err }
+
+func (f gitSignFailure) reason() gitsign.FailureReason {
+	switch {
+	case errors.Is(f.err, os.ErrNotExist):
+		return gitsign.ReasonMissing
+	case errors.Is(f.err, os.ErrPermission):
+		return gitsign.ReasonPermission
+	case f.step == gitsign.FailureTimeout || isGitSignTimeout(f.err):
+		return gitsign.ReasonTimedOut
+	case errors.Is(f.err, gitsign.ErrBadSignature):
+		return gitsign.ReasonUnverified
+	case f.step == gitsign.FailurePublicKey:
+		return gitsign.ReasonNoKey
+	case f.step == gitsign.FailureArgs || f.step == gitsign.FailureRequest || f.step == gitsign.FailureResponse:
+		return gitsign.ReasonInvalid
+	default:
+		return gitsign.ReasonIO
+	}
+}
+
+var errGitSignCredential = errors.New("cannot load daemon API master token")
 
 // realGitSignEnv discovers the daemon like `argus artifact`: REST port over
 // the Unix socket, master token from ~/.argus.
@@ -72,21 +105,47 @@ func realGitSignEnv() gitSignEnv {
 			}
 			token, err := discoverAPIToken()
 			if err != nil {
-				return "", "", err
+				return "", "", fmt.Errorf("%w: %w", errGitSignCredential, err)
+			}
+			if token == "" {
+				return "", "", fmt.Errorf("%w: token file is empty", errGitSignCredential)
 			}
 			return coordHookBaseURL(port), token, nil
 		},
 		// Must outlast the daemon's worst-case first key resolve: two `op
 		// read`s (15s each) plus the Keychain bootstrap (5s).
-		http:      &http.Client{Timeout: 60 * time.Second},
+		http: &http.Client{
+			Timeout:       60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		sshKeygen: runSSHKeygen,
 		retryFor:  30 * time.Second,
 		sleep:     time.Sleep,
 		taskID:    os.Getenv("ARGUS_TASK_ID"),
 		// Set by BuildCmd when config.toml was rejected at launch
 		// (fail-closed-signing-on-bad-config).
-		configError: os.Getenv(gitsign.ConfigErrorEnv),
+		configError:    os.Getenv(gitsign.ConfigErrorEnv),
+		publicKeyError: os.Getenv(gitsign.PublicKeyErrorEnv),
+		reportFailure:  reportGitSignFailure,
 	}
+}
+
+func reportGitSignFailure(step gitsign.FailureStep, reason gitsign.FailureReason) {
+	// Test overrides are self-contained and must never talk to the live daemon.
+	if os.Getenv("ARGUS_GIT_SIGN_URL") != "" && os.Getenv("ARGUS_GIT_SIGN_TOKEN") != "" {
+		return
+	}
+	token, err := discoverAPIToken()
+	if err != nil || token == "" {
+		return
+	}
+	client, err := coordHookDialDeadline(time.Now().Add(250 * time.Millisecond))
+	if err != nil {
+		return
+	}
+	defer client.Close() //nolint:errcheck // best-effort diagnostic
+	req := daemon.GitSignFailureReq{Token: token, TaskID: os.Getenv("ARGUS_TASK_ID"), Step: step, Reason: reason}
+	_ = client.Call("Daemon.ReportGitSignFailure", &req, &daemon.Empty{})
 }
 
 // runSSHKeygen execs the system ssh-keygen with args, passing stdio through,
@@ -121,6 +180,10 @@ func gitSignCommand(args []string, env gitSignEnv, stdout, stderr io.Writer) int
 	}
 	if err := gitSign(args[2:], env); err != nil {
 		fprintf(stderr, "argus: agent commit signing failed: %v — %s\n", err, gitSignBlocker)
+		var failure gitSignFailure
+		if env.reportFailure != nil && errors.As(err, &failure) {
+			env.reportFailure(failure.step, failure.reason())
+		}
 		return 1
 	}
 	return 0
@@ -144,7 +207,7 @@ func gitSign(args []string, env gitSignEnv) error {
 		switch a {
 		case "-n", "-f", "-O":
 			if len(args) == 0 {
-				return fmt.Errorf("%s requires a value", a)
+				return gitSignFailure{gitsign.FailureArgs, fmt.Errorf("%s requires a value", a)}
 			}
 			v := args[0]
 			args = args[1:]
@@ -159,47 +222,54 @@ func gitSign(args []string, env gitSignEnv) error {
 			// "key is in an agent": irrelevant, the daemon holds the key.
 		default:
 			if strings.HasPrefix(a, "-") && a != "-" {
-				return fmt.Errorf("unsupported ssh-keygen sign option %s", a)
+				return gitSignFailure{gitsign.FailureArgs, errors.New("unsupported ssh-keygen sign option")}
 			}
 			files = append(files, a)
 		}
 	}
 	if len(files) != 1 {
-		return fmt.Errorf("-Y sign takes exactly one data file, got %d", len(files))
+		return gitSignFailure{gitsign.FailureArgs, fmt.Errorf("-Y sign takes exactly one data file, got %d", len(files))}
 	}
 	if keyPath == "" {
-		return errors.New("no -f public key file")
+		return gitSignFailure{gitsign.FailureArgs, errors.New("no -f public key file")}
 	}
 	// The session's configured key: git writes user.signingkey's key:: value
 	// to this file. Every signature is checked against it before use.
 	pubBytes, err := os.ReadFile(keyPath)
 	if err != nil {
-		return fmt.Errorf("read public key file: %w", err)
+		return gitSignFailure{gitsign.FailurePublicKey, fmt.Errorf("read public key file: %w", err)}
 	}
 	if len(bytes.TrimSpace(pubBytes)) == 0 {
 		// BuildCmd still routes signing here when the public key failed to
 		// resolve at launch (user.signingkey=key:: with nothing after it),
 		// so git hands over an empty key file. No daemon call can fix that.
-		return errors.New(`the agent signing public key (git.agent_signing_key "/public key") did not resolve when this session launched; run ` + "`argus doctor`" + `, fix the key, then restart or recycle this session`)
+		cause := env.publicKeyError
+		if cause == "" {
+			cause = "no launch-time cause was recorded"
+		}
+		return gitSignFailure{gitsign.FailurePublicKey, fmt.Errorf("the agent signing public key did not resolve when this session launched (%s); run argus doctor, fix the key, then restart or recycle this session", cause)}
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey(pubBytes)
 	if err != nil {
-		return errors.New("the -f file is not an SSH public key")
+		return gitSignFailure{gitsign.FailurePublicKey, errors.New("the -f file is not an SSH public key")}
 	}
 	dataPath := files[0]
 	data, err := os.ReadFile(dataPath)
 	if err != nil {
-		return fmt.Errorf("read data file: %w", err)
+		return gitSignFailure{gitsign.FailureRead, err}
 	}
 	sig, err := requestGitSignature(env, namespace, data)
 	if err != nil {
 		return err
 	}
 	if err := gitsign.Verify(pub, gitsign.Namespace, data, sig); err != nil {
-		return fmt.Errorf("signature was not made by the session's configured key (the key was likely rotated — restart the daemon, then restart or recycle this session): %w", err)
+		if errors.Is(err, gitsign.ErrSignatureKey) {
+			return gitSignFailure{gitsign.FailureMismatch, fmt.Errorf("signature was not made by the session's configured key; for a rotation, use a new key reference or restart the signing owner (Session Supervisor by default), then restart or recycle this session: %w", err)}
+		}
+		return gitSignFailure{gitsign.FailureVerify, err}
 	}
 	if err := os.WriteFile(dataPath+".sig", sig, 0o644); err != nil { //nolint:gosec // a public signature, same mode as ssh-keygen
-		return fmt.Errorf("write signature: %w", err)
+		return gitSignFailure{gitsign.FailureWrite, err}
 	}
 	return nil
 }
@@ -216,7 +286,7 @@ func requestGitSignature(env gitSignEnv, namespace string, data []byte) ([]byte,
 		"task_id":   env.taskID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+		return nil, gitSignFailure{gitsign.FailureRequest, fmt.Errorf("encode request: %w", err)}
 	}
 	var slept time.Duration
 	for {
@@ -241,15 +311,17 @@ func requestGitSignature(env gitSignEnv, namespace string, data []byte) ([]byte,
 func postGitSign(env gitSignEnv, body []byte) (sig []byte, retryable bool, err error) {
 	baseURL, token, err := env.daemon()
 	if err != nil {
+		if errors.Is(err, errGitSignCredential) {
+			return nil, false, gitSignFailure{gitsign.FailureAuthSetup, err}
+		}
 		// Waiting cannot fix a disabled REST API, and a daemon that took the
 		// discovery call but never answered is wedged, not bouncing.
-		var ne net.Error
-		retry := !errors.Is(err, errAPIDisabled) && (!errors.As(err, &ne) || !ne.Timeout())
-		return nil, retry, fmt.Errorf("cannot reach the Argus daemon: %w", err)
+		retry := !errors.Is(err, errAPIDisabled) && !isGitSignTimeout(err)
+		return nil, retry, gitSignFailure{gitsign.FailureDiscovery, fmt.Errorf("cannot reach the Argus daemon: %w", err)}
 	}
 	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(baseURL, "/")+"/api/git/sign", bytes.NewReader(body))
 	if err != nil {
-		return nil, false, fmt.Errorf("build request: %w", err)
+		return nil, false, gitSignFailure{gitsign.FailureRequest, errors.New("could not build REST request")}
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -257,16 +329,22 @@ func postGitSign(env gitSignEnv, body []byte) (sig []byte, retryable bool, err e
 	if err != nil {
 		// A timeout means the daemon took the request and never answered:
 		// retrying could stack up minutes of waiting, so it is final.
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() {
-			return nil, false, fmt.Errorf("sign request timed out: %w", err)
+		if isGitSignTimeout(err) {
+			return nil, false, gitSignFailure{gitsign.FailureTimeout, errors.New("sign request timed out")}
 		}
-		return nil, true, fmt.Errorf("sign request: %w", err)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, true, gitSignFailure{gitsign.FailureConnection, err}
 	}
 	defer resp.Body.Close() //nolint:errcheck // read to completion below
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, false, fmt.Errorf("read response: %w", err)
+		if isGitSignTimeout(err) {
+			return nil, false, gitSignFailure{gitsign.FailureTimeout, errors.New("reading the sign response timed out")}
+		}
+		return nil, false, gitSignFailure{gitsign.FailureResponse, fmt.Errorf("read response: %w", err)}
 	}
 	var out struct {
 		Signature string `json:"signature"`
@@ -274,16 +352,28 @@ func postGitSign(env gitSignEnv, body []byte) (sig []byte, retryable bool, err e
 	}
 	decodeErr := json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			switch out.Error {
+			case "missing or invalid Authorization header", "invalid token", "master token required", "local callers only":
+				return nil, false, fmt.Errorf("REST auth (HTTP %d): %s", resp.StatusCode, out.Error)
+			}
+			return nil, false, fmt.Errorf("REST auth: daemon rejected signing authorization (HTTP %d)", resp.StatusCode)
+		}
 		if decodeErr == nil && out.Error != "" {
 			return nil, false, fmt.Errorf("daemon refused (HTTP %d): %s", resp.StatusCode, out.Error)
 		}
 		return nil, false, fmt.Errorf("daemon answered HTTP %d", resp.StatusCode)
 	}
 	if decodeErr != nil {
-		return nil, false, fmt.Errorf("decode response: %w", decodeErr)
+		return nil, false, gitSignFailure{gitsign.FailureResponse, fmt.Errorf("decode response: %w", decodeErr)}
 	}
 	if out.Signature == "" {
-		return nil, false, errors.New("daemon returned an empty signature")
+		return nil, false, gitSignFailure{gitsign.FailureResponse, errors.New("daemon returned an empty signature")}
 	}
 	return []byte(out.Signature), false, nil
+}
+
+func isGitSignTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

@@ -1,9 +1,9 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -106,18 +106,20 @@ func keychainSchemeResolve(_ config.SecretsConfig, rest string) (string, bool) {
 // resolve. The actual subprocess invocation runs through the injectable
 // secretSubprocessRunner seam so tests never shell out to a real `security`.
 func keychainResolve(rest string) (string, bool) {
+	stdout, exitedZero := secretSubprocessRunner(context.Background(), "security", keychainArgs(rest), nil, keychainCommandTimeout)
+	if !exitedZero || stdout == "" {
+		return "", false
+	}
+	return stdout, true
+}
+
+func keychainArgs(rest string) []string {
 	service, account, hasAccount := strings.Cut(rest, "/")
 	args := []string{"find-generic-password", "-s", service}
 	if hasAccount {
 		args = append(args, "-a", account)
 	}
-	args = append(args, "-w")
-
-	stdout, exitedZero := secretSubprocessRunner(context.Background(), "security", args, nil, keychainCommandTimeout)
-	if !exitedZero || stdout == "" {
-		return "", false
-	}
-	return stdout, true
+	return append(args, "-w")
 }
 
 // opSchemeResolve resolves "op://<vault>/<item>/<field>" by first resolving
@@ -294,8 +296,15 @@ func commandResolvable(name string) bool {
 // that inherits and holds open the stdout/stderr pipes (proven empirically in
 // PR #928/b6813697: a 300ms timeout waited the full 30s without this fix).
 func defaultSecretSubprocessRunner(ctx context.Context, name string, args []string, extraEnv []string, timeout time.Duration) (string, bool) {
+	value, err := runSecretSubprocess(ctx, name, args, extraEnv, timeout)
+	return value, err == nil
+}
+
+// runSecretSubprocess returns only fixed diagnostics, even when the tool
+// embeds a secret or a reference in stderr.
+func runSecretSubprocess(ctx context.Context, name string, args []string, extraEnv []string, timeout time.Duration) (string, error) {
 	if !commandResolvable(name) {
-		return "", false
+		return "", errors.New("executable not found on PATH")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -319,11 +328,26 @@ func defaultSecretSubprocessRunner(ctx context.Context, name string, args []stri
 		return err
 	}
 
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-
-	if err := cmd.Run(); err != nil {
-		return "", false
+	stdout, err := cmd.Output()
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("timed out after %s", timeout)
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			detail := strings.ToLower(string(exit.Stderr))
+			switch {
+			case name == "security" && strings.Contains(detail, "could not be found"):
+				return "", errors.New("macOS Keychain item was not found")
+			case name == "security" && (strings.Contains(detail, "interaction is not allowed") || strings.Contains(detail, "authorization was denied")):
+				return "", errors.New("macOS Keychain access was denied")
+			case name == "op" && (strings.Contains(detail, "unauthorized") || strings.Contains(detail, "invalid service account token")):
+				return "", errors.New("service-account authentication was rejected")
+			default:
+				return "", fmt.Errorf("subprocess exited with status %d", exit.ExitCode())
+			}
+		}
+		return "", errors.New("could not run subprocess or read its output")
 	}
-	return strings.TrimSpace(stdout.String()), true
+	return strings.TrimSpace(string(stdout)), nil
 }

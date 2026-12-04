@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/api"
 	"github.com/argus-foundry/argus/internal/buildid"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -60,12 +61,14 @@ func DefaultSupervisorPIDPath() string {
 // and still uses its in-process runner. P2 wires the daemon as a client.
 type Supervisor struct {
 	*sessionCore
-	done     chan struct{}
-	ready    chan struct{} // closed when Serve has set listener (or failed)
-	listener net.Listener
-	sockPath string   // set by Serve, used by cleanup
-	pidPath  string   // set by Serve, used by cleanup
-	lockFile *os.File // singleton flock held for the supervisor's lifetime
+	signGit      api.GitSignFunc
+	gitSignToken func() (string, error)
+	done         chan struct{}
+	ready        chan struct{} // closed when Serve has set listener (or failed)
+	listener     net.Listener
+	sockPath     string   // set by Serve, used by cleanup
+	pidPath      string   // set by Serve, used by cleanup
+	lockFile     *os.File // singleton flock held for the supervisor's lifetime
 
 	// Boot identity — recorded once at NewSupervisor so Hello can report it.
 	// binaryHash is the SHA-256 content hash of the supervisor's own resolved
@@ -112,6 +115,8 @@ func NewSupervisor(cfgFn func() config.Config, identity ...agent.ResidentWorkerI
 	if cfgFn == nil {
 		cfgFn = config.DefaultConfig
 	}
+	s.signGit = newGitSigner(cfgFn, gitSignResolve)
+	s.gitSignToken = readGitSignToken
 
 	// Exit-caching-only onFinish. Mirrors the SHAPE of the daemon's exit
 	// handling (ExitInfo build + stream-close) so the ExitInfo crossing the
@@ -242,6 +247,11 @@ func (s *Supervisor) Serve(sockPath string) error {
 	if err != nil {
 		close(s.ready) // unblock Shutdown even on listen failure
 		return fmt.Errorf("listen: %w", err)
+	}
+	if err := os.Chmod(sockPath, 0o600); err != nil {
+		_ = ln.Close()
+		close(s.ready)
+		return fmt.Errorf("restrict supervisor socket: %w", err)
 	}
 	s.mu.Lock()
 	s.listener = ln

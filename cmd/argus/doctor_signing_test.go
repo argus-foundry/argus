@@ -32,7 +32,7 @@ func doctorSigningKey(t *testing.T) (pub, priv string) {
 }
 
 func mapResolver(values map[string]string) gitsign.Resolver {
-	return func(source string) (string, bool) { v, ok := values[source]; return v, ok }
+	return func(source string) (string, error) { return values[source], nil }
 }
 
 // agentSigningKeyStatusFor takes an explicit config and resolver (like
