@@ -3,8 +3,10 @@ package board
 import (
 	"fmt"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -61,6 +63,40 @@ func TestMintDecideTicket(t *testing.T) {
 	_, _, err = store.MintDecideTicket(t.Context(), rows, role, item.ID)
 	testutil.Error(t, err)
 	testutil.Contains(t, err.Error(), "no preceding parent")
+}
+
+func TestMintDecideTicketOnSlowLargeRail(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits through the former four-second provisioning deadline")
+	}
+	var firstBoard sync.Once
+	conn, _ := embeddedClient(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == "/api/v1/boards" {
+				firstBoard.Do(func() {
+					select {
+					case <-time.After(boardRequestTimeout + 200*time.Millisecond):
+					case <-r.Context().Done():
+					}
+				})
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	store, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	rows := make([]heramodel.BoardCoordinator, 150)
+	for i := range rows {
+		rows[i] = heramodel.BoardCoordinator{RoleID: int64(i + 1), Orchestrator: fmt.Sprintf("Team %03d", i)}
+	}
+	ticket, selected, err := store.MintDecideTicket(t.Context(), rows, rows[149].RoleID, 0)
+	testutil.NoError(t, err)
+	testutil.True(t, ticket != "")
+	testutil.True(t, selected > 0)
+	testutil.Equal(t, len(store.boards), 150)
 }
 
 func TestRefreshDecideNavigationHidesAbsentBoards(t *testing.T) {

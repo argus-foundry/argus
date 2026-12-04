@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -192,23 +193,31 @@ func (s *Server) refreshTakkDecideNavigation(ctx context.Context) error {
 	if navigation.observer == nil {
 		return s.publishTakkDecideNavigation(ctx)
 	}
-	version, err := navigation.observer.Version(ctx)
-	if err != nil || version == navigation.version.Load() {
+	required, err := navigation.observer.Version(ctx)
+	if err != nil {
 		return err
 	}
-	// Different versions must not share a result. A request that observes an
-	// archive cannot join a refresh that began before that archive committed.
-	pending := navigation.refresh.DoChan(strconv.FormatInt(version, 10), func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), takkDecideSyncTimeout)
-		defer cancel()
-		return nil, s.publishTakkDecideNavigation(ctx)
-	})
-	select {
-	case result := <-pending:
-		return result.Err
-	case <-ctx.Done():
-		return ctx.Err()
+	// Coalesce bursts across versions. If a request saw a change after
+	// the shared refresh began, only one replacement refresh starts.
+	for navigation.version.Load() < required {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		pending := navigation.refresh.DoChan("rail", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), takkDecideSyncTimeout)
+			defer cancel()
+			return nil, s.publishTakkDecideNavigation(ctx)
+		})
+		select {
+		case result := <-pending:
+			if result.Err != nil {
+				return result.Err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	return ctx.Err()
 }
 
 func (s *Server) publishTakkDecideNavigation(ctx context.Context) error {
@@ -273,7 +282,7 @@ func (s *Server) mintTakkDecisionLink(w http.ResponseWriter, r *http.Request, ro
 		s.writeTakkDecideUnavailable(w)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), takkDecideSyncTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), board.DecideMintTimeout)
 	defer cancel()
 	unlock, err := s.takkNavigation.lock(ctx)
 	if err != nil {

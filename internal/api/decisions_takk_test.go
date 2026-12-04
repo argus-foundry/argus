@@ -32,7 +32,12 @@ func TestTakkDecideProxy(t *testing.T) {
 		testutil.Equal(t, r.Host, "argus.example:7743")
 		testutil.Equal(t, r.Header.Get("X-Forwarded-Host"), r.Host)
 		testutil.Equal(t, r.Header.Get("X-Forwarded-Proto"), "http")
+		testutil.DeepEqual(t, r.Header.Values("Cookie"), []string{"board_review=review-cookie"})
 		w.Header().Set("Cache-Control", "public")
+		if r.URL.Path == "/api/v1/items/500" {
+			http.Error(w, "Takk is unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
@@ -43,19 +48,22 @@ func TestTakkDecideProxy(t *testing.T) {
 		w.WriteHeader(http.StatusTeapot)
 	})
 	handler := s.takkDecideMiddleware(fallback)
-	for _, test := range []struct {
+	type routeCase struct {
 		method, path string
 		status       int
-	}{
-		{"GET", "/decide", 204},
-		{"HEAD", "/decide/app.js", 204},
+	}
+	cases := []routeCase{
 		{"GET", "/api/v1/boards/1/items?kind=decision&include_closed=true", 204},
 		{"GET", "/api/v1/items/2", 204},
+		{"GET", "/api/v1/items/500", 503},
 		{"PATCH", "/api/v1/items/2/attention", 204},
+		{"DELETE", "/api/v1/items/2/attention", 404},
 		{"POST", "/api/v1/boards/1/responses", 204},
 		{"GET", "/api/v1/events?board_id=1", 204},
+		{"POST", "/api/v1/events", 404},
 		{"POST", "/api/v1/human-sessions", 204},
 		{"GET", "/api/v1/human-sessions/current", 204},
+		{"POST", "/api/v1/human-sessions/current", 404},
 		{"GET", "/api/v1/boards", 204},
 		{"GET", "/decide/anything.js", 404},
 		{"POST", "/api/v1/boards", 404},
@@ -69,18 +77,35 @@ func TestTakkDecideProxy(t *testing.T) {
 		{"GET", "/api/hera/roles/1/board/decide-items", 418},
 		{"POST", "/api/hera/roles/1/board/answers", 418},
 		{"GET", "/api/tasks", 418},
+	}
+	for _, path := range []string{
+		"/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
+		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
 	} {
+		cases = append(cases, routeCase{"GET", path, 204}, routeCase{"HEAD", path, 204}, routeCase{"POST", path, 404})
+	}
+	for _, method := range []string{"GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"} {
+		cases = append(cases, routeCase{method, "/api/v1/human-sessions", 404})
+	}
+	for _, test := range cases {
 		t.Run(test.method+" "+test.path, func(t *testing.T) {
-			req := httptest.NewRequest(test.method, "http://argus.example:7743"+test.path, nil)
+			req := httptest.NewRequest(http.MethodGet, "http://argus.example:7743"+test.path, nil)
+			req.Method = test.method
 			req.Header.Set("Authorization", "Bearer test-token")
 			req.Header.Set("X-Forwarded-Host", "wrong.example")
 			req.Header.Set("X-Forwarded-Proto", "https")
+			req.AddCookie(&http.Cookie{Name: "argus_session", Value: "argus-cookie"})
+			req.AddCookie(&http.Cookie{Name: "browser_preferences", Value: "another-cookie"})
+			req.AddCookie(&http.Cookie{Name: "board_review", Value: "review-cookie"})
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 			testutil.Equal(t, w.Code, test.status)
 			if test.status != 418 {
-				testutil.Equal(t, w.Header().Get("Cache-Control"), "no-store")
+				testutil.DeepEqual(t, w.Header().Values("Cache-Control"), []string{"no-store"})
 				testutil.Equal(t, w.Header().Get("Referrer-Policy"), "no-referrer")
+			}
+			if test.status == http.StatusServiceUnavailable {
+				testutil.Contains(t, w.Body.String(), "Takk is unavailable")
 			}
 		})
 	}
@@ -276,6 +301,14 @@ func TestTakkDecisionLinkRoundTrip(t *testing.T) {
 		return role.ID
 	}
 	first, second, hidden := addRole("First"), addRole("Second"), addRole("Hidden")
+	nested := addRole("Nested")
+	parent, err := database.HeraRole(first)
+	testutil.NoError(t, err)
+	child, err := database.HeraRole(nested)
+	testutil.NoError(t, err)
+	testutil.NoError(t, database.CreateHeraOrchLink(parent.OrchestratorID, child.OrchestratorID, first))
+	nestedItem, err := store.PostHeraBoardItem(nested, "fyi", "Nested notice", "Context")
+	testutil.NoError(t, err)
 	focus, err := store.PostHeraBoardItem(first, "fyi", "Finished", "Context")
 	testutil.NoError(t, err)
 	_, _, err = store.DismissHeraBoardItem(first, focus.ID, focus.UpdatedAt, "Reviewed")
@@ -345,6 +378,20 @@ func TestTakkDecisionLinkRoundTrip(t *testing.T) {
 			testutil.Contains(t, w.Body.String(), `"title":"First"`)
 			testutil.Contains(t, w.Body.String(), `"title":"Second"`)
 			testutil.False(t, strings.Contains(w.Body.String(), "Hidden"))
+			var roster client.BoardList
+			testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &roster))
+			var parentID, nestedParentID int64
+			for _, board := range roster.Boards {
+				switch board.Title {
+				case "First":
+					parentID = board.ID
+				case "Nested":
+					nestedParentID = board.ParentBoardID
+				}
+			}
+			testutil.True(t, parentID > 0)
+			testutil.Equal(t, nestedParentID, parentID)
+			testutil.Equal(t, call("GET", fmt.Sprintf("/api/v1/items/%d", nestedItem.ID), "", "", "", cookie).Code, 200)
 			testutil.Equal(t, call("GET", fmt.Sprintf("/api/v1/items/%d", other.ID), "", "", "", cookie).Code, 200)
 			w = call("GET", fmt.Sprintf("/api/v1/items/%d", secret.ID), "", "", "", cookie)
 			testutil.True(t, w.Code == 403 || w.Code == 404)

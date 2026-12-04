@@ -20,8 +20,14 @@ import (
 type observedDecideNavigation struct {
 	board.Store
 	refreshes atomic.Int64
+	snapshots atomic.Int64
 	failing   atomic.Bool
 	before    func(context.Context) error
+}
+
+func (s *observedDecideNavigation) ListHeraTaskBoardOwners() ([]db.HeraTaskBoardOwner, error) {
+	s.snapshots.Add(1)
+	return s.Store.ListHeraTaskBoardOwners()
 }
 
 func (s *observedDecideNavigation) RefreshDecideNavigation(ctx context.Context, _ []heramodel.BoardCoordinator) error {
@@ -102,6 +108,51 @@ func TestTakkDecideNavigationSharesRefresh(t *testing.T) {
 		wg.Go(func() { testutil.NoError(t, s.refreshTakkDecideNavigation(t.Context())) })
 	}
 	wg.Wait()
+	testutil.Equal(t, store.refreshes.Load(), int64(2))
+}
+
+func TestTakkDecideNavigationCoalescesChangingVersions(t *testing.T) {
+	s, store, _, role := diskDecideNavigation(t, "http://127.0.0.1:1", 150)
+	started, release := make(chan struct{}), make(chan struct{})
+	var initial sync.Once
+	store.before = func(ctx context.Context) error {
+		initial.Do(func() {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+		return ctx.Err()
+	}
+	ctx := t.Context()
+	results := make(chan error, 17)
+	go func() { results <- s.refreshTakkDecideNavigation(ctx) }()
+	select {
+	case <-started:
+	case err := <-results:
+		t.Fatalf("refresh returned before the first publication: %v", err)
+	}
+
+	for n := range 16 {
+		status := db.HeraStatusWorking
+		if n%2 != 0 {
+			status = db.HeraStatusIdle
+		}
+		testutil.NoError(t, s.db.UpsertHeraRoleStatus(role, status))
+		go func() { results <- s.refreshTakkDecideNavigation(ctx) }()
+	}
+	testutil.NoError(t, s.db.ArchiveHeraRole(role))
+	// This final reader has to observe the last archive, even if the
+	// earlier waiters only saw unrelated role-status writes.
+	last := make(chan error, 1)
+	go func() { last <- s.refreshTakkDecideNavigation(ctx) }()
+	close(release)
+	for range 17 {
+		testutil.NoError(t, <-results)
+	}
+	testutil.NoError(t, <-last)
+	testutil.Equal(t, store.snapshots.Load(), int64(2))
 	testutil.Equal(t, store.refreshes.Load(), int64(2))
 }
 

@@ -50,4 +50,6 @@
 
 - **Refresh existing boards before forwarding a ticket exchange or browser-session request.** Takk's hidden-board check uses the published metadata. Serialize the Argus rail read and publication with ticket minting so an older snapshot cannot reopen an archived board. Only ticket minting provisions empty boards.
 
-- **Read Decide's SQLite change fingerprint from a dedicated observer connection.** A writer's own `PRAGMA data_version` misses its writes. Group refreshes by observed version, sample before reading navigation, and discard the cached snapshot after a failed publication because it may have updated only some boards.
+- **Read Decide's SQLite change fingerprint from a dedicated observer connection.** A writer's own `PRAGMA data_version` misses its writes. Coalesce concurrent refreshes and sample before reading navigation. After a publication error, discard the cached snapshot because the failing attempt may have updated only some boards.
+
+- **A request already in flight when an archive commits can finish against the prior metadata.** The next request observes the committed archive before it can reach Takk.

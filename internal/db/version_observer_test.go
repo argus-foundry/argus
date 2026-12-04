@@ -50,3 +50,20 @@ func TestInMemoryDBDoesNotReserveDataVersionObserver(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Nil(t, observer)
 }
+
+func TestDataVersionObserverReopensAfterConnectionError(t *testing.T) {
+	database, err := Open(filepath.Join(t.TempDir(), "data.sql"))
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	observer, err := database.ObserveDataVersion(t.Context())
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, observer.Close()) })
+	before, err := observer.Version(t.Context())
+	testutil.NoError(t, err)
+	testutil.NoError(t, observer.conn.Close())
+	_, err = observer.Version(t.Context())
+	testutil.Error(t, err)
+	after, err := observer.Version(t.Context())
+	testutil.NoError(t, err)
+	testutil.True(t, after > before)
+}

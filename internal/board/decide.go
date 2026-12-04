@@ -2,17 +2,21 @@ package board
 
 import (
 	"context"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/takk/client"
 )
 
+// DecideMintTimeout covers provisioning the whole visible rail on first launch.
+const DecideMintTimeout = 30 * time.Second
+
 // MintDecideTicket projects rail metadata into Takk before issuing a browser
 // credential. Membership can include hidden boards, so scope the ticket
 // explicitly to the boards in this navigation snapshot.
 func (s *takkStore) MintDecideTicket(ctx context.Context, rows []heramodel.BoardCoordinator, role, focus int64) (string, int64, error) {
-	ctx, cancel := boardContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, DecideMintTimeout)
 	defer cancel()
 	if err := s.syncNavigation(ctx, rows, true); err != nil {
 		return "", 0, err
