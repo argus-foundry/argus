@@ -111,7 +111,7 @@ func (se *switchEnv) boardItems(t *testing.T) []*db.HeraBoardItem {
 	testutil.NoError(t, err)
 	roles, err := se.db.ListHeraRolesByKind(orch.ID, db.HeraKindCoordinator)
 	testutil.NoError(t, err)
-	items, err := se.db.ListHeraBoardItems(roles[0].ID, true)
+	items, err := se.m.board.ListHeraBoardItems(roles[0].ID, true)
 	testutil.NoError(t, err)
 	return items
 }
@@ -669,6 +669,7 @@ func TestAutoSwitch_NoneUsableItemSurvivesManagerRestart(t *testing.T) {
 
 	// Daemon bounce: a fresh manager, same DB and runner.
 	m2 := newResidentManager(se.db, se.m.runner, func() config.Config { return se.cfg })
+	m2.board = se.m.board
 	m2.mover = se.m.mover
 	m2.notifier = se.m.notifier
 	m2.now = time.Now

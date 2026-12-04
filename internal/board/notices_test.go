@@ -50,7 +50,6 @@ func TestNoticeFallbackForOversizedOpenSummary(t *testing.T) {
 		t.Fatalf("expected fallback and later work notice, got %d messages", len(mail))
 	}
 	testutil.Equal(t, mail[0].Body, fmt.Sprintf("Aaron responded on board item #%d; see hera_board_list", decision.ID))
-	testutil.Contains(t, mail[1].Body, "Finished.")
 	pending, err := s.client.Inbox(t.Context(), client.InboxQuery{})
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(pending.Notices), 0)
@@ -81,29 +80,14 @@ func TestNoticeGoldenAndReplay(t *testing.T) {
 	takk, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
 	testutil.NoError(t, err)
 
-	sqlite := sqliteStore{database}
 	structure := &db.HeraBoardStructure{Options: []db.HeraBoardOption{
 		{ID: "a", Label: "Option A"}, {ID: "b", Label: "Option B"},
 	}, Recommended: "a"}
-	var sqliteItem, takkItem *db.HeraBoardItem
-	for _, store := range []Store{sqlite, takk} {
-		i, err := store.PostHeraBoardItem(role, "decision", "Which option?", "", structure)
-		testutil.NoError(t, err)
-		_, err = store.PostHeraBoardItem(role, "decision", "Another question", "")
-		testutil.NoError(t, err)
-		_, err = store.PostHeraBoardItem(role, "fyi", "Other FYI", "")
-		testutil.NoError(t, err)
-		if store == sqlite {
-			sqliteItem = i
-		} else {
-			takkItem = i
-		}
-	}
-	testutil.Equal(t, takkItem.ID, sqliteItem.ID)
-	_, err = sqlite.AnswerHeraBoardItems(role, []db.HeraBoardAnswer{{
-		ActionID: "decision-1", ItemID: sqliteItem.ID, ExpectedUpdatedAt: sqliteItem.UpdatedAt,
-		Choice: "a", Note: "Proceed.",
-	}})
+	takkItem, err := takk.PostHeraBoardItem(role, "decision", "Which option?", "", structure)
+	testutil.NoError(t, err)
+	_, err = takk.PostHeraBoardItem(role, "decision", "Another question", "")
+	testutil.NoError(t, err)
+	_, err = takk.PostHeraBoardItem(role, "fyi", "Other FYI", "")
 	testutil.NoError(t, err)
 	b, err := takk.roleBoard(t.Context(), role, false)
 	testutil.NoError(t, err)
@@ -137,9 +121,7 @@ func TestNoticeGoldenAndReplay(t *testing.T) {
 	testutil.Equal(t, len(inbox.Notices), 0)
 	mail, err := database.HeraInbox(role)
 	testutil.NoError(t, err)
-	testutil.Equal(t, len(mail), 2)
+	testutil.Equal(t, len(mail), 1)
 	testutil.Equal(t, mail[0].Body, golden)
-	testutil.Equal(t, mail[1].Body, mail[0].Body)
-	testutil.Equal(t, mail[1].Tldr, mail[0].Tldr)
-	testutil.Equal(t, mail[1].SenderName("coord"), "Aaron (board)")
+	testutil.Equal(t, mail[0].SenderName("coord"), "Aaron (board)")
 }

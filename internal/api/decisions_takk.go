@@ -55,7 +55,6 @@ var (
 // SetTakkDecide selects the Takk page before serving HTTP. An empty endpoint
 // leaves the page unavailable when no listener is running.
 func (s *Server) SetTakkDecide(endpoint string) error {
-	s.takkDecide = true
 	s.takkDecideProxy = nil
 	s.takkDecideError = ""
 	if endpoint == "" {
@@ -152,15 +151,13 @@ func takkDecideRoute(method, path string) bool {
 }
 
 func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
-	if !s.takkDecide {
-		return next
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		switch {
 		case path == "/decide", strings.HasPrefix(path, "/decide/"),
 			path == "/api/v1", strings.HasPrefix(path, "/api/v1/"),
 			path == "/api/hera/board/decision-session", path == "/api/hera/board/decision-events":
+			// Retired Decide endpoints also return 404 instead of the dashboard HTML.
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			if r.URL.EscapedPath() != path || !takkDecideRoute(r.Method, path) {

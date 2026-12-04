@@ -1418,6 +1418,8 @@ On `/api/tasks/{id}/stream`, the `clipboard` event SHALL be `{"text":""}` for a 
 
 ### Requirement: Board decision launch link
 
+The [board service](../board-service/spec.md) defines Decide launch and scoped browser authorization after the Takk cutover. Argus retains authenticated board routes for native clients.
+
 POST /api/hera/roles/{role_id}/board/decision-link SHALL require a master or device token and return `{path:"/decide?role=<id>[&focus=<item_id>]",ticket,expires_at}`. An optional focus_item_id body SHALL select initial focus. The ticket SHALL be 256 random bits hashed only in daemon memory, valid 90 seconds and single-use. It SHALL mint the same rail-board session class as phone launch; the role ID SHALL specify preselection only. Unknown targets SHALL return 404 board_item_not_found; non-coordinators SHALL return 400 invalid_request; hidden/archived/nuked targets SHALL be refused without granting access. Empty boards SHALL be valid launch targets. Decision sessions SHALL not mint tickets. No ticket SHALL be logged or persisted.
 
 #### Scenario: TUI preselection

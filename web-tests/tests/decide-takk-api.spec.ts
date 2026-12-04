@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const port = Number(process.env.ARGUS_DECIDE_TEST_PORT || 17749) + 30;
+const port = Number(process.env.ARGUS_DECIDE_TEST_PORT || 17749);
 const origin = `http://127.0.0.1:${port}`;
 const control = `http://127.0.0.1:${port + 10}`;
 const headers = { Authorization: 'Bearer test-token' };
@@ -53,4 +53,18 @@ test('answers a decision through the Argus proxy and reopens it in history', asy
   await page.goto(await launch());
   await history;
   await expect(page.locator('#board-history').locator(card)).toContainText('Approve the release');
+});
+
+test('picks up a decision posted while the browser session is open', async ({ page, request }) => {
+  const first = await request.post(control + '/test/takk-decision');
+  await expect(first).toBeOK();
+  const { role_id, item_id } = await first.json();
+  const link = await request.post(origin + '/api/hera/roles/' + role_id + '/board/decision-link', { headers });
+  await expect(link).toBeOK();
+  await page.goto(origin + (await link.json()).url);
+  await expect(page.locator('#decision-' + item_id)).toBeVisible();
+
+  const later = await request.post(control + '/test/takk-decision');
+  await expect(later).toBeOK();
+  await expect(page.locator('#decision-' + (await later.json()).item_id)).toBeVisible();
 });

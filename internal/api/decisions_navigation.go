@@ -1,11 +1,8 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -73,7 +70,7 @@ func (s *Server) decisionVisible(role int64) (bool, error) {
 
 func decisionReadAccess(r *http.Request) bool {
 	origin := authOrigin(r)
-	return origin == "master" || origin == "device" || origin == "rail-board"
+	return origin == "master" || origin == "device"
 }
 
 func (s *Server) handleDecisionNavigation(w http.ResponseWriter, r *http.Request) {
@@ -116,28 +113,6 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 	uxlog.Log("[decide] counts roles=%d decisions=%d fyis=%d", len(rows), decisions, fyis)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
-}
-
-// decisionSessionRoute is deliberately an exact method/path allowlist. Internal
-// tags are overwritten after credential verification, never trusted from HTTP.
-func decisionSessionRoute(method, path string) bool {
-	if method == http.MethodGet && (path == "/api/hera/board/decision-navigation" || path == "/api/hera/board/decision-events") {
-		return true
-	}
-	parts := strings.Split(path, "/")
-	if len(parts) == 8 && parts[1] == "api" && parts[2] == "hera" && parts[3] == "roles" && parts[5] == "board" && parts[7] == "defer" && method == http.MethodPut {
-		role, e := strconv.ParseInt(parts[4], 10, 64)
-		item, e2 := strconv.ParseInt(parts[6], 10, 64)
-		return e == nil && e2 == nil && role > 0 && item > 0 && fmt.Sprint(role) == parts[4] && fmt.Sprint(item) == parts[6]
-	}
-	if len(parts) != 7 || parts[1] != "api" || parts[2] != "hera" || parts[3] != "roles" || parts[5] != "board" {
-		return false
-	}
-	role, err := strconv.ParseInt(parts[4], 10, 64)
-	if err != nil || role <= 0 || fmt.Sprint(role) != parts[4] {
-		return false
-	}
-	return method == http.MethodGet && (parts[6] == "decisions" || parts[6] == "decide-items") || method == http.MethodPost && (parts[6] == "answers" || parts[6] == "fyi-actions")
 }
 
 func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {

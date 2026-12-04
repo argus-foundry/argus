@@ -38,7 +38,8 @@ const FileName = "config.toml"
 // in-memory/test databases that must never touch the real ~/.argus file can
 // leave the loader unset.
 type FileLoader struct {
-	path string
+	loggedLegacyBoardBackend bool
+	path                     string
 
 	mu      sync.Mutex
 	cached  []byte    // last successfully read bytes (nil when file absent)
@@ -155,6 +156,10 @@ func (l *FileLoader) Apply(base Config) Config {
 		}
 		base.ConfigFileError = l.err.Error()
 		return base
+	}
+	if meta.IsDefined("board", "backend") && !l.loggedLegacyBoardBackend {
+		l.loggedLegacyBoardBackend = true
+		slog.Warn("argus config: [board] backend is ignored; board storage uses Takk")
 	}
 	l.backendRoutingTierDefined = meta.IsDefined("backend_routing", "tier") && len(merged.BackendRouting.Tiers) > 0
 	l.accountSources = accountSourcesFrom(meta)

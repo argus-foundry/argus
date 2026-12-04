@@ -35,7 +35,7 @@ func TestTakkFactoryUsesEndpointHuman(t *testing.T) {
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, takkconn.EndpointFileName), endpoint, 0o600))
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, takkconn.TokenFileName), []byte(auth.AdministratorToken), 0o600))
 
-	cfg := config.BoardConfig{Backend: "takk"}
+	cfg := config.BoardConfig{}
 	_, err = Open(t.Context(), database, cfg)
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
 	target := takkconn.MigrationTarget(cfg, dir)
@@ -63,7 +63,7 @@ func TestTakkFactoryReportsUnavailableWhenVerifiedTargetDisappears(t *testing.T)
 	t.Setenv("HOME", t.TempDir())
 	database, err := db.OpenInMemory()
 	testutil.NoError(t, err)
-	cfg := config.BoardConfig{Backend: "takk"}
+	cfg := config.BoardConfig{}
 	takkTarget := takkconn.MigrationTarget(cfg, takkconn.DataDir())
 	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), takkTarget, db.BoardMigrationMarker{Done: true}))
 	_, err = Open(t.Context(), database, cfg)

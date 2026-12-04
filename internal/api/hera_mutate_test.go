@@ -190,7 +190,7 @@ func (s *recordingTeamTargetStore) IsHeraTaskBoardTarget(id int64, orch bool) (b
 
 func TestHeraArchiveRejectsTakkSoloBoardTargets(t *testing.T) {
 	srv, database := testServer(t)
-	store := &recordingTeamTargetStore{Store: boardtest.Open(t, database, "takk")}
+	store := &recordingTeamTargetStore{Store: boardtest.Open(t, database)}
 	srv.SetBoardStore(store)
 	task := &model.Task{Name: "Solo", Status: model.StatusInProgress}
 	testutil.NoError(t, database.Add(task))

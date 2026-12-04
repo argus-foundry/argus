@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -20,17 +22,21 @@ func TestSmoke_CtrlGUnreadBoard(t *testing.T) {
 			d := testDB(t)
 			oid := seedHeraOrch(t, d, "board-jump")
 			c := seedHeraBoundRole(t, d, oid, "coord", db.HeraKindCoordinator, "tc")
-			read, err := d.PostHeraBoardItem(c.ID, "fyi", "Already read", "Previous update")
+
+			store := boardtest.TakkForTUI(t, d, nil)
+			read, err := store.PostHeraBoardItem(c.ID, "fyi", "Already read", "Previous update")
 			testutil.NoError(t, err)
-			testutil.NoError(t, d.ReadHeraBoardItem(c.ID, read.ID))
-			first, err := d.PostHeraBoardItem(c.ID, "decision", "Release approval needed", "Choose the release")
+			testutil.NoError(t, store.ReadHeraBoardItem(c.ID, read.ID))
+			first, err := store.PostHeraBoardItem(c.ID, "decision", "Release approval needed", "Choose the release")
 			testutil.NoError(t, err)
-			second, err := d.PostHeraBoardItem(c.ID, "decision", "Second decision", "Another choice")
+			second, err := store.PostHeraBoardItem(c.ID, "decision", "Second decision", "Another choice")
 			testutil.NoError(t, err)
 			testutil.NoError(t, d.SetConfigValue("ui.coordinator_board", strconv.FormatBool(enabled)))
 			app := New(d, agent.NewRunner(nil), false)
+			primeTakkBoard(t, app, d)
 			sim, stop := wireApp(t, app)
 			defer stop()
+			defer app.startTakkBoardFeed()()
 			sim.SetSize(160, 50)
 			readUI(t, app.tapp, func() { app.heraPage.Refresh() })
 			// A queued sentinel is a FIFO barrier: QueueUpdate alone can overtake
@@ -73,7 +79,7 @@ func TestSmoke_CtrlGUnreadBoard(t *testing.T) {
 				w, h := sim.Size()
 				testutil.Contains(t, screenText(sim, w, h), "Release approval needed")
 			})
-			items, err := d.ListHeraBoardItems(c.ID, false)
+			items, err := store.ListHeraBoardItems(c.ID, false)
 			testutil.NoError(t, err)
 			testutil.True(t, items[0].Read)
 			testutil.False(t, items[1].Read)

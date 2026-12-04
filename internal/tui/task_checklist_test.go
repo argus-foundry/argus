@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/claudesession"
 	"github.com/argus-foundry/argus/internal/db"
@@ -107,12 +109,16 @@ func TestSmoke_ClickChecklistAndFollowLivePlan(t *testing.T) {
 	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	task := &model.Task{ID: "checklist", Name: "Checklist task", Status: model.StatusComplete, Backend: "claude", SessionID: "session", Worktree: t.TempDir()}
 	testutil.NoError(t, d.Add(task))
-	_, err := d.PostHeraTaskBoardItem(task.ID, "decision", "Choose layout", "", db.HeraBoardMetadataPatch{})
+	store := boardtest.TakkForTUI(t, d, nil)
+	home = os.Getenv("HOME")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	_, err := store.PostHeraTaskBoardItem(task.ID, "decision", "Choose layout", "", db.HeraBoardMetadataPatch{})
 	testutil.NoError(t, err)
 	path := filepath.Join(home, ".claude", "projects", claudesession.EncodeProjectDir(task.Worktree), task.SessionID+".jsonl")
 	testutil.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	testutil.NoError(t, os.WriteFile(path, nil, 0o600))
 	app := New(d, &failedStartRunner{Runner: agent.NewRunner(nil)}, false)
+	primeTakkBoard(t, app, d)
 	screen, stop := wireApp(t, app)
 	defer stop()
 	app.tapp.QueueUpdateDraw(func() {

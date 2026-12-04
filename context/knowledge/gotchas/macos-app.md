@@ -135,3 +135,5 @@ The `macos/` SwiftPM package (ArgusKit SDK + Argus SwiftUI app) is a thin REST/S
 - **A PID-less recorded snapshot cannot accept live bytes.** The first process or output frame triggers a fresh snapshot before the native terminal feeds that stream. Workspace also retries an interactive attach when its full snapshot reports recorded output.
 
 - **The Settings Backends editor must not save a backend that has `EnvVars`.** `PUT /api/backends/{name}` carries no env_vars and `db.SetBackend` replaces the whole row, so a save erases a TUI-set mapping; the editor reads `/api/config` (`BackendDraft.envMappedNames`) and locks those rows (and all rows if that read fails). Named follow-up: make the daemon PUT preserve env_vars, then drop the lock.
+
+- **Keep authenticated Argus board routes for macOS.** Native Decide uses the REST projections and response endpoints backed by Takk. The Hera roster already reports `board_unavailable` when reads fail. Rendering that field is a macOS follow-up.

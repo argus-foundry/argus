@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
-	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -18,16 +17,13 @@ import (
 )
 
 func TestSmoke_BoardNumberAnswersDecision(t *testing.T) {
-	boardtest.Each(t, smokeBoardNumberAnswersDecision)
+	smokeBoardNumberAnswersDecision(t)
 }
 
-func smokeBoardNumberAnswersDecision(t *testing.T, backend string) {
+func smokeBoardNumberAnswersDecision(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	d := testDBWithConfig(t, "[board]\nbackend = \""+backend+"\"\n")
-	store := board.SQLite(d)
-	if backend == "takk" {
-		store = boardtest.TakkForTUI(t, d, nil)
-	}
+	d := testDB(t)
+	store := boardtest.TakkForTUI(t, d, nil)
 	oid := seedHeraOrch(t, d, "number-keys")
 	coord := seedHeraBoundRole(t, d, oid, "coord", db.HeraKindCoordinator, "tc")
 	item, err := store.PostHeraBoardItem(coord.ID, "decision", "Next step", "Body", &db.HeraBoardStructure{
@@ -37,11 +33,9 @@ func smokeBoardNumberAnswersDecision(t *testing.T, backend string) {
 	app := New(d, agent.NewRunner(nil), false)
 	sim, stop := wireApp(t, app)
 	defer stop()
-	if backend == "takk" {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		go app.runTakkBoardFeed(ctx, d, nil)
-	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go app.runTakkBoardFeed(ctx, d, nil)
 	sim.SetSize(180, 52)
 	readUI(t, app.tapp, func() {
 		app.switchTab(widget.TabHera)
@@ -81,13 +75,15 @@ func TestSmoke_BoardDecideFYIAndEmpty(t *testing.T) {
 			testutil.NoError(t, err)
 			c, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 			testutil.NoError(t, err)
+			store := boardtest.TakkForTUI(t, d, nil)
 			var focus int64
 			if hasFYI {
-				i, e := d.PostHeraBoardItem(c.ID, "fyi", "Notice", "Body")
+				i, e := store.PostHeraBoardItem(c.ID, "fyi", "Notice", "Body")
 				testutil.NoError(t, e)
 				focus = i.ID
 			}
 			p := hera.NewHeraPage(d)
+			primeTakkPage(t, p, d)
 			p.Refresh()
 			testutil.Equal(t, p.SelectOrch(o.ID), true)
 			// Empty boards are explicitly opened with the same existing board toggle.

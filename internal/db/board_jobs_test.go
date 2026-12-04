@@ -12,7 +12,6 @@ import (
 
 func TestExternalArchiveChecksBeforeTransactionAndQueuesForward(t *testing.T) {
 	f := newUnitFixture(t)
-	f.d.UseExternalBoard()
 	unavailable := errors.New("board unavailable")
 	in := ArchiveUnitInput{RoleID: f.sub.ID, BoardSnapshot: func() (ArchiveBoardSnapshot, error) {
 		// A callback under the transaction mutex would deadlock on this read.
@@ -47,9 +46,9 @@ func TestExternalArchiveChecksBeforeTransactionAndQueuesForward(t *testing.T) {
 	testutil.Equal(t, jobs[0].Op, "move_fyi")
 	testutil.Equal(t, jobs[0].RoleID, f.cc.ID)
 	testutil.Equal(t, jobs[0].Target, f.pc.ID)
-	legacy, err := f.d.ListHeraBoardItems(f.cc.ID, false)
+	legacy, err := f.d.ReadLegacyBoards(t.Context())
 	testutil.NoError(t, err)
-	testutil.Equal(t, len(legacy), 2)
+	testutil.Equal(t, len(legacy.Items), 0)
 	testutil.NoError(t, f.d.CompleteBoardJob(jobs[0].ID))
 	jobs, err = f.d.PendingBoardJobs()
 	testutil.NoError(t, err)
@@ -60,13 +59,9 @@ func TestExternalSoloTaskArchiveAndPrunePersistBoardJobs(t *testing.T) {
 	d := testDB(t)
 	task := &model.Task{Name: "Solo"}
 	testutil.NoError(t, d.Add(task))
-	item, err := d.PostHeraTaskBoardItem(task.ID, "fyi", "Preserve", "", HeraBoardMetadataPatch{})
+	item, err := d.EnsureHeraTaskBoard(task.ID, func(int64) error { return nil })
 	testutil.NoError(t, err)
-	d.UseExternalBoard()
 	testutil.NoError(t, d.SetArchived(task.ID, true))
-	legacy, err := d.ListHeraBoardItems(item.RoleID, false)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(legacy), 1)
 	pruned, skipped, err := d.PruneTasks([]string{task.ID})
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(pruned), 1)
@@ -86,7 +81,6 @@ func TestExternalHandoffQueuesBoardPostWithSettlement(t *testing.T) {
 		t.Run(string(outcome), func(t *testing.T) {
 			f := newHandoffFixture(t)
 			archiveHandedOff(t, f)
-			f.d.UseExternalBoard()
 			settled, err := f.d.SettleHandoff(f.task.ID, outcome, "https://example.com/pull/1")
 			testutil.NoError(t, err)
 			testutil.True(t, settled)
@@ -106,9 +100,9 @@ func TestExternalHandoffQueuesBoardPostWithSettlement(t *testing.T) {
 				testutil.False(t, task.Archived)
 				testutil.Equal(t, task.Status, model.StatusInProgress)
 			}
-			items, err := f.d.ListHeraBoardItems(f.coord.ID, true)
+			items, err := f.d.ReadLegacyBoards(t.Context())
 			testutil.NoError(t, err)
-			testutil.Equal(t, len(items), 0)
+			testutil.Equal(t, len(items.Items), 0)
 			records, err := f.d.ArchiveRecordsForTask(f.task.ID)
 			testutil.NoError(t, err)
 			testutil.Equal(t, len(records), 1)
@@ -120,7 +114,6 @@ func TestExternalHandoffQueuesBoardPostWithSettlement(t *testing.T) {
 
 func TestExternalApprovalAuthorityWithoutLegacyItem(t *testing.T) {
 	d, call, now := approvalFixture(t)
-	d.UseExternalBoard()
 	network := errors.New("board unavailable")
 	_, allow, err := d.RequestResidentApprovalWithBoard(call, now, func(int64, string, string) (*HeraBoardItem, error) {
 		return nil, network
@@ -132,9 +125,9 @@ func TestExternalApprovalAuthorityWithoutLegacyItem(t *testing.T) {
 		roleID = role
 		testutil.Equal(t, subject, "Approve call: Bash")
 		testutil.Contains(t, body, "9007199254740993")
-		legacy, err := d.ListHeraBoardItems(role, true)
+		legacy, err := d.ReadLegacyBoards(t.Context())
 		testutil.NoError(t, err)
-		testutil.Equal(t, len(legacy), 0)
+		testutil.Equal(t, len(legacy.Items), 0)
 		return &HeraBoardItem{ID: 91, RoleID: role, CreatedAt: now}, nil
 	})
 	testutil.NoError(t, err)
@@ -152,9 +145,9 @@ func TestExternalApprovalAuthorityWithoutLegacyItem(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(jobs), 1)
 	testutil.Equal(t, jobs[0].ItemID, a.BoardID)
-	legacy, err := d.ListHeraBoardItems(roleID, true)
+	legacy, err := d.ReadLegacyBoards(t.Context())
 	testutil.NoError(t, err)
-	testutil.Equal(t, len(legacy), 0)
+	testutil.Equal(t, len(legacy.Items), 0)
 
 	next := now.Add(2 * time.Second)
 	a, _, err = d.RequestResidentApprovalWithBoard(call, next, func(role int64, _, _ string) (*HeraBoardItem, error) {

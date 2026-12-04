@@ -485,7 +485,7 @@ func (s *Server) SetHeraService(svc *hera.Service, store HeraStore, spawner Hera
 	s.heraSvc = svc
 	s.heraStore = store
 	if database, ok := store.(*db.DB); ok && s.board == nil {
-		s.board = board.SQLite(database)
+		s.board = board.Unavailable(database, board.ErrBoardUnavailable)
 	}
 	s.heraSpawn = spawner
 }

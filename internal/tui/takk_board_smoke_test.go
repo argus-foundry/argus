@@ -3,10 +3,14 @@ package tui
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/argus-foundry/argus/internal/uxlog"
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/board"
@@ -21,6 +25,9 @@ import (
 )
 
 func TestSmoke_TakkBoardOutageAndRecovery(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "board.log")
+	testutil.NoError(t, uxlog.Init(logPath))
+	t.Cleanup(uxlog.Close)
 	d := testDBWithConfig(t, "[board]\nbackend = \"takk\"\n")
 	var offline atomic.Bool
 	store := boardtest.TakkForTUI(t, d, func(next http.Handler) http.Handler {
@@ -85,11 +92,16 @@ func TestSmoke_TakkBoardOutageAndRecovery(t *testing.T) {
 		}), board.ErrBoardUnavailable)
 	})
 
+	readUI(t, app.tapp, app.refreshBoardAfterMutation)
 	offline.Store(false)
 	readUI(t, app.tapp, app.refreshBoardAfterMutation)
 	waitForCond(t, app.tapp, "Takk board recovered", func() bool {
 		return strings.Contains(frame(), "External arrival") && !strings.Contains(frame(), "board unavailable")
 	})
+	raw, err := os.ReadFile(logPath)
+	testutil.NoError(t, err)
+	testutil.Equal(t, strings.Count(string(raw), "TUI feed unavailable"), 1)
+	testutil.Equal(t, strings.Count(string(raw), "TUI feed recovered"), 1)
 }
 
 func TestSmoke_TakkBoardMutationErrors(t *testing.T) {
@@ -226,4 +238,26 @@ func TestSmoke_TakkBoardStartupKeepsNavigationResponsive(t *testing.T) {
 	case <-time.After(uiTimeout):
 		t.Fatal("TUI navigation waited for the blocked Takk service")
 	}
+}
+
+func primeTakkBoard(t *testing.T, app *App, d *db.DB) {
+	t.Helper()
+	source, err := board.OpenTUI(t.Context(), d, d.Config().Board)
+	testutil.NoError(t, err)
+	snapshot, err := source.Refresh(t.Context(), nil)
+	testutil.NoError(t, err)
+	app.takkBoard.store.Store(source)
+	app.takkBoard.snapshot.Store(snapshot)
+	app.heraPage.SetBoardSnapshot(snapshot)
+	app.heraPage.Refresh()
+}
+
+func primeTakkPage(t *testing.T, page *hera.HeraPage, d *db.DB) {
+	t.Helper()
+	source, err := board.OpenTUI(t.Context(), d, d.Config().Board)
+	testutil.NoError(t, err)
+	snapshot, err := source.Refresh(t.Context(), nil)
+	testutil.NoError(t, err)
+	page.UseBoardSnapshots()
+	page.SetBoardSnapshot(snapshot)
 }

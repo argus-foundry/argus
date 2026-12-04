@@ -112,6 +112,9 @@ func boardSummary(store any, roleID int64, solo bool) string {
 // BoardTasksSummary restores only the work list in recovery paths with their
 // own orientation. Read against the current role and cached observations.
 func BoardTasksSummary(store BoardReader, roleID int64) string {
+	if store == nil {
+		return BoardTasksUnavailable
+	}
 	items, err := store.ListHeraBoardItems(roleID, false)
 	if err != nil {
 		uxlog.Log("[board] task recovery read failed role=%d: %v", roleID, err)

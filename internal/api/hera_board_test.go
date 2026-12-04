@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -32,7 +31,7 @@ func TestHTTPBoardOutageKeepsTasksAvailable(t *testing.T) {
 	testutil.Equal(t, rr.Code, 500)
 	testutil.Contains(t, rr.Body.String(), "boards unavailable")
 	rr = doBoard(s, "POST", base+"/decision-link", "")
-	testutil.Equal(t, rr.Code, 500)
+	testutil.Equal(t, rr.Code, 503)
 	testutil.Contains(t, rr.Body.String(), `"code":"board_unavailable"`)
 	testutil.Equal(t, doBoard(s, "GET", "/api/tasks", "").Code, 200)
 	bridge := store.(interface{ DrainNotices(context.Context) error })
@@ -43,13 +42,15 @@ func TestHTTPBoardOutageKeepsTasksAvailable(t *testing.T) {
 
 func TestHandleHeraBoard(t *testing.T) {
 	s, d := testServer(t)
+	store, _ := boardtest.Takk(t, d)
+	s.SetBoardStore(store)
 	o, err := d.CreateHeraOrchestrator("board", "")
 	testutil.NoError(t, err)
 	c, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 	testutil.NoError(t, err)
 	w, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "worker", Kind: db.HeraKindWorker})
 	testutil.NoError(t, err)
-	i, err := d.PostHeraBoardItem(c.ID, "fyi", "Ready", "Body")
+	i, err := s.board.PostHeraBoardItem(c.ID, "fyi", "Ready", "Body")
 	testutil.NoError(t, err)
 	for _, tc := range []struct {
 		name, path string
@@ -77,9 +78,9 @@ func TestHandleHeraBoard(t *testing.T) {
 	}
 	roster := getHera(t, s)
 	testutil.Equal(t, roster.Orchestrators[0].Roles[0].BoardUnread, 1)
-	testutil.NoError(t, d.ReadHeraBoardItem(c.ID, i.ID))
+	testutil.NoError(t, s.board.ReadHeraBoardItem(c.ID, i.ID))
 	testutil.Equal(t, getHera(t, s).Orchestrators[0].Roles[0].BoardUnread, 0)
-	testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, i.ID, "agent", "done"))
+	testutil.NoError(t, s.board.ResolveHeraBoardItem(c.ID, i.ID, "agent", "done"))
 	rr := httptest.NewRecorder()
 	s.routes().ServeHTTP(rr, authedReq("GET", fmt.Sprintf("/api/hera/roles/%d/board?include_resolved=true", c.ID), ""))
 	testutil.Contains(t, rr.Body.String(), `"resolved":true`)
@@ -91,8 +92,6 @@ func TestHandleHeraBoardUnavailable(t *testing.T) {
 	testutil.NoError(t, err)
 	c, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 	testutil.NoError(t, err)
-	// Removing the table represents a store/schema failure, not an empty board.
-	testutil.NoError(t, d.WithTx(func(tx *sql.Tx) error { _, err := tx.Exec(`DROP TABLE hera_board_items`); return err }))
 	rr := httptest.NewRecorder()
 	s.routes().ServeHTTP(rr, authedReq("GET", fmt.Sprintf("/api/hera/roles/%d/board", c.ID), ""))
 	testutil.Equal(t, rr.Code, 500)

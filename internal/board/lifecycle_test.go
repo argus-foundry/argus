@@ -245,7 +245,7 @@ func TestServerStoreUnavailableKeepsLocalNoticeOutbox(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
 	role := coordinator(t, database, "offline")
-	store := ForServer(t.Context(), database, config.BoardConfig{Backend: "takk"}, nil)
+	store := ForServer(t.Context(), database, config.BoardConfig{}, nil)
 	_, err = store.PostHeraBoardItem(role, "fyi", "Do not fall back", "")
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
 	_, _, err = store.HeraBoardRailUnread(role)
@@ -255,10 +255,7 @@ func TestServerStoreUnavailableKeepsLocalNoticeOutbox(t *testing.T) {
 	notices, err := store.PendingHeraBoardNotices()
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(notices), 0)
-	legacy := ForServer(t.Context(), database, config.BoardConfig{}, nil)
-	n, _, err := legacy.HeraBoardRailUnread(role)
-	testutil.NoError(t, err)
-	testutil.Equal(t, n, 0)
+
 }
 
 func TestNativeAttentionRefreshesOnlyTheChangedBoard(t *testing.T) {
@@ -310,12 +307,12 @@ func TestNativeAttentionRefreshesOnlyTheChangedBoard(t *testing.T) {
 }
 
 func TestResidentApprovalStoreLifecycle(t *testing.T) {
-	for _, backend := range []string{"sqlite", "takk"} {
+	for _, backend := range []string{"takk"} {
 		t.Run(backend, func(t *testing.T) {
 			database, err := db.OpenInMemory()
 			testutil.NoError(t, err)
 			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
-			store := SQLite(database)
+			store := Unavailable(database, ErrBoardUnavailable)
 			var offline atomic.Bool
 			if backend == "takk" {
 				conn, _ := embeddedClient(t, func(next http.Handler) http.Handler {

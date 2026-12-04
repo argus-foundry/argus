@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/apiclient"
 	"github.com/argus-foundry/argus/internal/config"
@@ -130,13 +132,16 @@ func TestTUIArchive_SoloTakkBoardQueuesClosureWithoutChangingLegacyRows(t *testi
 	app, database, _, _ := heraWorkerApp(t)
 	task := &model.Task{Name: "solo with board", Status: model.StatusComplete}
 	testutil.NoError(t, database.Add(task))
-	item, err := database.PostHeraTaskBoardItem(task.ID, "fyi", "Keep the legacy snapshot", "", db.HeraBoardMetadataPatch{})
+
+	store := boardtest.TakkForTUI(t, database, nil)
+	item, err := store.PostHeraTaskBoardItem(task.ID, "fyi", "Keep the legacy snapshot", "", db.HeraBoardMetadataPatch{})
 	testutil.NoError(t, err)
 	before, err := database.ReadLegacyBoards(t.Context())
 	testutil.NoError(t, err)
-	database.UseExternalBoard()
+	primeTakkBoard(t, app, database)
 	_, stop := wireApp(t, app)
 	defer stop()
+	defer app.startTakkBoardFeed()()
 	fireArchive(t, app, task, true)
 	waitForCond(t, app.tapp, "solo task archived", func() bool {
 		archived, _ := database.Get(task.ID)

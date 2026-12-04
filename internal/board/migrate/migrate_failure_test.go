@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/migrate/migrationtest"
+
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -32,7 +34,7 @@ func TestMigrationRecordsUnavailableTakkStages(t *testing.T) {
 			ctx := t.Context()
 			database := migrationDB(t)
 			role := migrationRole(t, database, "Team")
-			item, err := database.PostHeraBoardItem(role.ID, "fyi", "FYI", "")
+			item, err := migrationtest.Post(database, role.ID, "fyi", "FYI", "")
 			testutil.NoError(t, err)
 			var calls atomic.Int32
 			conn := migrationClient(t, func(next http.Handler) http.Handler {
@@ -97,15 +99,10 @@ func TestMigrationRejectsMalformedSource(t *testing.T) {
 			ctx := t.Context()
 			database := migrationDB(t)
 			role := migrationRole(t, database, "Team")
-			fyi, err := database.PostHeraBoardItem(role.ID, "fyi", "FYI", "")
+			fyi, err := migrationtest.Post(database, role.ID, "fyi", "FYI", "")
 			testutil.NoError(t, err)
-			results, err := database.FYIHeraBoardItems(role.ID, []db.HeraBoardFYIAction{{
-				ActionID: "legacy-receipt", ItemID: fyi.ID, ExpectedUpdatedAt: fyi.UpdatedAt, Action: "comment", Note: "Read",
-			}})
-			testutil.NoError(t, err)
-			testutil.Equal(t, results[0].Outcome, "commented")
-			blocking := false
-			_, err = database.PostHeraBoardItemWithMetadata(role.ID, "action", "Action", "", db.HeraBoardMetadataPatch{Blocking: &blocking})
+			testutil.NoError(t, migrationtest.Receipt(database, db.HeraBoardFYIActionReceipt{RoleID: role.ID, Outcome: "commented", Item: fyi, CreatedAt: fyi.CreatedAt, HeraBoardFYIAction: db.HeraBoardFYIAction{ActionID: "legacy-receipt", ItemID: fyi.ID, ExpectedUpdatedAt: fyi.UpdatedAt, Action: "comment", Note: "Read"}}))
+			_, err = migrationtest.Post(database, role.ID, "action", "Action", "")
 			testutil.NoError(t, err)
 			testutil.NoError(t, database.WithTx(func(tx *sql.Tx) error {
 				_, err := tx.Exec(tc.mutation)
@@ -141,7 +138,7 @@ func TestMigrationChecksEveryPageOfTargetItems(t *testing.T) {
 	database := migrationDB(t)
 	role := migrationRole(t, database, "Team")
 	for range 21 {
-		_, err := database.PostHeraBoardItem(role.ID, "fyi", "Expected", "")
+		_, err := migrationtest.Post(database, role.ID, "fyi", "Expected", "")
 		testutil.NoError(t, err)
 	}
 	var failRead atomic.Bool
@@ -176,7 +173,7 @@ func TestMigrationKeepsVerifiedHistoryWhenAllSourceRowsArePurged(t *testing.T) {
 	ctx := t.Context()
 	task := &model.Task{ID: "solo", Name: "Solo"}
 	testutil.NoError(t, database.Add(task))
-	item, err := database.PostHeraTaskBoardItem(task.ID, "decision", "Check rollout", "", db.HeraBoardMetadataPatch{})
+	item, err := migrationtest.Solo(database, task.ID, "decision", "Check rollout", "")
 	testutil.NoError(t, err)
 	var missingTarget atomic.Bool
 	conn := migrationClient(t, func(next http.Handler) http.Handler {
@@ -217,7 +214,7 @@ func TestMigrationKeepsVerifiedHistoryWhenAllSourceRowsArePurged(t *testing.T) {
 func TestMigrationRefusesAnImportedIDUnderADifferentOwner(t *testing.T) {
 	database := migrationDB(t)
 	role := migrationRole(t, database, "Original team")
-	item, err := database.PostHeraBoardItem(role.ID, "fyi", "Keep provenance", "")
+	item, err := migrationtest.Post(database, role.ID, "fyi", "Keep provenance", "")
 	testutil.NoError(t, err)
 	ctx := t.Context()
 	conn := migrationClient(t, nil)

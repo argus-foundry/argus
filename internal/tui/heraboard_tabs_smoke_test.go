@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -19,11 +21,14 @@ func TestSmoke_BoardKindTabArrows(t *testing.T) {
 	testutil.NoError(t, err)
 	c, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 	testutil.NoError(t, err)
-	decision, err := d.PostHeraBoardItem(c.ID, "decision", "Choose", "Body")
+
+	store := boardtest.TakkForTUI(t, d, nil)
+	decision, err := store.PostHeraBoardItem(c.ID, "decision", "Choose", "Body")
 	testutil.NoError(t, err)
-	fyi, err := d.PostHeraBoardItem(c.ID, "fyi", "Notice", "Body")
+	fyi, err := store.PostHeraBoardItem(c.ID, "fyi", "Notice", "Body")
 	testutil.NoError(t, err)
 	p := hera.NewHeraPage(d)
+	primeTakkPage(t, p, d)
 	p.Refresh()
 	testutil.True(t, p.SelectOrch(o.ID))
 	p.Machine().SetRegion(hera.FocusAgent)

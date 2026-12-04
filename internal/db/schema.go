@@ -764,6 +764,7 @@ func (d *DB) createHeraTables() error {
 		-- too. in_reply_to SET NULL on parent delete so threads don't break.
 		-- read_at is real NULL (never '') — the partial inbox index below requires it.
 		-- delivery_mode tracks how (or whether) the message reached the recipient PTY.
+		-- The Takk importer reads these legacy rows.
 		CREATE TABLE IF NOT EXISTS hera_board_items (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			role_id INTEGER NOT NULL REFERENCES hera_roles(id) ON DELETE CASCADE,
@@ -781,13 +782,17 @@ func (d *DB) createHeraTables() error {
 		);
 		CREATE INDEX IF NOT EXISTS idx_hera_board_open ON hera_board_items(role_id, resolved, is_read);
 		CREATE TABLE IF NOT EXISTS resident_approvals (
-			board_id INTEGER PRIMARY KEY REFERENCES hera_board_items(id) ON DELETE CASCADE,
+			board_id INTEGER PRIMARY KEY,
 			role_id INTEGER NOT NULL REFERENCES hera_roles(id) ON DELETE CASCADE,
 			identity TEXT NOT NULL,
 			launch TEXT NOT NULL,
 			created_at TEXT NOT NULL,
 			state TEXT NOT NULL,
-			expires_at TEXT NOT NULL
+			expires_at TEXT NOT NULL,
+			body TEXT NOT NULL DEFAULT '',
+			board_note TEXT NOT NULL DEFAULT '',
+			board_resolver TEXT NOT NULL DEFAULT '',
+			board_updated_at TEXT NOT NULL DEFAULT ''
 		);
 		CREATE INDEX IF NOT EXISTS idx_resident_approval_identity ON resident_approvals(identity,board_id);
 		-- Human-action outbox for the standing resident (add-resident-coordinator
@@ -919,3 +924,12 @@ func (d *DB) createHeraTables() error {
 	}
 	return d.migrateResidentApprovalBoard()
 }
+
+// Legacy receipts remain available to the one-time Takk migration.
+const heraBoardFYISchema = `CREATE TABLE IF NOT EXISTS hera_board_fyi_receipts (
+ role_id INTEGER NOT NULL REFERENCES hera_roles(id) ON DELETE CASCADE,
+ action_id TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,
+ receipt TEXT NOT NULL,
+ PRIMARY KEY (role_id,action_id)
+);`

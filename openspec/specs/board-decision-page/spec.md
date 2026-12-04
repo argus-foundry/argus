@@ -4,6 +4,8 @@
 
 Let a human answer a coordinator’s open board decisions as one round on a daemon-served page, with durable answers and one summarized coordinator message.
 ## Requirements
+
+The [board service](../board-service/spec.md) defines the shipping Decide transport. Takk owns the browser session, its event stream, and its allowed routes. The launch response uses the Takk ticket fragment. The requirements below describe the review experience.
 ### Requirement: Daemon-served decision page
 
 The daemon SHALL serve a standalone page at `GET /decide` from its REST server, without authentication because the page shell contains no data, listed as an exact path in the auth middleware's skip list. The page SHALL make no request to any host other than the daemon that served it. It SHALL render all text with text nodes (never `innerHTML`), supporting paragraphs, `- ` and `1. ` lists, paired `**bold**` spans and backtick code spans in situation text. It SHALL be usable at phone width.

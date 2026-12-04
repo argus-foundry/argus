@@ -11,13 +11,13 @@ import (
 )
 
 func TestResidentSweepApprovalsLapsesOldLaunch(t *testing.T) {
-	boardtest.Each(t, exerciseResidentSweepApprovals)
+	exerciseResidentSweepApprovals(t)
 }
 
-func exerciseResidentSweepApprovals(t *testing.T, backend string) {
+func exerciseResidentSweepApprovals(t *testing.T) {
 	t.Helper()
 	e := newResEnv(t)
-	e.m.board = boardtest.Open(t, e.db, backend)
+	e.m.board = boardtest.Open(t, e.db)
 	e.m.tick()
 	task, err := e.db.ResidentTask()
 	testutil.NoError(t, err)
@@ -69,7 +69,7 @@ func TestResidentPostBoardRefreshesRepeatedNotice(t *testing.T) {
 	testutil.NoError(t, err)
 	roles, err := e.db.ListHeraRolesByKind(orch.ID, db.HeraKindCoordinator)
 	testutil.NoError(t, err)
-	items, err := e.db.ListHeraBoardItems(roles[0].ID, true)
+	items, err := e.m.board.ListHeraBoardItems(roles[0].ID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 1)
 	testutil.Equal(t, items[0].Body, "second")

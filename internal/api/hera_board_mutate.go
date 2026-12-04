@@ -141,11 +141,6 @@ func (s *Server) handleHeraBoardDefer(w http.ResponseWriter, r *http.Request) {
 		writeCodedErr(w, http.StatusForbidden, "human_access_required", "human board access required")
 		return
 	}
-	if authOrigin(r) == "rail-board" {
-		if _, ok := s.decisionRole(w, r); !ok {
-			return
-		}
-	}
 	roleID, itemID, ok := s.boardTarget(w, r)
 	if !ok {
 		return

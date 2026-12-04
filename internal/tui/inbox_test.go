@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/gdamore/tcell/v2"
 
 	"github.com/argus-foundry/argus/internal/agent"
@@ -28,9 +30,12 @@ func TestLoadInboxBoardSender(t *testing.T) {
 	testutil.NoError(t, err)
 	c, _, err := d.CreateHeraRoleWithBinding(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator}, task.ID, "/wt/board")
 	testutil.NoError(t, err)
-	i, err := d.PostHeraBoardItem(c.ID, "decision", "Choose", "body")
+
+	store := boardtest.TakkForTUI(t, d, nil)
+	i, err := store.PostHeraBoardItem(c.ID, "decision", "Choose", "body")
 	testutil.NoError(t, err)
-	testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, i.ID, "human", ""))
+	testutil.NoError(t, store.ResolveHeraBoardItem(c.ID, i.ID, "human", ""))
+	boardtest.Drain(t, store)
 	entries, err := loadInboxEntries(d, task.ID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(entries), 1)

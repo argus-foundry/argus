@@ -57,38 +57,25 @@ func coordinator(t *testing.T, database *db.DB, name string) int64 {
 }
 
 func TestStoreContract(t *testing.T) {
-	var sqliteSummaries []db.HeraMessage
-	for _, backend := range []string{"sqlite", "takk"} {
-		t.Run(backend, func(t *testing.T) {
-			database, err := db.OpenInMemory()
-			testutil.NoError(t, err)
-			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
-			var s Store = sqliteStore{database}
-			if backend == "takk" {
-				conn, _ := embeddedClient(t)
-				s, err = NewTakkStore(t.Context(), database, conn, humanPrincipal)
-				testutil.NoError(t, err)
-			}
-			role := coordinator(t, database, "team")
-			exerciseAttention(t, s, role)
-			exerciseWork(t, s, role)
-			exerciseTasks(t, s, role)
-			exerciseSoloBoard(t, s, database)
-			summaries := exerciseResponses(t, s, database, coordinator(t, database, "feedback"))
-			if backend == "sqlite" {
-				sqliteSummaries = summaries
-			} else if sqliteSummaries != nil {
-				testutil.DeepEqual(t, summaries, sqliteSummaries)
-			}
-			exerciseAuthoredRevisions(t, s, role)
-			exerciseValidation(t, s, role)
-			exerciseFeedbackOutcomes(t, s, database, coordinator(t, database, "annotated feedback"))
-			exerciseHistoryAndClosedMutations(t, s, coordinator(t, database, "history"))
-			exerciseInvalidWrites(t, s, coordinator(t, database, "invalid writes"))
-			exerciseArchivedTeam(t, s, database, coordinator(t, database, "archived"))
-			exerciseBoardEvents(t, s, database, coordinator(t, database, "events"))
-		})
-	}
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	conn, _ := embeddedClient(t)
+	s, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	role := coordinator(t, database, "team")
+	exerciseAttention(t, s, role)
+	exerciseWork(t, s, role)
+	exerciseTasks(t, s, role)
+	exerciseSoloBoard(t, s, database)
+	exerciseResponses(t, s, database, coordinator(t, database, "feedback"))
+	exerciseAuthoredRevisions(t, s, role)
+	exerciseValidation(t, s, role)
+	exerciseFeedbackOutcomes(t, s, database, coordinator(t, database, "annotated feedback"))
+	exerciseHistoryAndClosedMutations(t, s, coordinator(t, database, "history"))
+	exerciseInvalidWrites(t, s, coordinator(t, database, "invalid writes"))
+	exerciseArchivedTeam(t, s, database, coordinator(t, database, "archived"))
+	exerciseBoardEvents(t, s, database, coordinator(t, database, "events"))
 }
 
 func exerciseWork(t *testing.T, s Store, role int64) {
@@ -402,12 +389,8 @@ func TestTakkUnavailable(t *testing.T) {
 	testutil.Nil(t, counts)
 	_, _, err = s.SetHeraBoardItemRead(role, i.ID, true, time.Now())
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
-	_, err = Open(t.Context(), database, config.BoardConfig{Backend: "takk"})
+	_, err = Open(t.Context(), database, config.BoardConfig{})
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
-	store, err := Open(t.Context(), database, config.BoardConfig{})
-	testutil.NoError(t, err)
-	_, ok := store.(sqliteStore)
-	testutil.Equal(t, ok, true)
 }
 
 func exerciseAttention(t *testing.T, s Store, role int64) {

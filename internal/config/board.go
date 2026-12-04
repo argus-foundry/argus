@@ -6,5 +6,4 @@ type BoardConfig struct {
 	URL       string `toml:"url"`
 	TokenFile string `toml:"token_file"`
 	HumanName string `toml:"human_name"`
-	Backend   string `toml:"backend"` // Staged rollout selector, consumed by the adapter.
 }

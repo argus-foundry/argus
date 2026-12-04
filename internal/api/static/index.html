@@ -8350,8 +8350,7 @@ async function openDecide(){
       const url=new URL(data.url,location.origin);
       if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){location.assign(url);return;}
     }
-    if(data.path!=='/decide'||!data.ticket)throw Error();
-    location.assign(data.path+'#t='+encodeURIComponent(data.ticket));
+    throw Error();
   }
   catch{showToast('Could not open Decide. Check your connection and retry.');}
   finally{decideLaunching=false;entry.disabled=false;}

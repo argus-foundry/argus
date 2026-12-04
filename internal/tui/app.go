@@ -25,7 +25,6 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/apiclient"
 	"github.com/argus-foundry/argus/internal/app/agentview"
-	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/bridge"
 	"github.com/argus-foundry/argus/internal/claudeaccount"
 	"github.com/argus-foundry/argus/internal/claudesession"
@@ -380,7 +379,6 @@ type App struct {
 	taskBoard      taskBoardState
 	checklist      taskChecklist
 	boardAnimation boardAnimation
-	boardStore     board.Store
 	takkBoard      *takkBoardFeed
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so

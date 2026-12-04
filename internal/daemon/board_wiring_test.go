@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/migrate/migrationtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
@@ -56,7 +58,7 @@ http_port = %d
 enabled = false
 `, mcpPort, tc.api, apiPort)
 			testutil.NoError(t, os.WriteFile(filepath.Join(dataDir, config.FileName), []byte(conf), 0o600))
-			testutil.Equal(t, database.Config().Board.Backend, "takk")
+			testutil.Equal(t, database.Config().Board.Port, 0)
 			testutil.NoError(t, database.ConfigFileErr())
 
 			parent, err := database.CreateHeraOrchestrator("parent", "")
@@ -67,7 +69,7 @@ enabled = false
 				OrchestratorID: parent.ID, Kind: db.HeraKindCoordinator, Name: "coord", ArgusProject: "test",
 			}, coordTask.ID, coordTask.Worktree)
 			testutil.NoError(t, err)
-			legacy, err := board.SQLite(database).PostHeraBoardItem(coord.ID, "fyi", "Legacy snapshot", "")
+			legacy, err := migrationtest.Post(database, coord.ID, "fyi", "Legacy snapshot", "")
 			testutil.NoError(t, err)
 			before := legacyBoardDigest(t, database)
 

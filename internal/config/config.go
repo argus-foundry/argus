@@ -633,7 +633,7 @@ func DefaultConfig() Config {
 		API: APIConfig{
 			HTTPPort: 7743,
 		},
-		Board: BoardConfig{Port: 7745, HumanName: "Aaron", Backend: "sqlite"},
+		Board: BoardConfig{Port: 7745, HumanName: "Aaron"},
 		Hera: HeraConfig{
 			Enabled:                   true, // default on; only explicit "false" in DB/toml disables it
 			CoordinatorContextBudget:  300000,

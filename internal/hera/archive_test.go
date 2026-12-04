@@ -8,6 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -194,32 +196,38 @@ func subCoord(t *testing.T, d *db.DB) (parentCoord, sub *db.HeraRole, childCoord
 func TestArchive_SubCoordinator(t *testing.T) {
 	t.Run("open decision blocks", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		_, sub, cc, _ := subCoord(t, d)
-		_, err := d.PostHeraBoardItem(cc.ID, "decision", "pick one", "body")
+		_, err := boards.PostHeraBoardItem(cc.ID, "decision", "pick one", "body")
 		testutil.NoError(t, err)
-		v := ArchivableVerdict(d, gitOK, sub)
+		v := ArchivableVerdict(store, gitOK, sub)
 		testutil.Equal(t, v.Archivable, false)
 		testutil.Contains(t, v.Reason, "decision")
 	})
 	t.Run("live child role blocks", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		_, sub, _, child := subCoord(t, d)
 		archWorker(t, d, child.ID, "kid", model.StatusComplete)
-		v := ArchivableVerdict(d, gitOK, sub)
+		v := ArchivableVerdict(store, gitOK, sub)
 		testutil.Contains(t, v.Reason, "kid")
 	})
 	t.Run("fyi pushed to parent coordinator board and resolved", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		pc, sub, cc, _ := subCoord(t, d)
-		_, err := d.PostHeraBoardItem(cc.ID, "fyi", "heads up", "details")
+		_, err := boards.PostHeraBoardItem(cc.ID, "fyi", "heads up", "details")
 		testutil.NoError(t, err)
-		res := ArchiveRole(d, nil, gitOK, sub, false)
+		res := ArchiveRole(store, nil, gitOK, sub, false)
 		testutil.Equal(t, res.Archived, true)
-		up, err := d.ListHeraBoardItems(pc.ID, false)
+		up, err := boards.ListHeraBoardItems(pc.ID, false)
 		testutil.NoError(t, err)
 		testutil.Equal(t, len(up), 1)
 		testutil.Equal(t, up[0].Subject, "[sub] heads up")
-		orig, err := d.ListHeraBoardItems(cc.ID, false)
+		orig, err := boards.ListHeraBoardItems(cc.ID, false)
 		testutil.NoError(t, err)
 		testutil.Equal(t, len(orig), 0)
 	})
@@ -255,30 +263,34 @@ func TestArchivableVerdict_SharedTaskAndOutbox(t *testing.T) {
 // unresolved) must not duplicate the fyi on the parent board.
 func TestArchive_FyiPushIsIdempotent(t *testing.T) {
 	d := archDB(t)
+	boards, _ := boardtest.Takk(t, d)
+	store := ArchiveWithBoard(d, boards)
 	pc, sub, cc, _ := subCoord(t, d)
-	it, err := d.PostHeraBoardItem(cc.ID, "fyi", "heads up", "details")
+	it, err := boards.PostHeraBoardItem(cc.ID, "fyi", "heads up", "details")
 	testutil.NoError(t, err)
 	marker := fmt.Sprintf("— moved from sub fyi #%d", it.ID)
-	_, err = d.PostHeraBoardItem(pc.ID, "fyi", "[sub] heads up", "details\n\n"+marker)
+	_, err = boards.PostHeraBoardItem(pc.ID, "fyi", "[sub] heads up", "details\n\n"+marker)
 	testutil.NoError(t, err)
 
-	testutil.Equal(t, ArchiveRole(d, nil, gitOK, sub, false).Archived, true)
-	up, err := d.ListHeraBoardItems(pc.ID, true)
+	testutil.Equal(t, ArchiveRole(store, nil, gitOK, sub, false).Archived, true)
+	up, err := boards.ListHeraBoardItems(pc.ID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(up), 1) // no duplicate
-	left, err := d.ListHeraBoardItems(cc.ID, false)
+	left, err := boards.ListHeraBoardItems(cc.ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(left), 0) // original now resolved
 }
 
 func TestArchive_FyiSubjectRuneSafe(t *testing.T) {
 	d := archDB(t)
+	boards, _ := boardtest.Takk(t, d)
+	store := ArchiveWithBoard(d, boards)
 	pc, sub, cc, _ := subCoord(t, d)
 	long := strings.Repeat("é", 120) // 2 bytes each; a byte cut at 240 could split a rune
-	_, err := d.PostHeraBoardItem(cc.ID, "fyi", long, "details")
+	_, err := boards.PostHeraBoardItem(cc.ID, "fyi", long, "details")
 	testutil.NoError(t, err)
-	testutil.Equal(t, ArchiveRole(d, nil, gitOK, sub, false).Archived, true)
-	up, err := d.ListHeraBoardItems(pc.ID, true)
+	testutil.Equal(t, ArchiveRole(store, nil, gitOK, sub, false).Archived, true)
+	up, err := boards.ListHeraBoardItems(pc.ID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(up), 1)
 	if !utf8.ValidString(up[0].Subject) || len(up[0].Subject) > 240 {
@@ -455,27 +467,33 @@ func materializedSubCoord(t *testing.T, d *db.DB) (pc, sub, cc *db.HeraRole, chi
 func TestArchive_MaterializedSubCoordinator(t *testing.T) {
 	t.Run("live child role blocks despite no link row", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		_, sub, _, child, _ := materializedSubCoord(t, d)
 		archWorker(t, d, child.ID, "kid", model.StatusComplete)
-		v := ArchivableVerdict(d, gitOK, sub)
+		v := ArchivableVerdict(store, gitOK, sub)
 		testutil.Equal(t, v.Archivable, false)
 		testutil.Contains(t, v.Reason, "kid")
 	})
 	t.Run("open decision blocks", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		_, sub, cc, _, _ := materializedSubCoord(t, d)
-		_, err := d.PostHeraBoardItem(cc.ID, "decision", "pick", "b")
+		_, err := boards.PostHeraBoardItem(cc.ID, "decision", "pick", "b")
 		testutil.NoError(t, err)
-		testutil.Contains(t, ArchivableVerdict(d, gitOK, sub).Reason, "decision")
+		testutil.Contains(t, ArchivableVerdict(store, gitOK, sub).Reason, "decision")
 	})
 	t.Run("clean sub-coordinator archives, pushes fyi, ends child hat", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		pc, sub, cc, _, task := materializedSubCoord(t, d)
-		_, err := d.PostHeraBoardItem(cc.ID, "fyi", "note", "body")
+		_, err := boards.PostHeraBoardItem(cc.ID, "fyi", "note", "body")
 		testutil.NoError(t, err)
-		res := ArchiveRole(d, nil, gitOK, sub, false)
+		res := ArchiveRole(store, nil, gitOK, sub, false)
 		testutil.Equal(t, res.Archived, true)
-		up, _ := d.ListHeraBoardItems(pc.ID, false)
+		up, _ := boards.ListHeraBoardItems(pc.ID, false)
 		testutil.Equal(t, len(up), 1)
 		testutil.Equal(t, up[0].Kind, "fyi")
 		live, _ := d.ListHeraLiveBindingsByTask(task.ID)
@@ -484,14 +502,16 @@ func TestArchive_MaterializedSubCoordinator(t *testing.T) {
 	})
 	t.Run("dry run touches nothing", func(t *testing.T) {
 		d := archDB(t)
+		boards, _ := boardtest.Takk(t, d)
+		store := ArchiveWithBoard(d, boards)
 		pc, sub, cc, _, task := materializedSubCoord(t, d)
-		_, err := d.PostHeraBoardItem(cc.ID, "fyi", "note", "body")
+		_, err := boards.PostHeraBoardItem(cc.ID, "fyi", "note", "body")
 		testutil.NoError(t, err)
-		res := ArchiveRole(d, nil, gitOK, sub, true)
+		res := ArchiveRole(store, nil, gitOK, sub, true)
 		testutil.Equal(t, res.Archived, true)
-		up, _ := d.ListHeraBoardItems(pc.ID, true)
+		up, _ := boards.ListHeraBoardItems(pc.ID, true)
 		testutil.Equal(t, len(up), 0)
-		left, _ := d.ListHeraBoardItems(cc.ID, false)
+		left, _ := boards.ListHeraBoardItems(cc.ID, false)
 		testutil.Equal(t, len(left), 1)
 		r, _ := d.HeraRole(sub.ID)
 		testutil.Equal(t, r.ArchivedAt == nil, true)
@@ -531,11 +551,13 @@ func TestArchivableVerdict_OutboxIgnoresDeadRecipients(t *testing.T) {
 
 func TestArchive_FyiHugeBodyStillMoves(t *testing.T) {
 	d := archDB(t)
+	boards, _ := boardtest.Takk(t, d)
+	store := ArchiveWithBoard(d, boards)
 	pc, sub, cc, _ := subCoord(t, d)
-	_, err := d.PostHeraBoardItem(cc.ID, "fyi", "big", strings.Repeat("x", 64*1024))
+	_, err := boards.PostHeraBoardItem(cc.ID, "fyi", "big", strings.Repeat("x", 64*1024))
 	testutil.NoError(t, err)
-	testutil.Equal(t, ArchiveRole(d, nil, gitOK, sub, false).Archived, true)
-	up, _ := d.ListHeraBoardItems(pc.ID, false)
+	testutil.Equal(t, ArchiveRole(store, nil, gitOK, sub, false).Archived, true)
+	up, _ := boards.ListHeraBoardItems(pc.ID, false)
 	testutil.Equal(t, len(up), 1)
 	testutil.Equal(t, len(up[0].Body) <= 64*1024, true)
 }
@@ -615,8 +637,10 @@ func TestArchive_SubCoordinatorArchivesChildOrchestrator(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := archDB(t)
+			boards, _ := boardtest.Takk(t, d)
+			store := ArchiveWithBoard(d, boards)
 			sub, child := build(t, d)
-			res := ArchiveRole(d, nil, gitOK, sub, false)
+			res := ArchiveRole(store, nil, gitOK, sub, false)
 			testutil.Equal(t, res.Archived, true)
 			o, err := d.HeraOrchestrator(child.ID)
 			testutil.NoError(t, err)

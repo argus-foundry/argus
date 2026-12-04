@@ -119,7 +119,6 @@ func TestHeraArchive_NoGitCheckRefuses(t *testing.T) {
 
 func TestHeraArchiveChecksConfiguredChildBoard(t *testing.T) {
 	for _, tc := range []struct{ name, reason string }{
-		{"sqlite", "open task board item"},
 		{"takk", "open task board item"},
 		{"unavailable Takk", "board unreadable"},
 	} {
@@ -130,7 +129,7 @@ func TestHeraArchiveChecksConfiguredChildBoard(t *testing.T) {
 				s.SetBoardStore(store)
 				endpoint.Close()
 			} else {
-				s.SetBoardStore(boardtest.Open(t, d, tc.name))
+				s.SetBoardStore(boardtest.Open(t, d))
 			}
 			s.SetHeraArchiver(&archRunner{}, func(*model.Task) (bool, string) { return true, "" })
 			coord := seedCoordinator(t, s, d, "parent", "/wt/parent")

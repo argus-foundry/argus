@@ -19,19 +19,17 @@ func TestLegacyBoardSnapshotAndMigrationMarker(t *testing.T) {
 	ctx := t.Context()
 	o := mkOrch(t, d, "Historical team")
 	role := mkRole(t, d, o.ID, "coord", HeraKindCoordinator)
-	item, err := d.PostHeraBoardItem(role.ID, "fyi", "FYI", "Details")
+	deferred := time.Now().UTC()
+	item := seedLegacyDBItem(t, d, HeraBoardItem{RoleID: role.ID, Kind: "fyi", Subject: "FYI", Body: "Details", DeferredAt: &deferred})
+	receipt := HeraBoardFYIActionReceipt{RoleID: role.ID, Fingerprint: "legacy", HeraBoardFYIAction: HeraBoardFYIAction{ActionID: "history", ItemID: item.ID}, Item: item}
+	raw, err := json.Marshal(receipt)
 	testutil.NoError(t, err)
-	res, err := d.FYIHeraBoardItems(role.ID, []HeraBoardFYIAction{{
-		ActionID: "history", ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Action: "comment", Note: "Recorded",
-	}})
-	testutil.NoError(t, err)
-	testutil.Equal(t, res[0].Outcome, "commented")
-	_, _, err = d.SetHeraBoardItemDeferred(role.ID, item.ID, true, item.UpdatedAt)
+	_, err = d.conn.Exec(`INSERT INTO hera_board_fyi_receipts(role_id,action_id,fingerprint,receipt) VALUES(?,'history','legacy',?)`, role.ID, string(raw))
 	testutil.NoError(t, err)
 	testutil.NoError(t, d.Add(&model.Task{ID: "standalone", Name: "Standalone history", Status: model.StatusInProgress}))
-	solo, err := d.PostHeraTaskBoardItem("standalone", "decision", "Choose", "", HeraBoardMetadataPatch{},
-		&HeraBoardStructure{Options: []HeraBoardOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}}})
+	binding, err := d.EnsureHeraTaskBoard("standalone", func(int64) error { return nil })
 	testutil.NoError(t, err)
+	solo := seedLegacyDBItem(t, d, HeraBoardItem{RoleID: binding.RoleID, Kind: "decision", Subject: "Choose", Structured: decisionFixture()})
 	started := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = d.conn.Exec(`UPDATE hera_board_items SET started_at=? WHERE id=?`, started, item.ID)
 	testutil.NoError(t, err)
@@ -117,11 +115,10 @@ func TestLegacyBoardSnapshotRejectsMalformedHistory(t *testing.T) {
 			d := heraTestDB(t)
 			o := mkOrch(t, d, "Team")
 			role := mkRole(t, d, o.ID, "coord", HeraKindCoordinator)
-			item, err := d.PostHeraBoardItem(role.ID, "fyi", "FYI", "")
-			testutil.NoError(t, err)
+			item := seedLegacyDBItem(t, d, HeraBoardItem{RoleID: role.ID, Kind: "fyi", Subject: "FYI"})
 			// The fixture has exactly one role and one item, both with ID 1.
 			testutil.Equal(t, item.ID, role.ID)
-			_, err = d.conn.Exec(tc.mutation, item.ID)
+			_, err := d.conn.Exec(tc.mutation, item.ID)
 			testutil.NoError(t, err)
 			_, err = d.ReadLegacyBoards(t.Context())
 			testutil.Contains(t, err.Error(), tc.want)
@@ -142,4 +139,26 @@ func TestLegacyBoardSnapshotRequiresItsSourceTables(t *testing.T) {
 			testutil.Contains(t, err.Error(), "no such table: "+tc.table)
 		})
 	}
+}
+
+func seedLegacyDBItem(t *testing.T, d *DB, item HeraBoardItem) *HeraBoardItem {
+	t.Helper()
+	item.CreatedAt = time.Now().UTC()
+	item.UpdatedAt = item.CreatedAt
+	structured, err := EncodeBoardStructure(item.Kind, item.Structured)
+	testutil.NoError(t, err)
+	stamp := func(p *time.Time) any {
+		if p == nil {
+			return nil
+		}
+		return formatTime(*p)
+	}
+	res, err := d.conn.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,structured,created_at,updated_at,is_read,
+ resolved,resolved_by,resolution_choice,resolution_note,blocking,deferred_at,started_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		item.RoleID, item.Kind, item.Subject, item.Body, structured, formatTime(item.CreatedAt), formatTime(item.UpdatedAt), item.Read,
+		item.Resolved, item.ResolvedBy, item.ResolutionChoice, item.ResolutionNote, item.Blocking, stamp(item.DeferredAt), stamp(item.StartedAt))
+	testutil.NoError(t, err)
+	item.ID, err = res.LastInsertId()
+	testutil.NoError(t, err)
+	return &item
 }

@@ -13,7 +13,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -160,20 +159,13 @@ func main() {
 		log.Fatalf("push manager: %v", err)
 	}
 	srv := api.New(d, runner, *token, creator, pushMgr)
-	var takkFixture *takkDecideFixture
-	if os.Getenv("ARGUS_TEST_TAKK_DECIDE") == "1" {
-		takkFixture, err = newTakkDecideFixture(d, srv, tmpHome, *port)
-		if err != nil {
-			log.Fatalf("start Takk Decide fixture: %v", err)
-		}
-		defer takkFixture.close()
+	takkFixture, err := newTakkDecideFixture(d, srv, tmpHome, *port)
+	if err != nil {
+		log.Fatalf("start Takk Decide fixture: %v", err)
 	}
-	decideFixture := os.Getenv("ARGUS_TEST_DECIDE_FIXTURE") == "1"
-	if decideFixture {
-		// Forward committed board changes to the Decide SSE stream, as the daemon does.
-		previousSink := events.SetSink(srv)
-		defer events.SetSink(previousSink)
-	}
+	defer takkFixture.close()
+	previousSink := events.SetSink(srv)
+	defer events.SetSink(previousSink)
 	srv.SetClipboard(clipboard.New())
 	actualPort, err := srv.ListenAndServe(*port)
 	if err != nil {
@@ -183,61 +175,7 @@ func main() {
 	// Test-only reset: stops all sessions, deletes all tasks, re-seeds the
 	// echo-bash task. The unauthenticated controls are on a separate loopback port.
 	resetMux := http.NewServeMux()
-	if takkFixture != nil {
-		resetMux.HandleFunc("POST /test/takk-decision", takkFixture.seed)
-	}
-	if decideFixture {
-		resetMux.HandleFunc("POST /test/board-task-evidence", func(w http.ResponseWriter, r *http.Request) {
-			var p struct {
-				RoleID int64 `json:"role_id"`
-				ItemID int64 `json:"item_id"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-				http.Error(w, err.Error(), 400)
-				return
-			}
-			items, err := d.ListHeraBoardItems(p.RoleID, false)
-			if err != nil {
-				http.Error(w, err.Error(), 500)
-				return
-			}
-			for _, item := range items {
-				if item.ID != p.ItemID || item.Task == nil {
-					continue
-				}
-				changed, err := d.UpdateHeraBoardTaskEvidence(item, db.HeraBoardTaskObservation{PR: &db.HeraBoardTaskPRObservation{
-					URL: item.Task.PRURL, State: "open", HeadSHA: "live-head", CIState: "passing", ObservedAt: time.Now(), Available: true,
-				}})
-				if err != nil || !changed {
-					http.Error(w, fmt.Sprintf("evidence update changed=%t: %v", changed, err), 500)
-					return
-				}
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			http.NotFound(w, r)
-		})
-		resetMux.HandleFunc("POST /test/board-revise", func(w http.ResponseWriter, r *http.Request) {
-			var p struct {
-				RoleID  int64  `json:"role_id"`
-				ItemID  int64  `json:"item_id"`
-				Kind    string `json:"kind"`
-				Subject string `json:"subject"`
-				Body    string `json:"body"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-				http.Error(w, err.Error(), 400)
-				return
-			}
-			i, err := d.UpdateHeraBoardItem(p.RoleID, p.ItemID, p.Kind, p.Subject, p.Body)
-			if err != nil {
-				http.Error(w, err.Error(), 400)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(i)
-		})
-	}
+	resetMux.HandleFunc("POST /test/takk-decision", takkFixture.seed)
 	var resetMu sync.Mutex
 	resetMux.HandleFunc("POST /test/reset", func(w http.ResponseWriter, r *http.Request) {
 		resetMu.Lock()
@@ -356,42 +294,6 @@ func seedHera(d *db.DB, task *model.Task) error {
 	}, task.ID, task.Worktree)
 	if err != nil {
 		return err
-	}
-	if os.Getenv("ARGUS_TEST_DECIDE_FIXTURE") == "1" {
-		_, err = d.PostHeraBoardItem(role.ID, "decision", "Annotation fixture", "Hello **bold** 😀\n\n- First bullet\n  - Nested detail", &db.HeraBoardStructure{
-			Options: []db.HeraBoardOption{
-				{ID: "a", Label: "Ship", Summary: "Try this path", Upside: "Fast", Downside: "Risk"},
-				{ID: "b", Label: "Wait", Summary: "Take more time", Upside: "Careful", Downside: "Slow"},
-			},
-			Recommended: "a", Reason: "A useful fixture",
-		})
-		if err != nil {
-			return err
-		}
-		const prURL = "https://github.com/example/repo/pull/2"
-		if _, err := d.PostHeraBoardItemWithMetadata(role.ID, db.HeraBoardKindTask, "Observed release", "Live evidence test", db.HeraBoardMetadataPatch{
-			Task: &db.HeraBoardTaskPatch{State: new(db.HeraBoardTaskReadyToRelease), PRURL: db.HeraBoardTaskField[string]{Set: true, Value: new(prURL)}},
-		}); err != nil {
-			return err
-		}
-		child, err := d.CreateHeraOrchestrator("demo-child", "")
-		if err != nil {
-			return err
-		}
-		second, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: child.ID, Name: "second", Kind: db.HeraKindCoordinator})
-		if err != nil {
-			return err
-		}
-		if err := d.CreateHeraOrchLink(orch.ID, child.ID, role.ID); err != nil {
-			return err
-		}
-		for _, c := range []*db.HeraRole{role, second} {
-			for _, subject := range []string{"Unchanged FYI", "Changed FYI"} {
-				if _, err := d.PostHeraBoardItem(c.ID, "fyi", subject, "Review this context"); err != nil {
-					return err
-				}
-			}
-		}
 	}
 	return d.UpsertHeraRoleStatus(role.ID, db.HeraStatusWorking)
 }

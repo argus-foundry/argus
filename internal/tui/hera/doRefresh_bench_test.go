@@ -103,75 +103,68 @@ func BenchmarkDoRefresh_SteadyStateGated(b *testing.B) {
 
 func BenchmarkRailBoardRebuild(b *testing.B) {
 	for _, count := range []int{40, 150} {
-		for _, backend := range []string{"sqlite", "takk"} {
-			b.Run(fmt.Sprintf("%s/%d-boards", backend, count), func(b *testing.B) {
-				database, err := db.OpenInMemory()
+		b.Run(fmt.Sprintf("%d-boards", count), func(b *testing.B) {
+			database, err := db.OpenInMemory()
+			testutil.NoError(b, err)
+			b.Cleanup(func() { testutil.NoError(b, database.Close()) })
+			store := boardtest.TakkForTUI(b, database, nil)
+			for n := range count {
+				orch, err := database.CreateHeraOrchestrator(fmt.Sprintf("team-%d", n), "")
 				testutil.NoError(b, err)
-				b.Cleanup(func() { testutil.NoError(b, database.Close()) })
-				store := board.SQLite(database)
-				if backend == "takk" {
-					store = boardtest.TakkForTUI(b, database, nil)
-				}
-				for n := range count {
-					orch, err := database.CreateHeraOrchestrator(fmt.Sprintf("team-%d", n), "")
-					testutil.NoError(b, err)
-					role, err := database.CreateHeraRole(db.CreateHeraRoleInput{
-						OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator,
-					})
-					testutil.NoError(b, err)
-					items := 9
-					if n < count/3 {
-						items++
-					}
-					for i := range items {
-						kind := []string{"fyi", "decision", "action", "todo"}[i%4]
-						var patch db.HeraBoardMetadataPatch
-						if kind == "action" {
-							patch.Blocking = new(i%2 == 0)
-						}
-						if _, err := store.PostHeraBoardItemWithMetadata(role.ID, kind, fmt.Sprintf("Item %d", i), "Work for the coordinator", patch); err != nil {
-							b.Fatal(err)
-						}
-					}
-				}
-				page := NewHeraPage(database)
-				if backend == "takk" {
-					source, err := board.OpenTUI(b.Context(), database, config.BoardConfig{Backend: backend})
-					testutil.NoError(b, err)
-					started := time.Now()
-					snapshot, err := source.Refresh(b.Context(), nil)
-					testutil.NoError(b, err)
-					cold := time.Since(started)
-					b.Run("poll-idle", func(b *testing.B) {
-						for b.Loop() {
-							_, err := source.Refresh(b.Context(), snapshot)
-							if err != nil {
-								b.Fatal(err)
-							}
-						}
-						b.ReportMetric(float64(cold.Microseconds())/1000, "cold-ms")
-					})
-					page.UseBoardSnapshots()
-					page.SetBoardSnapshot(snapshot)
-				}
-				page.Refresh()
-				total := 0
-				m := page.Rail().Model()
-				m.AnnotateRoles(func(role *RoleView) { total += len(role.BoardItems) })
-				testutil.Equal(b, total, 9*count+count/3)
-				b.Run("rebuild", func(b *testing.B) {
-					b.ReportAllocs()
-					for b.Loop() {
-						page.Refresh()
-					}
+				role, err := database.CreateHeraRole(db.CreateHeraRoleInput{
+					OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator,
 				})
-				b.Run("idle-gate", func(b *testing.B) {
-					b.ReportAllocs()
-					for b.Loop() {
-						page.doRefresh()
+				testutil.NoError(b, err)
+				items := 9
+				if n < count/3 {
+					items++
+				}
+				for i := range items {
+					kind := []string{"fyi", "decision", "action", "todo"}[i%4]
+					var patch db.HeraBoardMetadataPatch
+					if kind == "action" {
+						patch.Blocking = new(i%2 == 0)
 					}
-				})
+					if _, err := store.PostHeraBoardItemWithMetadata(role.ID, kind, fmt.Sprintf("Item %d", i), "Work for the coordinator", patch); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			page := NewHeraPage(database)
+			source, err := board.OpenTUI(b.Context(), database, config.BoardConfig{})
+			testutil.NoError(b, err)
+			started := time.Now()
+			snapshot, err := source.Refresh(b.Context(), nil)
+			testutil.NoError(b, err)
+			cold := time.Since(started)
+			b.Run("poll-idle", func(b *testing.B) {
+				for b.Loop() {
+					_, err := source.Refresh(b.Context(), snapshot)
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
+				b.ReportMetric(float64(cold.Microseconds())/1000, "cold-ms")
 			})
-		}
+			page.UseBoardSnapshots()
+			page.SetBoardSnapshot(snapshot)
+			page.Refresh()
+			total := 0
+			m := page.Rail().Model()
+			m.AnnotateRoles(func(role *RoleView) { total += len(role.BoardItems) })
+			testutil.Equal(b, total, 9*count+count/3)
+			b.Run("rebuild", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					page.Refresh()
+				}
+			})
+			b.Run("idle-gate", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					page.doRefresh()
+				}
+			})
+		})
 	}
 }

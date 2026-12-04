@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/daemon"
@@ -41,9 +43,12 @@ func TestSmoke_HeraBoardWheelScrollTallItem(t *testing.T) {
 	for n := range 80 {
 		fmt.Fprintf(&body, "body-line-%03d\n", n)
 	}
-	_, err = d.PostHeraBoardItem(role.ID, "fyi", "Tall item", body.String())
+
+	store := boardtest.TakkForTUI(t, d, nil)
+	_, err = store.PostHeraBoardItem(role.ID, "fyi", "Tall item", body.String())
 	testutil.NoError(t, err)
 	p := hera.NewHeraPage(d)
+	primeTakkPage(t, p, d)
 	p.Refresh()
 	testutil.Equal(t, p.SelectOrch(orch.ID), true)
 	p.Machine().SetRegion(hera.FocusAgent)

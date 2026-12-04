@@ -172,7 +172,10 @@ func (p *HeraPage) buildFromSnapshot(s *rebuildSnapshot) rebuildResult {
 	if err != nil {
 		return rebuildResult{err: err, buildDur: time.Since(start)}
 	}
-	m.BoardUnavailable = m.BoardUnavailable || (s.boardSnapshotted && s.boardSnapshot == nil)
+	if s.boardSnapshotted && s.boardSnapshot == nil {
+		// With an empty rail, no per-role board read can report startup failure.
+		m.BoardUnavailable = true
+	}
 	stampDisconnected(&m, s.gate.disconnected)
 	// Tier annotation reads config and disk; it runs here, off the Draw path.
 	if s.tierResolverFactory != nil {

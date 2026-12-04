@@ -1,7 +1,12 @@
-package model
+package model_test
 
 import (
 	"testing"
+
+	"github.com/argus-foundry/argus/internal/hera/model"
+
+	"github.com/argus-foundry/argus/internal/board"
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -17,14 +22,18 @@ func TestResidentReaderForwardsOptionalBoard(t *testing.T) {
 	testutil.NoError(t, err)
 	roles, err := d.ListHeraRoles(o.ID, false)
 	testutil.NoError(t, err)
-	item, err := d.PostHeraBoardItem(roles[0].ID, "fyi", "Reminder", "Body")
+	boards, listener := boardtest.Takk(t, d)
+	item, err := boards.PostHeraBoardItem(roles[0].ID, "fyi", "Reminder", "Body")
 	testutil.NoError(t, err)
-	r := NewResidentReader(d, d)
+	r := model.NewResidentReader(struct {
+		model.HeraReader
+		board.Store
+	}{d, boards}, d)
 	items, err := r.ListHeraBoardItems(roles[0].ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 1)
 	testutil.Equal(t, items[0].ID, item.ID)
-	testutil.NoError(t, d.ResolveHeraBoardItem(roles[0].ID, item.ID, "human", ""))
+	testutil.NoError(t, boards.ResolveHeraBoardItem(roles[0].ID, item.ID, "human", ""))
 	items, err = r.ListHeraBoardItems(roles[0].ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 0)
@@ -33,11 +42,11 @@ func TestResidentReaderForwardsOptionalBoard(t *testing.T) {
 	testutil.Equal(t, len(items), 1)
 	testutil.True(t, items[0].Resolved)
 	// A legacy reader without optional board support still degrades to empty.
-	narrow := struct{ HeraReader }{d}
-	items, err = NewResidentReader(narrow, d).ListHeraBoardItems(roles[0].ID, true)
+	narrow := struct{ model.HeraReader }{d}
+	items, err = model.NewResidentReader(narrow, d).ListHeraBoardItems(roles[0].ID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 0)
-	testutil.NoError(t, d.Close())
+	listener.Close()
 	_, err = r.ListHeraBoardItems(roles[0].ID, false)
 	testutil.True(t, err != nil)
 }
