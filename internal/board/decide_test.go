@@ -1,0 +1,64 @@
+package board
+
+import (
+	"fmt"
+	"net/http"
+	"sync/atomic"
+	"testing"
+
+	"github.com/argus-foundry/argus/internal/db"
+	heramodel "github.com/argus-foundry/argus/internal/hera/model"
+	"github.com/argus-foundry/argus/internal/testutil"
+)
+
+func TestMintDecideTicket(t *testing.T) {
+	var failedRoute atomic.Pointer[string]
+	conn, _ := embeddedClient(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if route := failedRoute.Load(); route != nil && *route == r.URL.Path {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	role := coordinator(t, database, "Release")
+	store, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	item, err := store.PostHeraBoardItem(role, "decision", "Release decision", "Context")
+	testutil.NoError(t, err)
+	rows := []heramodel.BoardCoordinator{{RoleID: role, Orchestrator: "Release"}}
+	for _, tc := range []struct {
+		name, failedRoute string
+		role, item        int64
+		err               error
+	}{
+		{name: "visible focus", role: role, item: item.ID},
+		{name: "invisible role", role: role + 1, err: db.ErrHeraBoardNotFound},
+		{name: "missing item", role: role, item: item.ID + 1, err: db.ErrHeraBoardNotFound},
+		{name: "item lookup outage", role: role, item: item.ID, failedRoute: fmt.Sprintf("/api/v1/items/%d", item.ID), err: ErrBoardUnavailable},
+		{name: "ticket mint outage", role: role, failedRoute: "/api/v1/human-tickets", err: ErrBoardUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failedRoute.Store(&tc.failedRoute)
+			ticket, selected, err := store.MintDecideTicket(t.Context(), rows, tc.role, tc.item)
+			testutil.ErrorIs(t, err, tc.err)
+			if tc.err == nil {
+				testutil.True(t, ticket != "")
+				b, err := conn.GetBoard(t.Context(), store.cachedBoard(role).ID)
+				testutil.NoError(t, err)
+				testutil.Equal(t, b.Title, "Release")
+				testutil.Equal(t, selected, b.ID)
+			} else {
+				testutil.Equal(t, ticket, "")
+			}
+		})
+	}
+	rows[0].ParentRoleID = new(role + 1)
+	_, _, err = store.MintDecideTicket(t.Context(), rows, role, item.ID)
+	testutil.Error(t, err)
+	testutil.Contains(t, err.Error(), "no preceding parent")
+}

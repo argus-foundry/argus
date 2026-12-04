@@ -2,11 +2,67 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
+
+const apiPortAttempts = 9
+
+var dnsName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
+
+// TakkDecideOrigins is computed before the board listener starts. Account
+// for the API's bind retry window and HTTPS terminated by Tailscale Serve.
+func TakkDecideOrigins(port int) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	name := ""
+	if output, err := exec.CommandContext(ctx, "tailscale", "status", "--json").Output(); err == nil {
+		var status struct {
+			Self struct{ DNSName string }
+		}
+		if json.Unmarshal(output, &status) == nil {
+			name = status.Self.DNSName
+		}
+	}
+	return takkDecideOrigins(port, tailscaleIP(), name)
+}
+
+func takkDecideOrigins(port int, ip net.IP, name string) []string {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	hosts := []string{"127.0.0.1", "localhost"}
+	if ip != nil && tailscaleCGNAT.Contains(ip) {
+		hosts = append(hosts, ip.String())
+	}
+	var origins []string
+	if dnsName.MatchString(name) && strings.Contains(name, ".") {
+		short, _, _ := strings.Cut(name, ".")
+		hosts = append(hosts, name, short)
+		origins = append(origins, "https://"+name)
+	} else {
+		name = ""
+	}
+	for entry := port; entry < port+apiPortAttempts && entry <= 65535; entry++ {
+		if entry < 1 {
+			continue
+		}
+		for _, host := range hosts {
+			if entry == 80 {
+				origins = append(origins, "http://"+host)
+			} else {
+				origins = append(origins, "http://"+net.JoinHostPort(host, strconv.Itoa(entry)))
+			}
+		}
+		if name != "" && entry != 443 {
+			origins = append(origins, "https://"+net.JoinHostPort(name, strconv.Itoa(entry)))
+		}
+	}
+	return origins
+}
 
 // tailscaleCGNAT is the IPv4 CGNAT range Tailscale uses for node addresses.
 // RFC 6598 shared address space — also used by Cloudflare WARP, Twingate,

@@ -107,6 +107,17 @@ The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to th
 - **WHEN** a request to a proxied route carries an `Authorization` header
 - **THEN** the header is removed before forwarding and the request is authorized only by its human session cookie
 
+#### Scenario: Open a focused item through Argus
+
+- **WHEN** an authenticated client requests a decision link for an item on a visible board
+- **THEN** the link selects that board and item, including a finished item
+- **AND** the browser session can access only the boards visible on the rail at launch
+
+#### Scenario: SQLite during the staged rollout
+
+- **WHEN** the daemon runs with the SQLite board backend during the rollout
+- **THEN** it continues to serve the existing Argus Decide page and session flow
+
 ### Requirement: Board unavailability
 
 If Takk cannot be reached or returns an error, every board surface SHALL report the board as unavailable and SHALL NOT present an empty, successful or archivable state. An archive guarded by open board items SHALL be refused while the board is unavailable, unless forced. Non-board Argus features SHALL keep working. Coordinator roles in the Hera roster and bridge snapshots SHALL expose `board_unavailable` when they cannot read board attention.

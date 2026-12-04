@@ -13,6 +13,28 @@ import (
 )
 
 func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
+	rows, err := s.decisionBoardRows()
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.board.HeraBoardOpenCounts()
+	if err != nil {
+		return nil, err
+	}
+	for n := range rows {
+		count := counts[rows[n].RoleID]
+		rows[n].Deferred = count.Deferred
+		rows[n].Decisions = count.Decisions
+		rows[n].FYIs = count.FYIs
+		rows[n].Actions = count.Actions
+		rows[n].Todos = count.Todos
+		rows[n].Tasks = count.Tasks
+		rows[n].ReadyActions = count.ReadyActions
+	}
+	return rows, nil
+}
+
+func (s *Server) decisionBoardRows() ([]heramodel.BoardCoordinator, error) {
 	// Read solo owners first. A role promoted between the reads then appears
 	// on both sides of the snapshot, where it can be deduplicated by ID.
 	tasks, err := s.board.ListHeraTaskBoardOwners()
@@ -33,24 +55,11 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 			rows = append(rows, heramodel.BoardCoordinator{RoleID: task.RoleID, OwnerKind: "task", TaskName: task.Name})
 		}
 	}
-	counts, err := s.board.HeraBoardOpenCounts()
-	if err != nil {
-		return nil, err
-	}
-	for n := range rows {
-		rows[n].Deferred = counts[rows[n].RoleID].Deferred
-		rows[n].Decisions = counts[rows[n].RoleID].Decisions
-		rows[n].FYIs = counts[rows[n].RoleID].FYIs
-		rows[n].Actions = counts[rows[n].RoleID].Actions
-		rows[n].Todos = counts[rows[n].RoleID].Todos
-		rows[n].Tasks = counts[rows[n].RoleID].Tasks
-		rows[n].ReadyActions = counts[rows[n].RoleID].ReadyActions
-	}
 	return rows, nil
 }
 
 func (s *Server) decisionVisible(role int64) (bool, error) {
-	rows, err := s.decisionNavigation()
+	rows, err := s.decisionBoardRows()
 	if err != nil {
 		return false, err
 	}

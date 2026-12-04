@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const html = readFileSync(new URL('../../internal/api/static/decide.html', import.meta.url),'utf8');
+const html = readFileSync(new URL('../../internal/api/static/decide-sqlite.html', import.meta.url),'utf8');
 const context = {globalThis: {}, URL, TextEncoder, document: {addEventListener() {}}};
 vm.runInNewContext(readFileSync(new URL('../../internal/api/static/vendor/local-paths.js',import.meta.url),'utf8'),context);
 vm.runInNewContext(html.match(/<script id="decision-logic">([\s\S]*?)<\/script>/)[1],context);

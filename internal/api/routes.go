@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-//go:embed static/index.html static/decide.html static/vendor/* static/manifest.webmanifest static/sw.js static/icon-192.png static/icon-512.png static/apple-touch-icon.png
+//go:embed static/index.html static/decide-sqlite.html static/vendor/* static/manifest.webmanifest static/sw.js static/icon-192.png static/icon-512.png static/apple-touch-icon.png
 var staticFS embed.FS
 
 // routes returns the HTTP mux with all API endpoints registered.

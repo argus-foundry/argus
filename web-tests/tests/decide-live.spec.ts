@@ -4,7 +4,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { decideAssets } from './decide-stream-fixture';
 
-const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide.html'), 'utf8');
+const shell = readFileSync(resolve(__dirname, '../../internal/api/static/decide-sqlite.html'), 'utf8');
 
 function decision(id: number, subject: string) {
   return {

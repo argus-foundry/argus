@@ -30,7 +30,7 @@ type decisionStore struct {
 }
 
 func (s *Server) handleDecidePage(w http.ResponseWriter, r *http.Request) {
-	data, err := staticFS.ReadFile("static/decide.html")
+	data, err := staticFS.ReadFile("static/decide-sqlite.html")
 	if err != nil {
 		http.Error(w, "decision page unavailable", 500)
 		return
@@ -106,6 +106,10 @@ func (s *Server) decisionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/hera/") && strings.Contains(r.URL.Path, "/board") {
 			w.Header().Set("Cache-Control", "no-store")
+		}
+		if s.takkDecide {
+			next.ServeHTTP(w, r)
+			return
 		}
 		auth := r.Header.Get("Authorization")
 		if !strings.HasPrefix(auth, "Bearer ") {
@@ -213,6 +217,10 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 		Focus int64 `json:"focus_item_id"`
 	}
 	if r.ContentLength != 0 && !decodeDecisionJSON(w, r, &p, 2048) {
+		return
+	}
+	if s.takkDecide {
+		s.mintTakkDecisionLink(w, r, role, p.Focus)
 		return
 	}
 	items, err := s.board.ListHeraBoardDecideItems(role, p.Focus != 0)

@@ -46,3 +46,16 @@ func TestOpen(t *testing.T) {
 		})
 	}
 }
+
+func TestReuseTakkDecideTab(t *testing.T) {
+	const target = "http://127.0.0.1:7743/decide#ticket=secret&board=4&item=17"
+	var reused bool
+	run := func(_ context.Context, page, fragment string) (string, error) {
+		reused = true
+		testutil.Equal(t, page, "http://127.0.0.1:7743/decide")
+		testutil.Equal(t, fragment, "#board=4&item=17&launch=&ticket=secret")
+		return "reused", nil
+	}
+	testutil.NoError(t, open("darwin", target, run, func(string) error { return errors.New("unexpected fallback") }))
+	testutil.True(t, reused)
+}

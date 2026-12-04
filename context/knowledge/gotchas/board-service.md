@@ -43,3 +43,5 @@
 - **Keep the finished projection when an item closes between the open and finished requests.** The event may still arrive on the next poll. An equal snapshot should keep its revision.
 
 - **TUI mutations wake the cursor poll.** A successful mutation can already be visible through the Store's event stream before its status callback runs. An unchanged projection keeps the same revision and skips another rail rebuild.
+
+- **Scope Decide tickets from the rail snapshot after syncing navigation.** Takk membership can include hidden and historical boards. Build the ticket's explicit scope from visible Argus roles, translated to Takk board IDs, and validate a focused item against its selected board. The resident team's board is outside the ordinary Hera rail.

@@ -36,7 +36,7 @@ func open(platform, rawURL string, run func(context.Context, string, string) (st
 		return fallback(rawURL)
 	}
 	fragment, err := url.ParseQuery(target.Fragment)
-	if err != nil || fragment.Get("t") == "" {
+	if err != nil || (fragment.Get("ticket") == "" && fragment.Get("t") == "") {
 		return fallback(rawURL)
 	}
 	fragment.Set("launch", target.RawQuery)

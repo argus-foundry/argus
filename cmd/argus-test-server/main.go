@@ -160,6 +160,14 @@ func main() {
 		log.Fatalf("push manager: %v", err)
 	}
 	srv := api.New(d, runner, *token, creator, pushMgr)
+	var takkFixture *takkDecideFixture
+	if os.Getenv("ARGUS_TEST_TAKK_DECIDE") == "1" {
+		takkFixture, err = newTakkDecideFixture(d, srv, tmpHome, *port)
+		if err != nil {
+			log.Fatalf("start Takk Decide fixture: %v", err)
+		}
+		defer takkFixture.close()
+	}
 	decideFixture := os.Getenv("ARGUS_TEST_DECIDE_FIXTURE") == "1"
 	if decideFixture {
 		// Forward committed board changes to the Decide SSE stream, as the daemon does.
@@ -175,6 +183,9 @@ func main() {
 	// Test-only reset: stops all sessions, deletes all tasks, re-seeds the
 	// echo-bash task. The unauthenticated controls are on a separate loopback port.
 	resetMux := http.NewServeMux()
+	if takkFixture != nil {
+		resetMux.HandleFunc("POST /test/takk-decision", takkFixture.seed)
+	}
 	if decideFixture {
 		resetMux.HandleFunc("POST /test/board-task-evidence", func(w http.ResponseWriter, r *http.Request) {
 			var p struct {
