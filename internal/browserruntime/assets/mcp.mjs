@@ -81,6 +81,8 @@ export async function createManagedServer({ jobs, backend, event = () => {} }) {
       // Do not pass the cancellation signal into the inner SDK client: it
       // rejects immediately even while the server operation is still running.
       // Closing our owned context aborts that operation; run tracks its unwind.
+      // The inner SDK can also time out or disconnect independently, so its
+      // rejected promise must close this job before it can become idle/reusable.
       return await jobs.run(
         async (_owner, { expired }) => {
           const result = await backend.callTool(request.params);
@@ -94,7 +96,7 @@ export async function createManagedServer({ jobs, backend, event = () => {} }) {
             ];
           return result;
         },
-        { signal: extra.signal },
+        { signal: extra.signal, closeOnError: true },
       );
     } catch {
       event("skip", { errorClass: "operation" });
