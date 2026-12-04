@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -180,6 +181,63 @@ func TestInstallReportsProgressWriteFailure(t *testing.T) {
 			t.Setenv("PATH", bin)
 			err := Install(context.Background(), t.TempDir(), &installFailWriter{remaining: writes})
 			testutil.ErrorIs(t, err, io.ErrClosedPipe)
+		})
+	}
+}
+
+type unreadableAssetFS struct{ fs.FS }
+
+func (unreadableAssetFS) ReadFile(string) ([]byte, error) { return nil, fs.ErrPermission }
+
+type unavailableAssetFS struct{}
+
+func (unavailableAssetFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
+
+func TestRuntimeAssetReadErrorsFailClosed(t *testing.T) {
+	for _, scenario := range []string{"walk", "read"} {
+		t.Run(scenario, func(t *testing.T) {
+			var source fs.FS = fstest.MapFS{"cli.mjs": {Data: []byte("adapter")}}
+			want := fs.ErrPermission
+			if scenario == "read" {
+				source = unreadableAssetFS{source}
+			} else {
+				source = unavailableAssetFS{}
+			}
+			digest, err := assetDigest(source)
+			testutil.Equal(t, digest, "")
+			testutil.ErrorIs(t, err, want)
+			root := t.TempDir()
+			err = materialize(root, root, source)
+			testutil.ErrorIs(t, err, want)
+			_, err = os.Stat(filepath.Join(root, "cli.mjs"))
+			testutil.True(t, os.IsNotExist(err))
+		})
+	}
+}
+
+func TestRuntimeRejectsInvalidAssetAndDirectoryBoundaries(t *testing.T) {
+	for _, scenario := range []string{"outside root", "root file", "cache file", "asset directory", "asset symlink", "asset backslash"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "cache")
+			source := fstest.MapFS{"cli.mjs": {Data: []byte("adapter")}}
+			switch scenario {
+			case "outside root":
+				dir = t.TempDir()
+			case "root file":
+				root = filepath.Join(root, "file")
+				testutil.NoError(t, os.WriteFile(root, nil, 0600))
+				dir = filepath.Join(root, "cache")
+			case "cache file":
+				testutil.NoError(t, os.WriteFile(dir, nil, 0600))
+			case "asset directory":
+				testutil.NoError(t, os.MkdirAll(filepath.Join(dir, "cli.mjs"), 0700))
+			case "asset symlink":
+				source["cli.mjs"].Mode = fs.ModeSymlink
+			case "asset backslash":
+				source = fstest.MapFS{"bad\\asset": {Data: []byte("adapter")}}
+			}
+			testutil.Error(t, materialize(root, dir, source))
 		})
 	}
 }

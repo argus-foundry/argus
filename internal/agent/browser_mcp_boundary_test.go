@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,65 @@ import (
 
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestClaudeBrowserPluginScopePrecedence(t *testing.T) {
+	for _, selected := range []string{"project", "local"} {
+		t.Run(selected, func(t *testing.T) {
+			home, wt := t.TempDir(), t.TempDir()
+			config := filepath.Join(home, ".claude")
+			browserFixture(t, filepath.Join(config, "settings.json"), `{"enabledPlugins":{"browser@example":true}}`)
+			var installations []map[string]string
+			for _, scope := range []string{"user", "project", "local"} {
+				plugin := t.TempDir()
+				browserFixture(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), `{"name":"selected"}`)
+				browserFixture(t, filepath.Join(plugin, ".mcp.json"), `{"`+scope+`":{"command":"playwright-mcp"}}`)
+				project := wt
+				if scope == "local" && selected == "project" {
+					project = t.TempDir()
+				}
+				installations = append(installations, map[string]string{"scope": scope, "projectPath": project, "installPath": plugin})
+			}
+			registry, err := json.Marshal(map[string]any{"version": 2, "plugins": map[string]any{"browser@example": installations}})
+			testutil.NoError(t, err)
+			browserFixture(t, filepath.Join(config, "plugins", "installed_plugins.json"), string(registry))
+			plan, err := discoverClaudeBrowsers(config, home, wt)
+			testutil.NoError(t, err)
+			testutil.DeepEqual(t, plan.Aliases, []string{"plugin:selected:" + selected})
+		})
+	}
+}
+
+func TestBrowserDiscoveryRejectsMalformedInputs(t *testing.T) {
+	for _, path := range []string{"project", "settings", "registry", "plugin", "manifest", "wrapped servers", "bare servers"} {
+		t.Run(path, func(t *testing.T) {
+			home, wt, plugin := t.TempDir(), t.TempDir(), t.TempDir()
+			config := filepath.Join(home, ".claude")
+			var err error
+			switch path {
+			case "project":
+				browserFixture(t, filepath.Join(wt, ".mcp.json"), "{")
+			case "settings":
+				browserFixture(t, filepath.Join(config, "settings.json"), "{")
+			case "registry":
+				browserFixture(t, filepath.Join(config, "plugins", "installed_plugins.json"), "{")
+			case "plugin":
+				browserFixture(t, filepath.Join(plugin, ".mcp.json"), "{")
+			case "manifest":
+				browserFixture(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), "{")
+			case "wrapped servers":
+				browserFixture(t, filepath.Join(plugin, ".mcp.json"), `{"mcpServers":42}`)
+			case "bare servers":
+				browserFixture(t, filepath.Join(plugin, ".mcp.json"), `{"pw":42}`)
+			}
+			if path == "project" || path == "settings" || path == "registry" {
+				_, err = discoverClaudeBrowsers(config, home, wt)
+			} else {
+				_, _, err = readPluginBrowserServers(plugin)
+			}
+			testutil.Error(t, err)
+		})
+	}
+}
 
 func TestBrowserAliasBoundaries(t *testing.T) {
 	no := false

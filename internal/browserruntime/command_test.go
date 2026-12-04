@@ -48,3 +48,46 @@ func TestBrowserExecutableNeverUsesBrandedChrome(t *testing.T) {
 	_, err := bundleRelativePath("windows-amd64", false)
 	testutil.Error(t, err)
 }
+
+func TestCommandRejectsUnavailableOrMismatchedRuntime(t *testing.T) {
+	for _, scenario := range []string{"missing policy", "damaged asset", "different cache", "package directory", "missing node"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			_, policy, err := CreatePolicy(root, "task", root, 300, true)
+			testutil.NoError(t, err)
+			cache, err := Materialize(root)
+			testutil.NoError(t, err)
+			for _, file := range []string{"@playwright/mcp/package.json", "playwright/package.json", "@modelcontextprotocol/sdk/package.json"} {
+				path := filepath.Join(cache, "node_modules", file)
+				testutil.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+				testutil.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+			}
+			var message string
+			switch scenario {
+			case "missing policy":
+				testutil.NoError(t, os.Remove(policy))
+				message = "policy is unavailable"
+			case "damaged asset":
+				testutil.NoError(t, os.WriteFile(filepath.Join(cache, "cli.mjs"), []byte("changed"), 0600))
+				message = "differs; reinstall"
+			case "different cache":
+				root = t.TempDir()
+				message = "different runtime"
+			case "package directory":
+				path := filepath.Join(cache, "node_modules", "playwright", "package.json")
+				testutil.NoError(t, os.Remove(path))
+				testutil.NoError(t, os.Mkdir(path, 0700))
+				message = "runtime is missing"
+			case "missing node":
+				t.Setenv("PATH", t.TempDir())
+				message = "requires Node.js"
+			}
+			cmd, err := Command(root, policy, []string{"run", "job.mjs"}, nil)
+			testutil.Nil(t, cmd)
+			if err == nil {
+				t.Fatal("invalid runtime produced a launch command")
+			}
+			testutil.Contains(t, err.Error(), message)
+		})
+	}
+}
