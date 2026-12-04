@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -32,6 +33,9 @@ func (s *RPCService) LaunchTask(req *LaunchTaskReq, resp *LaunchTaskResp) error 
 	if err != nil {
 		uxlog.Log("[cli-launch] failed: %v", err)
 		slog.Warn("[cli-launch] failed", "err", err)
+		if errors.Is(err, agent.ErrStartAmbiguous) {
+			return errors.New("task launch outcome unknown; the task and worktree were preserved; check the Argus task list before retrying")
+		}
 		return err
 	}
 	*resp = LaunchTaskResp{ID: task.ID, Project: task.Project}

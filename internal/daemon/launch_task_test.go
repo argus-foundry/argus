@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -113,14 +114,21 @@ func TestRPCLaunchTask(t *testing.T) {
 		})
 	}
 
+	var worktree string
 	for _, tc := range []struct {
-		name string
-		req  LaunchTaskReq
+		name       string
+		req        LaunchTaskReq
+		inWorktree bool
 	}{
-		{"infer through symlink", LaunchTaskReq{Prompt: "add scrawl to Brewfile", Cwd: alias}},
-		{"explicit skips cwd", LaunchTaskReq{Prompt: "verify Brewfile", Project: "dotfiles", Cwd: "invalid"}},
+		{"infer through symlink", LaunchTaskReq{Prompt: "add scrawl to Brewfile", Cwd: alias}, false},
+		{"infer from task worktree", LaunchTaskReq{Prompt: "inspect dependencies"}, true},
+		{"explicit skips cwd", LaunchTaskReq{Prompt: "verify Brewfile", Project: "dotfiles", Cwd: "invalid"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.inWorktree {
+				testutil.NotEqual(t, worktree, "")
+				tc.req.Cwd = worktree
+			}
 			var resp LaunchTaskResp
 			testutil.NoError(t, c.Call("Daemon.LaunchTask", &tc.req, &resp))
 			testutil.NotEqual(t, resp.ID, "")
@@ -141,6 +149,29 @@ func TestRPCLaunchTask(t *testing.T) {
 			testutil.Equal(t, task.Backend, "test")
 			testutil.Equal(t, task.Status, model.StatusInProgress)
 			testutil.NotNil(t, d.runner.Get(resp.ID))
+			worktree = task.Worktree
 		})
 	}
+
+	t.Run("supervisor may still start", func(t *testing.T) {
+		d.runner = ambiguousLaunchRunner{d.runner}
+		req := LaunchTaskReq{Prompt: "check style", Project: "dotfiles"}
+		var resp LaunchTaskResp
+		err := c.Call("Daemon.LaunchTask", &req, &resp)
+		testutil.Error(t, err)
+		testutil.Contains(t, err.Error(), "task launch outcome unknown")
+		testutil.Contains(t, err.Error(), "check the Argus task list before retrying")
+		task, err := d.db.FindByNameProject(model.GenerateNameFromPrompt(req.Prompt), req.Project)
+		testutil.NoError(t, err)
+		testutil.NotNil(t, task)
+		testutil.Equal(t, task.Status, model.StatusPending)
+		_, err = os.Stat(task.Worktree)
+		testutil.NoError(t, err)
+	})
+}
+
+type ambiguousLaunchRunner struct{ agent.SessionRunner }
+
+func (ambiguousLaunchRunner) Start(*model.Task, config.Config, uint16, uint16, bool) (agent.SessionHandle, error) {
+	return nil, agent.ErrStartAmbiguous
 }
