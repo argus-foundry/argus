@@ -30,6 +30,11 @@ func TestOwnProcessInspectionProbe(t *testing.T) {
 	testutil.NoError(t, err)
 	_, err = p.Ppid()
 	testutil.NoError(t, err)
+	statuses, err := (ownedOSProcess{p}).StatusWithContext(context.Background())
+	testutil.NoError(t, err)
+	for _, status := range statuses {
+		testutil.Equal(t, status == process.Zombie, false)
+	}
 
 	// Check that descendant discovery works too, without mistaking a blanket
 	// process-enumeration denial for a successful negative identity check.

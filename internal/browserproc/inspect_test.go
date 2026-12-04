@@ -65,6 +65,33 @@ type fakeOwnedProcess struct {
 	exe, cwd, fail string
 	args           []string
 	started        int64
+	status         string
+}
+
+func (p fakeOwnedProcess) StatusWithContext(context.Context) ([]string, error) {
+	if p.status == "unavailable" {
+		return nil, syscall.EPERM
+	}
+	return []string{p.status}, nil
+}
+
+func TestInspectionFailureStageIsAllowlisted(t *testing.T) {
+	for _, tc := range []struct {
+		status, want string
+	}{
+		{"running", "executable"},
+		{"zombie", "executable_zombie"},
+		{"unavailable", "executable"},
+		{"sensitive upstream text", "executable"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			err := inspectionFailure(context.Background(), "executable", fakeOwnedProcess{status: tc.status})
+			testutil.ErrorIs(t, err, ErrOwnedInspection)
+			testutil.Equal(t, InspectionFailureStage(err), tc.want)
+			testutil.Equal(t, err.Error(), ErrOwnedInspection.Error())
+		})
+	}
+	testutil.Equal(t, InspectionFailureStage(errors.New("sensitive upstream text")), "unavailable")
 }
 
 func (p fakeOwnedProcess) PpidWithContext(context.Context) (int32, error) {

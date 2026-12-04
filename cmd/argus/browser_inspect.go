@@ -19,7 +19,7 @@ func runBrowserInspectCommand(args []string) {
 	defer cancel()
 	record, err := inspectBrowserCommand(ctx, args, os.Getenv(browserruntime.PolicyEnv), os.Getppid())
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "managed browser identity unavailable; owned browser was not verified")
+		fmt.Fprintf(os.Stderr, "managed browser identity unavailable; owned browser was not verified reason=%s\n", browserproc.InspectionFailureStage(err))
 		os.Exit(1)
 	}
 	if record != nil {
