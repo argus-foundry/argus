@@ -249,6 +249,61 @@ func TestExtract(t *testing.T) {
 	}
 }
 
+func TestExtractPickerHygiene(t *testing.T) {
+	t.Parallel()
+
+	const target = "https://example.com/a%20b"
+	const other = "https://other.example.com"
+	plain := Link{Label: target, URL: target}
+	otherLink := Link{Label: other, URL: other}
+	labelAtLimit := strings.Repeat("é", 120)
+	urlAtLimit := target + strings.Repeat("a", 4096-len(target))
+
+	tests := []struct {
+		name, output string
+		want         []Link
+	}{
+		{"terminal transcript as label", "[log started\r\n\x1b[20C" + strings.Repeat("tools.edit output ", 30) + "](" + target + ")", []Link{plain}},
+		{"single oversized label", "[" + labelAtLimit + "é](" + target + ")", []Link{plain}},
+		{"Unicode label at limit", "[" + labelAtLimit + "](" + target + ")", []Link{{Label: labelAtLimit, URL: target}}},
+		{"trim label and keep interior space", "[  PR \x1b[31mdetails\x1b[0m  ](" + target + ")", []Link{{Label: "PR details", URL: target}}},
+		{"blank label", "[   ](" + target + ")", []Link{plain}},
+		{"cursor movement inside label", "[first\x1b[4Csecond](" + target + ")", []Link{plain}},
+		{"line break inside label", "[first\nsecond](" + target + ")", []Link{plain}},
+		{"Unicode line break inside label", "[first\u2028second](" + target + ")", []Link{plain}},
+		{"tab inside label", "[first\tsecond](" + target + ")", []Link{plain}},
+		{"bare URL in discarded label remains discoverable", "[noise\n" + other + " here](" + target + ")", []Link{plain, otherLink}},
+		{"stray opener does not take over a short label", "[old output\n[Docs](" + target + ")", []Link{{Label: "Docs", URL: target}}},
+		{"malformed markdown target", "[Example](" + target + " more) " + other, []Link{otherLink}},
+		{"markdown target with leading whitespace", "[Example]( " + target + ")", nil},
+		{"markdown target with whitespace and parentheses", "[Example](" + target + " more(text))", nil},
+		{"markdown target with valid parentheses", "[Example](" + target + "(1))", []Link{{Label: "Example", URL: target + "(1)"}}},
+		{"cursor movement inside target", "[Example](" + target + "\x1b[4Cmore)", nil},
+		{"markdown target with Unicode whitespace", "[Example](" + target + "\u00a0more)", nil},
+		{"markdown target with newline", "[Example](" + target + "\nmore)", nil},
+		{"markdown target with control byte", "[Example](" + target + "\x01more)", nil},
+		{"malformed occurrence does not suppress a valid one", "[Example](" + target + "\tmore) " + target, []Link{plain}},
+		{"malformed OSC hyperlink", "\x1b]8;;" + target + " more\x07" + other + "\x1b]8;;\x07", []Link{otherLink}},
+		{"OSC hyperlink with control byte", "\x1b]8;;" + target + "\x01more\x1b\\click\x1b]8;;\x1b\\", nil},
+		{"OSC target interrupted by an escape", "\x1b]8;;" + target + "\x1b[31mtext " + other, []Link{otherLink}},
+		{"OSC target missing its terminator", "\x1b]8;;" + target, nil},
+		{"cancelled OSC target leaves later text", "\x1b]8;;" + target + "\x18see " + other, []Link{otherLink}},
+		{"non-http OSC target is not searched for URLs", "\x1b]8;;file:///tmp/" + target + "\x07label", nil},
+		{"bare URL ends at Unicode whitespace", target + "\u00a0more", []Link{plain}},
+		{"bare URL ends at DEL", target + "\x7fmore", []Link{plain}},
+		{"oversized bare URL is not clipped", urlAtLimit + "a", nil},
+		{"URL limit counts bytes", urlAtLimit[:4095] + "é", nil},
+		{"oversized markdown target is not clipped", "[Example](" + urlAtLimit + "a)", nil},
+		{"oversized OSC target is not clipped", "\x1b]8;;" + urlAtLimit + "a\x07label", nil},
+		{"bare URL at limit remains intact", urlAtLimit, []Link{{Label: urlAtLimit, URL: urlAtLimit}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testutil.DeepEqual(t, Extract(tt.output), tt.want)
+		})
+	}
+}
+
 func TestIsPR(t *testing.T) {
 	tests := []struct {
 		name string
