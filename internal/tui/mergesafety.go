@@ -468,6 +468,13 @@ func (a *App) newLocalMaintenanceClient() (*localMaintenanceClient, error) {
 
 // do issues an authenticated REST call, decoding a JSON response into out
 // (nil to discard the body). Non-2xx responses are returned as an error.
+type maintenanceResponseError struct {
+	message string
+	code    string
+}
+
+func (e *maintenanceResponseError) Error() string { return e.message }
+
 func (c *localMaintenanceClient) do(ctx context.Context, method, path string, body io.Reader, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
@@ -484,7 +491,14 @@ func (c *localMaintenanceClient) do(ctx context.Context, method, path string, bo
 	defer resp.Body.Close() //nolint:errcheck // read-to-completion below; close error is non-actionable
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("%s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(b)))
+		var detail struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(b, &detail) // Some legacy endpoints send plain text.
+		return &maintenanceResponseError{
+			message: fmt.Sprintf("%s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(b))),
+			code:    detail.Code,
+		}
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)

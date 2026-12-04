@@ -18,7 +18,7 @@
 
 - [x] 4.1 MCP tools, `hera` summaries, recycle and bounce recovery, Task evidence poller, handoff, resident account notices, bridge unread and REST board routes use the adapter. Notices flow through the Takk inbox (D7).
 - [x] 4.2 Archive guards, FYI push-up, solo task archive and resident approvals (D10) use the adapter.
-- [ ] 4.3 TUI board reads and mutations use the adapter (D5), with a rail rebuild benchmark.
+- [x] 4.3 TUI board reads and mutations use the adapter (D5), with a rail rebuild benchmark.
 - [ ] 4.4 `/decide` proxy and Takk-ticket decision links (D9). Remove `decide.html`, the decision session store and `decision-events`; bump `SW_VERSION`. Confirm macOS endpoints are unchanged.
 
 ## 5. Switch and cleanup

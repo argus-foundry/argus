@@ -21,6 +21,14 @@ import (
 func embeddedClient(t *testing.T, wrap ...func(http.Handler) http.Handler) (*client.Client, *httptest.Server) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	listener, token := embeddedService(t, wrap...)
+	conn, err := client.New(listener.URL, token, listener.Client())
+	testutil.NoError(t, err)
+	return conn, listener
+}
+
+func embeddedService(t *testing.T, wrap ...func(http.Handler) http.Handler) (*httptest.Server, string) {
+	t.Helper()
 	server, err := embed.New(t.Context(), embed.Options{DataDir: t.TempDir()})
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, server.Close()) })
@@ -34,9 +42,7 @@ func embeddedClient(t *testing.T, wrap ...func(http.Handler) http.Handler) (*cli
 	}
 	listener := httptest.NewServer(handler)
 	t.Cleanup(listener.Close)
-	conn, err := client.New(listener.URL, auth.AdministratorToken, listener.Client())
-	testutil.NoError(t, err)
-	return conn, listener
+	return listener, auth.AdministratorToken
 }
 
 func coordinator(t *testing.T, database *db.DB, name string) int64 {

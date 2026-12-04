@@ -13,20 +13,20 @@ func TestResidentBox_HeightMarkerAndCallback(t *testing.T) {
 	b.OnHeightChange = func() { calls++ }
 	testutil.Equal(t, b.DesiredHeight(), 0)
 
-	b.Set("Solo", true, false, "hi", false)
+	b.Set("Solo", true, false, "hi", false, false)
 	testutil.Equal(t, b.DesiredHeight(), 1)
 	testutil.Equal(t, b.Marker(), "●")
 	testutil.Equal(t, calls, 1)
 
-	b.Set("Solo", true, true, "hi", false) // waiting outranks unread, no height change
+	b.Set("Solo", true, true, "hi", false, false) // waiting outranks unread, no height change
 	testutil.Equal(t, b.Marker(), "?")
 	testutil.Equal(t, calls, 1)
 
-	b.Set("Solo", true, true, "hi", true) // suppressed on the resident tab
+	b.Set("Solo", true, true, "hi", true, false) // suppressed on the resident tab
 	testutil.Equal(t, b.DesiredHeight(), 0)
 	testutil.Equal(t, calls, 2)
 
-	b.Set("Solo", false, false, "", false) // quiet
+	b.Set("Solo", false, false, "", false, false) // quiet
 	testutil.Equal(t, b.DesiredHeight(), 0)
 	testutil.Equal(t, calls, 2)
 }
@@ -37,7 +37,7 @@ func TestResidentBox_Draw(t *testing.T) {
 	scr.SetSize(30, 3)
 	b := NewResidentBox()
 	b.SetRect(0, 0, 30, 1)
-	b.Set("Solo", false, true, "needs a yes", false)
+	b.Set("Solo", false, true, "needs a yes", false, false)
 	b.Draw(scr)
 	scr.Show()
 	cells, w, _ := scr.GetContents()

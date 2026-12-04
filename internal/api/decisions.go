@@ -176,7 +176,7 @@ func (s *Server) decisionRole(w http.ResponseWriter, r *http.Request) (int64, bo
 	visible, err := s.decisionVisible(role)
 	if err != nil {
 		uxlog.Log("[decide] visibility failed role=%d", role)
-		writeErr(w, 500, "board unavailable", nil)
+		writeCodedErr(w, 500, "board_unavailable", "board unavailable")
 		return 0, false
 	}
 	if !visible {
@@ -217,7 +217,7 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.board.ListHeraBoardDecideItems(role, p.Focus != 0)
 	if err != nil {
-		writeErr(w, 500, "decisions unavailable", nil)
+		writeCodedErr(w, 500, "board_unavailable", "decisions unavailable")
 		return
 	}
 	path := fmt.Sprintf("/decide?role=%d", role)

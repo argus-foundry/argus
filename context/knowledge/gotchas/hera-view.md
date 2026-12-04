@@ -525,3 +525,5 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 - **Evidence freshness can expire while SQLite's `data_version` stays stable.** The visible Tasks tab must let a cache deadline trigger its normal model refresh. A daemon evidence write uses the existing cross-connection refresh gate and leaves the author's revision alone.
 
 - **Keep Task history separate from the shared TUI board's recent human outcomes.** The TUI snapshot includes finished Tasks independently of the bounded human history. Show finished reveals them in the Tasks tab on coordinator and solo boards.
+
+- **Include the published Takk snapshot revision in the rail's SQLite change gate.** Forced refresh, ProjectsModel, board selection, Ctrl+G and the jump switcher all read the same memory snapshot. The Takk poll owns HTTP, including recovery and evidence expiry. A snapshot change invalidates an in-flight rail build, and the rail refreshes even while the Tasks tab is visible so Ctrl+G sees new attention.

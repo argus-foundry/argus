@@ -35,3 +35,11 @@
 - **The Takk action preset only supports a done receipt.** Argus projects task-archive closure as dropped. Takk’s raw receipt and Decide history show done until the action preset supports a dropped transition.
 
 - **Takk network calls run off the local pane delivery tick.** Board jobs, remote notices and attention have independent request budgets. A bridge or Hera roster response uses `board_unavailable` when its board attention read fails and preserves its other data.
+
+- **Read Takk's event head before loading a full TUI snapshot.** Advance the cursor only after the affected board snapshots load, so an event arriving during the read is available on the next poll. Each changed batch uses one cross-board counts request and each HTTP request has its own deadline.
+
+- **Keep closed-only boards, with separate queries for the eight recent human outcomes and all finished Tasks.** Use Takk's recent-terminal order to limit human history at the service. Count finished Tasks independently before deciding which queries the board needs.
+
+- **Keep the finished projection when an item closes between the open and finished requests.** The event may still arrive on the next poll. An equal snapshot should keep its revision.
+
+- **TUI mutations wake the cursor poll.** A successful mutation can already be visible through the Store's event stream before its status callback runs. An unchanged projection keeps the same revision and skips another rail rebuild.

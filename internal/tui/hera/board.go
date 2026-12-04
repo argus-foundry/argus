@@ -21,6 +21,7 @@ import (
 )
 
 type boardView struct {
+	unavailable  bool
 	showDeferred bool
 	showFinished bool
 	prFreshUntil time.Time
@@ -160,13 +161,18 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 		return
 	}
 	c := o.CoordRole()
+	wasUnavailable := p.board.unavailable
 	if p.boardOrchID != o.ID {
 		finished := p.board.showFinished
 		p.board = newBoardView()
 		p.board.showFinished = finished
-		p.showBoard = p.boardAuto && c != nil && c.BoardUnread > 0
+		p.showBoard = p.boardAuto && c != nil && (c.BoardUnread > 0 || c.BoardUnavailable)
 		p.boardOrchID = o.ID
 		uxlog.Log("[board] selection orch=%d board=%v", o.ID, p.showBoard)
+	}
+	p.board.unavailable = c != nil && c.BoardUnavailable
+	if wasUnavailable && c != nil && c.BoardUnread > 0 && p.boardAuto {
+		p.showBoard = true
 	}
 	var selected int64
 	if i := p.board.selected(); i != nil {
@@ -524,6 +530,11 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		border = theme.StyleFocusedBorder
 	}
 	widget.DrawBorder(screen, x, y, w, h, border)
+	if b.unavailable {
+		widget.DrawText(screen, x+2, y, w-3, title, border.Bold(true))
+		widget.DrawText(screen, x+2, y+1, w-3, "board unavailable", theme.StyleDimmed)
+		return
+	}
 	b.drawTitle(screen, x+2, y, w-3, title, border.Bold(true))
 	inner := widget.InnerRect{X: x + 1, Y: y + 1, W: w - 2, H: h - 2}
 	if inner.W <= 0 || inner.H <= 0 {

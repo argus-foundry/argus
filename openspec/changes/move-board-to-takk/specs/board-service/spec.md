@@ -111,6 +111,13 @@ The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to th
 
 If Takk cannot be reached or returns an error, every board surface SHALL report the board as unavailable and SHALL NOT present an empty, successful or archivable state. An archive guarded by open board items SHALL be refused while the board is unavailable, unless forced. Non-board Argus features SHALL keep working. Coordinator roles in the Hera roster and bridge snapshots SHALL expose `board_unavailable` when they cannot read board attention.
 
+#### Scenario: Local TUI sees an external board change or outage
+
+- **WHEN** a Takk board changes without a corresponding SQLite write
+- **THEN** the TUI refreshes its unread attention, board panes and jump candidates from the same bounded background snapshot
+- **AND** unchanged polls skip the rail rebuild
+- **AND** failed reads show board unavailable while local task and session navigation remains usable
+
 #### Scenario: Archive while unavailable
 
 - **WHEN** a sub-coordinator archive is requested and Takk is unreachable

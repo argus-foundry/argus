@@ -95,6 +95,15 @@ func (s *takkStore) item(ctx context.Context, roleID, id int64) (client.Item, er
 }
 
 func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filter client.ListFilter) ([]*db.HeraBoardItem, error) {
+	return s.listPages(ctx, b, roleID, filter, boardListOptions{})
+}
+
+type boardListOptions struct {
+	firstPageOnly       bool
+	keepProjectedClosed bool
+}
+
+func (s *takkStore) listPages(ctx context.Context, b client.Board, roleID int64, filter client.ListFilter, options boardListOptions) ([]*db.HeraBoardItem, error) {
 	items := make([]*db.HeraBoardItem, 0)
 	if b.ID == 0 {
 		return items, nil
@@ -105,7 +114,9 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 	}
 	filter.IncludeDeferred = true
 	for {
-		page, err := s.client.ListItems(ctx, b.ID, filter)
+		requestCtx, cancel := boardContext(ctx)
+		page, err := s.client.ListItems(requestCtx, b.ID, filter)
+		cancel()
 		if err != nil {
 			return nil, unavailable("list board items", err)
 		}
@@ -115,14 +126,15 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 				return nil, err
 			}
 			projectApproval(i, approvals[i.ID])
-			if filter.IncludeClosed || !i.Resolved {
+			if filter.IncludeClosed || filter.Order == client.OrderRecentTerminal || options.keepProjectedClosed || !i.Resolved {
 				items = append(items, i)
 			}
 		}
-		if page.NextID == 0 {
+		if options.firstPageOnly || (page.NextID == 0 && page.NextPageCursor == "") {
 			break
 		}
 		filter.AfterID = page.NextID
+		filter.PageCursor = page.NextPageCursor
 	}
 	uxlog.Log("[board] Takk list role=%d board=%d count=%d", roleID, b.ID, len(items))
 	return items, nil
@@ -182,7 +194,24 @@ func (s *takkStore) ListHeraBoardDecideItems(roleID int64, includeFinishedTasks 
 }
 
 func (s *takkStore) ListHeraBoardItemsForTUI(roleID int64) ([]*db.HeraBoardItem, error) {
-	items, err := s.listRole(roleID, true)
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	b, err := s.roleBoard(ctx, roleID, false)
+	if err != nil || b.ID == 0 {
+		return nil, err
+	}
+	counts, err := s.client.BoardCounts(ctx, []int64{b.ID})
+	if err != nil {
+		return nil, unavailable("count TUI board items", err)
+	}
+	if len(counts.Boards) == 0 {
+		return nil, nil
+	}
+	items, err := s.readTUIItems(ctx, b, roleID, counts.Boards[0])
+	return tuiItems(items), err
+}
+
+func tuiItems(items []*db.HeraBoardItem) []*db.HeraBoardItem {
 	history := make([]*db.HeraBoardItem, 0)
 	for _, i := range items {
 		if i.Resolved && i.Kind != db.HeraBoardKindTask {
@@ -203,7 +232,7 @@ func (s *takkStore) ListHeraBoardItemsForTUI(roleID int64) ([]*db.HeraBoardItem,
 		})
 	}
 	sortItems(items, true)
-	return items, err
+	return items
 }
 
 func (s *takkStore) HeraBoardUnread(roleID int64) (int, string, error) {

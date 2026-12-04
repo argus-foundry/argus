@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -45,6 +46,7 @@ type asyncStats struct {
 type gateState struct {
 	fp              int64
 	hasFP           bool
+	boardRevision   uint64
 	needsInput      map[string]bool
 	sessionIdle     map[string]bool
 	sessionRunning  map[string]bool
@@ -55,12 +57,15 @@ type gateState struct {
 // rebuildSnapshot is everything one build is allowed to read. It is created on
 // the tview goroutine and never mutated afterwards.
 type rebuildSnapshot struct {
-	gen          uint64
-	gate         gateState
-	reader       heramodel.HeraReader
-	tasks        []*model.Task // private value copies (nil unless tasksKnown)
-	tasksKnown   bool
-	tierResolver func(*heramodel.RoleView)
+	gen              uint64
+	gate             gateState
+	reader           heramodel.HeraReader
+	tasks            []*model.Task // private value copies (nil unless tasksKnown)
+	tasksKnown       bool
+	tierResolver     func(*heramodel.RoleView)
+	boardStore       board.Store
+	boardSnapshot    *board.TUISnapshot
+	boardSnapshotted bool
 	// tierResolverFactory is invoked ONCE per build, on whichever goroutine runs
 	// buildFromSnapshot; the closure it returns (and any memo inside it) is
 	// confined to that build, so it needs no synchronization.
@@ -106,6 +111,7 @@ func (p *HeraPage) captureGate() gateState {
 	return gateState{
 		fp:              fp,
 		hasFP:           ok,
+		boardRevision:   p.boardRevision,
 		needsInput:      maps.Clone(p.needsInput),
 		sessionIdle:     maps.Clone(p.sessionIdle),
 		sessionRunning:  maps.Clone(p.sessionRunning),
@@ -120,6 +126,9 @@ func (p *HeraPage) takeSnapshot() *rebuildSnapshot {
 		gen:                 p.gen,
 		gate:                p.captureGate(),
 		reader:              p.reader,
+		boardStore:          p.boardStore,
+		boardSnapshot:       p.boardSnapshot,
+		boardSnapshotted:    p.boardSnapshotted,
 		tasksKnown:          p.tasksKnown,
 		tierResolver:        p.tierResolver,
 		tierResolverFactory: p.tierResolverFactory,
@@ -145,7 +154,10 @@ func (p *HeraPage) buildFromSnapshot(s *rebuildSnapshot) rebuildResult {
 	start := time.Now()
 	reader := s.reader
 	if reader != nil {
-		tuiReader := &tuiModelReader{HeraReader: reader, tasks: s.tasks, tasksKnown: s.tasksKnown}
+		tuiReader := &tuiModelReader{
+			HeraReader: reader, tasks: s.tasks, tasksKnown: s.tasksKnown,
+			boardStore: s.boardStore, boardSnapshot: s.boardSnapshot, boardSnapshotted: s.boardSnapshotted,
+		}
 		reader = tuiReader
 		// Preserve the existing distinction: the app's task-snapshot path
 		// infers bridges from bindings, while direct readers can supply links.
@@ -160,6 +172,7 @@ func (p *HeraPage) buildFromSnapshot(s *rebuildSnapshot) rebuildResult {
 	if err != nil {
 		return rebuildResult{err: err, buildDur: time.Since(start)}
 	}
+	m.BoardUnavailable = m.BoardUnavailable || (s.boardSnapshotted && s.boardSnapshot == nil)
 	stampDisconnected(&m, s.gate.disconnected)
 	// Tier annotation reads config and disk; it runs here, off the Draw path.
 	if s.tierResolverFactory != nil {

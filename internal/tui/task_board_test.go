@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/events"
 	"github.com/argus-foundry/argus/internal/model"
@@ -87,18 +89,31 @@ func TestSmoke_TaskBoardSetting(t *testing.T) {
 }
 
 func TestSmoke_StartTaskBoardTodo(t *testing.T) {
+	boardtest.Each(t, smokeStartTaskBoardTodo)
+}
+
+func smokeStartTaskBoardTodo(t *testing.T, backend string) {
 	t.Setenv("HOME", t.TempDir())
-	d := testDB(t)
+	d := testDBWithConfig(t, "[board]\nbackend = \""+backend+"\"\n")
+	store := board.SQLite(d)
+	if backend == "takk" {
+		store = boardtest.TakkForTUI(t, d, nil)
+	}
 	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	task := &model.Task{ID: "solo", Name: "Solo", Status: model.StatusComplete}
 	testutil.NoError(t, d.Add(task))
-	todo, err := d.PostHeraTaskBoardItem(task.ID, "todo", "Follow up", "Context", db.HeraBoardMetadataPatch{})
+	todo, err := store.PostHeraTaskBoardItem(task.ID, "todo", "Follow up", "Context", db.HeraBoardMetadataPatch{})
 	testutil.NoError(t, err)
 	app := New(d, agent.NewRunner(nil), false)
-	snapshot, err := app.readTaskBoard(task.ID)
-	testutil.NoError(t, err)
 	screen, stop := wireApp(t, app)
 	defer stop()
+	stopFeed := app.startTakkBoardFeed()
+	defer stopFeed()
+	if backend == "takk" {
+		waitForCond(t, app.tapp, "task board snapshot", func() bool { return app.takkBoard.snapshot.Load() != nil })
+	}
+	snapshot, err := app.readTaskBoard(task.ID)
+	testutil.NoError(t, err)
 	app.tapp.QueueUpdateDraw(func() {
 		screen.SetSize(150, 40)
 		app.onTaskSelect(task, false)
@@ -118,10 +133,11 @@ func TestSmoke_StartTaskBoardTodo(t *testing.T) {
 	case <-time.After(uiTimeout):
 		t.Fatal("start key did not approve the task todo")
 	}
-	items, err := d.ListHeraBoardItems(todo.RoleID, false)
+	items, err := store.ListHeraBoardItems(todo.RoleID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 1)
 	testutil.NotNil(t, items[0].StartedAt)
+	boardtest.Drain(t, store)
 	mail, err := d.HeraInbox(todo.RoleID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(mail), 1)

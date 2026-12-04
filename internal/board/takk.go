@@ -195,7 +195,9 @@ func (s *takkStore) fetchBoardMapping(ctx context.Context) (map[int64]client.Boa
 	groups := make(map[int64][]client.Board)
 	aliases := make(map[int64]client.Board)
 	for after := int64(0); ; {
-		page, err := s.client.ListBoards(ctx, client.BoardListQuery{AfterID: after})
+		requestCtx, cancel := boardContext(ctx)
+		page, err := s.client.ListBoards(requestCtx, client.BoardListQuery{AfterID: after})
+		cancel()
 		if err != nil {
 			return nil, nil, unavailable("list boards", err)
 		}
@@ -231,7 +233,9 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 	for n, b := range candidates {
 		ids[n] = b.ID
 	}
-	counts, err := s.client.BoardCounts(ctx, ids)
+	requestCtx, cancel := boardContext(ctx)
+	counts, err := s.client.BoardCounts(requestCtx, ids)
+	cancel()
 	if err != nil {
 		return client.Board{}, unavailable("count duplicate boards", err)
 	}
@@ -260,7 +264,9 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 			continue
 		}
 		key, hidden := supersededBoardKey(role, b.ID), true
-		alias, err := s.client.UpdateBoard(ctx, b.ID, client.BoardPatch{ExternalKey: &key, Hidden: &hidden})
+		requestCtx, cancel := boardContext(ctx)
+		alias, err := s.client.UpdateBoard(requestCtx, b.ID, client.BoardPatch{ExternalKey: &key, Hidden: &hidden})
+		cancel()
 		if err != nil {
 			return client.Board{}, unavailable("hide duplicate board", err)
 		}

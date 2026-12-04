@@ -25,6 +25,7 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/apiclient"
 	"github.com/argus-foundry/argus/internal/app/agentview"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/bridge"
 	"github.com/argus-foundry/argus/internal/claudeaccount"
 	"github.com/argus-foundry/argus/internal/claudesession"
@@ -379,6 +380,8 @@ type App struct {
 	taskBoard      taskBoardState
 	checklist      taskChecklist
 	boardAnimation boardAnimation
+	boardStore     board.Store
+	takkBoard      *takkBoardFeed
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
 	// Cmd+Left from the Hera rail can restore it. Main goroutine only; cleared
@@ -1128,6 +1131,7 @@ func (a *App) buildUI() {
 		heraReader = d
 	}
 	a.heraPage = hera.NewHeraPage(heraReader)
+	a.initBoardStore()
 	if d, ok := a.db.(*db.DB); ok {
 		// The resident tab is this same page re-pointed at the standing team.
 		a.heraPage.SetResidentReader(heramodel.NewResidentReader(d, d))
@@ -1140,7 +1144,7 @@ func (a *App) buildUI() {
 	a.statusbar.ChecklistIndicator = a.checklistChip
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
-			go a.mutateHeraBoard(d, roleID, itemID, updatedAt, false)
+			go a.mutateHeraBoard(roleID, itemID, updatedAt, false)
 		}
 		a.heraPage.OnBoardDecide = func(roleID, focusItemID int64) {
 			go func() {
@@ -1152,19 +1156,19 @@ func (a *App) buildUI() {
 				})
 			}()
 		}
-		a.heraPage.OnBoardDismiss = func(roleID, itemID int64) { go a.mutateHeraBoard(d, roleID, itemID, time.Time{}, true) }
+		a.heraPage.OnBoardDismiss = func(roleID, itemID int64) { go a.mutateHeraBoard(roleID, itemID, time.Time{}, true) }
 		a.heraPage.OnBoardAnswer = func(item *db.HeraBoardItem, option db.HeraBoardOption) {
-			go a.answerHeraBoardDecision(d, item, option)
+			go a.answerHeraBoardDecision(item, option)
 		}
 		a.heraPage.OnBoardComplete = func(item *db.HeraBoardItem, outcome string) {
-			go a.completeHeraBoardItem(d, item, outcome)
+			go a.completeHeraBoardItem(item, outcome)
 		}
 		a.taskBoard.panel.Keys = a.activeKeymap
 		a.taskBoard.panel.OnAnswer = a.heraPage.OnBoardAnswer
 		a.taskBoard.panel.OnStart = func(item *db.HeraBoardItem) { a.heraPage.OnBoardComplete(item, "start") }
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand
-		a.heraPage.OnApprovalDecision = func(item *db.HeraBoardItem, approve bool) { a.confirmResidentApproval(d, item, approve) }
+		a.heraPage.OnApprovalDecision = a.confirmResidentApproval
 		// Persist + restore the rail's fold/selection state across restarts
 		// (BUG-002). Local-only: remote mode (apistore) has no config table seam,
 		// so persistence stays off. Mirrors the heraReader / heraOps type-assert.
@@ -1765,6 +1769,8 @@ func (a *App) Run() error {
 	// the transient status-bar notice instead of a modal (design D6). This is the
 	// nine-times-in-ten false alarm the surface version exists to remove.
 	a.prepareRun()
+	stopBoardFeed := a.startTakkBoardFeed()
+	defer stopBoardFeed()
 
 	uxlog.Log("[tui] starting tcell/tview application")
 	return a.tapp.Run()
@@ -1932,7 +1938,7 @@ func (a *App) onTick() {
 		// QueueUpdateDraw closure), matching the keymap cache's threading.
 		a.refreshKeymap()
 		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
-		if boardErr == nil && taskID == boardTaskID {
+		if (boardErr == nil || board.unavailable) && taskID == boardTaskID {
 			a.applyTaskBoard(board)
 		}
 		if taskID == boardTaskID {
@@ -8536,9 +8542,10 @@ func (a *App) jumpToNextNeedsInput() {
 		}
 		// Decide BEFORE mutating anything: switching tabs clears the resident
 		// return target, rebinds panes and drops the rail filter/selection.
-		if a.heraPage.Rail().NeedsInputCountIn(a.heraPage.ProjectsModel()) < 1 {
+		projects := a.heraPage.ProjectsModel()
+		if a.heraPage.Rail().NeedsInputCountIn(projects) < 1 {
 			uxlog.Log("[resident-view] ctrl+g: nothing needs input anywhere; no-op")
-			a.flashNotice("No role needs input")
+			a.reportNoNeedsInput(projects.BoardUnavailable)
 			return
 		}
 		if a.mode == modeAgent {
@@ -8571,6 +8578,14 @@ func (a *App) jumpToNextNeedsInput() {
 	}
 	if rail.RestoreExcursion() {
 		a.flashNotice("Rail restored")
+		return
+	}
+	a.reportNoNeedsInput(rail.Model().BoardUnavailable)
+}
+
+func (a *App) reportNoNeedsInput(boardUnavailable bool) {
+	if boardUnavailable && a.db.Config().UI.CoordinatorBoard {
+		a.flashNotice("Board unavailable")
 		return
 	}
 	a.flashNotice("No role needs input")
