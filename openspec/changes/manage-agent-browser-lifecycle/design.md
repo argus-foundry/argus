@@ -82,7 +82,9 @@ Emit structured local launch/start/settle/close/exit and scan-skip events throug
 
 ## Risks / Trade-offs
 
-Implementation uses Go-embedded Node assets under `internal/browserruntime/assets/`. The selected tuple is MCP 0.0.86, its exact Playwright/core dependency 1.66.0-alpha-2026-11-18, MCP SDK 1.25.2 and Chromium revision 1255 (159.0.8154.6). Retaining the alpha dependency is deliberate compatibility with the installed MCP release, not a claim that it is the latest stable Playwright. Package integrities and licenses are recorded with the runtime lockfile and README.
+Implementation uses Go-embedded Node assets under `internal/browserruntime/assets/`. The selected tuple is MCP 0.0.86, its exact Playwright/core dependency 1.66.0-alpha-2026-11-18, MCP SDK 1.32.2 and Chromium revision 1255 (159.0.8154.6). Retaining the alpha dependency is deliberate compatibility with the installed MCP release, not a claim that it is the latest stable Playwright. Package integrities and licenses are recorded with the runtime lockfile and README.
+
+Integration refreshed the SDK to 1.32.2 and the development-only Vitest pin to 4.1.12, plus the SDK-compatible Hono transitive lock, resolving the dependency audit findings without changing the browser tuple. The affected SDK HTTP/OAuth and Vitest UI listeners are not used by this stdio/in-memory adapter; the updated pins still receive full transport and live-browser verification. Only allowlisted identity-inspection reason codes enter telemetry; raw helper stderr is rejected.
 
 Task-local installation succeeded after source approval. The agent sandbox rejects spawning `ps`, while supported direct OS APIs can inspect an owned child without a profile change. The narrow Argus identity helper uses those APIs; it neither opens a listener nor uses private Playwright fields. Generation state resides under the existing writable `~/.argus/cache/browser-jobs` root.
 

@@ -1,6 +1,22 @@
 import { PIN } from "./policy.mjs";
 import { launchOptions } from "./policy.mjs";
 import path from "node:path";
+const identityStages = new Set([
+  "unavailable", "request", "enumerate", "cancelled", "start", "executable",
+  "arguments", "cwd", "preexisting", "identity", "worktree", "helper",
+  "profile", "root_count", "start_zombie", "executable_zombie",
+  "arguments_zombie", "cwd_zombie",
+]);
+
+// The helper owns this exact one-line protocol. Never forward stderr itself:
+// even a valid reason embedded in additional output is not a trusted diagnostic.
+export function identityStageFromStderr(stderr) {
+  if (typeof stderr !== "string") return undefined;
+  const match = /^managed browser identity unavailable; owned browser was not verified reason=([a-z_]+)\n?$/.exec(stderr);
+  return match && match[0] === stderr && identityStages.has(match[1])
+    ? match[1]
+    : undefined;
+}
 const events = new Set([
   "launch",
   "launched",
@@ -64,6 +80,8 @@ export function telemetry(
       );
     }
     if (reasons.has(fields.reason)) entry.reason = fields.reason;
+    if (identityStages.has(fields.identityStage))
+      entry.identityStage = fields.identityStage;
     if (
       [
         "launch",

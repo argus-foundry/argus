@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { mkdir, writeFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { launchOptions, verifyBundle, PIN } from "./policy.mjs";
+import { identityStageFromStderr } from "./telemetry.mjs";
 
 const exec = promisify(execFile);
 export async function identifyOwnedProcess({
@@ -18,10 +19,17 @@ export async function identifyOwnedProcess({
   if (headed) args.push("--headed");
   if (checkEmpty) args.push("--check-empty");
   if (close) args.push("--close");
-  const result = await exec(helper, args, {
-    maxBuffer: 65536,
-    timeout: close ? 10000 : 5000,
-  });
+  let result;
+  try {
+    result = await exec(helper, args, {
+      maxBuffer: 65536,
+      timeout: close ? 10000 : 5000,
+    });
+  } catch (error) {
+    const failure = new Error("Managed browser identity could not be verified");
+    failure.identityStage = identityStageFromStderr(error.stderr);
+    throw failure;
+  }
   return checkEmpty || close ? undefined : JSON.parse(result.stdout);
 }
 export const closeOwnedProcess = (options) =>
@@ -186,7 +194,7 @@ export async function openOwnedBrowser({
       },
     };
   } catch (error) {
-    event("launch_failed", { jobId, mode, errorClass });
+    event("launch_failed", { jobId, mode, errorClass, identityStage: error.identityStage });
     // Initialization owns resources too. Preserve evidence if both graceful
     // closure and identity-checked fallback fail, for supervisor escalation.
     try {

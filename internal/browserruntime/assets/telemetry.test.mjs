@@ -1,5 +1,29 @@
 import { it, expect } from "vitest";
-import { telemetry } from "./telemetry.mjs";
+import { telemetry, identityStageFromStderr } from "./telemetry.mjs";
+
+it("accepts only the fixed inspector diagnostic and its enumerated stage", () => {
+  const prefix = "managed browser identity unavailable; owned browser was not verified reason=";
+  for (const stage of ["executable", "cwd_zombie", "root_count", "unavailable"])
+    expect(identityStageFromStderr(`${prefix}${stage}\n`)).toBe(stage);
+  for (const value of [
+    `${prefix}private browser data\n`,
+    `${prefix}executable\nprivate browser data`,
+    `private browser data\n${prefix}executable\n`,
+    `reason=executable`,
+    undefined,
+  ])
+    expect(identityStageFromStderr(value)).toBeUndefined();
+});
+
+it("logs allowlisted identity stages but never upstream stderr", () => {
+  const lines = [];
+  const emit = telemetry({ taskId: "task", generation: "generation" }, (line) => lines.push(JSON.parse(line)));
+  emit("launch_failed", { identityStage: "executable_zombie", stderr: "private browser data" });
+  emit("launch_failed", { identityStage: "private browser data" });
+  expect(lines[0].identityStage).toBe("executable_zombie");
+  expect(lines[0].stderr).toBeUndefined();
+  expect(lines[1].identityStage).toBeUndefined();
+});
 it("emits attributable events without raw upstream fields or arbitrary reasons", () => {
   const lines = [];
   const emit = telemetry({ taskId: "123", generation: "generation" }, (line) =>

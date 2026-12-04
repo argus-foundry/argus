@@ -10,11 +10,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.25.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/mcp": "0.0.86",
     "playwright": "1.66.0-alpha-2026-11-18"
   },
   "devDependencies": {
-    "vitest": "4.0.18"
+    "vitest": "4.1.12"
   }
 }

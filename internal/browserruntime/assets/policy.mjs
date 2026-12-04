@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 
 export const PIN = Object.freeze({
   mcp: "0.0.86",
-  sdk: "1.25.2",
+  sdk: "1.32.2",
   playwright: "1.66.0-alpha-2026-11-18",
   revision: "1255",
 });

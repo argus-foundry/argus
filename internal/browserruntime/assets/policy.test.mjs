@@ -109,7 +109,7 @@ it("rejects any package or browser manifest mismatch before loading upstream cod
     ["@playwright/mcp", "0.0.86"],
     ["playwright", "1.66.0-alpha-2026-11-18"],
     ["playwright-core", "1.66.0-alpha-2026-11-18"],
-    ["@modelcontextprotocol/sdk", "1.25.2"],
+    ["@modelcontextprotocol/sdk", "1.32.2"],
   ];
   const manifest = {
     browsers: [

@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { validateIdentity, openOwnedBrowser } from "./owner.mjs";
+import { validateIdentity, openOwnedBrowser, identifyOwnedProcess } from "./owner.mjs";
 import {
   mkdtemp,
   readFile,
@@ -57,6 +57,50 @@ async function openingFixture() {
     },
   };
 }
+
+it.each([
+  ["managed browser identity unavailable; owned browser was not verified reason=executable_zombie\n", "executable_zombie"],
+  ["private browser data\nmanaged browser identity unavailable; owned browser was not verified reason=executable\n", undefined],
+])("sanitizes diagnostic output from the actual helper process", async (stderr, expectedStage) => {
+  const { temp } = await openingFixture();
+  const helper = path.join(temp, "identity-helper.mjs");
+  try {
+    await writeFile(helper, `#!/usr/bin/env node\nprocess.stderr.write(${JSON.stringify(stderr)});\nprocess.exit(1);\n`, { mode: 0o700 });
+    vi.stubEnv("ARGUS_BROWSER_HELPER", helper);
+    const error = await identifyOwnedProcess({ jobId: "job", headed: false }).catch((failure) => failure);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe("Managed browser identity could not be verified");
+    expect(error.identityStage).toBe(expectedStage);
+    expect(error.stderr).toBeUndefined();
+    expect(error.cause).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+it("reports only the helper's sanitized identity stage after failed inspection", async () => {
+  const { temp, options } = await openingFixture();
+  const events = [];
+  try {
+    await expect(openOwnedBrowser({
+      ...options,
+      identify: async () => {
+        const failure = new Error("private browser data");
+        failure.identityStage = "executable_zombie";
+        throw failure;
+      },
+      chromium: { launch: vi.fn() },
+      event: (name, fields) => events.push({ name, fields }),
+    })).rejects.toThrow("Managed browser launch failed");
+    expect(events.find((event) => event.name === "launch_failed").fields).toEqual({
+      jobId: "job", mode: "headless", errorClass: "preflight", identityStage: "executable_zombie",
+    });
+    expect(JSON.stringify(events)).not.toContain("private browser data");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
 
 it.each([false, true])(
   "initialization failure escalates verified cleanup and retains evidence only on fallback failure=%s",

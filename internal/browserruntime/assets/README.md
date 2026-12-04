@@ -13,12 +13,14 @@ Playwright version:
 - `playwright` and `playwright-core` **1.66.0-alpha-2026-11-18** (Apache-2.0).
 - Chromium **159.0.8154.6**, Playwright revision **1255**, full browser and
   headless shell. Package integrity values are recorded in `package-lock.json`.
-- MCP SDK **1.25.2** (MIT). Its public in-memory transport connects the outer
+- MCP SDK **1.32.2** (MIT). Its public in-memory transport connects the outer
   managed server to the public Playwright `createConnection` API.
 
 Aaron approved Microsoft's Playwright source for this task on December 3, 2026.
 The alpha Playwright version is intentional because it is MCP 0.0.86's exact
 dependency; updating it independently would break the verified tuple.
+The SDK and Vitest pins were updated to 1.32.2 and 4.1.12 during integration to
+resolve the dependency audit findings; neither change alters the browser tuple.
 
 ## Runtime contract
 
