@@ -37,14 +37,14 @@ func ProjectStoredBoardTask(record, evidence json.RawMessage, now time.Time, res
 	return scanBoardTask(string(record), string(evidence), now, resolved)
 }
 
-func validBoardTaskResolution(outcome, note string) bool {
+func ValidBoardTaskResolution(outcome, note string) bool {
 	return utf8.ValidString(note) && (outcome == "done" || outcome == "dropped" && strings.TrimSpace(note) != "")
 }
 
 // ResolveHeraBoardTaskState prepares a terminal projection using the same
 // tracked-PR verification as the SQLite store.
 func (d *DB) ResolveHeraBoardTaskState(i *HeraBoardItem, outcome, note string, now time.Time) (*HeraBoardTask, error) {
-	if !validBoardTaskResolution(outcome, note) {
+	if !ValidBoardTaskResolution(outcome, note) {
 		return nil, ErrHeraBoardInvalid
 	}
 	var task *HeraBoardTask

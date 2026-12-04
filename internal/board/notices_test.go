@@ -1,15 +1,60 @@
 package board
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/takk/client"
 )
+
+func TestNoticeFallbackForOversizedOpenSummary(t *testing.T) {
+	var oversized atomic.Pointer[client.Snapshot]
+	s, role := takkFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if snapshot := oversized.Load(); snapshot != nil && r.Method == http.MethodGet && r.URL.Path == "/api/v1/boards/1/items" {
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(snapshot); err != nil {
+					t.Errorf("serve oversized snapshot: %v", err)
+				}
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	decision, err := s.PostHeraBoardItem(role, "decision", "Decide", "")
+	testutil.NoError(t, err)
+	_, err = s.AnswerHeraBoardItems(role, []db.HeraBoardAnswer{{
+		ItemID: decision.ID, ExpectedUpdatedAt: decision.UpdatedAt, Choice: "other", Note: "Proceed.",
+	}})
+	testutil.NoError(t, err)
+	todo, err := s.PostHeraBoardItem(role, "todo", "Follow up", "")
+	testutil.NoError(t, err)
+	testutil.NoError(t, s.ResolveHeraBoardWorkItem(role, todo.ID, "done", "Finished."))
+
+	snapshot := &client.Snapshot{}
+	for index := range 4000 {
+		snapshot.Items = append(snapshot.Items, client.Item{ID: 10000000000000000 + int64(index), Kind: "decision"})
+	}
+	oversized.Store(snapshot)
+	testutil.NoError(t, s.DrainNotices(t.Context()))
+	mail, err := s.database.HeraInbox(role)
+	testutil.NoError(t, err)
+	if len(mail) != 2 {
+		t.Fatalf("expected fallback and later work notice, got %d messages", len(mail))
+	}
+	testutil.Equal(t, mail[0].Body, fmt.Sprintf("Aaron responded on board item #%d; see hera_board_list", decision.ID))
+	testutil.Contains(t, mail[1].Body, "Finished.")
+	pending, err := s.client.Inbox(t.Context(), client.InboxQuery{})
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(pending.Notices), 0)
+}
 
 func humanClient(t *testing.T, conn *client.Client, listener *httptest.Server, boardID int64) *client.Client {
 	t.Helper()
@@ -33,7 +78,7 @@ func TestNoticeGoldenAndReplay(t *testing.T) {
 	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
 	role := coordinator(t, database, "notice-test")
 	conn, listener := embeddedClient(t)
-	takk, err := NewTakkStore(t.Context(), database, conn)
+	takk, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
 	testutil.NoError(t, err)
 
 	sqlite := sqliteStore{database}

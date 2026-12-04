@@ -13,3 +13,7 @@
 - **Assign every Argus item to `argus`, and persist bridge mail before acknowledging its notice.** Takk sends feedback to the assignee's integration inbox. Persist a whole batch with one unique notice ID in the local outbox transaction, then acknowledge it. On replay, skip rendering once the ID already exists because open items may have changed.
 
 - **Use the board's current preset versions for imports.** Takk keeps existing pins on their original transition definitions. Importing Argus decisions, FYIs or todos onto older preset versions can lose dismissal or completion actions even when the stored values match.
+
+- **A shared Takk inbox can fill its first page with notices for other boards.** Query Argus boards directly when that happens and leave foreign notices unacknowledged. Keep transport failures pending. Store a short board pointer if permanent feedback data makes the original summary impossible to render.
+
+- **Board discovery caches missing roles briefly and never holds the cache lock across HTTP.** If both standalone and team keys exist for one role, keep a board with items, then choose the lowest ID if tied. Hide and re-key the other board without deleting its history.

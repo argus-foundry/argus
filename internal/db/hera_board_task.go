@@ -317,7 +317,7 @@ func encodeBoardTask(record boardTaskRecord, observation boardTaskObservation) (
 }
 
 func resolveBoardTask(tx *sql.Tx, i *HeraBoardItem, outcome, note string) (bool, error) {
-	if !validBoardTaskResolution(outcome, note) {
+	if !ValidBoardTaskResolution(outcome, note) {
 		return false, ErrHeraBoardInvalid
 	}
 	if i.Resolved {

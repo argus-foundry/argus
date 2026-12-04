@@ -17,7 +17,12 @@ func (s *takkStore) PostHeraBoardItem(roleID int64, kind, subject, body string, 
 }
 
 func (s *takkStore) PostHeraBoardItemWithMetadata(roleID int64, kind, subject, body string, p db.HeraBoardMetadataPatch, structure ...*db.HeraBoardStructure) (*db.HeraBoardItem, error) {
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	return s.postWithMetadata(ctx, roleID, kind, subject, body, p, structure)
+}
+
+func (s *takkStore) postWithMetadata(ctx context.Context, roleID int64, kind, subject, body string, p db.HeraBoardMetadataPatch, structure []*db.HeraBoardStructure) (*db.HeraBoardItem, error) {
 	f, err := s.authoredFields(roleID, kind, subject, body, nil, p, structure)
 	if err != nil {
 		return nil, err
@@ -36,6 +41,7 @@ func (s *takkStore) PostHeraBoardItemWithMetadata(roleID int64, kind, subject, b
 		return nil, itemError("post item", err)
 	}
 	uxlog.Log("[board] Takk posted role=%d board=%d item=%d kind=%s", roleID, b.ID, i.ID, kind)
+	s.emitChanges(ctx, roleID, boardChange{i.ID, "posted"})
 	return projectItem(roleID, i)
 }
 
@@ -66,7 +72,9 @@ func (s *takkStore) PostOrRefreshHeraBoardItem(roleID int64, kind, subject, body
 	}
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
-	items, err := s.listRole(roleID, false)
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	items, err := s.listRoleInContext(ctx, roleID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -77,14 +85,13 @@ func (s *takkStore) PostOrRefreshHeraBoardItem(roleID int64, kind, subject, body
 		}
 	}
 	if latest == nil {
-		return s.PostHeraBoardItem(roleID, kind, subject, body)
+		return s.postWithMetadata(ctx, roleID, kind, subject, body, db.HeraBoardMetadataPatch{}, nil)
 	}
-	ctx := context.Background()
 	wire, err := s.item(ctx, roleID, latest.ID)
 	if err != nil {
 		return nil, err
 	}
-	if wire.Terminal {
+	if wire.Terminal || wire.Kind != kind || wire.Subject != subject {
 		return nil, db.ErrHeraBoardConflict
 	}
 	return s.updateItem(ctx, roleID, wire, client.UpdateInput{Body: &body}, kind, true)
@@ -98,7 +105,8 @@ func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subj
 	if id <= 0 {
 		return nil, db.ErrHeraBoardInvalid
 	}
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	wire, err := s.item(ctx, roleID, id)
 	if err != nil {
 		return nil, err
@@ -142,6 +150,9 @@ func (s *takkStore) updateItem(ctx context.Context, roleID int64, item client.It
 		return nil, itemError("update item", err)
 	}
 	uxlog.Log("[board] Takk update role=%d item=%d revision=%d", roleID, item.ID, wire.Revision)
+	if wire.Revision != item.Revision || field[bool](wire.Fields, "trigger_pending") != field[bool](item.Fields, "trigger_pending") {
+		s.emitChanges(ctx, roleID, boardChange{item.ID, "updated"})
+	}
 	return projectItem(roleID, wire)
 }
 
@@ -158,19 +169,33 @@ func (s *takkStore) PostHeraTaskBoardItem(taskID, kind, subject, body string, p 
 			return nil, err
 		}
 	}
-	// Check Takk availability before reserving the local owner identity.
-	if err := s.reloadBoards(context.Background()); err != nil {
-		return nil, err
-	}
-	binding, err := s.database.EnsureHeraTaskBoard(taskID)
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	binding, err := s.ensureTaskBoard(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	return s.PostHeraBoardItemWithMetadata(binding.RoleID, kind, subject, body, p, structures...)
+	return s.postWithMetadata(ctx, binding.RoleID, kind, subject, body, p, structures)
+}
+
+func (s *takkStore) ensureTaskBoard(ctx context.Context, taskID string) (*db.HeraBinding, error) {
+	unlock, err := s.lockMapping(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err := s.loadBoardsLocked(ctx); err != nil {
+		return nil, err
+	}
+	return s.database.EnsureHeraTaskBoard(taskID, func(roleID int64) error {
+		_, err := s.ensureBoardLocked(ctx, roleID, roleKey(roleID, true))
+		return err
+	})
 }
 
 func (s *takkStore) PromoteHeraTaskBoard(taskID, name, baseBranch, roleName, prompt string) (*db.HeraOrchestrator, *db.HeraRole, *db.HeraBinding, error) {
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	if err := s.reloadBoards(ctx); err != nil {
 		return nil, nil, nil, err
 	}

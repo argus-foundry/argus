@@ -53,12 +53,17 @@ Each Argus coordinator role that owns a board SHALL map to exactly one Takk boar
 
 ### Requirement: Board notices use the Hera doorbell
 
-When the human responds to board items, Argus SHALL turn each resulting Takk notice into exactly one self-addressed Hera message with the existing `Aaron (board)` summary text, and SHALL acknowledge the Takk notice only after that message is stored. Delivery to the coordinator SHALL use the existing Hera doorbell. Argus SHALL NOT use Takk's Claude plugin or wake-on-idle.
+When the human responds to board items, Argus SHALL persist one batch of self-addressed Hera messages per resulting Takk notice with the existing `Aaron (board)` summary text. Argus SHALL acknowledge the Takk notice only after storing the batch. If permanent feedback data prevents rendering the original summary, the batch SHALL contain a short pointer to the board item. Delivery to the coordinator SHALL use the existing Hera doorbell. Argus SHALL NOT use Takk's Claude plugin or wake-on-idle.
 
 #### Scenario: Crash between store and ack
 
-- **WHEN** the daemon stores the Hera message for a notice and stops before acknowledging it
-- **THEN** after restart the notice is seen again, no second Hera message is created, and the notice is acknowledged
+- **WHEN** the daemon stores a batch of self-addressed Hera messages for a notice and stops before acknowledging it
+- **THEN** after restart the notice is seen again, no second batch is created, and the notice is acknowledged
+
+#### Scenario: Shared endpoint inbox
+
+- **WHEN** foreign notices fill the all-boards inbox page before an Argus notice
+- **THEN** Argus retrieves and stores its notice through the board inbox and leaves the foreign notices available to their consumer
 
 ### Requirement: One-time board migration
 

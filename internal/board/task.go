@@ -96,8 +96,9 @@ func projectTask(i *db.HeraBoardItem, wire client.Item) error {
 }
 
 func (s *takkStore) ListOpenHeraBoardTasks() ([]*db.HeraBoardItem, error) {
-	ctx := context.Background()
-	boards, err := s.boardSnapshot(ctx)
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	boards, err := s.boardSnapshot(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +133,8 @@ func (s *takkStore) UpdateHeraBoardTaskEvidence(expected *db.HeraBoardItem, samp
 	if expected == nil || expected.Task == nil || expected.Kind != db.HeraBoardKindTask {
 		return false, db.ErrHeraBoardInvalid
 	}
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	wire, err := s.item(ctx, expected.RoleID, expected.ID)
 	if errors.Is(err, db.ErrHeraBoardNotFound) {
 		return false, nil
@@ -164,5 +166,6 @@ func (s *takkStore) UpdateHeraBoardTaskEvidence(expected *db.HeraBoardItem, samp
 		return false, itemError("write Task evidence", err)
 	}
 	uxlog.Log("[board] Takk Task evidence updated role=%d item=%d", expected.RoleID, wire.ID)
+	s.emitChanges(ctx, expected.RoleID, boardChange{wire.ID, "task_evidence"})
 	return true, nil
 }

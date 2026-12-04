@@ -1,10 +1,8 @@
 package board
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,106 +21,9 @@ func takkFixture(t *testing.T, wrap ...func(http.Handler) http.Handler) (*takkSt
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
 	conn, _ := embeddedClient(t, wrap...)
-	s, err := NewTakkStore(t.Context(), database, conn)
+	s, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
 	testutil.NoError(t, err)
 	return s, coordinator(t, database, "team")
-}
-
-func TestTakkFeedbackOutcomes(t *testing.T) {
-	s, role := takkFixture(t)
-	const subject = "Ship the patch?"
-	decision, err := s.PostHeraBoardItem(role, "decision", subject, "")
-	testutil.NoError(t, err)
-	fyi, err := s.PostHeraBoardItem(role, "fyi", "Review this", "Details")
-	testutil.NoError(t, err)
-	secondRole := coordinator(t, s.database, "second")
-	_, err = s.PostHeraBoardItem(secondRole, "fyi", "Owned separately", "")
-	testutil.NoError(t, err)
-	_, _, err = s.SetHeraBoardItemRead(secondRole, fyi.ID, true, fyi.UpdatedAt)
-	testutil.ErrorIs(t, err, db.ErrHeraBoardNotFound)
-
-	for _, tt := range []struct {
-		name, actionID, action, choice, note, outcome string
-		id                                            int64
-		revision                                      time.Time
-	}{
-		{name: "missing", id: 1000, revision: decision.UpdatedAt, outcome: "not_found"},
-		{name: "wrong kind", id: fyi.ID, revision: fyi.UpdatedAt, outcome: "not_found"},
-		{name: "invalid ID", id: decision.ID, actionID: "invalid id", revision: decision.UpdatedAt, outcome: "invalid"},
-		{name: "no revision", id: decision.ID, choice: "other", note: "Yes", outcome: "invalid"},
-		{name: "stale", id: decision.ID, revision: decision.UpdatedAt.Add(-time.Second), choice: "other", note: "Yes", outcome: "conflict"},
-		{name: "bad choice", id: decision.ID, revision: decision.UpdatedAt, choice: "unknown", outcome: "invalid"},
-		{name: "legacy answer", id: decision.ID, revision: decision.UpdatedAt, choice: "other", note: "Yes", outcome: "resolved"},
-		{name: "legacy replay", id: decision.ID, revision: decision.UpdatedAt, choice: "other", note: "Yes", outcome: "already_resolved"},
-		{name: "closed comment", id: decision.ID, actionID: "closed", action: "comment", revision: decision.UpdatedAt, note: "Another thing", outcome: "invalid"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := s.AnswerHeraBoardItems(role, []db.HeraBoardAnswer{{
-				ActionID: tt.actionID, Action: tt.action, Choice: tt.choice, Note: tt.note,
-				ItemID: tt.id, ExpectedUpdatedAt: tt.revision,
-			}})
-			testutil.NoError(t, err)
-			testutil.Equal(t, result[0].Outcome, tt.outcome)
-		})
-	}
-
-	quoted := fmt.Sprintf("%x", sha256.Sum256([]byte("Details")))
-	annotation := db.HeraBoardAnnotation{
-		AnnotationID: "review-1", Type: "COMMENT", StartPath: "body", EndPath: "body",
-		StartOffset: 0, EndOffset: 7, SelectedTextHash: quoted, Comment: "Please clarify.",
-	}
-	feedback, err := s.FYIHeraBoardItems(role, []db.HeraBoardFYIAction{{
-		ActionID: "annotate", Action: "comment", ItemID: fyi.ID, ExpectedUpdatedAt: fyi.UpdatedAt,
-		Annotations: []db.HeraBoardAnnotation{annotation},
-	}})
-	testutil.NoError(t, err)
-	if len(feedback) != 1 || len(feedback[0].AnnotationOutcomes) != 1 {
-		t.Fatalf("missing annotated response: %+v", feedback)
-	}
-	testutil.Equal(t, feedback[0].Outcome, "commented")
-	testutil.Equal(t, feedback[0].AnnotationOutcomes[0].Outcome, "accepted")
-	r, err := s.HeraBoardFYIReceipt(role, "annotate")
-	if err != nil {
-		t.Fatal(err)
-	}
-	testutil.Equal(t, r.Annotations[0].Quote, "Details")
-	testutil.NoError(t, s.DrainNotices(t.Context()))
-	messages, err := s.database.HeraInbox(role)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(messages), 2)
-	matches := 0
-	for _, m := range messages {
-		if strings.Contains(m.Body, "Please clarify.") {
-			matches++
-		}
-	}
-	testutil.Equal(t, matches, 1)
-}
-
-func TestTakkHistoryAndClosedMutations(t *testing.T) {
-	s, role := takkFixture(t)
-	var oldest *db.HeraBoardItem
-	for n := 0; n < 10; n++ {
-		i, err := s.PostHeraBoardItem(role, "fyi", fmt.Sprintf("History %d", n), "")
-		testutil.NoError(t, err)
-		if oldest == nil {
-			oldest = i
-		}
-		testutil.NoError(t, s.ResolveHeraBoardItem(role, i.ID, "agent", "Filed"))
-	}
-	testutil.ErrorIs(t, s.ReadHeraBoardItem(role, oldest.ID), db.ErrHeraBoardNotFound)
-	_, _, err := s.DismissHeraBoardItem(role, oldest.ID, oldest.UpdatedAt, "Try again")
-	testutil.ErrorIs(t, err, db.ErrHeraBoardResolved)
-	_, err = s.UpdateHeraBoardItem(role, oldest.ID, "fyi", "Different", "")
-	testutil.ErrorIs(t, err, db.ErrHeraBoardNotFound)
-
-	history, err := s.ListHeraBoardItemsForTUI(role)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(history), 8)
-	testutil.Equal(t, history[0].ID, oldest.ID+2)
-	decide, err := s.ListHeraBoardDecideItems(role, true)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(decide), 0)
 }
 
 func TestTakkTaskEditsAndArchivedOwners(t *testing.T) {
@@ -143,6 +44,7 @@ func TestTakkTaskEditsAndArchivedOwners(t *testing.T) {
 	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
 	testutil.ErrorIs(t, s.ResolveHeraBoardWorkItem(role, i.ID, "dropped", ""), db.ErrHeraBoardInvalid)
 	testutil.NoError(t, s.ResolveHeraBoardWorkItem(role, i.ID, "dropped", "Handed off"))
+	testutil.ErrorIs(t, s.ResolveHeraBoardWorkItem(role, i.ID, "dropped", ""), db.ErrHeraBoardInvalid)
 	_, err = s.UpdateHeraBoardItem(role, i.ID, i.Kind, i.Subject, i.Body)
 	testutil.ErrorIs(t, err, db.ErrHeraBoardResolved)
 
@@ -204,32 +106,61 @@ func TestTakkImportedHistoryAcrossPages(t *testing.T) {
 	testutil.Equal(t, newItem.ID, int64(firstID+55))
 }
 
-func TestTakkRejectsInvalidWritesWithoutChangingState(t *testing.T) {
+func TestTakkImportedActionPreservesAuthoredRevision(t *testing.T) {
 	s, role := takkFixture(t)
-	i, err := s.PostHeraBoardItem(role, "decision", "Keep this open", "")
+	b, err := s.roleBoard(t.Context(), role, true)
 	testutil.NoError(t, err)
-	_, err = s.UpdateHeraBoardItem(role, 0, "fyi", i.Subject, "")
-	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
-	_, err = s.UpdateHeraBoardItem(role, i.ID, db.HeraBoardKindTask, i.Subject, "")
-	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
-	_, _, err = s.DismissHeraBoardItem(role, i.ID, i.UpdatedAt.Add(-time.Second), "")
+	now := time.Now().UTC().Add(-time.Hour)
+	const id int64 = 42
+	_, err = s.client.ImportItems(t.Context(), []client.ImportItem{{Item: client.Item{
+		ID: id, BoardID: b.ID, Kind: "action", KindVersion: 1,
+		Subject: "Review release", State: "open", CreatedAt: now, UpdatedAt: now, Read: true,
+		Fields: fields{"blocking": jsonValue(false), "trigger": jsonValue("When ready"), "trigger_pending": jsonValue(true)},
+	}}})
+	testutil.NoError(t, err)
+	unchanged, err := s.UpdateHeraBoardItem(role, id, "action", "Review release", "")
+	testutil.NoError(t, err)
+	testutil.Equal(t, unchanged.UpdatedAt.Equal(now), true)
+	testutil.Equal(t, unchanged.Read, true)
+	pending := false
+	ready, err := s.UpdateHeraBoardItemWithMetadata(role, id, "action", "Review release", "",
+		db.HeraBoardMetadataPatch{TriggerPending: &pending})
+	testutil.NoError(t, err)
+	testutil.Equal(t, ready.UpdatedAt.Equal(now), true)
+	testutil.Equal(t, ready.TriggerPending, false)
+	testutil.Equal(t, ready.Read, false)
+}
+
+func TestTakkRefreshRejectsConcurrentlyRenamedItem(t *testing.T) {
+	var s *takkStore
+	var role int64
+	var editing atomic.Pointer[client.Item]
+	s, role = takkFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			i := editing.Load()
+			if i != nil && r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/api/v1/items/%d", i.ID) && editing.CompareAndSwap(i, nil) {
+				title := "Renamed by the coordinator"
+				_, err := s.client.UpdateItem(r.Context(), i.ID, client.UpdateItemRequest{
+					ExpectedRevision: i.Revision, UpdateInput: client.UpdateInput{Subject: &title},
+				})
+				if err != nil {
+					t.Errorf("concurrent rename: %v", err)
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	i, err := s.PostHeraBoardItem(role, "fyi", "Recurring status", "Original")
+	testutil.NoError(t, err)
+	wire, err := s.client.GetItem(t.Context(), i.ID)
+	testutil.NoError(t, err)
+	editing.Store(&wire)
+	_, err = s.PostOrRefreshHeraBoardItem(role, i.Kind, i.Subject, "A new status")
 	testutil.ErrorIs(t, err, db.ErrHeraBoardConflict)
-	testutil.ErrorIs(t, s.ResolveHeraBoardItem(role, i.ID, "worker", ""), db.ErrHeraBoardInvalid)
-	testutil.ErrorIs(t, s.ResolveHeraBoardWorkItem(role, i.ID, "done", ""), db.ErrHeraBoardInvalid)
-	testutil.ErrorIs(t, s.ResolveHeraBoardWorkItem(role, i.ID, "", ""), db.ErrHeraBoardInvalid)
-	_, err = s.PostHeraTaskBoardItem("absent", "fyi", "", "", db.HeraBoardMetadataPatch{})
-	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
-	_, err = s.PostHeraTaskBoardItem("absent", "action", "Missing blocking flag", "", db.HeraBoardMetadataPatch{})
-	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
-	_, err = s.PostHeraTaskBoardItem("absent", "fyi", "No owner", "", db.HeraBoardMetadataPatch{})
-	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
-	_, _, _, err = s.PromoteHeraTaskBoard("absent", "unused", "", "coord", "")
-	testutil.ErrorIs(t, err, db.ErrHeraNotFound)
-	_, err = s.HeraBoardFYIReceipt(1234, "missing")
-	testutil.ErrorIs(t, err, db.ErrHeraBoardNotFound)
-	items, err := s.ListHeraBoardItems(role, false)
+	current, err := s.client.GetItem(t.Context(), i.ID)
 	testutil.NoError(t, err)
-	testutil.DeepEqual(t, items, []*db.HeraBoardItem{i})
+	testutil.Equal(t, current.Subject, "Renamed by the coordinator")
+	testutil.Equal(t, current.Body, "Original")
 }
 
 func TestTakkCorruptImportedTaskReportsUnavailable(t *testing.T) {
@@ -255,21 +186,56 @@ func TestTakkCorruptImportedTaskReportsUnavailable(t *testing.T) {
 	testutil.ErrorIs(t, s.ResolveHeraBoardWorkItem(role, imported, "done", ""), ErrBoardUnavailable)
 }
 
-func TestTakkFactoryRejectsIncompatibleMapping(t *testing.T) {
-	s, role := takkFixture(t)
-	_, err := Open(t.Context(), s.database, config.BoardConfig{Backend: "invalid"})
-	testutil.Error(t, err)
-	_, err = s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Team", ExternalKey: roleKey(role, false)})
-	testutil.NoError(t, err)
-	_, err = s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Solo", ExternalKey: roleKey(role, true)})
-	testutil.NoError(t, err)
-	_, err = NewTakkStore(t.Context(), s.database, s.client)
-	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+func TestTakkReconcilesDuplicateRoleBoards(t *testing.T) {
+	for _, keepPopulated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("populated=%t", keepPopulated), func(t *testing.T) {
+			s, role := takkFixture(t)
+			_, err := Open(t.Context(), s.database, config.BoardConfig{Backend: "invalid"})
+			testutil.Error(t, err)
+			team, err := s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Team", ExternalKey: roleKey(role, false)})
+			testutil.NoError(t, err)
+			solo, err := s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Solo", ExternalKey: roleKey(role, true)})
+			testutil.NoError(t, err)
+			winner, loser := team.ID, solo.ID
+			if keepPopulated {
+				_, err = s.client.PostItem(t.Context(), solo.ID, client.PostInput{Kind: "fyi", Subject: "Retain this item"})
+				testutil.NoError(t, err)
+				winner, loser = solo.ID, team.ID
+			}
+			reopened, err := NewTakkStore(t.Context(), s.database, s.client, humanPrincipal)
+			testutil.NoError(t, err)
+			active, err := reopened.roleBoard(t.Context(), role, true)
+			testutil.NoError(t, err)
+			testutil.Equal(t, active.ID, winner)
+			testutil.Equal(t, active.ExternalKey, roleKey(role, false))
+			archived, err := s.client.GetBoard(t.Context(), loser)
+			testutil.NoError(t, err)
+			testutil.Equal(t, archived.Hidden, true)
+			testutil.Equal(t, archived.ExternalKey, supersededBoardKey(role, loser))
+			items, err := reopened.ListHeraBoardItems(role, false)
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(items) == 1, keepPopulated)
+		})
+	}
 }
 
 func TestTakkInboxAcrossBoards(t *testing.T) {
 	s, parent := takkFixture(t)
 	child := coordinator(t, s.database, "sub-team")
+	// An external endpoint can also host boards outside the Argus namespace.
+	foreign, err := s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "External", ExternalKey: "external:team"})
+	testutil.NoError(t, err)
+	testutil.NoError(t, s.client.SetMembership(t.Context(), foreign.ID, humanPrincipal, true))
+	i, err := s.client.PostItem(t.Context(), foreign.ID, client.PostInput{Kind: "fyi", Subject: "External update", Assignee: administrator})
+	testutil.NoError(t, err)
+	const foreignReplies = 101
+	for id := range foreignReplies {
+		result, err := s.client.RespondAsHuman(t.Context(), foreign.ID, humanPrincipal, []client.Response{{
+			ActionID: fmt.Sprintf("reply-%d", id), ItemID: i.ID, ExpectedRevision: i.Revision, Action: "comment", Note: "External mail.",
+		}})
+		testutil.NoError(t, err)
+		testutil.Equal(t, result.Results[0].Outcome, "commented")
+	}
 	for _, roleID := range []int64{parent, child} {
 		i, err := s.PostHeraBoardItem(roleID, "fyi", "Argus update", "")
 		testutil.NoError(t, err)
@@ -279,26 +245,14 @@ func TestTakkInboxAcrossBoards(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.Equal(t, r[0].Outcome, "commented")
 	}
-	// An external endpoint can also host boards outside the Argus namespace.
-	foreign, err := s.client.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "External", ExternalKey: "external:team"})
+	before, err := s.client.Inbox(t.Context(), client.InboxQuery{Limit: 100})
 	testutil.NoError(t, err)
-	testutil.NoError(t, s.client.SetMembership(t.Context(), foreign.ID, humanPrincipal, true))
-	i, err := s.client.PostItem(t.Context(), foreign.ID, client.PostInput{Kind: "fyi", Subject: "External update", Assignee: administrator})
-	testutil.NoError(t, err)
-	result, err := s.client.RespondAsHuman(t.Context(), foreign.ID, humanPrincipal, []client.Response{{
-		ActionID: "reply", ItemID: i.ID, ExpectedRevision: i.Revision, Action: "comment", Note: "External mail.",
-	}})
-	testutil.NoError(t, err)
-	testutil.Equal(t, result.Results[0].Outcome, "commented")
-	before, err := s.client.Inbox(t.Context(), client.InboxQuery{})
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(before.Notices), 3)
+	testutil.Equal(t, len(before.Notices), 100)
 
 	testutil.NoError(t, s.DrainNotices(t.Context()))
-	remaining, err := s.client.Inbox(t.Context(), client.InboxQuery{})
+	remaining, err := s.client.Inbox(t.Context(), client.InboxQuery{Limit: 100})
 	testutil.NoError(t, err)
-	testutil.Equal(t, len(remaining.Notices), 1)
-	testutil.Equal(t, remaining.Notices[0].BoardID, foreign.ID)
+	testutil.DeepEqual(t, remaining.Notices, before.Notices)
 	for _, roleID := range []int64{parent, child} {
 		mail, err := s.database.HeraInbox(roleID)
 		testutil.NoError(t, err)
@@ -340,11 +294,11 @@ func TestTakkPartialFailures(t *testing.T) {
 		run                func() error
 	}{
 		{"startup board discovery", http.MethodGet, "/api/v1/boards", func() error {
-			_, err := NewTakkStore(t.Context(), s.database, s.client)
+			_, err := NewTakkStore(t.Context(), s.database, s.client, humanPrincipal)
 			return err
 		}},
 		{"startup kind publication", http.MethodPost, "/api/v1/kinds", func() error {
-			_, err := NewTakkStore(t.Context(), s.database, s.client)
+			_, err := NewTakkStore(t.Context(), s.database, s.client, humanPrincipal)
 			return err
 		}},
 		{"missing role board discovery", http.MethodGet, "/api/v1/boards", func() error {
@@ -402,7 +356,10 @@ func TestTakkPartialFailures(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			injected.Store(&fault{tt.method, tt.path, `{"code":"offline"}`, http.StatusServiceUnavailable})
+			expireBoardCache(s)
 			testutil.ErrorIs(t, tt.run(), ErrBoardUnavailable)
+			injected.Store(nil)
+			expireBoardCache(s)
 		})
 	}
 	injected.Store(nil)
@@ -442,6 +399,7 @@ func TestTakkPartialFailures(t *testing.T) {
 		resolveError  error
 	}{
 		{"conflict", &wire, "conflict", db.ErrHeraBoardConflict},
+		{"conflict", nil, "invalid", db.ErrHeraBoardConflict},
 		{"closed", &wire, "already_resolved", db.ErrHeraBoardResolved},
 		{"not_found", nil, "not_found", db.ErrHeraBoardNotFound},
 		{"invalid", nil, "invalid", db.ErrHeraBoardInvalid},
@@ -480,8 +438,10 @@ func TestTakkPartialFailures(t *testing.T) {
 		{http.MethodGet, boardPath + "/items", `{"code":"offline"}`, http.StatusServiceUnavailable},
 	} {
 		injected.Store(&tt)
+		expireBoardCache(s)
 		testutil.ErrorIs(t, s.DrainNotices(t.Context()), ErrBoardUnavailable)
 	}
+	expireBoardCache(s)
 	injected.Store(&fault{http.MethodPost, "/api/v1/inbox/ack", `{"code":"offline"}`, http.StatusServiceUnavailable})
 	testutil.ErrorIs(t, s.DrainNotices(t.Context()), ErrBoardUnavailable)
 	messages, err := s.database.HeraInbox(role)
@@ -502,4 +462,10 @@ func TestTakkPartialFailures(t *testing.T) {
 	messages, err = s.database.HeraInbox(role)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(messages), 1)
+}
+
+func expireBoardCache(s *takkStore) {
+	s.boardsMu.Lock()
+	s.loadedAt = time.Time{}
+	s.boardsMu.Unlock()
 }

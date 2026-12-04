@@ -66,11 +66,11 @@ func Open(ctx context.Context, database *db.DB, cfg config.BoardConfig) (Store, 
 	case "", "sqlite":
 		return sqliteStore{database}, nil
 	case "takk":
-		conn, err := takkconn.Open(cfg)
+		conn, endpoint, err := takkconn.OpenWithEndpoint(cfg)
 		if err != nil {
 			return nil, unavailable("connect", err)
 		}
-		return NewTakkStore(ctx, database, conn)
+		return NewTakkStore(ctx, database, conn, endpoint.HumanID)
 	default:
 		return nil, fmt.Errorf("unknown board backend %q", cfg.Backend)
 	}

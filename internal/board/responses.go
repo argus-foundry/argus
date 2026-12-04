@@ -61,7 +61,8 @@ func annotationOutcomes(in []client.AnnotationOutcome) []db.HeraBoardAnnotationO
 }
 
 func (s *takkStore) HeraBoardFYIReceipt(roleID int64, actionID string) (*db.HeraBoardFYIActionReceipt, error) {
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	b, err := s.roleBoard(ctx, roleID, false)
 	if err != nil {
 		return nil, err
@@ -69,7 +70,7 @@ func (s *takkStore) HeraBoardFYIReceipt(roleID int64, actionID string) (*db.Hera
 	if b.ID == 0 {
 		return nil, db.ErrHeraBoardNotFound
 	}
-	r, err := s.client.GetReceipt(ctx, b.ID, actionID, humanPrincipal)
+	r, err := s.client.GetReceipt(ctx, b.ID, actionID, s.humanID)
 	if err != nil {
 		return nil, itemError("get feedback receipt", err)
 	}
@@ -158,7 +159,8 @@ func (s *takkStore) humanBatch(roleID int64, actions []db.HeraBoardFYIAction, de
 	if err := s.guardActiveHumanBoard(roleID); err != nil {
 		return nil, err
 	}
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	b, err := s.roleBoard(ctx, roleID, false)
 	if err != nil {
 		return nil, err
@@ -180,13 +182,14 @@ func (s *takkStore) humanBatch(roleID int64, actions []db.HeraBoardFYIAction, de
 	if len(submit) == 0 {
 		return out, nil
 	}
-	result, err := s.client.RespondAsHuman(ctx, b.ID, humanPrincipal, submit)
+	result, err := s.client.RespondAsHuman(ctx, b.ID, s.humanID, submit)
 	if err != nil {
 		return nil, itemError("submit feedback", err)
 	}
 	if len(result.Results) != len(submit) {
 		return nil, unavailable("submit feedback", errors.New("response count mismatch"))
 	}
+	var changes []boardChange
 	for n, wire := range result.Results {
 		r := &out[indexes[n]]
 		r.Outcome, r.AnnotationOutcomes = wire.Outcome, annotationOutcomes(wire.AnnotationOutcomes)
@@ -210,8 +213,17 @@ func (s *takkStore) humanBatch(roleID int64, actions []db.HeraBoardFYIAction, de
 			// Item revision conflicts always include the current item.
 			r.Outcome = "invalid"
 		}
+		if wire.Receipt != nil {
+			switch r.Outcome {
+			case "resolved":
+				changes = append(changes, boardChange{r.ItemID, "resolved"})
+			case "started":
+				changes = append(changes, boardChange{r.ItemID, "updated"})
+			}
+		}
 		uxlog.Log("[board] Takk response role=%d item=%d action=%s outcome=%s", roleID, r.ItemID, r.ActionID, r.Outcome)
 	}
+	s.emitChanges(ctx, roleID, changes...)
 	return out, nil
 }
 
@@ -342,7 +354,8 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 	if (by != "agent" && by != "human") || len(note) > 64*1024 {
 		return nil, db.ErrHeraBoardInvalid
 	}
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	wire, err := s.item(ctx, roleID, id)
 	if err != nil {
 		return nil, err
@@ -360,6 +373,9 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 		}
 		if outcome == "" {
 			outcome = "done"
+		}
+		if !db.ValidBoardTaskResolution(outcome, note) {
+			return nil, db.ErrHeraBoardInvalid
 		}
 	}
 	if i.Resolved {
@@ -397,7 +413,7 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 	}
 	var response client.ResponsesResult
 	if by == "human" {
-		response, err = s.client.RespondAsHuman(ctx, wire.BoardID, humanPrincipal, []client.Response{r})
+		response, err = s.client.RespondAsHuman(ctx, wire.BoardID, s.humanID, []client.Response{r})
 	} else {
 		response, err = s.client.Respond(ctx, wire.BoardID, []client.Response{r})
 	}
@@ -420,5 +436,6 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 			return nil, db.ErrHeraBoardInvalid
 		}
 	}
+	s.emitChanges(ctx, roleID, boardChange{id, "resolved"})
 	return projectItem(roleID, result.Receipt.Item)
 }

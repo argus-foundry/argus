@@ -444,6 +444,11 @@ func (d *DB) emitBoardChanged(roleID, itemID int64, op string) {
 	if err != nil {
 		uxlog.Log("[board] event unread count failed role=%d: %v", roleID, err)
 	}
+	d.PublishHeraBoardChanged(roleID, itemID, op, count)
+}
+
+// PublishHeraBoardChanged shares the Argus event envelope across board stores.
+func (d *DB) PublishHeraBoardChanged(roleID, itemID int64, op string, count int) {
 	var taskID string
 	d.mu.Lock()
 	_ = d.conn.QueryRow(`SELECT argus_task_id FROM hera_bindings WHERE role_id=? ORDER BY (ended_at IS NULL) DESC, id DESC LIMIT 1`, roleID).Scan(&taskID)

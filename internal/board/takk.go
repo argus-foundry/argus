@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -18,20 +20,43 @@ const (
 	takkTaskKind   = "argus/task"
 	administrator  = "argus"
 	humanPrincipal = "argus-human"
+
+	boardCacheTTL       = 2 * time.Second
+	boardRequestTimeout = 4 * time.Second
 )
 
 type takkStore struct {
 	database *db.DB
 	client   *client.Client
+	humanID  string
 
-	boardsMu  sync.Mutex
-	boards    map[int64]client.Board
-	refreshMu sync.Mutex
+	// Cache readers only hold boardsMu while copying the snapshot. The gate
+	// serializes network refreshes and mapping writes with context cancellation.
+	boardsMu    sync.RWMutex
+	boards      map[int64]client.Board
+	aliases     map[int64]client.Board
+	loadedAt    time.Time
+	loadErr     error
+	mappingGate chan struct{}
+	configured  map[int64]bool
+
+	refreshMu       sync.Mutex
+	noticesMu       sync.Mutex
+	foreignNotices  map[int64]bool
+	inboxAfterBoard int64
 }
 
 // NewTakkStore publishes the pinned Task definition and loads the board mapping.
-func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client) (*takkStore, error) {
-	s := &takkStore{database: database, client: conn}
+func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client, humanID string) (*takkStore, error) {
+	ctx, cancel := boardContext(ctx)
+	defer cancel()
+	if humanID == "" {
+		humanID = humanPrincipal
+	}
+	s := &takkStore{
+		database: database, client: conn, humanID: humanID,
+		mappingGate: make(chan struct{}, 1), configured: make(map[int64]bool),
+	}
 	if err := s.reloadBoards(ctx); err != nil {
 		return nil, err
 	}
@@ -39,6 +64,10 @@ func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client) (*t
 		return nil, unavailable("publish Task kind", err)
 	}
 	return s, nil
+}
+
+func boardContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, boardRequestTimeout)
 }
 
 func apiCode(err error, code string) bool {
@@ -82,53 +111,160 @@ func keyRole(key string) (int64, bool) {
 	return role, err == nil && role > 0 && key == roleKey(role, kind == "task")
 }
 
+func (s *takkStore) lockMapping(ctx context.Context) (func(), error) {
+	select {
+	case s.mappingGate <- struct{}{}:
+		return func() { <-s.mappingGate }, nil
+	case <-ctx.Done():
+		return nil, unavailable("wait for board mapping", ctx.Err())
+	}
+}
+
+func (s *takkStore) cacheState() (bool, error) {
+	s.boardsMu.RLock()
+	defer s.boardsMu.RUnlock()
+	return time.Since(s.loadedAt) < boardCacheTTL, s.loadErr
+}
+
 func (s *takkStore) reloadBoards(ctx context.Context) error {
-	s.boardsMu.Lock()
-	defer s.boardsMu.Unlock()
+	if fresh, err := s.cacheState(); fresh {
+		return err
+	}
+	unlock, err := s.lockMapping(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return s.loadBoardsLocked(ctx)
 }
 
 func (s *takkStore) loadBoardsLocked(ctx context.Context) error {
-	boards := make(map[int64]client.Board)
+	if fresh, err := s.cacheState(); fresh {
+		return err
+	}
+	boards, aliases, err := s.fetchBoardMapping(ctx)
+	s.boardsMu.Lock()
+	s.loadedAt, s.loadErr = time.Now(), err
+	if err == nil {
+		s.boards, s.aliases = boards, aliases
+	}
+	s.boardsMu.Unlock()
+	if err == nil {
+		uxlog.Log("[board] Takk loaded role mappings=%d aliases=%d", len(boards), len(aliases))
+	}
+	return err
+}
+
+func supersededBoardKey(role, id int64) string {
+	return fmt.Sprintf("argus:superseded:%d:%d", role, id)
+}
+
+func noticeRole(b client.Board) (int64, bool) {
+	if role, ok := keyRole(b.ExternalKey); ok {
+		return role, true
+	}
+	rest, ok := strings.CutPrefix(b.ExternalKey, "argus:superseded:")
+	if !ok {
+		return 0, false
+	}
+	roleText, _, _ := strings.Cut(rest, ":")
+	role, err := strconv.ParseInt(roleText, 10, 64)
+	return role, err == nil && role > 0 && b.ExternalKey == supersededBoardKey(role, b.ID)
+}
+
+func (s *takkStore) fetchBoardMapping(ctx context.Context) (map[int64]client.Board, map[int64]client.Board, error) {
+	groups := make(map[int64][]client.Board)
+	aliases := make(map[int64]client.Board)
 	for after := int64(0); ; {
 		page, err := s.client.ListBoards(ctx, client.BoardListQuery{AfterID: after})
 		if err != nil {
-			return unavailable("list boards", err)
+			return nil, nil, unavailable("list boards", err)
 		}
 		for _, b := range page.Boards {
-			role, ok := keyRole(b.ExternalKey)
-			if !ok {
-				continue
+			if role, ok := keyRole(b.ExternalKey); ok {
+				groups[role] = append(groups[role], b)
+			} else if _, alias := noticeRole(b); alias {
+				aliases[b.ID] = b
 			}
-			if _, exists := boards[role]; exists {
-				return unavailable("load board mapping", fmt.Errorf("role %d owns multiple boards", role))
-			}
-			boards[role] = b
 		}
 		if page.NextID == 0 {
 			break
 		}
 		after = page.NextID
 	}
-	s.boards = boards
-	uxlog.Log("[board] Takk loaded role mappings=%d", len(boards))
-	return nil
+	boards := make(map[int64]client.Board, len(groups))
+	for role, candidates := range groups {
+		if len(candidates) == 1 {
+			boards[role] = candidates[0]
+			continue
+		}
+		winner, err := s.reconcileDuplicateBoards(ctx, role, candidates, aliases)
+		if err != nil {
+			return nil, nil, err
+		}
+		boards[role] = winner
+	}
+	return boards, aliases, nil
+}
+
+func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, candidates []client.Board, aliases map[int64]client.Board) (client.Board, error) {
+	ids := make([]int64, len(candidates))
+	for n, b := range candidates {
+		ids[n] = b.ID
+	}
+	counts, err := s.client.BoardCounts(ctx, ids)
+	if err != nil {
+		return client.Board{}, unavailable("count duplicate boards", err)
+	}
+	withItems := make(map[int64]bool, len(ids))
+	for _, b := range counts.Boards {
+		withItems[b.BoardID] = b.Open+b.Deferred+b.Closed > 0
+	}
+	winner := candidates[0]
+	for _, b := range candidates[1:] {
+		if withItems[b.ID] && !withItems[winner.ID] || withItems[b.ID] == withItems[winner.ID] && b.ID < winner.ID {
+			winner = b
+		}
+	}
+	for _, b := range candidates {
+		if b.ID == winner.ID {
+			continue
+		}
+		key, hidden := supersededBoardKey(role, b.ID), true
+		alias, err := s.client.UpdateBoard(ctx, b.ID, client.BoardPatch{ExternalKey: &key, Hidden: &hidden})
+		if err != nil {
+			return client.Board{}, unavailable("hide duplicate board", err)
+		}
+		aliases[alias.ID] = alias
+		uxlog.Log("[board] Takk hid duplicate role=%d board=%d canonical=%d contains_items=%v", role, b.ID, winner.ID, withItems[b.ID])
+	}
+	return winner, nil
+}
+
+func (s *takkStore) cachedBoard(roleID int64) client.Board {
+	s.boardsMu.RLock()
+	defer s.boardsMu.RUnlock()
+	return s.boards[roleID]
+}
+
+func (s *takkStore) cacheBoard(roleID int64, b client.Board) {
+	s.boardsMu.Lock()
+	defer s.boardsMu.Unlock()
+	s.boards[roleID] = b
 }
 
 func (s *takkStore) roleBoard(ctx context.Context, roleID int64, create bool) (client.Board, error) {
-	s.boardsMu.Lock()
-	defer s.boardsMu.Unlock()
-	b := s.boards[roleID]
-	if b.ID == 0 {
-		// Another Argus process may have created the board since startup.
-		if err := s.loadBoardsLocked(ctx); err != nil {
+	if !create {
+		if err := s.reloadBoards(ctx); err != nil {
 			return client.Board{}, err
 		}
-		b = s.boards[roleID]
+		return s.cachedBoard(roleID), nil
 	}
-	if !create {
-		return b, nil
+	unlock, err := s.lockMapping(ctx)
+	if err != nil {
+		return client.Board{}, err
 	}
+	defer unlock()
 	role, err := s.database.HeraRole(roleID)
 	if errors.Is(err, db.ErrHeraNotFound) || (err == nil && (role.Kind != db.HeraKindCoordinator || role.ArchivedAt != nil)) {
 		return client.Board{}, db.ErrHeraBoardInvalid
@@ -140,15 +276,14 @@ func (s *takkStore) roleBoard(ctx context.Context, roleID int64, create bool) (c
 	if err != nil {
 		return client.Board{}, err
 	}
-	key := roleKey(roleID, orch.SoloTaskID != "")
-	if b.ID != 0 && b.ExternalKey == key {
-		return b, s.enableTaskKind(ctx, b.ID)
+	if err := s.loadBoardsLocked(ctx); err != nil {
+		return client.Board{}, err
 	}
-	return s.ensureBoardLocked(ctx, roleID, key)
+	return s.ensureBoardLocked(ctx, roleID, roleKey(roleID, orch.SoloTaskID != ""))
 }
 
 func (s *takkStore) ensureBoardLocked(ctx context.Context, roleID int64, key string) (client.Board, error) {
-	b := s.boards[roleID]
+	b := s.cachedBoard(roleID)
 	var err error
 	switch {
 	case b.ID == 0:
@@ -159,8 +294,14 @@ func (s *takkStore) ensureBoardLocked(ctx context.Context, roleID int64, key str
 	if err != nil {
 		return client.Board{}, unavailable("map role to board", err)
 	}
-	s.boards[roleID] = b
-	return b, s.enableTaskKind(ctx, b.ID)
+	s.cacheBoard(roleID, b)
+	if !s.configured[b.ID] {
+		if err := s.enableTaskKind(ctx, b.ID); err != nil {
+			return client.Board{}, err
+		}
+		s.configured[b.ID] = true
+	}
+	return b, nil
 }
 
 func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
@@ -175,7 +316,7 @@ func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
 	}
 	// Human relays and Decide tickets are both scoped to board membership.
 	// Set membership first so a failed setup can retry before enabling Tasks.
-	if err := s.client.SetMembership(ctx, boardID, humanPrincipal, true); err != nil {
+	if err := s.client.SetMembership(ctx, boardID, s.humanID, true); err != nil {
 		return unavailable("grant human board membership", err)
 	}
 	settings.Kinds = append(settings.Kinds, takkTaskKind)
@@ -188,8 +329,13 @@ func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
 // SyncNavigation projects the canonical, parent-first rail navigation onto
 // Takk. The caller includes visible standalone task owners in navigation.
 func (s *takkStore) SyncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
-	s.boardsMu.Lock()
-	defer s.boardsMu.Unlock()
+	ctx, cancel := boardContext(ctx)
+	defer cancel()
+	unlock, err := s.lockMapping(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := s.loadBoardsLocked(ctx); err != nil {
 		return err
 	}
@@ -215,8 +361,18 @@ func (s *takkStore) SyncNavigation(ctx context.Context, navigation []heramodel.B
 		}
 		visible[row.RoleID] = b.ID
 	}
-	for role, b := range s.boards {
+	var hidden []int64
+	s.boardsMu.RLock()
+	for role := range s.boards {
 		if visible[role] == 0 {
+			hidden = append(hidden, role)
+		}
+	}
+	s.boardsMu.RUnlock()
+	slices.Sort(hidden)
+	for _, role := range hidden {
+		b := s.cachedBoard(role)
+		if !b.Hidden || b.ParentBoardID != 0 {
 			if err := s.syncBoardMetadata(ctx, role, b, 0, b.SortOrder, b.Title, true); err != nil {
 				return err
 			}
@@ -235,7 +391,7 @@ func (s *takkStore) syncBoardMetadata(ctx context.Context, role int64, b client.
 	if err != nil {
 		return unavailable("sync board navigation", err)
 	}
-	s.boards[role] = updated
+	s.cacheBoard(role, updated)
 	uxlog.Log("[board] Takk navigation role=%d board=%d parent=%d hidden=%v", role, b.ID, parent, hidden)
 	return nil
 }

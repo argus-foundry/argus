@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestStoreContract(t *testing.T) {
 			var s Store = sqliteStore{database}
 			if backend == "takk" {
 				conn, _ := embeddedClient(t)
-				s, err = NewTakkStore(t.Context(), database, conn)
+				s, err = NewTakkStore(t.Context(), database, conn, humanPrincipal)
 				testutil.NoError(t, err)
 			}
 			role := coordinator(t, database, "team")
@@ -75,6 +76,11 @@ func TestStoreContract(t *testing.T) {
 			}
 			exerciseAuthoredRevisions(t, s, role)
 			exerciseValidation(t, s, role)
+			exerciseFeedbackOutcomes(t, s, database, coordinator(t, database, "annotated feedback"))
+			exerciseHistoryAndClosedMutations(t, s, coordinator(t, database, "history"))
+			exerciseInvalidWrites(t, s, coordinator(t, database, "invalid writes"))
+			exerciseArchivedTeam(t, s, database, coordinator(t, database, "archived"))
+			exerciseBoardEvents(t, s, database, coordinator(t, database, "events"))
 		})
 	}
 }
@@ -126,7 +132,16 @@ func exerciseTasks(t *testing.T, s Store, role int64) {
 	sample.PR = &db.HeraBoardTaskPRObservation{
 		URL: url, State: "open", HeadSHA: "head", CIState: "passing", Available: true, ObservedAt: time.Now().UTC(),
 	}
+	edited, err := s.UpdateHeraBoardItem(role, task.ID, task.Kind, "Release after review", task.Body)
+	testutil.NoError(t, err)
 	changed, err := s.UpdateHeraBoardTaskEvidence(task, sample)
+	testutil.NoError(t, err)
+	testutil.Equal(t, changed, false)
+	tasks, err = s.ListOpenHeraBoardTasks()
+	testutil.NoError(t, err)
+	testutil.Equal(t, tasks[0].Task.Evidence.PRAvailable, false)
+	task = edited
+	changed, err = s.UpdateHeraBoardTaskEvidence(task, sample)
 	testutil.NoError(t, err)
 	testutil.Equal(t, changed, true)
 	changed, err = s.UpdateHeraBoardTaskEvidence(task, sample)
@@ -223,6 +238,8 @@ func exerciseResponses(t *testing.T, s Store, database *db.DB, role int64) []db.
 	testutil.Equal(t, unread, 0)
 	_, _, err = s.DismissHeraBoardItem(role, other.ID, other.UpdatedAt, "No longer needed.")
 	testutil.NoError(t, err)
+	_, _, err = s.DismissHeraBoardItem(role, other.ID, other.UpdatedAt, "Different dismissal.")
+	testutil.ErrorIs(t, err, db.ErrHeraBoardResolved)
 	if takk, ok := s.(*takkStore); ok {
 		testutil.NoError(t, takk.DrainNotices(t.Context()))
 	}
@@ -288,7 +305,19 @@ func exerciseAuthoredRevisions(t *testing.T, s Store, role int64) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, asDecision.ID, i.ID)
 	testutil.Equal(t, asDecision.Kind, "decision")
-	testutil.NoError(t, s.ResolveHeraBoardItem(role, i.ID, "agent", "Withdrawn"))
+	longNote := strings.Repeat("a", 64*1024)
+	testutil.NoError(t, s.ResolveHeraBoardItem(role, i.ID, "agent", longNote))
+	items, err := s.ListHeraBoardItems(role, true)
+	testutil.NoError(t, err)
+	found := false
+	for _, item := range items {
+		if item.ID == i.ID {
+			testutil.Equal(t, item.ResolutionNote, longNote)
+			found = true
+			break
+		}
+	}
+	testutil.Equal(t, found, true)
 }
 
 func exerciseSoloBoard(t *testing.T, s Store, database *db.DB) {
@@ -306,9 +335,21 @@ func exerciseSoloBoard(t *testing.T, s Store, database *db.DB) {
 	solo, err := s.IsHeraTaskBoardTarget(binding.OrchestratorID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, solo, true)
+	var boardID int64
+	if takk, ok := s.(*takkStore); ok {
+		board, err := takk.roleBoard(t.Context(), binding.RoleID, false)
+		testutil.NoError(t, err)
+		testutil.Equal(t, board.ExternalKey, roleKey(binding.RoleID, true))
+		boardID = board.ID
+	}
 	_, role, _, err := s.PromoteHeraTaskBoard("solo", "new-team", "", "coord", "")
 	testutil.NoError(t, err)
 	testutil.Equal(t, role.ID, binding.RoleID)
+	if takk, ok := s.(*takkStore); ok {
+		board, err := takk.client.GetBoard(t.Context(), boardID)
+		testutil.NoError(t, err)
+		testutil.Equal(t, board.ExternalKey, roleKey(role.ID, false))
+	}
 	items, err := s.ListHeraBoardDecideItems(role.ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 1)
@@ -318,13 +359,32 @@ func exerciseSoloBoard(t *testing.T, s Store, database *db.DB) {
 	testutil.Equal(t, inbox.RoleID, binding.RoleID)
 }
 
+func exerciseArchivedTeam(t *testing.T, s Store, database *db.DB, roleID int64) {
+	t.Helper()
+	pending := db.HeraBoardTaskPending
+	item, err := s.PostHeraBoardItemWithMetadata(roleID, db.HeraBoardKindTask, "Open team Task", "",
+		db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{State: &pending}})
+	testutil.NoError(t, err)
+	role, err := database.HeraRole(roleID)
+	testutil.NoError(t, err)
+	testutil.NoError(t, database.ArchiveHeraOrchestrator(role.OrchestratorID))
+	tasks, err := s.ListOpenHeraBoardTasks()
+	testutil.NoError(t, err)
+	for _, task := range tasks {
+		testutil.Equal(t, task.ID != item.ID, true)
+	}
+	testutil.NoError(t, database.ArchiveHeraRole(roleID))
+	_, err = s.PostHeraBoardItem(roleID, "fyi", "Archived owner", "")
+	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
+}
+
 func TestTakkUnavailable(t *testing.T) {
 	database, err := db.OpenInMemory()
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
 	role := coordinator(t, database, "team")
 	conn, listener := embeddedClient(t)
-	s, err := NewTakkStore(t.Context(), database, conn)
+	s, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
 	testutil.NoError(t, err)
 	i, err := s.PostHeraBoardItem(role, "fyi", "Known board", "")
 	testutil.NoError(t, err)

@@ -16,15 +16,19 @@ import (
 
 type fields = map[string]json.RawMessage
 
+var errInvalidStoredTask = errors.New("invalid stored Task")
+
 func field[T any](v fields, key string) (out T) {
 	if raw := v[key]; raw != nil {
-		// Takk validates preset types at the API boundary.
-		_ = json.Unmarshal(raw, &out)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			uxlog.Log("[board] Takk preset field decode failed field=%s: %v", key, err)
+		}
 	}
 	return out
 }
 
 func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
+	// TODO(move-board-to-takk 4.2): Project resident approval state from Argus.
 	i := &db.HeraBoardItem{
 		ID: wire.ID, RoleID: roleID, Kind: wire.Kind, Subject: wire.Subject, Body: wire.Body,
 		CreatedAt: wire.CreatedAt, UpdatedAt: wire.UpdatedAt, Read: wire.Read,
@@ -44,7 +48,7 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 	if wire.Kind == takkTaskKind {
 		i.Kind = db.HeraBoardKindTask
 		if err := projectTask(i, wire); err != nil {
-			return nil, unavailable("decode Task", err)
+			return nil, unavailable("decode Task", fmt.Errorf("%w: %w", errInvalidStoredTask, err))
 		}
 	}
 	return i, nil
@@ -96,7 +100,12 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 }
 
 func (s *takkStore) listRole(roleID int64, closed bool) ([]*db.HeraBoardItem, error) {
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	return s.listRoleInContext(ctx, roleID, closed)
+}
+
+func (s *takkStore) listRoleInContext(ctx context.Context, roleID int64, closed bool) ([]*db.HeraBoardItem, error) {
 	b, err := s.roleBoard(ctx, roleID, false)
 	if err != nil {
 		return nil, err
@@ -169,7 +178,13 @@ func (s *takkStore) ListHeraBoardItemsForTUI(roleID int64) ([]*db.HeraBoardItem,
 }
 
 func (s *takkStore) HeraBoardUnread(roleID int64) (int, string, error) {
-	items, err := s.listRole(roleID, false)
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	return s.boardUnread(ctx, roleID)
+}
+
+func (s *takkStore) boardUnread(ctx context.Context, roleID int64) (int, string, error) {
+	items, err := s.listRoleInContext(ctx, roleID, false)
 	if err != nil {
 		return 0, "", err
 	}
@@ -197,24 +212,28 @@ func unreadBefore(a, b *db.HeraBoardItem) bool {
 	return a.UpdatedAt.After(b.UpdatedAt) || (a.UpdatedAt.Equal(b.UpdatedAt) && a.ID > b.ID)
 }
 
-func (s *takkStore) boardSnapshot(ctx context.Context) (map[int64]client.Board, error) {
-	s.boardsMu.Lock()
-	defer s.boardsMu.Unlock()
-	if err := s.loadBoardsLocked(ctx); err != nil {
+func (s *takkStore) boardSnapshot(ctx context.Context, includeAliases bool) (map[int64]client.Board, error) {
+	if err := s.reloadBoards(ctx); err != nil {
 		return nil, err
 	}
-	// Subsequent writes replace the live map or mutate its elements, so give
-	// callers an owned snapshot before releasing the lock.
+	s.boardsMu.RLock()
+	defer s.boardsMu.RUnlock()
 	out := make(map[int64]client.Board, len(s.boards))
 	for _, b := range s.boards {
 		out[b.ID] = b
+	}
+	if includeAliases {
+		for id, b := range s.aliases {
+			out[id] = b
+		}
 	}
 	return out, nil
 }
 
 func (s *takkStore) HeraBoardOpenCounts() (map[int64]db.HeraBoardKindCounts, error) {
-	ctx := context.Background()
-	boards, err := s.boardSnapshot(ctx)
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
+	boards, err := s.boardSnapshot(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +293,8 @@ func (s *takkStore) attentionWithCount(roleID, id int64, expected time.Time, rea
 }
 
 func (s *takkStore) setAttention(roleID, id int64, expected *time.Time, read bool, deferred *bool) (*db.HeraBoardItem, error) {
-	ctx := context.Background()
+	ctx, cancel := boardContext(context.Background())
+	defer cancel()
 	i, err := s.item(ctx, roleID, id)
 	if err != nil {
 		return nil, err
@@ -291,13 +311,20 @@ func (s *takkStore) setAttention(roleID, id int64, expected *time.Time, read boo
 	if expected != nil && !expected.Equal(i.UpdatedAt) {
 		return nil, db.ErrHeraBoardConflict
 	}
-	p := client.AttentionRequest{ExpectedRevision: i.Revision, Deferred: deferred, AsHuman: humanPrincipal}
+	p := client.AttentionRequest{ExpectedRevision: i.Revision, Deferred: deferred, AsHuman: s.humanID}
 	if p.Deferred == nil {
 		p.Read = &read
 	}
+	before := i
 	i, err = s.client.SetAttention(ctx, id, p)
 	if err != nil {
 		return nil, itemError("set item attention", err)
+	}
+	if before.Read != i.Read {
+		s.emitChanges(ctx, roleID, boardChange{id, "read_state"})
+	}
+	if (before.DeferredAt == nil) != (i.DeferredAt == nil) {
+		s.emitChanges(ctx, roleID, boardChange{id, "deferred"})
 	}
 	return projectItem(roleID, i)
 }
@@ -306,8 +333,9 @@ func presetFields(kind string, prior *db.HeraBoardItem, p db.HeraBoardMetadataPa
 	if p.Task != nil {
 		return nil, db.ErrHeraBoardInvalid
 	}
+	sameKind := prior != nil && prior.Kind == kind
 	var next *db.HeraBoardStructure
-	if prior != nil && prior.Kind == kind {
+	if sameKind {
 		next = prior.Structured
 	}
 	if len(structure) > 0 {
@@ -324,18 +352,34 @@ func presetFields(kind string, prior *db.HeraBoardItem, p db.HeraBoardMetadataPa
 	out := make(fields)
 	switch kind {
 	case "decision":
+		if sameKind {
+			old, _ := db.EncodeBoardStructure(kind, prior.Structured)
+			if raw == old {
+				break
+			}
+		}
 		if raw != "" {
 			out["options"] = json.RawMessage(raw)
-		} else if prior != nil && prior.Structured != nil && prior.Kind == kind {
+		} else if sameKind {
 			out["options"] = json.RawMessage("null")
 		}
 	case "action":
-		out["blocking"] = jsonValue(m.Blocking)
-		out["command"] = jsonValue(m.Command)
+		if !sameKind || m.Blocking != prior.Blocking {
+			out["blocking"] = jsonValue(m.Blocking)
+		}
+		if !sameKind || m.Command != prior.Command {
+			out["command"] = jsonValue(m.Command)
+		}
 		fallthrough
 	case "todo":
-		out["trigger"] = jsonValue(m.Trigger)
-		out["trigger_pending"] = jsonValue(m.TriggerPending)
+		// An imported preset can omit optional empty fields. Sending an
+		// equivalent default would look like an authored edit to Takk.
+		if !sameKind || m.Trigger != prior.Trigger {
+			out["trigger"] = jsonValue(m.Trigger)
+		}
+		if !sameKind || m.TriggerPending != prior.TriggerPending {
+			out["trigger_pending"] = jsonValue(m.TriggerPending)
+		}
 	}
 	return out, nil
 }

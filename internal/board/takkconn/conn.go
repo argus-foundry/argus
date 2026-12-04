@@ -77,22 +77,28 @@ var boardHTTP = &http.Client{
 }
 
 func Open(cfg config.BoardConfig) (*client.Client, error) {
+	conn, _, err := OpenWithEndpoint(cfg)
+	return conn, err
+}
+
+func OpenWithEndpoint(cfg config.BoardConfig) (*client.Client, Endpoint, error) {
 	endpoint, err := LoadEndpoint(cfg)
 	if err != nil {
-		return nil, err
+		return nil, Endpoint{}, err
 	}
 	tokenFile := filepath.Join(DataDir(), TokenFileName)
 	if cfg.URL != "" {
 		if cfg.TokenFile == "" {
-			return nil, errors.New("external board endpoint requires [board] token_file")
+			return nil, Endpoint{}, errors.New("external board endpoint requires [board] token_file")
 		}
 		tokenFile = config.ExpandHome(cfg.TokenFile)
 	}
 	token, err := ReadToken(tokenFile)
 	if err != nil {
-		return nil, err
+		return nil, Endpoint{}, err
 	}
-	return client.New(endpoint.URL, token, boardHTTP)
+	conn, err := client.New(endpoint.URL, token, boardHTTP)
+	return conn, endpoint, err
 }
 
 // Health reads the advertised version without loading or sending a credential.
