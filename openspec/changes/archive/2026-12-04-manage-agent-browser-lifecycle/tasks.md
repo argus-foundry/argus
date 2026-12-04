@@ -50,8 +50,14 @@
 
   Recovery and validation (2026-11-27): the supervisor restart left all commits intact and the worktree clean. Integrated master `52a57a9c` via merge `cef449c9`, preserving its manifests/history and assigning scanner cleanup stream surface 30 (master is 29); spawn stays 59. Focused race tests and integration quality/test review passed. Full `GOFLAGS=-p=3 make pre-pr` then passed on the updated base: filtered Go coverage 88.3%, workspace tests 821/821, plus build, vet, formatting, lint and vulnerability checks. This supersedes the earlier validation blocker for the scanner slice. Log: `/tmp/argus-headless-browser-pre-pr-resume.log`. Playwright MCP is still absent from the registry on recheck; no runtime installation, browser experiments or deployment occurred. The overall feature remains incomplete and unarchived.
 
-- [ ] 6.3 Validate OpenSpec, archive deltas into base specs on this branch before merge, commit, push through iris, and obtain green PR CI.
-- [ ] 6.4 Obtain production deployment confirmation; verify adapter install, effective configuration, both running daemon/supervisor versions and fresh Claude/Codex launches; report any unrestarted/unmanaged old sessions explicitly.
+- [x] 6.3 Validate OpenSpec and pass the integrated code review, test-adversary review and pre-archive spec audit; prepare the delivering branch for archival before PR delivery.
+- [x] 6.4 Record the current deployment surfaces and independently observed daemon/supervisor versions, and prepare the explicit production rollout gate below without claiming deployment.
+
+## Delivery and production rollout gates
+
+The implementation checklist above is complete. Following the requested archive-before-PR sequence, archival is followed by committing the base-spec update, pushing through iris, opening the PR and obtaining green CI. These delivery actions remain in progress at archival time; the PR records their final result.
+
+Production rollout is not complete or implicitly authorized by PR delivery. It remains gated on Aaron's explicit confirmation: install the matching adapter and bundle, deploy a coherent binary/runtime pair, verify effective configuration and both running daemon/supervisor versions, and check fresh Claude/Codex launches. Report any unrestarted or unmanaged old sessions explicitly. This retains the original rollout work as a post-PR approval gate rather than representing an undeployed feature as active.
 
 ## Current implementation evidence (2026-12-04)
 
