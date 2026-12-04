@@ -35,7 +35,16 @@ func TestTakkFactoryUsesEndpointHuman(t *testing.T) {
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, takkconn.EndpointFileName), endpoint, 0o600))
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, takkconn.TokenFileName), []byte(auth.AdministratorToken), 0o600))
 
-	s, err := Open(t.Context(), database, config.BoardConfig{Backend: "takk"})
+	cfg := config.BoardConfig{Backend: "takk"}
+	_, err = Open(t.Context(), database, cfg)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	target := takkconn.MigrationTarget(cfg, dir)
+	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), target, db.BoardMigrationMarker{Error: "item 42 differs"}))
+	_, err = Open(t.Context(), database, cfg)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, err.Error(), "item 42 differs")
+	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), target, db.BoardMigrationMarker{Done: true}))
+	s, err := Open(t.Context(), database, cfg)
 	testutil.NoError(t, err)
 	role := coordinator(t, database, "custom endpoint")
 	item, err := s.PostHeraBoardItem(role, "decision", "Decision", "")
@@ -48,4 +57,20 @@ func TestTakkFactoryUsesEndpointHuman(t *testing.T) {
 	receipt, err := s.HeraBoardFYIReceipt(role, "custom-human-answer")
 	testutil.NoError(t, err)
 	testutil.Equal(t, receipt.Item.ResolvedBy, "human")
+}
+
+func TestTakkFactoryReportsUnavailableWhenVerifiedTargetDisappears(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	cfg := config.BoardConfig{Backend: "takk"}
+	takkTarget := takkconn.MigrationTarget(cfg, takkconn.DataDir())
+	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), takkTarget, db.BoardMigrationMarker{Done: true}))
+	_, err = Open(t.Context(), database, cfg)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, err.Error(), "read board endpoint")
+	testutil.NoError(t, database.Close())
+	_, err = Open(t.Context(), database, cfg)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, err.Error(), "read migration status")
 }

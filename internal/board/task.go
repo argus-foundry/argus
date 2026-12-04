@@ -104,7 +104,7 @@ func (s *takkStore) ListOpenHeraBoardTasks() ([]*db.HeraBoardItem, error) {
 	}
 	out := make([]*db.HeraBoardItem, 0)
 	for _, b := range boards {
-		roleID, _ := keyRole(b.ExternalKey)
+		roleID, _ := RoleForExternalKey(b.ExternalKey)
 		role, err := s.database.HeraRole(roleID)
 		if errors.Is(err, db.ErrHeraNotFound) || err == nil && role.ArchivedAt != nil {
 			continue

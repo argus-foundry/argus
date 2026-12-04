@@ -101,7 +101,8 @@ func roleKey(roleID int64, solo bool) string {
 	return prefix + strconv.FormatInt(roleID, 10)
 }
 
-func keyRole(key string) (int64, bool) {
+// RoleForExternalKey recognizes both Argus board keys for a stable role.
+func RoleForExternalKey(key string) (int64, bool) {
 	prefix, id, _ := strings.Cut(key, ":")
 	kind, id, _ := strings.Cut(id, ":")
 	if prefix != "argus" || (kind != "role" && kind != "task") {
@@ -160,7 +161,7 @@ func supersededBoardKey(role, id int64) string {
 }
 
 func noticeRole(b client.Board) (int64, bool) {
-	if role, ok := keyRole(b.ExternalKey); ok {
+	if role, ok := RoleForExternalKey(b.ExternalKey); ok {
 		return role, true
 	}
 	rest, ok := strings.CutPrefix(b.ExternalKey, "argus:superseded:")
@@ -181,7 +182,7 @@ func (s *takkStore) fetchBoardMapping(ctx context.Context) (map[int64]client.Boa
 			return nil, nil, unavailable("list boards", err)
 		}
 		for _, b := range page.Boards {
-			if role, ok := keyRole(b.ExternalKey); ok {
+			if role, ok := RoleForExternalKey(b.ExternalKey); ok {
 				groups[role] = append(groups[role], b)
 			} else if _, alias := noticeRole(b); alias {
 				aliases[b.ID] = b
@@ -216,13 +217,23 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 	if err != nil {
 		return client.Board{}, unavailable("count duplicate boards", err)
 	}
-	withItems := make(map[int64]bool, len(ids))
+	rank := make(map[int64]int, len(ids))
+	var openBoard int64
 	for _, b := range counts.Boards {
-		withItems[b.BoardID] = b.Open+b.Deferred+b.Closed > 0
+		if b.Open+b.Deferred > 0 {
+			if openBoard != 0 {
+				return client.Board{}, unavailable("reconcile duplicate boards",
+					fmt.Errorf("role %d has open items on boards %d and %d", role, openBoard, b.BoardID))
+			}
+			openBoard = b.BoardID
+			rank[b.BoardID] = 2
+		} else if b.Closed > 0 {
+			rank[b.BoardID] = 1
+		}
 	}
 	winner := candidates[0]
 	for _, b := range candidates[1:] {
-		if withItems[b.ID] && !withItems[winner.ID] || withItems[b.ID] == withItems[winner.ID] && b.ID < winner.ID {
+		if rank[b.ID] > rank[winner.ID] || rank[b.ID] == rank[winner.ID] && b.ID < winner.ID {
 			winner = b
 		}
 	}
@@ -236,7 +247,7 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 			return client.Board{}, unavailable("hide duplicate board", err)
 		}
 		aliases[alias.ID] = alias
-		uxlog.Log("[board] Takk hid duplicate role=%d board=%d canonical=%d contains_items=%v", role, b.ID, winner.ID, withItems[b.ID])
+		uxlog.Log("[board] Takk hid duplicate role=%d board=%d canonical=%d contains_items=%v", role, b.ID, winner.ID, rank[b.ID] > 0)
 	}
 	return winner, nil
 }
@@ -331,6 +342,10 @@ func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
 func (s *takkStore) SyncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
 	ctx, cancel := boardContext(ctx)
 	defer cancel()
+	return s.syncNavigation(ctx, navigation)
+}
+
+func (s *takkStore) syncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
 	unlock, err := s.lockMapping(ctx)
 	if err != nil {
 		return err

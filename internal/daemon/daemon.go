@@ -1640,6 +1640,18 @@ func (d *Daemon) Serve(sockPath string) error {
 		if err != nil {
 			slog.Warn("[board] embedded Takk unavailable", "err", err)
 		}
+		if cfg.Board.Backend == "takk" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			migrationErr := d.migrateBoardOnStartup(ctx, cfg.Board, err)
+			cancel()
+			if migrationErr != nil {
+				slog.Error("[board] board unavailable after migration failure", "err", migrationErr)
+				if d.boardHost != nil {
+					d.boardHost.stop()
+					d.boardHost = nil
+				}
+			}
+		}
 		if d.boardHost != nil {
 			defer d.boardHost.stop() // also cover an early Serve error
 		}

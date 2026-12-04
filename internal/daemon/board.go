@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/inject/atomicfile"
@@ -26,6 +27,36 @@ type boardHost struct {
 	endpointPath string
 	serveDone    chan struct{}
 	stopOnce     sync.Once
+	endpoint     takkconn.Endpoint
+}
+
+func (d *Daemon) migrateBoardOnStartup(ctx context.Context, cfg config.BoardConfig, hostErr error) error {
+	target := takkconn.MigrationTarget(cfg, d.boardDataDir)
+	needed, err := migrate.NeedsRun(ctx, d.db, target)
+	if err != nil {
+		return migrate.Record(ctx, d.db, target, migrate.Report{}, err)
+	}
+	if !needed {
+		return nil
+	}
+	if hostErr != nil {
+		return migrate.Record(ctx, d.db, target, migrate.Report{}, hostErr)
+	}
+	if d.boardHost != nil {
+		endpoint := d.boardHost.endpoint
+		conn, err := takkconn.OpenLocal(d.boardDataDir, endpoint)
+		if err != nil {
+			return migrate.Record(ctx, d.db, target, migrate.Report{}, err)
+		}
+		_, err = migrate.Run(ctx, d.db, conn, target, endpoint.HumanID)
+		return err
+	}
+	conn, endpoint, err := takkconn.OpenWithEndpoint(cfg)
+	if err != nil {
+		return migrate.Record(ctx, d.db, target, migrate.Report{}, err)
+	}
+	_, err = migrate.Run(ctx, d.db, conn, target, endpoint.HumanID)
+	return err
 }
 
 // EnableBoardService is called before Serve by the daemon entry point. Private
@@ -63,7 +94,7 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string) (*board
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		},
-		takk: takk, endpointPath: endpointPath, serveDone: make(chan struct{}),
+		takk: takk, endpointPath: endpointPath, serveDone: make(chan struct{}), endpoint: endpoint,
 	}
 	go func() {
 		defer close(host.serveDone)
