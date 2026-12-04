@@ -174,6 +174,25 @@ Argus SHALL ship a portable `argus-artifact` Agent Skill whose description inclu
 - **WHEN** the requested artifact MCP tool is missing
 - **THEN** the skill directs the agent to explain the limitation and provide any generated local file path without claiming registration, opening, or publication
 
+### Requirement: Argus handoff transfers context without prescribing skills
+
+The builtin `argus-handoff` skill SHALL NOT select or require a skill for the receiving agent. It SHALL omit "Invoke First" from the generated handoff and present the transferred context as reference data in both KB and direct modes. It MAY preserve user-supplied workflow context as reference, without making it a prerequisite imposed by Argus. This does not override independent user or project instructions.
+
+#### Scenario: Remaining work maps to a skill
+
+- **WHEN** remaining work maps to a broad skill such as `/dev` or a task-specific skill
+- **THEN** the handoff contains neither an "Invoke First" section nor a skill requirement from Argus
+
+#### Scenario: User workflow context is relevant
+
+- **WHEN** the user provided workflow context needed to understand the work
+- **THEN** the handoff may record it as reference without making it an Argus prerequisite
+
+#### Scenario: Receiving prompt is workflow-neutral
+
+- **WHEN** a handoff creates a follow-up task in KB or direct mode
+- **THEN** the receiving prompt presents the handoff as reference data and tells the receiver to follow its own user and project instructions without mandating skill invocation
+
 ### Requirement: Builtin argus-complete supports completion after a PR merge
 
 The builtin `argus-complete` skill SHALL document immediate completion for an unqualified invocation and merge-gated completion when the user explicitly asks for it, including Pi's `/skill:argus-complete after merged`. It SHALL instruct the agent to use the current task worktree path as `cwd` for the existing completion tool without depending on harness-specific shell expansion.
