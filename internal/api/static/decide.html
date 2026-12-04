@@ -277,7 +277,7 @@ textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3
 .queue .actions { grid-column: 2; grid-row: 1 / span 2; gap: 6px; flex-wrap: nowrap; }
 .queue .btn.primary { min-width: 120px; }
 .queue .btn .kbd { background: transparent; border-color: currentColor; color: inherit; opacity: .7; height: 16px; font-size: 10px; }
-#queue-more, #queue-empty { display: none; }
+#queue-more, #queue-empty, .phone-empty-hint { display: none; }
 #copy-fallback { grid-column: 1 / -1; font: 12px/1.5 var(--mono); min-height: 10rem; }
 
 /* Annotations */
@@ -369,13 +369,19 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
   .keys { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
+  .tabs { flex-wrap: wrap; gap: 1px; padding: 2px; overflow: visible; }
+  .tabs .btn { flex: 1 0 auto; min-width: auto; padding-inline: 1px; gap: 2px; font-size: 12px; }
+  .tabs .count-badge { min-width: 18px; padding-inline: 2px; }
+  .tabs .count-badge.zero { display: none; }
+  .toolbar [data-act="deferred"], .desktop-empty-hint { display: none; }
+  .phone-empty-hint { display: inline; }
   .queue { padding: 6px 12px max(6px, env(safe-area-inset-bottom, 0px)); }
   .queue-inner { padding-inline: 0; }
   .queue .actions { flex-wrap: nowrap; }
   .queue .btn { min-height: 44px; }
   .queue-status:empty { display: none; }
   #summary { margin: 0; color: var(--muted); }
-  #queue-empty { display: block; }
+  #queue-empty { display: block; flex: 1; }
   #queue-more { display: inline-flex; min-width: 44px; font-size: 22px; -webkit-tap-highlight-color: transparent; }
   #queue-sheet { position: fixed; inset: auto 0 0; margin: auto 0 0; width: 100%; max-width: none; max-height: 80dvh; padding: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: #100e1e; }
   .queue-sheet-content { display: grid; gap: 10px; padding: 14px 12px max(14px, env(safe-area-inset-bottom, 0px)); }
@@ -419,8 +425,8 @@ dialog::backdrop { background: #0b0d1299; backdrop-filter: blur(2px); }
 </nav>
 <div class="bar-tools"><button class="btn ghost icon-btn help-trigger" id="help-open" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-keys="?">?</button></div></div></header>
 <div class="page-layout" id="board-scroll"><aside id="rail"><h2 class="rail-heading"><span>Coordinators</span><span class="kbd" aria-hidden="true" data-tip="Previous / next coordinator" data-keys="⌘ ↑ ↓">⌘↕</span></h2><nav id="desktop-nav" aria-label="Coordinators"></nav></aside><div class="board-column"><button class="btn phone-trigger" id="drawer-trigger">Coordinators ▾</button><div class="wrap"><p id="status" role="status"></p><p id="updates" role="status" hidden>Live updates paused – <button class="clear" id="refresh" aria-label="Reload">reload</button></p><main id="main" tabindex="-1"></main></div></div><aside id="annotation-panel" aria-label="Item annotations"></aside></div>
-<footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions" id="queue-actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button><button class="btn" id="queue-more" type="button" aria-label="More queue actions" aria-haspopup="dialog" aria-controls="queue-sheet" aria-expanded="false" hidden>⋯</button></div><p id="queue-empty" hidden>Nothing queued</p><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
-<dialog id="queue-sheet" aria-label="Queue actions" aria-describedby="queued-description"><div class="queue-sheet-content"><div id="queue-sheet-actions"></div></div></dialog>
+<footer class="queue" id="queue"><div class="wrap queue-inner"><div class="queue-status"><p id="queued-description"></p><p id="summary" aria-live="polite"></p></div><div class="actions" id="queue-actions"><button class="btn ghost" id="copy" data-tip="Copy every queued response as text">Copy responses</button><button class="btn" id="review" disabled data-tip="See everything queued, grouped by coordinator" data-keys="V">Review queued</button><button class="btn" id="submit-close" disabled data-tip="Send, then close this tab" data-keys="⇧ ⌘ ↵"><span class="label">Submit &amp; close</span></button><button class="btn primary" id="submit" disabled data-tip="Send queued responses. Unselected items stay open." data-keys="⌘ ↵"><span class="label">Submit</span><span class="kbd" aria-hidden="true">⌘↵</span></button><p id="queue-empty" hidden>Nothing queued</p><button class="btn" id="queue-more" type="button" aria-label="More queue actions" aria-haspopup="dialog" aria-controls="queue-sheet" aria-expanded="false" hidden>⋯</button></div><textarea id="copy-fallback" readonly hidden aria-label="Responses to copy"></textarea></div></footer>
+<dialog id="queue-sheet" aria-label="Queue actions" aria-describedby="queued-description"><div class="queue-sheet-content"><div id="queue-sheet-actions"><button class="btn" id="queue-deferred" type="button" hidden>Show deferred</button></div></div></dialog>
 <dialog id="drawer"><div class="drawer-head"><h2>Coordinators</h2><button class="btn" id="drawer-close">Close</button></div><nav id="phone-nav" aria-label="Choose coordinator"></nav></dialog>
 <div id="selection-toolbar" role="toolbar" aria-label="Annotate selected text" hidden></div><dialog id="annotation-sheet" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">Annotations</h2><button class="btn" id="sheet-close">Close</button></div><div id="sheet-content"></div></dialog>
 <dialog id="shortcuts" aria-labelledby="shortcuts-title"><div class="sheet-head"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button class="btn ghost" id="shortcuts-close">Close</button></div><div class="keys">
@@ -595,11 +601,12 @@ globalThis.BoardDecisions = (() => {
   const button=(text,fn,cls='btn')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
   const phoneLayout=matchMedia('(max-width: 850px)');
   const compactQueue=matchMedia('(max-width: 600px)');
-  const queueMore=$('queue-more'),queueSheet=$('queue-sheet');
+  const queueMore=$('queue-more'),queueSheet=$('queue-sheet'),queueDeferred=$('queue-deferred');
   const boardScroller=()=>phoneLayout.matches?$('board-scroll'):document.scrollingElement;
   const fmt=(tag,cls,text,localPaths)=>{const n=el(tag,cls);L.inline(n,String(text||''),document,localPaths);return n;};
   const pathText=(tag,text)=>{const n=el(tag);if(globalThis.ArgusLocalPaths)globalThis.ArgusLocalPaths.append(n,text);else n.textContent=text||'';return n;};
   const queued=()=>Object.values(records).filter(r=>r.draft.sent||!r.closed&&!r.recovery&&(r.draft.choice||r.draft.action));
+  const deferredCount=()=>Object.values(records).filter(r=>r.role===selected&&!r.closed&&!r.unavailable&&r.item.deferred_at).length;
   const attention=r=>!r.item.deferred_at&&!r.recovery&&!r.closed&&!r.unavailable&&(r.changed||r.attention);
   const ready=r=>!!r.draft.sent||!r.changed&&L.valid(r.item,r.draft);
   const changeLabel='Changed since you answered';
@@ -783,8 +790,11 @@ globalThis.BoardDecisions = (() => {
     $('queued-description').textContent=q.some(r=>r.changed&&!r.draft.sent)?'Review changed items before submitting.':invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
     $('submit').hidden=compact&&empty;
     $('queue-empty').hidden=!compact||!empty;
-    $('queue-actions').hidden=compact&&empty;
-    queueMore.hidden=!compact||empty;
+    $('review').hidden=$('copy').hidden=$('submit-close').hidden=$('queued-description').hidden=compact&&empty;
+    const parked=compact&&screen==='browse'?deferredCount():0;
+    queueDeferred.hidden=!compact||screen!=='browse'||!selected||!(parked||showDeferred);
+    queueDeferred.textContent=showDeferred?'Hide deferred':`Show deferred (${parked})`;
+    queueMore.hidden=!compact||(empty&&queueDeferred.hidden);
     queueMore.disabled=answering;
     if(queueMore.hidden)closeQueueSheet();
   }
@@ -1215,12 +1225,17 @@ globalThis.BoardDecisions = (() => {
     paintArrival(activeCard());
   }
   function renderResponses(main,row,bar,visible){
-    const parked=Object.values(records).filter(r=>r.role===selected&&!r.closed&&!r.unavailable&&r.item.deferred_at).length;const visibility=button(`${showDeferred?'Hide':'Show'} deferred (${parked})`,()=>{showDeferred=!showDeferred;render();},'btn ghost');visibility.setAttribute('aria-pressed',String(showDeferred));visibility.dataset.tip='Deferred items are parked, not answered';visibility.dataset.keys='D';visibility.dataset.act='deferred';bar.append(visibility);
+    const parked=deferredCount();const visibility=button(`${showDeferred?'Hide':'Show'} deferred (${parked})`,toggleDeferred,'btn ghost');visibility.setAttribute('aria-pressed',String(showDeferred));visibility.dataset.tip='Deferred items are parked, not answered';visibility.dataset.keys='D';visibility.dataset.act='deferred';bar.append(visibility);
     const recommendations=visible.filter(r=>!r.closed&&!r.changed&&!r.draft.choice&&r.item.structured?.recommended&&!r.draft.sent);
     if(tab==='decision'&&recommendations.length){const b=button('Take the recommendations',()=>{clearNotice();for(const r of recommendations){r.draft.choice=r.item.structured.recommended;forgetEdit(r);}persist();render();});b.disabled=busy;b.dataset.tip='Queue the coordinator’s recommended option on every unanswered decision here';b.dataset.keys='⇧ R';b.dataset.act='take-all';bar.append(b);}
     main.append(bar);
     renderSubmitNotice(main,visible.length>0);
-    if(!visible.length&&!submitNotice){const empty=el('section','decision empty-state');empty.append(el('h2','',total(row)?`No open ${TAB_LABEL[tab].toLowerCase()}`:`Nothing open for ${boardName(row)}`),el('p','subtle',total(row)?'Try another tab, or show deferred items.':'This board has nothing waiting on you.'));main.append(empty);}
+    if(!visible.length&&!submitNotice){
+      const empty=el('section','decision empty-state'),hint=el('p','subtle'),hasOpenItems=total(row)>0;
+      const noItems='This board has nothing waiting on you.';
+      hint.append(el('span','desktop-empty-hint',hasOpenItems?'Try another tab, or show deferred items.':noItems),el('span','phone-empty-hint',parked&&!showDeferred?'Use the ⋯ menu to show deferred items.':hasOpenItems||parked?'Try another tab.':noItems));
+      empty.append(el('h2','',hasOpenItems?`No open ${TAB_LABEL[tab].toLowerCase()}`:`Nothing open for ${boardName(row)}`),hint);main.append(empty);
+    }
     for(const r of visible)renderCard(main,r);
   }
   function renderSubmitNotice(main,compact){
@@ -1455,10 +1470,12 @@ globalThis.BoardDecisions = (() => {
     queueMore.setAttribute('aria-expanded','false');
     (queueMore.hidden?$('main'):queueMore).focus({preventScroll:true});
   }
+  function toggleDeferred(){closeQueueSheet();showDeferred=!showDeferred;render();}
+  queueDeferred.onclick=toggleDeferred;
   queueMore.onclick=()=>{
     queueSheet.showModal();
     queueMore.setAttribute('aria-expanded','true');
-    $('queue-sheet-actions').querySelector('button:not(:disabled)')?.focus();
+    $('queue-sheet-actions').querySelector('button:not([hidden]):not(:disabled)')?.focus();
   };
   queueSheet.addEventListener('click',e=>{if(e.target===queueSheet)closeQueueSheet();});
   queueSheet.addEventListener('cancel',e=>{e.preventDefault();closeQueueSheet();});
