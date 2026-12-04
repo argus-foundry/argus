@@ -381,10 +381,11 @@ sequential scrollback lines, producing interleaved garbage — and, because such
 content's available scrollback is zero, the raised offset is clamped straight
 back to the tail on the next paint, so the user sees the view twitch up and snap
 back on every keypress or wheel notch. The scroll-up entry points (`ScrollUp` /
-accelerated scroll-up) SHALL no-op for such content, and the keyboard scroll-up
-keys SHALL be suppressed with a brief, transient affordance. This complements
-the mouse-wheel forwarding (which hands the wheel to a live agent): the keyboard
-path suppresses rather than forwards, and the wheel path is unchanged.
+accelerated scroll-up) SHALL no-op for such content, and keys requesting LOCAL
+keyboard scroll-up SHALL be suppressed with a brief, transient affordance.
+Plain Page Up and Page Down in a live alternate-screen Hera pane are agent
+input, not local scrollback (see Native page navigation in live full-screen
+Hera terminals). Mouse-wheel forwarding is unchanged.
 
 The alternate-screen determination SHALL describe the content the pane is
 actually rendering, NOT solely its live emulator. The live emulator SHALL remain
@@ -414,8 +415,8 @@ them after something that is not running.
 #### Scenario: Keyboard scroll-up over a live full-screen (alternate-screen) agent
 
 - **GIVEN** a pane with a live session whose emulator is on the alternate screen
-- **WHEN** the user presses a scroll-up key (Shift+↑ / Shift+PgUp in the agent
-  view, PgUp in a Hera pane) or a scroll-up entry call is made
+- **WHEN** the user presses a local scroll-up key (Shift+↑ / Shift+PgUp in the
+  agent view, Shift+PgUp in a Hera pane) or a scroll-up entry call is made
 - **THEN** the pane's scroll offset SHALL remain at the live tail (no scroll-mode
   entry, no frame replay)
 - **AND** the affordance SHALL tell the user to scroll within the agent
@@ -1188,4 +1189,28 @@ A pane bound to a task that replays a dead or absent session's log SHALL, unless
 
 - **WHEN** the pane's session is alive
 - **THEN** no stopped banner is drawn
+
+### Requirement: Native page navigation in live full-screen Hera terminals
+
+For a focused Hera terminal pane with a live session on the alternate screen, unmodified Page Up and Page Down SHALL reach the agent as normal PTY key input instead of entering the pane's own scrollback. This is distinct from local keyboard scrollback, which remains suppressed on the alternate screen. Routing SHALL use the pane's active screen and session liveness, not the backend identity. Modified page keys, mouse-wheel handling, and non-terminal pane navigation SHALL retain their existing behavior.
+
+#### Scenario: Live alternate-screen transcript receives page navigation
+
+- **GIVEN** a focused Hera terminal pane attached to a live agent drawing on the alternate screen
+- **WHEN** the user presses unmodified Page Up or Page Down
+- **THEN** the corresponding page key SHALL be forwarded once to the live session
+- **AND** the pane SHALL stay at the local live tail without a no-scrollback notice
+
+#### Scenario: Main-screen terminal retains local scrollback
+
+- **GIVEN** a focused Hera terminal pane drawing main-screen output, live or replayed
+- **WHEN** the user presses unmodified Page Up or Page Down
+- **THEN** the pane SHALL navigate local scrollback and SHALL NOT write the key to a session
+
+#### Scenario: Replay-only alternate-screen content has no target
+
+- **GIVEN** a focused Hera terminal pane showing alternate-screen content without a live session
+- **WHEN** the user presses unmodified Page Up or Page Down
+- **THEN** the pane SHALL neither enter local scrollback nor forward the key
+- **AND** Page Up SHALL offer the existing no-recorded-scrollback notice
 

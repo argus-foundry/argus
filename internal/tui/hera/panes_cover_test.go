@@ -163,21 +163,25 @@ func TestPanes_SyncPanesLocal(t *testing.T) {
 	p.SyncPanes()
 }
 
-// altScreenPage builds a worker+coordinator page whose worker session emits
-// DECSET 1049 (alt-screen) output, selects the worker, and draws once so the
-// agent pane's emulator absorbs the bytes and reports InAltScreen.
-func altScreenPage(t *testing.T) *HeraPage {
+// altScreenPage draws just the pane under test on the alternate screen.
+func altScreenPage(t *testing.T, focus Focus) (*HeraPage, tcell.SimulationScreen) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	d := memDB(t)
 	orch := seedOrch(t, d, "orch")
 	seedBoundRole(t, d, orch, "coord", db.HeraKindCoordinator, "t-coord")
 	seedBoundRole(t, d, orch, "wkr", db.HeraKindWorker, "t-wkr")
 	p := NewHeraPage(d)
-	p.SetSessionResolver(resolverFor(map[string]*fakeSession{
+	sessions := map[string]*fakeSession{
 		"t-coord": {id: "t-coord", alive: true},
-		// Full-screen agent: enter alt-screen, clear, draw something.
-		"t-wkr": {id: "t-wkr", alive: true, output: []byte("\x1b[?1049h\x1b[2J\x1b[Hhello")},
-	}))
+		"t-wkr":   {id: "t-wkr", alive: true},
+	}
+	id := "t-coord"
+	if focus == FocusAgent {
+		id = "t-wkr"
+	}
+	sessions[id].output = []byte("\x1b[?1049hhello")
+	p.SetSessionResolver(resolverFor(sessions))
 	p.Refresh()
 	sim := tcell.NewSimulationScreen("UTF-8")
 	testutil.NoError(t, sim.Init())
@@ -186,40 +190,77 @@ func altScreenPage(t *testing.T) *HeraPage {
 	p.SetRect(0, 0, 120, 30)
 	testutil.Equal(t, selectRoleByName(p, "wkr"), true)
 	p.Draw(sim)
-	return p
+	return p, sim
 }
 
-// TestPanes_ForwardKeyAltScreenSuppressesScroll is the BUG-031 regression for the
-// Hera keyboard path: PgUp on a full-screen (alt-screen) agent pane must NOT enter
-// argus's scroll mode (which would replay in-place frames as garbage); it suppresses
-// and surfaces the affordance via OnInfo.
-func TestPanes_ForwardKeyAltScreenSuppressesScroll(t *testing.T) {
-	p := altScreenPage(t)
-	if !p.AgentPane().InAltScreen() {
-		t.Fatal("agent pane should be in alt-screen after feeding DECSET 1049")
-	}
-	var info string
-	p.OnInfo = func(msg string) { info = msg }
+func TestPanes_FullscreenPageKeys(t *testing.T) {
+	for _, focus := range []Focus{FocusCoord, FocusAgent} {
+		name := "coordinator"
+		if focus == FocusAgent {
+			name = "worker"
+		}
+		t.Run(name, func(t *testing.T) {
+			p, sim := altScreenPage(t, focus)
+			pane, other := p.CoordPane(), p.AgentPane()
+			p.Machine().Advance() // rail → coordinator
+			if focus == FocusAgent {
+				pane, other = other, pane
+				p.Machine().Advance() // coordinator → worker
+			}
+			testutil.Equal(t, p.Machine().State(), focus)
+			testutil.Equal(t, pane.InAltScreen(), true)
+			testutil.Equal(t, other.InAltScreen(), false)
+			sess := pane.Session().(*fakeSession)
+			var info string
+			p.OnInfo = func(msg string) { info = msg }
+			key := func(k tcell.Key, mod tcell.ModMask) {
+				p.InputHandler()(tcell.NewEventKey(k, 0, mod), noFocus)
+			}
 
-	p.forwardKey(p.AgentPane(), tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+			key(tcell.KeyPgUp, tcell.ModNone)
+			testutil.Equal(t, string(sess.wrote), "\x1b[5~")
+			key(tcell.KeyPgDn, tcell.ModNone)
+			testutil.Equal(t, string(sess.wrote), "\x1b[5~\x1b[6~")
+			testutil.Equal(t, pane.ScrollOffset(), 0)
+			testutil.Equal(t, info, "")
+			testutil.Equal(t, len(other.Session().(*fakeSession).wrote), 0)
 
-	testutil.Equal(t, p.AgentPane().ScrollOffset(), 0) // no scroll-mode entry
-	if info == "" {
-		t.Error("expected an OnInfo affordance for alt-screen PgUp, got none")
-	}
-}
+			// Modified keys retain the existing alternate-screen guard.
+			sess.wrote = nil
+			for _, tc := range []struct {
+				name string
+				mod  tcell.ModMask
+			}{
+				{"shift", tcell.ModShift},
+				{"ctrl", tcell.ModCtrl},
+				{"alt", tcell.ModAlt},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					info = ""
+					key(tcell.KeyPgUp, tc.mod)
+					key(tcell.KeyPgDn, tc.mod)
+					testutil.Equal(t, len(sess.wrote), 0)
+					testutil.Equal(t, pane.ScrollOffset(), 0)
+					testutil.Contains(t, info, "scroll within the agent")
+				})
+			}
 
-// TestPanes_ForwardKeyNonAltScreenScrolls is the regression guard: a normal
-// (non-alt-screen) worker pane still scrolls on PgUp exactly as before.
-func TestPanes_ForwardKeyNonAltScreenScrolls(t *testing.T) {
-	p := drawnPageSelecting(t, func(p *HeraPage) bool { return selectRoleByName(p, "wkr") })
-	if p.AgentPane().InAltScreen() {
-		t.Fatal("plain worker pane must not be in alt-screen")
-	}
-	before := p.AgentPane().ScrollOffset()
-	p.forwardKey(p.AgentPane(), tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
-	if got := p.AgentPane().ScrollOffset(); got <= before {
-		t.Fatalf("PgUp on a non-alt-screen pane did not scroll: before=%d after=%d", before, got)
+			// The same live PTY returns to ordinary terminal scrollback after
+			// leaving the alternate screen. Neither key may reach the agent.
+			sess.output = append(sess.output, "\x1b[?1049l"...)
+			p.Draw(sim)
+			testutil.Equal(t, pane.InAltScreen(), false)
+			info = ""
+			key(tcell.KeyPgUp, tcell.ModNone)
+			key(tcell.KeyPgUp, tcell.ModNone)
+			testutil.Equal(t, pane.ScrollOffset(), 2*paneScrollStep)
+			key(tcell.KeyPgDn, tcell.ModNone)
+			testutil.Equal(t, pane.ScrollOffset(), paneScrollStep)
+			key(tcell.KeyPgDn, tcell.ModNone)
+			testutil.Equal(t, pane.ScrollOffset(), 0)
+			testutil.Equal(t, len(sess.wrote), 0)
+			testutil.Equal(t, info, "")
+		})
 	}
 }
 

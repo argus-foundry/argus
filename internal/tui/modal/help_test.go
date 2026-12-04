@@ -169,6 +169,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	// Hera focused-pane ctrl+y copy-staged-clipboard binding must be discoverable
 	// — fail the build if it's ever silently dropped.
 	testutil.Contains(t, body, "copy staged text (focused pane)")
+	testutil.Contains(t, body, "PgUp / PgDn       terminal history; sent to live fullscreen agents")
 	// The `J` adopt/reparent rail key must be discoverable in the overlay so a
 	// future removal of the binding fails the build (keybinding-help contract).
 	testutil.Contains(t, body, "adopt freelancer / reparent coordinator")

@@ -142,18 +142,31 @@ func assertNoWheelSnapBack(t *testing.T, deadHandle bool) {
 	}
 }
 
-func TestPanes_BUG082_ReplayPanePgUpSurfacesAccurateHint(t *testing.T) {
-	p, pane, _ := replayPathPage(t, "t-replay", true)
-	var info string
-	p.OnInfo = func(msg string) { info = msg }
+func TestPanes_BUG082_ReplayPanePageKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		deadHandle bool
+	}{
+		{"dead session handle", true},
+		{"no session handle", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, pane, sim := replayPathPage(t, "t-replay", tc.deadHandle)
+			t.Cleanup(sim.Fini)
+			var info string
+			p.OnInfo = func(msg string) { info = msg }
 
-	p.forwardKey(pane, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+			p.forwardKey(pane, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+			testutil.Equal(t, pane.ScrollOffset(), 0)
+			testutil.Contains(t, info, "no scrollback recorded")
 
-	testutil.Equal(t, pane.ScrollOffset(), 0)
-	if info == "" {
-		t.Fatal("PgUp on a pane with no scrollback surfaced no affordance")
-	}
-	if strings.Contains(info, "scroll within the agent") {
-		t.Errorf("hint %q points at an agent this pane cannot reach — its session handle is dead", info)
+			info = ""
+			p.forwardKey(pane, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+			testutil.Equal(t, pane.ScrollOffset(), 0)
+			testutil.Equal(t, info, "")
+			if tc.deadHandle {
+				testutil.Equal(t, len(pane.Session().(*fakeSession).wrote), 0)
+			}
+		})
 	}
 }

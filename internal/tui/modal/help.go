@@ -101,6 +101,7 @@ var helpLayout = []helpGroup{
 		{"/", "filter rail by name (↑/↓ navigate, Enter jumps in + clears, Esc clears)"},
 		{"Enter", "enter pane (revive dead/suspended session)"},
 		{"Tab", "enter pane (then Tab → agent autocomplete)"},
+		{"PgUp / PgDn", "terminal history; sent to live fullscreen agents"},
 		{"ctrl+alt+← / →", "move between panes; ctrl+q back to rail"},
 		{"Cmd+←", "return to Tasks (rail only; Appearance option)"},
 		{"Cmd+→", "rightmost pane → Settings left pane"},
