@@ -43,6 +43,14 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
+func TestBoardConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	testutil.Equal(t, cfg.Board, BoardConfig{Port: 7745, HumanName: "Aaron", Backend: "sqlite"})
+	path := writeFile(t, "[board]\nport = 0\nurl = 'http://127.0.0.1:7337'\ntoken_file = '~/board.token'\nhuman_name = 'Tester'\nbackend = 'takk'\n")
+	got := NewFileLoader(path).Apply(cfg).Board
+	testutil.Equal(t, got, BoardConfig{Port: 0, URL: "http://127.0.0.1:7337", TokenFile: "~/board.token", HumanName: "Tester", Backend: "takk"})
+}
+
 func TestHeraConfig_DefaultEnabled(t *testing.T) {
 	cfg := DefaultConfig()
 	if !cfg.Hera.Enabled {

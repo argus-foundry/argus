@@ -192,6 +192,8 @@ type Daemon struct {
 	mcpServer          *mcp.Server       // set when KB is enabled, shut down in cleanup
 	kbIndexer          *kb.Indexer       // set when KB is enabled, stopped in cleanup
 	apiServer          *api.Server       // set when API is enabled, shut down in cleanup
+	boardDataDir       string            // wired by the daemon entry point before Serve
+	boardHost          *boardHost        // owned by Serve and drained in cleanup
 	voiceHook          *voice.Webhook    // optional loopback notify-back; stopped in cleanup
 	voiceWatchDone     chan struct{}     // detector when the API server is absent
 	runtimeSource      api.RuntimeSource // wired by main before Serve; backs /api/runtime
@@ -1630,8 +1632,18 @@ func (d *Daemon) Serve(sockPath string) error {
 		ln.Close()
 		return fmt.Errorf("pid file: %w", err)
 	}
-
 	cfg := d.db.Config()
+	if d.boardDataDir != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		d.boardHost, err = startBoard(ctx, cfg.Board, d.boardDataDir)
+		cancel()
+		if err != nil {
+			slog.Warn("[board] embedded Takk unavailable", "err", err)
+		}
+		if d.boardHost != nil {
+			defer d.boardHost.stop() // also cover an early Serve error
+		}
+	}
 
 	// Push manager — best-effort, single instance shared between the API
 	// server's idle watcher and the scheduler's kick-off hook so both use
@@ -2079,11 +2091,7 @@ func (d *Daemon) Serve(sockPath string) error {
 		if err != nil {
 			select {
 			case <-d.done:
-				// Run cleanup on the main goroutine so it completes before
-				// the process exits. Shutdown() only signals — it does not
-				// do cleanup, because it runs on a different goroutine
-				// (signal handler or RPC handler) that gets killed when
-				// main() returns.
+				// Shutdown only signals. Finish cleanup before Serve returns.
 				d.cleanup()
 				return nil // clean shutdown
 			default:
@@ -2189,6 +2197,9 @@ func (d *Daemon) cleanup() {
 		if port != 0 && api.RemovePortFile(filepath.Join(db.DataDir(), api.PortFileName), port) {
 			slog.Info("api port file removed", "port", port)
 		}
+	}
+	if d.boardHost != nil {
+		d.boardHost.stop()
 	}
 
 	if d.graduation != nil {
