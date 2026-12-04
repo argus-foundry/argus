@@ -15,7 +15,7 @@ import (
 )
 
 // RehearseBoardMigration runs the importer against an offline database copy.
-func RehearseBoardMigration(ctx context.Context, dbPath, takkDir string, dryRun, allowLiveTarget bool) (migrate.Report, error) {
+func RehearseBoardMigration(ctx context.Context, dbPath, takkDir string, dryRun bool) (migrate.Report, error) {
 	source, err := filepath.Abs(config.ExpandHome(dbPath))
 	if err != nil {
 		return migrate.Report{}, err
@@ -27,7 +27,7 @@ func RehearseBoardMigration(ctx context.Context, dbPath, takkDir string, dryRun,
 	if live, err := os.Stat(db.DefaultPath()); err == nil && os.SameFile(info, live) {
 		return migrate.Report{}, errors.New("use a copy of the live Argus database for board migration")
 	}
-	dir, liveTarget, err := boardMigrationTarget(takkDir, allowLiveTarget)
+	dir, err := boardMigrationTarget(takkDir)
 	if err != nil {
 		return migrate.Report{}, err
 	}
@@ -42,11 +42,7 @@ func RehearseBoardMigration(ctx context.Context, dbPath, takkDir string, dryRun,
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return migrate.Report{}, err
 	}
-	lockPath := filepath.Join(dir, "argus-migration.lock")
-	if liveTarget {
-		lockPath = daemonLockPath(DefaultSocketPath())
-	}
-	lock, err := acquireSingletonLock(lockPath, 0)
+	lock, err := acquireSingletonLock(filepath.Join(dir, "argus-migration.lock"), 0)
 	if err != nil {
 		return migrate.Report{}, fmt.Errorf("lock Takk for offline migration: %w", err)
 	}
@@ -65,14 +61,14 @@ func RehearseBoardMigration(ctx context.Context, dbPath, takkDir string, dryRun,
 	return migrate.Run(ctx, database, conn, takkconn.MigrationTarget(cfg, dir), host.endpoint.HumanID)
 }
 
-func boardMigrationTarget(dir string, allowLive bool) (string, bool, error) {
+func boardMigrationTarget(dir string) (string, error) {
 	target, err := takkconn.CanonicalPath(config.ExpandHome(dir))
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	live, err := takkconn.CanonicalPath(takkconn.DataDir())
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	liveTarget := target == live || strings.HasPrefix(target, live+string(filepath.Separator))
 	if !liveTarget {
@@ -89,8 +85,8 @@ func boardMigrationTarget(dir string, allowLive bool) (string, bool, error) {
 			}
 		}
 	}
-	if liveTarget && !allowLive {
-		return "", false, errors.New("refusing to target the live Argus Takk directory without --allow-live-target")
+	if liveTarget {
+		return "", errors.New("rehearse with a scratch Takk directory; the daemon migrates the live store at startup")
 	}
-	return target, liveTarget, nil
+	return target, nil
 }

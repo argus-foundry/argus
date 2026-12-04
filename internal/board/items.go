@@ -249,7 +249,7 @@ func (s *takkStore) HeraBoardOpenCounts() (map[int64]db.HeraBoardKindCounts, err
 		if !known || c.Open+c.Deferred == 0 {
 			continue
 		}
-		role, _ := keyRole(b.ExternalKey)
+		role, _ := RoleForExternalKey(b.ExternalKey)
 		task := c.ByKind[takkTaskKind]
 		kinds := db.HeraBoardKindCounts{
 			Decisions: c.ByKind["decision"].Open, FYIs: c.ByKind["fyi"].Open,

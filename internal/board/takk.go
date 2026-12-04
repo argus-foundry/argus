@@ -101,7 +101,8 @@ func roleKey(roleID int64, solo bool) string {
 	return prefix + strconv.FormatInt(roleID, 10)
 }
 
-func keyRole(key string) (int64, bool) {
+// RoleForExternalKey recognizes both Argus board keys for a stable role.
+func RoleForExternalKey(key string) (int64, bool) {
 	prefix, id, _ := strings.Cut(key, ":")
 	kind, id, _ := strings.Cut(id, ":")
 	if prefix != "argus" || (kind != "role" && kind != "task") {
@@ -160,7 +161,7 @@ func supersededBoardKey(role, id int64) string {
 }
 
 func noticeRole(b client.Board) (int64, bool) {
-	if role, ok := keyRole(b.ExternalKey); ok {
+	if role, ok := RoleForExternalKey(b.ExternalKey); ok {
 		return role, true
 	}
 	rest, ok := strings.CutPrefix(b.ExternalKey, "argus:superseded:")
@@ -181,7 +182,7 @@ func (s *takkStore) fetchBoardMapping(ctx context.Context) (map[int64]client.Boa
 			return nil, nil, unavailable("list boards", err)
 		}
 		for _, b := range page.Boards {
-			if role, ok := keyRole(b.ExternalKey); ok {
+			if role, ok := RoleForExternalKey(b.ExternalKey); ok {
 				groups[role] = append(groups[role], b)
 			} else if _, alias := noticeRole(b); alias {
 				aliases[b.ID] = b

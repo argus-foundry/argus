@@ -58,3 +58,19 @@ func TestTakkFactoryUsesEndpointHuman(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, receipt.Item.ResolvedBy, "human")
 }
+
+func TestTakkFactoryReportsUnavailableWhenVerifiedTargetDisappears(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	cfg := config.BoardConfig{Backend: "takk"}
+	takkTarget := takkconn.MigrationTarget(cfg, takkconn.DataDir())
+	testutil.NoError(t, database.SetBoardMigrationStatus(t.Context(), takkTarget, db.BoardMigrationMarker{Done: true}))
+	_, err = Open(t.Context(), database, cfg)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, err.Error(), "read board endpoint")
+	testutil.NoError(t, database.Close())
+	_, err = Open(t.Context(), database, cfg)
+	testutil.ErrorIs(t, err, ErrBoardUnavailable)
+	testutil.Contains(t, err.Error(), "read migration status")
+}

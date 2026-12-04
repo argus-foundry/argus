@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/board"
+	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -199,6 +201,8 @@ func TestServeWithBoard(t *testing.T) {
 		{"embedded", "port = 0", true},
 		{"migration", "port = 0\nbackend = 'takk'", true},
 		{"failed", "port = -1\nbackend = 'takk'", false},
+		{"occupied", "port = 0\nbackend = 'takk'", false},
+		{"changed", "port = 0\nbackend = 'takk'", false},
 		{"bad port", "port = -1", false},
 		{"external", "url = 'http://127.0.0.1:7337'", false},
 	} {
@@ -210,13 +214,33 @@ func TestServeWithBoard(t *testing.T) {
 			}
 			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
 			var item *db.HeraBoardItem
-			if tc.name == "migration" {
+			if tc.name == "migration" || tc.name == "embedded" || tc.name == "changed" {
 				orch, err := database.CreateHeraOrchestrator("Import at startup", "")
 				testutil.NoError(t, err)
 				role, err := database.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 				testutil.NoError(t, err)
 				item, err = database.PostHeraBoardItem(role.ID, "fyi", "Legacy item", "History")
 				testutil.NoError(t, err)
+			}
+			if tc.name == "occupied" || tc.name == "changed" {
+				ctx := t.Context()
+				host, err := startBoard(ctx, config.BoardConfig{HumanName: "Aaron"}, takkconn.DataDir())
+				testutil.NoError(t, err)
+				t.Cleanup(host.stop)
+				conn, err := takkconn.OpenLocal(takkconn.DataDir(), host.endpoint)
+				testutil.NoError(t, err)
+				if tc.name == "changed" {
+					_, err = migrate.Run(ctx, database, conn, takkconn.MigrationTarget(config.BoardConfig{}, takkconn.DataDir()), host.endpoint.HumanID)
+					testutil.NoError(t, err)
+					_, err = database.UpdateHeraBoardItem(item.RoleID, item.ID, item.Kind, item.Subject, "Legacy edit")
+					testutil.NoError(t, err)
+				} else {
+					b, err := conn.CreateBoard(ctx, client.CreateBoardRequest{Name: "Existing Takk board"})
+					testutil.NoError(t, err)
+					_, err = conn.PostItem(ctx, b.ID, client.PostInput{Kind: "fyi", Subject: "Existing Takk item"})
+					testutil.NoError(t, err)
+				}
+				host.stop()
 			}
 			testutil.NoError(t, os.WriteFile(filepath.Join(db.DataDir(), config.FileName), []byte("[board]\n"+tc.settings+"\n"), 0o600))
 			d := New(database)
@@ -236,18 +260,36 @@ func TestServeWithBoard(t *testing.T) {
 				testutil.Equal(t, version, embed.Version)
 			}
 			cfg := database.Config().Board
-			if item != nil {
+			if tc.name == "embedded" {
+				marker, err := database.BoardMigrationStatus(t.Context(), takkconn.MigrationTarget(cfg, takkconn.DataDir()))
+				testutil.NoError(t, err)
+				testutil.DeepEqual(t, marker, db.BoardMigrationMarker{})
+				conn, err := takkconn.Open(cfg)
+				testutil.NoError(t, err)
+				counts, err := conn.BoardCounts(t.Context(), nil)
+				testutil.NoError(t, err)
+				for _, b := range counts.Boards {
+					testutil.Equal(t, b.Open+b.Deferred+b.Closed, 0)
+				}
+			}
+			if tc.name == "migration" {
 				store, err := board.Open(t.Context(), database, cfg)
 				testutil.NoError(t, err)
 				items, err := store.ListHeraBoardItems(item.RoleID, true)
 				testutil.NoError(t, err)
 				testutil.DeepEqual(t, items, []*db.HeraBoardItem{item})
 			}
-			if tc.name == "failed" {
+			if tc.name == "failed" || tc.name == "occupied" || tc.name == "changed" {
 				marker, err := database.BoardMigrationStatus(t.Context(), takkconn.MigrationTarget(cfg, takkconn.DataDir()))
 				testutil.NoError(t, err)
 				testutil.Equal(t, marker.Done, false)
-				testutil.Contains(t, marker.Error, "listen")
+				want := map[string]string{"failed": "listen", "occupied": "already contains item"}
+				if tc.name == "changed" {
+					want["changed"] = fmt.Sprintf("import item %d:", item.ID)
+				}
+				testutil.Contains(t, marker.Error, want[tc.name])
+				_, endpointErr := takkconn.LoadEndpoint(cfg)
+				testutil.ErrorIs(t, endpointErr, os.ErrNotExist)
 				_, err = board.Open(t.Context(), database, cfg)
 				testutil.ErrorIs(t, err, board.ErrBoardUnavailable)
 			}

@@ -32,9 +32,12 @@ type boardHost struct {
 
 func (d *Daemon) migrateBoardOnStartup(ctx context.Context, cfg config.BoardConfig, hostErr error) error {
 	target := takkconn.MigrationTarget(cfg, d.boardDataDir)
-	status, err := d.db.BoardMigrationStatus(ctx, target)
-	if err != nil || status.Done {
-		return err
+	needed, err := migrate.NeedsRun(ctx, d.db, target)
+	if err != nil {
+		return migrate.Record(ctx, d.db, target, migrate.Report{}, err)
+	}
+	if !needed {
+		return nil
 	}
 	if hostErr != nil {
 		return migrate.Record(ctx, d.db, target, migrate.Report{}, hostErr)

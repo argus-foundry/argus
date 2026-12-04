@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -31,9 +32,11 @@ func OpenBoardMigrationCopy(path string, readOnly bool) (*DB, error) {
 }
 
 type BoardMigrationMarker struct {
-	Done   bool
-	Counts json.RawMessage
-	Error  string
+	Done        bool
+	Counts      json.RawMessage
+	Error       string
+	Digest      string
+	Definitions json.RawMessage
 }
 
 // BoardMigrationStatus is scoped to the configured Takk target.
@@ -46,27 +49,48 @@ func (d *DB) BoardMigrationStatus(ctx context.Context, target string) (BoardMigr
 		return BoardMigrationMarker{}, err
 	}
 	var marker BoardMigrationMarker
-	var counts string
-	err = d.conn.QueryRowContext(ctx, `SELECT done, counts, error FROM board_migration WHERE target=?`, target).
-		Scan(&marker.Done, &counts, &marker.Error)
+	var counts, definitions string
+	err = d.conn.QueryRowContext(ctx, `SELECT done, counts, error, digest, definitions FROM board_migration WHERE target=?`, target).
+		Scan(&marker.Done, &counts, &marker.Error, &marker.Digest, &definitions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BoardMigrationMarker{}, nil
 	}
-	marker.Counts = json.RawMessage(counts)
+	if counts != "" {
+		marker.Counts = json.RawMessage(counts)
+	}
+	if definitions != "" {
+		marker.Definitions = json.RawMessage(definitions)
+	}
 	return marker, err
 }
 
 func (d *DB) SetBoardMigrationStatus(ctx context.Context, target string, marker BoardMigrationMarker) error {
 	return d.WithTx(func(tx *sql.Tx) error {
+		if marker.Done && marker.Digest != "" {
+			current, err := readLegacyBoards(ctx, tx)
+			if err != nil {
+				return err
+			}
+			digest, err := current.Digest()
+			if err != nil {
+				return err
+			}
+			if digest != marker.Digest {
+				return errors.New("legacy board history changed during migration")
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS board_migration (
-			target TEXT PRIMARY KEY, done INTEGER NOT NULL, counts TEXT NOT NULL, error TEXT NOT NULL
+			target TEXT PRIMARY KEY, done INTEGER NOT NULL, counts TEXT NOT NULL, error TEXT NOT NULL,
+			digest TEXT NOT NULL, definitions TEXT NOT NULL
 		)`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO board_migration(target,done,counts,error) VALUES(?,?,?,?)
-			ON CONFLICT(target) DO UPDATE SET done=excluded.done, counts=excluded.counts, error=excluded.error
-			WHERE done != excluded.done OR counts != excluded.counts OR error != excluded.error`,
-			target, marker.Done, string(marker.Counts), marker.Error)
+		_, err := tx.ExecContext(ctx, `INSERT INTO board_migration(target,done,counts,error,digest,definitions) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(target) DO UPDATE SET done=excluded.done, counts=excluded.counts, error=excluded.error,
+				digest=excluded.digest, definitions=excluded.definitions
+			WHERE done != excluded.done OR counts != excluded.counts OR error != excluded.error
+			   OR digest != excluded.digest OR definitions != excluded.definitions`,
+			target, marker.Done, string(marker.Counts), marker.Error, marker.Digest, string(marker.Definitions))
 		return err
 	})
 }
@@ -88,11 +112,38 @@ type LegacyBoardSnapshot struct {
 	Receipts []HeraBoardFYIActionReceipt
 }
 
+func (s LegacyBoardSnapshot) Digest() (string, error) {
+	// Navigation metadata and resident approvals continue to change in Argus
+	// after cutover. Only legacy item and receipt writes require another import.
+	raw, err := json.Marshal(struct {
+		Items    []LegacyBoardItem
+		Receipts []HeraBoardFYIActionReceipt
+	}{s.Items, s.Receipts})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+const legacyBoardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved,
+	resolved_by, resolution_note, structured, resolution_choice, blocking, trigger, trigger_pending, command,
+	deferred_at, started_at, task_data, task_evidence`
+
 // ReadLegacyBoards takes one SQLite snapshot of all board history, including
 // archived roles and the original authored Task data and evidence.
 func (d *DB) ReadLegacyBoards(ctx context.Context) (LegacyBoardSnapshot, error) {
 	var snapshot LegacyBoardSnapshot
 	err := d.WithTx(func(tx *sql.Tx) error {
+		var err error
+		snapshot, err = readLegacyBoards(ctx, tx)
+		return err
+	})
+	return snapshot, err
+}
+
+func readLegacyBoards(ctx context.Context, tx *sql.Tx) (LegacyBoardSnapshot, error) {
+	var snapshot LegacyBoardSnapshot
+	read := func() error {
 		owners, err := tx.QueryContext(ctx, `SELECT r.id, COALESCE(t.name,o.name), o.solo_task_id IS NOT NULL
 			FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
 			LEFT JOIN tasks t ON t.id=o.solo_task_id
@@ -112,7 +163,7 @@ func (d *DB) ReadLegacyBoards(ctx context.Context) (LegacyBoardSnapshot, error) 
 		if err := owners.Err(); err != nil {
 			return err
 		}
-		items, err := tx.QueryContext(ctx, `SELECT `+boardColumns+` FROM hera_board_items ORDER BY id`)
+		items, err := tx.QueryContext(ctx, `SELECT `+legacyBoardColumns+` FROM hera_board_items ORDER BY id`)
 		if err != nil {
 			return err
 		}
@@ -149,8 +200,8 @@ func (d *DB) ReadLegacyBoards(ctx context.Context) (LegacyBoardSnapshot, error) 
 			snapshot.Receipts = append(snapshot.Receipts, r)
 		}
 		return receipts.Err()
-	})
-	return snapshot, err
+	}
+	return snapshot, read()
 }
 
 func scanLegacyBoardItem(row rowScanner) (LegacyBoardItem, error) {
@@ -159,7 +210,7 @@ func scanLegacyBoardItem(row rowScanner) (LegacyBoardItem, error) {
 	var deferred, started sql.NullString
 	i := &item.HeraBoardItem
 	err := row.Scan(&i.ID, &i.RoleID, &i.Kind, &i.Subject, &i.Body, &created, &updated, &i.Read, &i.Resolved,
-		&i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.ApprovalState, &i.Blocking, &i.Trigger,
+		&i.ResolvedBy, &i.ResolutionNote, &structured, &i.ResolutionChoice, &i.Blocking, &i.Trigger,
 		&i.TriggerPending, &i.Command, &deferred, &started, &task, &evidence)
 	if err != nil {
 		return item, err
@@ -189,6 +240,11 @@ func scanLegacyBoardItem(row rowScanner) (LegacyBoardItem, error) {
 			*date.dest = &at
 		}
 	}
-	item.TaskData, item.TaskEvidence = json.RawMessage(task), json.RawMessage(evidence)
+	if task != "" {
+		item.TaskData = json.RawMessage(task)
+	}
+	if evidence != "" {
+		item.TaskEvidence = json.RawMessage(evidence)
+	}
 	return item, nil
 }

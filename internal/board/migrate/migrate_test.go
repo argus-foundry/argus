@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -58,15 +59,25 @@ func migrationClient(t *testing.T, wrap func(http.Handler) http.Handler) *client
 }
 
 func TestMigrationPreservesHistory(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("rehearsal", -7*60*60)
+	t.Cleanup(func() { time.Local = local })
 	ctx := t.Context()
 	database := migrationDB(t)
 	role := migrationRole(t, database, "Team")
 	const longBody = 64 << 10
 	decision, err := database.PostHeraBoardItem(role.ID, "decision", "Decide", strings.Repeat("x", longBody),
-		&db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}}})
+		&db.HeraBoardStructure{
+			Options:     []db.HeraBoardOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}},
+			Recommended: "two", Reason: "Preserves history",
+		})
 	testutil.NoError(t, err)
 	answer, err := database.AnswerHeraBoardItems(role.ID, []db.HeraBoardAnswer{{
 		ActionID: "other-answer", ItemID: decision.ID, ExpectedUpdatedAt: decision.UpdatedAt, Choice: "other", Note: "Use a third approach",
+		Annotations: []db.HeraBoardAnnotation{{
+			AnnotationID: "decision-context", Type: "COMMENT", StartPath: "body", EndPath: "body", EndOffset: 4,
+			SelectedTextHash: fmt.Sprintf("%x", sha256.Sum256([]byte(decision.Body[:4]))), Comment: "Keep the full record",
+		}},
 	}})
 	testutil.NoError(t, err)
 	testutil.Equal(t, answer[0].Outcome, "resolved")
@@ -75,6 +86,10 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.NoError(t, err)
 	fyiResult, err := database.FYIHeraBoardItems(role.ID, []db.HeraBoardFYIAction{{
 		ActionID: "seen-fyi", ItemID: fyi.ID, ExpectedUpdatedAt: fyi.UpdatedAt, Action: "comment_and_dismiss", Note: "Recorded",
+		Annotations: []db.HeraBoardAnnotation{{
+			AnnotationID: "highlight", Type: "COMMENT", StartPath: "body", EndPath: "body", EndOffset: len(fyi.Body),
+			SelectedTextHash: fmt.Sprintf("%x", sha256.Sum256([]byte(fyi.Body))), Comment: "Keep this detail",
+		}},
 	}})
 	testutil.NoError(t, err)
 	testutil.Equal(t, fyiResult[0].Outcome, "resolved")
@@ -122,21 +137,26 @@ func TestMigrationPreservesHistory(t *testing.T) {
 
 	legacy, err := database.ReadLegacyBoards(ctx)
 	testutil.NoError(t, err)
+	before := legacyTableChecksums(t, database)
 	preview, err := Inspect(ctx, database)
 	testutil.NoError(t, err)
 	msgCount := messageCount(t, database)
 	conn := migrationClient(t, nil)
 	report, err := Run(ctx, database, conn, testTarget, "")
 	testutil.NoError(t, err)
+	testutil.Equal(t, report.LargestItemBytes > longBody, true)
+	preview.LargestItemBytes = report.LargestItemBytes
 	testutil.DeepEqual(t, preview, report)
 	testutil.Equal(t, report.Items, 6)
 	testutil.Equal(t, report.Receipts, 3)
-	testutil.Equal(t, len(report.Boards), 3)
+	testutil.Equal(t, len(report.Boards), 2)
 	testutil.DeepEqual(t, report.Boards[0].ByKind, map[string]Counts{
 		"decision": {Resolved: 1}, "fyi": {Resolved: 1}, "action": {Deferred: 1}, "todo": {Open: 1}, "task": {Resolved: 1},
 	})
 	testutil.DeepEqual(t, report.Boards[1].ByKind, map[string]Counts{"decision": {Open: 1}})
-	testutil.Equal(t, report.Boards[2].RoleID, hidden.ID)
+	destBoards, err := conn.ListBoards(ctx, client.BoardListQuery{})
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(destBoards.Boards), 2)
 
 	got, err := conn.GetItem(ctx, decision.ID)
 	testutil.NoError(t, err)
@@ -144,11 +164,16 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.Equal(t, got.Choice, "other")
 	testutil.Equal(t, got.Note, "Use a third approach")
 	testutil.Equal(t, got.ResolvedBy, "human")
+	testutil.Equal(t, got.ResolvedByRole, client.Human)
+	testutil.Equal(t, got.UpdatedBy, "argus-human")
+	testutil.Equal(t, got.UpdatedByPrincipal, "argus-human")
 	testutil.Equal(t, got.Outcome, "answer")
 	testutil.Equal(t, got.KindVersion, 2)
 	testutil.Equal(t, got.Assignee, "argus")
 	testutil.Equal(t, got.CreatedAt.Equal(decision.CreatedAt), true)
 	testutil.Equal(t, got.UpdatedAt.Equal(answer[0].Item.UpdatedAt), true)
+	testutil.Equal(t, got.CreatedAt.Location(), time.UTC)
+	testutil.Equal(t, got.UpdatedAt.Location(), time.UTC)
 	var options db.HeraBoardStructure
 	testutil.NoError(t, json.Unmarshal(got.Fields["options"], &options))
 	testutil.DeepEqual(t, options, *decision.Structured)
@@ -163,9 +188,20 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.Equal(t, r.OriginalUpdatedAt.Equal(fyi.UpdatedAt), true)
 	testutil.Equal(t, r.Item.ID, fyi.ID)
 	testutil.Equal(t, r.Item.Terminal, true)
+	testutil.Equal(t, r.Annotations[0].Quote, fyi.Body)
+	testutil.Equal(t, r.Annotations[0].Comment, "Keep this detail")
+	testutil.Equal(t, r.AnnotationOutcomes[0].Outcome, fyiResult[0].AnnotationOutcomes[0].Outcome)
 	r, err = conn.GetReceipt(ctx, got.BoardID, "other-answer", "argus-human")
 	testutil.NoError(t, err)
 	testutil.Equal(t, r.Choice, "other")
+	legacyReceipt, err := database.HeraBoardFYIReceipt(role.ID, "other-answer")
+	testutil.NoError(t, err)
+	testutil.Equal(t, r.At.Equal(legacyReceipt.CreatedAt), true)
+	testutil.Equal(t, r.At.Location(), time.UTC)
+	testutil.Equal(t, r.PrincipalID, "argus-human")
+	testutil.Equal(t, r.Actor, "argus-human")
+	testutil.Equal(t, r.RelayedBy, "argus")
+	testutil.Equal(t, r.Annotations[0].Comment, "Keep the full record")
 
 	got, err = conn.GetItem(ctx, action.ID)
 	testutil.NoError(t, err)
@@ -188,14 +224,72 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.Equal(t, got.Note, "Moved to another release")
 	testutil.Contains(t, string(got.Fields["task_data"]), pr)
 	testutil.Contains(t, string(got.Fields["task_observation"]), "abcdef")
+	testutil.DeepEqual(t, got.Fields["task_data"], legacy.Items[4].TaskData)
+	testutil.DeepEqual(t, got.Fields["task_observation"], legacy.Items[4].TaskEvidence)
 
 	got, err = conn.GetItem(ctx, solo.ID)
 	testutil.NoError(t, err)
+	testutil.Equal(t, got.Read, solo.Read)
+	testutil.Equal(t, got.AttentionUnread, true)
 	soloBoard, err := conn.GetBoard(ctx, got.BoardID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, soloBoard.ExternalKey, fmt.Sprintf("argus:task:%d", solo.RoleID))
 	testutil.Equal(t, soloBoard.Title, "Standalone")
 	testutil.Equal(t, soloBoard.Hidden, false)
+
+	rolesByKey := make(map[string]int64)
+	for _, b := range destBoards.Boards {
+		rolesByKey[b.ExternalKey] = b.ID
+	}
+	teamID := rolesByKey[fmt.Sprintf("argus:role:%d", role.ID)]
+	for n, tc := range []struct {
+		kind, outcome, state string
+		boardID              int64
+		version              int
+		unread               bool
+	}{
+		{"decision", "answer", "resolved", teamID, 2, false},
+		{"fyi", "comment_and_dismiss", "resolved", teamID, 2, false},
+		{"action", "", "open", teamID, 1, false},
+		{"todo", "", "started", teamID, 3, false},
+		{"argus/task", "dropped", "resolved", teamID, 1, false},
+		{"decision", "", "open", soloBoard.ID, 2, true},
+	} {
+		t.Run(tc.kind+"/"+tc.state, func(t *testing.T) {
+			row := legacy.Items[n].HeraBoardItem
+			got, err := conn.GetItem(ctx, row.ID)
+			testutil.NoError(t, err)
+			// Kind fields are checked against their source values above.
+			got.Fields = nil
+			testutil.DeepEqual(t, got, expectedHistoricalItem(row, tc.boardID, tc.kind, tc.version, tc.state, tc.outcome, tc.unread))
+		})
+	}
+	for _, sourceReceipt := range legacy.Receipts {
+		t.Run(sourceReceipt.ActionID, func(t *testing.T) {
+			got, err := conn.GetReceipt(ctx, teamID, sourceReceipt.ActionID, "argus-human")
+			testutil.NoError(t, err)
+			item := *sourceReceipt.Item
+			kind, version, state, outcome := item.Kind, 2, "resolved", sourceReceipt.Action
+			if kind == "todo" {
+				version, state, outcome = 3, "started", ""
+			}
+			testutil.DeepEqual(t, got.Item.Fields, fieldsForReceipt(t, item))
+			got.Item.Fields = nil
+			expected := client.Receipt{
+				ActionID: sourceReceipt.ActionID, OriginalRevision: 1, OriginalUpdatedAt: sourceReceipt.ExpectedUpdatedAt.UTC(),
+				Action: sourceReceipt.Action, Result: sourceReceipt.Outcome, Choice: sourceReceipt.Choice, Note: sourceReceipt.Note,
+				Item:        expectedHistoricalItem(item, teamID, kind, version, state, outcome, false),
+				PrincipalID: "argus-human", Actor: "argus-human", RelayedBy: "argus", At: sourceReceipt.CreatedAt.UTC(),
+			}
+			for _, annotation := range sourceReceipt.Annotations {
+				expected.Annotations = append(expected.Annotations, client.Annotation(annotation))
+			}
+			for _, annotation := range sourceReceipt.AnnotationOutcomes {
+				expected.AnnotationOutcomes = append(expected.AnnotationOutcomes, client.AnnotationOutcome(annotation))
+			}
+			testutil.DeepEqual(t, got, expected)
+		})
+	}
 
 	marker, err := database.BoardMigrationStatus(ctx, testTarget)
 	testutil.NoError(t, err)
@@ -204,16 +298,116 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	testutil.NoError(t, json.Unmarshal(marker.Counts, &recorded))
 	testutil.DeepEqual(t, recorded, report)
 
+	beforeItems := destinationItems(t, conn, legacy.Items)
 	again, err := Run(ctx, database, conn, testTarget, "")
 	testutil.NoError(t, err)
 	testutil.DeepEqual(t, again, report)
 	unchanged, err := database.ReadLegacyBoards(ctx)
 	testutil.NoError(t, err)
 	testutil.DeepEqual(t, unchanged, legacy)
+	testutil.DeepEqual(t, legacyTableChecksums(t, database), before)
+	testutil.DeepEqual(t, destinationItems(t, conn, legacy.Items), beforeItems)
+	againBoards, err := conn.ListBoards(ctx, client.BoardListQuery{})
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, againBoards, destBoards)
 	testutil.Equal(t, messageCount(t, database), msgCount)
 	notices, err := conn.Inbox(ctx, client.InboxQuery{})
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(notices.Notices), 0)
+}
+
+func expectedHistoricalItem(row db.HeraBoardItem, boardID int64, kind string, version int, state, outcome string, unread bool) client.Item {
+	var resolver client.Role
+	editor := "argus"
+	switch row.ResolvedBy {
+	case "human":
+		resolver, editor = client.Human, "argus-human"
+	case "agent":
+		resolver = client.Agent
+	}
+	var deferred, started *time.Time
+	if row.DeferredAt != nil {
+		t := row.DeferredAt.UTC()
+		deferred = &t
+	}
+	if row.StartedAt != nil {
+		t := row.StartedAt.UTC()
+		started = &t
+	}
+	return client.Item{
+		ID: row.ID, BoardID: boardID, Kind: kind, KindVersion: version, State: state, Terminal: row.Resolved,
+		Subject: row.Subject, Body: row.Body, Read: row.Read, AttentionUnread: unread, Revision: 1,
+		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(), DeferredAt: deferred, StartedAt: started,
+		Author: "argus", AuthorPrincipal: "argus", Assignee: "argus", UpdatedBy: editor, UpdatedByPrincipal: editor,
+		Outcome: outcome, Choice: row.ResolutionChoice, Note: row.ResolutionNote, ResolvedBy: row.ResolvedBy, ResolvedByRole: resolver,
+	}
+}
+
+func fieldsForReceipt(t *testing.T, item db.HeraBoardItem) map[string]json.RawMessage {
+	t.Helper()
+	switch item.Kind {
+	case "decision":
+		raw, err := json.Marshal(item.Structured)
+		testutil.NoError(t, err)
+		return map[string]json.RawMessage{"options": raw}
+	case "todo":
+		return map[string]json.RawMessage{"trigger_pending": json.RawMessage("false")}
+	}
+	return nil
+}
+
+func destinationItems(t *testing.T, conn *client.Client, rows []db.LegacyBoardItem) []client.Item {
+	t.Helper()
+	out := make([]client.Item, 0, len(rows))
+	for _, row := range rows {
+		i, err := conn.GetItem(t.Context(), row.ID)
+		testutil.NoError(t, err)
+		out = append(out, i)
+	}
+	return out
+}
+
+func legacyTableChecksums(t *testing.T, database *db.DB) [][sha256.Size]byte {
+	t.Helper()
+	var sums [][sha256.Size]byte
+	testutil.NoError(t, database.WithTx(func(tx *sql.Tx) error {
+		for _, query := range []string{
+			"SELECT * FROM hera_board_items ORDER BY id",
+			"SELECT * FROM hera_board_fyi_receipts ORDER BY role_id,action_id",
+		} {
+			hash := sha256.New()
+			rows, err := tx.Query(query)
+			if err != nil {
+				return err
+			}
+			cols, err := rows.Columns()
+			if err != nil {
+				_ = rows.Close()
+				return err
+			}
+			for rows.Next() {
+				values, args := make([]any, len(cols)), make([]any, len(cols))
+				for n := range values {
+					args[n] = &values[n]
+				}
+				if err := rows.Scan(args...); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				if err := json.NewEncoder(hash).Encode(values); err != nil {
+					_ = rows.Close()
+					return err
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			_ = rows.Close()
+			sums = append(sums, [sha256.Size]byte(hash.Sum(nil)))
+		}
+		return nil
+	}))
+	return sums
 }
 
 func messageCount(t *testing.T, database *db.DB) int {
@@ -237,6 +431,11 @@ func TestMigrationResumesAfterFailedBatchAndRejectsChangedSource(t *testing.T) {
 	var imports atomic.Int32
 	conn := migrationClient(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/kinds") && r.Method == http.MethodGet && imports.Load() >= 2 {
+				// An upgraded service can still import its pinned old version.
+				_ = json.NewEncoder(w).Encode(client.KindList{Kinds: []client.Kind{{Key: "fyi", Version: 999, Initial: "open"}}})
+				return
+			}
 			if r.URL.Path == "/api/v1/items/import" && imports.Add(1) == 2 {
 				http.Error(w, "temporary failure", http.StatusServiceUnavailable)
 				return
@@ -251,6 +450,7 @@ func TestMigrationResumesAfterFailedBatchAndRejectsChangedSource(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, marker.Done, false)
 	testutil.Contains(t, marker.Error, "HTTP 503")
+	testutil.Contains(t, string(marker.Definitions), `"fyi":{"version":2`)
 	_, err = conn.GetItem(ctx, 1)
 	testutil.NoError(t, err)
 	_, err = conn.GetItem(ctx, last.ID)
@@ -259,6 +459,9 @@ func TestMigrationResumesAfterFailedBatchAndRejectsChangedSource(t *testing.T) {
 	report, err := Run(ctx, database, conn, testTarget, "")
 	testutil.NoError(t, err)
 	testutil.Equal(t, report.Items, 18)
+	resumed, err := conn.GetItem(ctx, last.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, resumed.KindVersion, 2)
 	updated, err := database.UpdateHeraBoardItem(role.ID, last.ID, last.Kind, last.Subject, "changed source")
 	testutil.NoError(t, err)
 	_, err = Run(ctx, database, conn, testTarget, "")
@@ -297,12 +500,24 @@ func TestVerifyCountsRejectsMissingImport(t *testing.T) {
 func TestMigrationRejectsForeignItems(t *testing.T) {
 	database := migrationDB(t)
 	conn := migrationClient(t, nil)
-	b, err := conn.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Other board"})
+	role := migrationRole(t, database, "Legacy")
+	row, err := database.PostHeraBoardItem(role.ID, "fyi", "Legacy item", "")
+	testutil.NoError(t, err)
+	b, err := conn.CreateBoard(t.Context(), client.CreateBoardRequest{Name: "Other board", ExternalKey: fmt.Sprintf("argus:role:%d", role.ID)})
 	testutil.NoError(t, err)
 	i, err := conn.PostItem(t.Context(), b.ID, client.PostInput{Kind: "fyi", Subject: "Existing", Assignee: assignee})
 	testutil.NoError(t, err)
+	testutil.Equal(t, i.ID, row.ID)
 	_, err = Run(t.Context(), database, conn, testTarget, "")
 	testutil.Contains(t, err.Error(), fmt.Sprintf("already contains item %d", i.ID))
+	got, err := conn.GetBoard(t.Context(), b.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, got, b)
+	kinds, err := conn.ListKinds(t.Context(), b.ID)
+	testutil.NoError(t, err)
+	for _, k := range kinds.Kinds {
+		testutil.Equal(t, k.Key != taskKind, true)
+	}
 }
 
 func TestMigrationRejectsSourceEditsDuringImport(t *testing.T) {
@@ -332,7 +547,8 @@ func TestMigrationRejectsOversizedItemEnvelope(t *testing.T) {
 			Item: client.Item{ID: item.ID, Body: strings.Repeat("x", 64<<10)},
 		}})
 	}
-	err := importBatches(t.Context(), nil, []client.ImportItem{item})
+	var largest int
+	err := importBatches(t.Context(), nil, []client.ImportItem{item}, &largest)
 	testutil.Contains(t, err.Error(), "item 7 and its historical receipts exceed")
 }
 

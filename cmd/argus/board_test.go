@@ -29,7 +29,7 @@ func TestBoardMigrateCommand(t *testing.T) {
 	testutil.Equal(t, report.Items, 0)
 
 	err = runBoardCommand([]string{"migrate", "--db", path, "--takk-dir", takkconn.DataDir()}, io.Discard)
-	testutil.Contains(t, err.Error(), "--allow-live-target")
+	testutil.Contains(t, err.Error(), "scratch Takk directory")
 	err = runBoardCommand([]string{"migrate"}, io.Discard)
 	testutil.Contains(t, err.Error(), "requires --db and --takk-dir")
 	err = runBoardCommand(nil, io.Discard)

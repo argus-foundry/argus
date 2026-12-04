@@ -83,7 +83,13 @@ On the first daemon start with Takk enabled, Argus SHALL import all existing boa
 
 - **WHEN** the operator runs `argus board migrate` with an offline database copy and a scratch Takk directory
 - **THEN** the CLI prints per-board counts by kind and state, and dry-run mode reads only the source
-- **AND** targeting the usual Takk directory requires explicit opt-in and an offline daemon
+- **AND** the CLI refuses the live Takk directory
+
+#### Scenario: Legacy history changes after a verified import
+
+- **WHEN** the daemon starts with Takk enabled and the SQLite board snapshot differs from the verified marker
+- **THEN** the daemon retries the import using the recorded kind versions and writes a new success marker only while the verified source snapshot still matches
+- **AND** a changed legacy item that conflicts with its imported ID makes the board unavailable
 
 ### Requirement: Decide through Argus
 

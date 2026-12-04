@@ -3,6 +3,8 @@ package board
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,4 +50,45 @@ func TestHistoricalTaskFieldsPreserveOriginalStorage(t *testing.T) {
 	testutil.Equal(t, string(fields["state"]), `"in_progress"`)
 	_, err = HistoricalTaskFields(nil, evidence, updated, true)
 	testutil.Contains(t, err.Error(), "decode board task")
+}
+
+func TestPrepareLegacyBoardsRetriesFailedProvisioning(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, want string
+		visible                  bool
+	}{
+		{"visible settings read", http.MethodGet, "/api/v1/boards/1/settings", "get board kinds", true},
+		{"hidden membership", http.MethodPut, "/api/v1/boards/1/members/argus-human", "grant human board membership", false},
+		{"hidden settings write", http.MethodPatch, "/api/v1/boards/1/settings", "enable Task kind", false},
+		{"hidden metadata", http.MethodPatch, "/api/v1/boards/1", "sync board navigation", false},
+		{"visible metadata", http.MethodPatch, "/api/v1/boards/1", "sync board navigation", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fail atomic.Bool
+			s, role := takkFixture(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if fail.Load() && r.Method == tc.method && r.URL.Path == tc.path {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			var nav []heramodel.BoardCoordinator
+			if tc.visible {
+				nav = []heramodel.BoardCoordinator{{RoleID: role, Orchestrator: "Team"}}
+			}
+			owners := []db.LegacyBoardOwner{{RoleID: role, Title: "Team"}}
+			fail.Store(true)
+			_, err := s.PrepareLegacyBoards(t.Context(), owners, nav)
+			testutil.ErrorIs(t, err, ErrBoardUnavailable)
+			testutil.Contains(t, err.Error(), tc.want)
+			fail.Store(false)
+			boards, err := s.PrepareLegacyBoards(t.Context(), owners, nav)
+			testutil.NoError(t, err)
+			testutil.Equal(t, boards[role].ID, int64(1))
+			testutil.Equal(t, boards[role].Hidden, !tc.visible)
+			testutil.Equal(t, boards[role].Title, "Team")
+		})
+	}
 }

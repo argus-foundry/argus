@@ -16,6 +16,11 @@ const (
 	taskKind = "argus/task"
 )
 
+type kindDefinition struct {
+	Version int    `json:"version"`
+	Initial string `json:"initial"`
+}
+
 func takkKind(kind string) string {
 	if kind == db.HeraBoardKindTask {
 		return taskKind
@@ -63,8 +68,9 @@ func utcPtr(t *time.Time) *time.Time {
 	return &at
 }
 
-func historicalItem(i db.LegacyBoardItem, boardID int64, kinds map[string]client.Kind, action, humanID string) (client.Item, error) {
-	kind, ok := kinds[takkKind(i.Kind)]
+func historicalItem(i db.LegacyBoardItem, boardID int64, kinds map[string]kindDefinition, action, humanID string) (client.Item, error) {
+	key := takkKind(i.Kind)
+	kind, ok := kinds[key]
 	if !ok {
 		return client.Item{}, fmt.Errorf("missing Takk definition for %s", i.Kind)
 	}
@@ -91,7 +97,7 @@ func historicalItem(i db.LegacyBoardItem, boardID int64, kinds map[string]client
 		return client.Item{}, err
 	}
 	return client.Item{
-		ID: i.ID, BoardID: boardID, Kind: kind.Key, KindVersion: kind.Version, Subject: i.Subject, Body: i.Body,
+		ID: i.ID, BoardID: boardID, Kind: key, KindVersion: kind.Version, Subject: i.Subject, Body: i.Body,
 		Fields: f, State: state, Terminal: i.Resolved, Revision: 1, Read: i.Read,
 		CreatedAt: i.CreatedAt.UTC(), UpdatedAt: i.UpdatedAt.UTC(), DeferredAt: utcPtr(i.DeferredAt), StartedAt: utcPtr(i.StartedAt),
 		Author: assignee, AuthorPrincipal: assignee, Assignee: assignee, UpdatedBy: updatedBy, UpdatedByPrincipal: updatedBy,
@@ -134,7 +140,7 @@ func historicalFields(i db.LegacyBoardItem) (map[string]json.RawMessage, error) 
 	return fields, nil
 }
 
-func historicalReceipt(r db.HeraBoardFYIActionReceipt, boardID int64, kinds map[string]client.Kind, humanID string) (client.ImportReceipt, error) {
+func historicalReceipt(r db.HeraBoardFYIActionReceipt, boardID int64, kinds map[string]kindDefinition, humanID string) (client.ImportReceipt, error) {
 	snapshot, err := historicalItem(db.LegacyBoardItem{HeraBoardItem: *r.Item}, boardID, kinds, r.Action, humanID)
 	if err != nil {
 		return client.ImportReceipt{}, err

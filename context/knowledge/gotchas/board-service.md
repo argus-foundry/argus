@@ -18,4 +18,6 @@
 
 - **Board mappings created by another process become visible after the two-second cache expires.** Board discovery never holds the cache lock across HTTP. If both keys have open or deferred items, return board unavailable and leave both visible. Otherwise keep the board with open items, then prefer the board with history and use the lowest ID to break ties.
 
-- **Keep SQLite writers stopped for the one-time Takk cutover.** The daemon marks the configured target ready after verifying the SQLite snapshot against Takk. Rehearse on a copy and keep the legacy history available for recovery. Takk fingerprints the item and all its receipts together, and the full item envelope must fit under its 2 MiB import cap.
+- **Keep SQLite writers stopped for the one-time Takk cutover.** With Takk enabled, the daemon allows up to five minutes for migration before accepting daemon RPCs, MCP, or REST traffic. It verifies the source digest in the success-marker transaction and checks for legacy writes on later starts.
+
+- **Persist the migration's kind versions before sending the first batch.** Takk fingerprints the item and all its receipts together. An upgrade can change the current preset version, and the full item envelope must fit under Takk's 2 MiB import cap.
