@@ -672,6 +672,7 @@ var SupervisorStreamPaths = []string{
 	"internal/browserproc/inspect.go",         // direct OS identity inspection and safe diagnostics
 	"internal/browserproc/ownedclose.go",      // identity-checked runtime fallback signals
 	"internal/browserproc/status_darwin.go",   // sandbox-compatible process status on macOS
+	"internal/browserproc/paths_darwin.go",    // pinned buffers for macOS ownership path inspection
 	"internal/browserproc/status_other.go",    // process status on other supported systems
 	"internal/daemon/bounce.go",               // supervisor shutdown liveness snapshot writer
 	"internal/daemon/types.go",                // resume-only launch constraint and typed refusal
@@ -717,7 +718,7 @@ var SupervisorStreamPaths = []string{
 // message prints the computed digest to paste back here.
 const (
 	SpawnSurfaceDigest  = "4643fa5b54a25e06ef13737ed6c75bc072ce9cebfabbc9aa840473ce43dd42a2"
-	StreamSurfaceDigest = "cc3c75262ffbc832bed7de9b7fe767bfe4363a10171ea473a1426209369f02d7"
+	StreamSurfaceDigest = "c541b8204f3b5f2592bd72a8dfbc6b6150f3914415d57dd687613c353e5c92cc"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

@@ -3,6 +3,7 @@ package browserproc
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"sync"
@@ -28,7 +29,12 @@ func readPathsAtDepth(depth int, p ownedOSProcess) (string, string, error) {
 }
 
 func TestOwnedDarwinPathsSurviveStackGrowth(t *testing.T) {
-	p, err := process.NewProcess(int32(os.Getpid()))
+	pid := os.Getpid()
+	if pid <= 0 || pid > math.MaxInt32 {
+		t.Fatal("invalid test PID")
+		return
+	}
+	p, err := process.NewProcess(int32(pid))
 	testutil.NoError(t, err)
 	exe, err := os.Executable()
 	testutil.NoError(t, err)
@@ -55,7 +61,7 @@ func TestOwnedDarwinPathsFailClosed(t *testing.T) {
 		t.Run(fmt.Sprint(cwd), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			_, err := readDarwinPath(ctx, int32(os.Getpid()), cwd)
+			_, err := readDarwinPath(ctx, 12345, cwd)
 			testutil.ErrorIs(t, err, context.Canceled)
 			// -1 cannot identify a process and never broadens to another PID.
 			_, err = readDarwinPath(context.Background(), -1, cwd)
