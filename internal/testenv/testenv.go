@@ -41,6 +41,8 @@ var argusOwned = []string{
 	"ARGUS_TOKEN",
 	"ARGUS_DATA_DIR",
 	"ARGUS_TYPING_LOG",
+	"ARGUS_GIT_SIGN_CONFIG_ERROR",
+	"ARGUS_GIT_SIGN_PUBLIC_KEY_ERROR",
 }
 
 // codexOwned are the Codex CLI's per-session/home variables. CODEX_HOME and

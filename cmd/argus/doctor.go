@@ -341,7 +341,9 @@ func gatherAgentSigningKeyStatus() gitsign.Status {
 		cfg.API.Enabled = v == "true"
 	}
 	return agentSigningKeyStatusFromFile(cfg, filepath.Join(db.DataDir(), config.FileName),
-		func(sc config.SecretsConfig) gitsign.Resolver { return gitsign.Resolver(agent.ResolverFor(sc)) })
+		func(sc config.SecretsConfig) gitsign.Resolver {
+			return func(ref string) (string, error) { return agent.ResolveSigningSecret(sc, ref) }
+		})
 }
 
 // agentSigningKeyStatusFromFile overlays config.toml at path onto base and

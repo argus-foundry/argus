@@ -17,3 +17,6 @@ func PrivateKeyRef(ref string) string { return ref + "/private key?ssh-format=op
 // refuses every signature while it is set, naming the error
 // (fail-closed-signing-on-bad-config).
 const ConfigErrorEnv = "ARGUS_GIT_SIGN_CONFIG_ERROR"
+
+// PublicKeyErrorEnv carries the safe cause of a failed launch-time lookup.
+const PublicKeyErrorEnv = "ARGUS_GIT_SIGN_PUBLIC_KEY_ERROR"

@@ -159,7 +159,11 @@ type BootInfoResp struct {
 // supervisors cannot silently ignore the target of a width repair.
 // v17 adds StopTreeForPID and names the exact managed successor in ExitInfo.
 // v18 carries the managed predecessor in the owner launch observation.
-const ProtocolVersion = 18
+// V19 adds the supervisor-owned Git signing RPC.
+const ProtocolVersion = 19
+
+// GitSignProtocolVersion is the first supervisor protocol with GitSign.
+const GitSignProtocolVersion = 19
 
 // SupervisorProtocolMatch reports whether a supervisor's handshake version
 // equals the daemon's. A mismatch is NOT fatal and NEVER triggers an auto-

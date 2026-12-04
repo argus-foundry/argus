@@ -54,6 +54,22 @@ func supE2E(t *testing.T) (*daemon.Daemon, *Client, *db.DB) {
 	return d, sc, database
 }
 
+func TestSupSignRPC(t *testing.T) {
+	_, client, _ := supE2E(t)
+	req := daemon.GitSignReq{Token: "test", Namespace: "git", Data: []byte("commit")}
+	client.peerProtocol = daemon.GitSignProtocolVersion - 1
+	_, err := client.SignGit(context.Background(), req)
+	testutil.Contains(t, err.Error(), "lacks agent signing support")
+
+	hello, err := client.Hello()
+	testutil.NoError(t, err)
+	testutil.True(t, hello.ProtocolVersion >= daemon.GitSignProtocolVersion)
+	reply, err := client.SignGit(context.Background(), req)
+	testutil.NoError(t, err)
+	testutil.Contains(t, reply.Failure, "supervisor auth: local master token unavailable")
+	testutil.Equal(t, len(reply.Signature), 0)
+}
+
 // A pi-backend StartSession gets piStartTimeout at both RPC hops (the
 // per-backend override in startTimeoutFor, not a flat bump for every
 // backend). This test crosses TUI→daemon→supervisor and waits beyond the
