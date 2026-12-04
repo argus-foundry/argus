@@ -361,6 +361,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Check phone Decide tab contents as well as their button bounds.** Shrinking a button below its intrinsic width can leave its box inside the strip while its label or badge spills out. Use two-digit counts and exercise each selection, since the selected label is heavier.
 
+- **Use an opaque foreground on solid Decide pills.** Aurora's translucent surface token is intended for frost effects and makes text nearly disappear on the warning fill.
+
 - **Decide's phone overflow depends on available actions as well as the queue length.** Deferred items can keep it reachable with an empty queue, and the active filter can still be turned off after restoring the last deferred item. Focus the first visible, enabled sheet action.
 
 - **Let the phone board flex to the footer's rendered height.** The queue can switch between a single line and a row of touch targets while the board remains open. A fixed inset can cover options or waste space.
