@@ -19,7 +19,6 @@ var (
 	ColorBoardMuted      = tcell.NewHexColor(0x7c7c8a)
 	ColorBoardFaint      = tcell.NewHexColor(0x3a3a46)
 	ColorBoardLine       = tcell.NewHexColor(0x2b2b35)
-	ColorBoardCyan       = tcell.NewHexColor(0x3fd6e0)
 	ColorBoardGreen      = tcell.NewHexColor(0x4ade80)
 	ColorBoardWhite      = tcell.NewHexColor(0xffffff)
 	ColorBoardRing       = tcell.NewHexColor(0x16122a)

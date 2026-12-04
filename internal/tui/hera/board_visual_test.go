@@ -27,6 +27,72 @@ func boardSnapshotRow(screen tcell.SimulationScreen, y, width int) string {
 	return row.String()
 }
 
+func TestBoardAndPlanPaneFocusStyles(t *testing.T) {
+	const width, height = 60, 15
+	sim := tcell.NewSimulationScreen("UTF-8")
+	testutil.NoError(t, sim.Init())
+	t.Cleanup(sim.Fini)
+	sim.SetSize(width, height)
+
+	panel := NewTaskBoard()
+	panel.SetRect(0, 0, width, height)
+	p := NewHeraPage(memDB(t))
+
+	for _, pane := range []struct {
+		name      string
+		titleCol  int
+		titleRune string
+		draw      func(bool) int
+	}{
+		{"task board", 3, "B", func(focused bool) int {
+			panel.Focused = focused
+			panel.Draw(sim)
+			return 0
+		}},
+		{"coordinator board", 3, "P", func(focused bool) int {
+			p.showBoard = true
+			p.focus.SetRegion(FocusCoord)
+			if focused {
+				p.focus.SetRegion(FocusAgent)
+			}
+			p.drawDetailsRegion(sim, 0, width, height)
+			return p.board.rect.Y
+		}},
+		{"plan", 2, "P", func(focused bool) int {
+			p.showBoard = false
+			p.focus.SetRegion(FocusCoord)
+			if focused {
+				p.focus.SetRegion(FocusAgent)
+			}
+			p.drawDetailsRegion(sim, 0, width, height)
+			_, y, _, _ := p.plan.GetRect()
+			return y
+		}},
+	} {
+		t.Run(pane.name, func(t *testing.T) {
+			for _, state := range []struct {
+				name    string
+				focused bool
+				style   tcell.Style
+			}{
+				{"unfocused", false, theme.StyleBorder},
+				{"focused", true, theme.StyleFocusedBorder},
+				{"blurred again", false, theme.StyleBorder},
+			} {
+				t.Run(state.name, func(t *testing.T) {
+					y := pane.draw(state.focused)
+					corner, border, _ := sim.Get(0, y)
+					title, titleStyle, _ := sim.Get(pane.titleCol, y)
+					testutil.Equal(t, corner, "╭")
+					testutil.Equal(t, border, state.style)
+					testutil.Equal(t, title, pane.titleRune)
+					testutil.Equal(t, titleStyle, state.style.Bold(true))
+				})
+			}
+		})
+	}
+}
+
 func TestBoardCountPills(t *testing.T) {
 	const width, height = 90, 10
 	deferred := time.Now()

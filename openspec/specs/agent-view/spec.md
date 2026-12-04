@@ -453,7 +453,7 @@ A positive current-task board attention count SHALL remain visible in the status
 
 ### Requirement: Shared terminal board presentation
 
-The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
+The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Their outer border and title SHALL use the shared focused pane style while the board has keyboard focus and the shared unfocused pane style otherwise. The title count pill SHALL retain its blue styling in either state. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
 
 #### Scenario: Browse an open decision
 
@@ -475,6 +475,12 @@ The task rail and coordinator page SHALL render rounded board panels and cards w
 
 - **WHEN** the selected border is hidden or the terminal loses focus
 - **THEN** the animation pauses until the border is visible and the terminal has focus again
+
+#### Scenario: Move keyboard focus between panes
+
+- **WHEN** keyboard focus enters or leaves a board in the Tasks or Hera tab
+- **THEN** its outer border and title use the shared pane style for the new focus state
+- **AND** a visible title count pill retains its blue styling
 
 ### Requirement: Tasks board enable preference
 
