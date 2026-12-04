@@ -6,7 +6,7 @@
 
 ## 2. Resolve and test the launch contract
 
-- [ ] 2.1 Verify supported CLI precedence/plugin suppression with isolated fixture homes, select and record an approved exact MCP/Playwright/browser pin, and return material design changes for review.
+- [x] 2.1 Verify supported CLI precedence/plugin suppression with isolated fixture homes, select and record an approved exact MCP/Playwright/browser pin, and return material design changes for review.
 
   Execution note (2026-11-21): installed CLI source/help confirms selective suppression in Claude 2.1.330 and Codex 0.169.0; fixture verification remains pending. Playwright MCP is absent from the approved-server registry, so installing/materializing the managed runtime is blocked pending verifiable approval through #ai-help-desk. Aaron was asked for existing approval evidence. No runtime was installed and no browser experiments were run.
 
@@ -16,34 +16,34 @@
 
   Recovery (2026-12-03, 23:35 restart): all worktrees and staged changes survived. The live daemon and supervisor both identify as `c52e6986` (spawn 70, stream 31), and read-only doctor reports the signing key is available again. The signing blocker is resolved subject to the next normal commit. Interrupted review fixes resume from saved files; the full delivering feature is still unvalidated and unarchived.
 
-- [ ] 2.2 Write failing policy tests for headless shell selection, explicit headed bundle, missing/mismatched revision, hostile inherited options, and nested sandbox preservation; assert default execution never targets installed Google Chrome.
-- [ ] 2.3 Write failing Claude/Codex launch matrix tests for account/user/project/plugin precedence, duplicates, unrelated tools, attachment exceptions, disabled/malformed sources, fresh/resume/recycle, and supervisor/in-process paths.
-- [ ] 2.4 Implement shared policy/config validation and task-scoped Family delivery; add pinned adapter installation/materialization and actionable conflict/missing-runtime errors.
+- [x] 2.2 Write failing policy tests for headless shell selection, explicit headed bundle, missing/mismatched revision, hostile inherited options, and nested sandbox preservation; assert default execution never targets installed Google Chrome.
+- [x] 2.3 Write failing Claude/Codex launch matrix tests for account/user/project/plugin precedence, duplicates, unrelated tools, attachment exceptions, disabled/malformed sources, fresh/resume/recycle, and supervisor/in-process paths.
+- [x] 2.4 Implement shared policy/config validation and task-scoped Family delivery; add pinned adapter installation/materialization and actionable conflict/missing-runtime errors.
 
 ## 3. Browser-job lifecycle
 
-- [ ] 3.1 Write fake-browser/transport and clock tests for sequential job closure, failure/cancellation, multiple in-flight calls, idle expiry racing resume, headed expiry in review, and attached-browser exclusion.
-- [ ] 3.2 Implement managed MCP adapter, explicit job start/finish, direct script runner with finally cleanup, finite idle/renewal policy, bounded cancellation and lazy reopen.
-- [ ] 3.3 Add shared Claude/Codex routing guidance for browser completion, explicit headed use, direct automation, and personal/attached-browser protection.
+- [x] 3.1 Write fake-browser/transport and clock tests for sequential job closure, failure/cancellation, multiple in-flight calls, idle expiry racing resume, headed expiry in review, and attached-browser exclusion.
+- [x] 3.2 Implement managed MCP adapter, explicit job start/finish, direct script runner with finally cleanup, finite idle/renewal policy, bounded cancellation and lazy reopen.
+- [x] 3.3 Add shared Claude/Codex routing guidance for browser completion, explicit headed use, direct automation, and personal/attached-browser protection.
 
 ## 4. Process lifecycle and scanner
 
-- [ ] 4.1 Write failing tests for natural exit, full stop, replacement restart, removal, daemon bounce, rerender preservation, old-generation escalation, PID reuse and concurrent new ownership.
-- [ ] 4.2 Connect graceful close and identity-checked fallback to the supervisor/local owner lifecycle and worktree deletion ordering.
+- [x] 4.1 Write failing tests for natural exit, full stop, replacement restart, removal, daemon bounce, rerender preservation, old-generation escalation, PID reuse and concurrent new ownership.
+- [x] 4.2 Connect graceful close and identity-checked fallback to the supervisor/local owner lifecycle and worktree deletion ordering.
 - [x] 4.3 Write failing scanner/reaper/doctor tests where one PID vanishes or becomes unreadable while another eligible orphan progresses; cover whole-scan failures and partial diagnostics.
-- [ ] 4.4 Implement candidate-local errors and exact selected macOS/Linux executable/helper recognition, preserving personal Chrome and Claude-in-Chrome.
+- [x] 4.4 Implement candidate-local errors and exact selected macOS/Linux executable/helper recognition, preserving personal Chrome and Claude-in-Chrome.
 
   Execution note (2026-11-21): candidate-local errors, partial Capture/doctor results, and independent captured-process grace are implemented. Bundle selection and exact recognition remain pending. Full browserproc/doctor race suites and daemon browser-reaper race tests pass; coverage is 92.0% and 98.8% for browserproc and doctor. A PID-only mutation fails all five same-PID identity-change regression cases. Separate spec and quality/test-adversary reviews are clean for this slice. The overall change is incomplete and must not be archived yet.
 
 ## 5. Telemetry and documentation
 
-- [ ] 5.1 Test and implement allowlisted launch/lifecycle/skip telemetry, including launch failure attribution and secret/URL/content redaction.
-- [ ] 5.2 Update Reference docs, backend matrix and non-obvious gotchas; evaluate all three frontend stop/restart/remove paths and document browser-policy-settings-parity.
-- [ ] 5.3 Prepare PR follow-up list for ai-ron, Sketch, MerchantUI, sherlock and official Playwright plugin; do not modify those sources.
+- [x] 5.1 Test and implement allowlisted launch/lifecycle/skip telemetry, including launch failure attribution and secret/URL/content redaction.
+- [x] 5.2 Update Reference docs, backend matrix and non-obvious gotchas; evaluate all three frontend stop/restart/remove paths and document browser-policy-settings-parity.
+- [x] 5.3 Prepare PR follow-up list for ai-ron, Sketch, MerchantUI, sherlock and official Playwright plugin; do not modify those sources.
 
 ## 6. Verification and delivery
 
-- [ ] 6.1 After approval, run isolated disposable smoke jobs: default executable, sequential jobs, idle headed expiry, active/resumed operations, attached exclusion and every cleanup trigger; never use personal profiles.
+- [x] 6.1 After approval, run isolated disposable smoke jobs: default executable, sequential jobs, idle headed expiry, active/resumed operations, attached exclusion and every cleanup trigger; never use personal profiles.
 - [ ] 6.2 Run focused/race/coverage checks, hera-review plus test-adversary, fix findings, and pass full make pre-pr.
 
   Validation note (2026-11-21): scanner spec and quality/test-adversary reviews passed. Supervisor stream surface was bumped 20 → 21 with red/green digest and compatibility tests; spawn surface is unchanged. Build, vet, goimports, lint and vulnerability gates passed. The unrestricted full race/coverage run timed out across broad packages (including Hera, MCP and TUI); a final corrected retry with `GOFLAGS=-p=3` was stopped when host load averages were 288.74 / 297.07 / 287.09. The complete gate remains unpassed, coverage floor and workspace tests remain unverified by this run, and implementation commits are intentionally not pushed or presented as a ready PR. Retry on a quieter host with the same checks. Log: `/tmp/argus-headless-browser-pre-pr.log`.
@@ -52,3 +52,13 @@
 
 - [ ] 6.3 Validate OpenSpec, archive deltas into base specs on this branch before merge, commit, push through iris, and obtain green PR CI.
 - [ ] 6.4 Obtain production deployment confirmation; verify adapter install, effective configuration, both running daemon/supervisor versions and fresh Claude/Codex launches; report any unrestarted/unmanaged old sessions explicitly.
+
+## Current implementation evidence (2026-12-04)
+
+- Runtime, backend delivery, process cleanup, telemetry and documentation are integrated on this branch. Installation uses the approved Microsoft MCP 0.0.86 / Playwright 1.66.0-alpha-2026-11-18 / Chromium revision 1255 tuple. SDK 1.32.2 and the test dependency update remove the audit findings; the runtime dependency audit reports zero vulnerabilities.
+- Isolated CLI fixtures and exact installed-source checks cover Claude 2.1.334 and Codex 0.173.0. Claude's inventory command does not load session plugins; plugin suppression evidence combines exact namespace/policy source checks with configuration and fake-server fixtures, not a live model session.
+- Independent review and test-adversary findings were fixed and re-reviewed. An actual SDK-linked regression proves timeout cleanup; a deliberate daemon-cleanup mutation makes the browser-survival test fail. The final native-wrapper review also verified Darwin ABI layouts for arm64 and x86_64 against local SDK headers.
+- The intermittent browser identity failure was reproduced without a browser: gopsutil's stack-backed native buffer returned empty executable paths for the still-running test process. Commit `996a6c26` replaces those Darwin reads with typed pointers and pinned buffers, without retries or broader ownership rules. A deterministic regression fails before the fix and passes afterward.
+- With the rebuilt integrated helper, the runtime suite passes 54/54, including six disposable live-browser scenarios and ten sequential jobs. Real Session lifecycle tests cover full stop, natural exit, replacement protection and worktree cleanup; a real browser survives isolated daemon cleanup/reconciliation with the same process identity and page state. Attached-browser protection is checked with isolated configuration/identity fixtures; personal browsers were never used as test targets.
+- Full repository validation remains pending. Superseded runs exposed inherited Git signing overrides in test fixtures; the shared test environment is being corrected and reviewed before the final gate. No unsigned commit fallback or production deployment has occurred.
+- The most recent read-only deployment baseline was daemon and supervisor `c52e6986`, spawn 70 / stream 31. The delivering branch uses spawn 71 / stream 32. This is evidence that rollout is still required, not a claim that this feature is active in existing sessions.
