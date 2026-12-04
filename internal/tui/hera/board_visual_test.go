@@ -5,15 +5,176 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/argus/internal/tui/gitpanel"
+	"github.com/argus-foundry/argus/internal/tui/theme"
 	"github.com/gdamore/tcell/v2"
 )
+
+func boardSnapshotRow(screen tcell.SimulationScreen, y, width int) string {
+	var row strings.Builder
+	for x := range width {
+		cell, _, _ := screen.Get(x, y)
+		row.WriteString(cell)
+	}
+	return row.String()
+}
+
+func TestBoardCountPills(t *testing.T) {
+	const width, height = 90, 10
+	deferred := time.Now()
+	items := []*db.HeraBoardItem{
+		{ID: 1, Kind: "decision", Read: true},
+		{ID: 2, Kind: "decision"},
+		{ID: 3, Kind: "fyi", Read: true},
+		{ID: 4, Kind: "fyi", DeferredAt: &deferred},
+		{ID: 5, Kind: "action"},
+		{ID: 6, Kind: "action", TriggerPending: true},
+		{ID: 7, Kind: "todo"},
+		{ID: 8, Kind: db.HeraBoardKindTask},
+		{ID: 9, Kind: "decision", Resolved: true},
+	}
+	for _, icons := range []bool{true, false} {
+		t.Run(fmt.Sprintf("icons=%t", icons), func(t *testing.T) {
+			sim := tcell.NewSimulationScreen("UTF-8")
+			testutil.NoError(t, sim.Init())
+			t.Cleanup(sim.Fini)
+			sim.SetSize(width, height)
+			panel := NewTaskBoard()
+			panel.Icons = icons
+			panel.SetRect(0, 0, width, height)
+			panel.SetItems(items)
+			p := NewHeraPage(memDB(t))
+			p.BoardIcons, p.showBoard = icons, true
+			p.board.allItems = items
+			p.board.filter(0)
+			for _, surface := range []struct {
+				name string
+				draw func(tcell.Screen)
+			}{
+				{"coordinator", func(s tcell.Screen) { p.drawBoardRegion(s, 0, 0, width, height, true) }},
+				{"task", panel.Draw},
+			} {
+				t.Run(surface.name, func(t *testing.T) {
+					surface.draw(sim)
+					sim.Show()
+					title := []rune(boardSnapshotRow(sim, 0, width))
+					countColumn := slices.Index(title, '4')
+					if countColumn < 0 {
+						t.Fatalf("open-attention pill missing from %q", string(title))
+					}
+					_, countStyle, _ := sim.Get(countColumn, 0)
+					_, countBG, _ := countStyle.Decompose()
+					testutil.Equal(t, countBG, theme.ColorInReview)
+
+					tabs := []rune(boardSnapshotRow(sim, 1, width))
+					labelEnd := 2 + 4 + len("Decisions")
+					testutil.Equal(t, tabs[labelEnd], ' ')
+					_, gapStyle, _ := sim.Get(labelEnd, 1)
+					_, gapBG, _ := gapStyle.Decompose()
+					testutil.Equal(t, gapBG, theme.ColorBoardBG)
+					testutil.Equal(t, tabs[labelEnd+2], '2')
+					for _, col := range []int{labelEnd + 1, labelEnd + 2, labelEnd + 3} {
+						_, style, _ := sim.Get(col, 1)
+						fg, bg, _ := style.Decompose()
+						if icons && col != labelEnd+2 {
+							testutil.Equal(t, fg, countBG)
+						} else {
+							testutil.Equal(t, bg, countBG)
+						}
+					}
+				})
+			}
+			panel.SetItems(nil)
+			panel.Draw(sim)
+			sim.Show()
+			testutil.False(t, strings.ContainsAny(boardSnapshotRow(sim, 0, width), "0123456789"))
+		})
+	}
+}
+
+func TestBoardResolvedHistoryToggle(t *testing.T) {
+	const width, height = 30, 12
+	for _, kind := range boardTabKinds[:boardTasksTab] {
+		t.Run(kind, func(t *testing.T) {
+			sim := tcell.NewSimulationScreen("UTF-8")
+			testutil.NoError(t, sim.Init())
+			t.Cleanup(sim.Fini)
+			sim.SetSize(width, height)
+			open := &db.HeraBoardItem{ID: 1, Kind: kind, Subject: "Open"}
+			resolved := &db.HeraBoardItem{ID: 2, Kind: kind, Subject: "Old row", Resolved: true}
+			panel := NewTaskBoard()
+			panel.Focused = true
+			panel.SetRect(0, 0, width, height)
+			panel.SetItems([]*db.HeraBoardItem{open, resolved})
+			p := NewHeraPage(memDB(t))
+			p.updateBoard(tabOrch(1, []*db.HeraBoardItem{open, resolved}))
+			for _, surface := range []struct {
+				name   string
+				view   *boardView
+				draw   func(tcell.Screen)
+				toggle func()
+			}{
+				{"coordinator", p.board, func(s tcell.Screen) { p.drawBoardRegion(s, 0, 0, width, height, true) }, func() { p.handleBoardKey(key('F'), nil) }},
+				{"task", panel.view, panel.Draw, func() { panel.HandleKey(key('F')) }},
+			} {
+				t.Run(surface.name, func(t *testing.T) {
+					check := func(hint string, visible bool) {
+						t.Helper()
+						surface.draw(sim)
+						sim.Show()
+						testutil.Contains(t, boardSnapshotRow(sim, height-2, width), hint)
+						var board strings.Builder
+						for y := 2; y < height-2; y++ {
+							board.WriteString(boardSnapshotRow(sim, y, width))
+						}
+						testutil.Equal(t, strings.Contains(board.String(), resolved.Subject), visible)
+						testutil.Equal(t, surface.view.selected(), open)
+						testutil.Equal(t, surface.view.counts()[surface.view.tab], 1)
+					}
+					check("F show finished", false)
+					surface.toggle()
+					check("F hide finished", true)
+					surface.toggle()
+					check("F show finished", false)
+				})
+			}
+		})
+	}
+}
+
+func TestNarrowPlanAndBoardHaveDistinctTitles(t *testing.T) {
+	const width, height = 30, 15
+	sim := tcell.NewSimulationScreen("UTF-8")
+	testutil.NoError(t, sim.Init())
+	t.Cleanup(sim.Fini)
+	sim.SetSize(width, height)
+	p := NewHeraPage(memDB(t))
+	p.board.allItems = []*db.HeraBoardItem{{ID: 1, Kind: "decision", Subject: "Choose"}}
+	p.board.filter(0)
+	p.drawDetailsRegion(sim, 0, width, height)
+	sim.Show()
+	_, planY, _, _ := p.plan.GetRect()
+	testutil.False(t, strings.Contains(boardSnapshotRow(sim, planY, width), "Board"))
+	var plan strings.Builder
+	for y := planY + 1; y < height; y++ {
+		plan.WriteString(boardSnapshotRow(sim, y, width))
+	}
+	testutil.Contains(t, plan.String(), "No plan authored")
+	testutil.False(t, strings.Contains(plan.String(), "Author on"))
+	p.showBoard = true
+	p.drawDetailsRegion(sim, 0, width, height)
+	sim.Show()
+	testutil.Contains(t, boardSnapshotRow(sim, planY, width), "Plan · Board")
+	testutil.Contains(t, boardSnapshotRow(sim, planY+2, width), "Choose")
+}
 
 func visualBoardItems() []*db.HeraBoardItem {
 	return []*db.HeraBoardItem{
@@ -61,7 +222,6 @@ func TestBoardVisualSnapshots(t *testing.T) {
 				} else {
 					panel := NewTaskBoard()
 					panel.Icons = icons
-					panel.ContextPercent = 17
 					panel.view.tab = 0
 					panel.SetItems(visualBoardItems())
 					panel.view.expandedID = 4
@@ -98,6 +258,7 @@ func TestBoardVisualSnapshots(t *testing.T) {
 					snapshot.WriteByte('\n')
 				}
 				fmt.Fprintf(&snapshot, "\nCell styles SHA-256 %x\n", sha256.Sum256([]byte(styles.String())))
+				testutil.False(t, strings.Contains(snapshot.String(), "Context "))
 				path := filepath.Join("testdata", "board-"+name+".golden")
 				if os.Getenv("UPDATE_BOARD_GOLDENS") == "1" {
 					testutil.NoError(t, os.WriteFile(path, []byte(snapshot.String()), 0o644))

@@ -215,6 +215,7 @@ type HeraPage struct {
 	boardAuto          bool
 	boardHeight        int
 	OnBoardDecide      func(roleID, focusItemID int64)
+	OnBoardAnswer      func(*db.HeraBoardItem, db.HeraBoardOption)
 	OnBoardRead        func(roleID, itemID int64, updatedAt time.Time)
 	OnBoardDismiss     func(roleID, itemID int64)
 	OnBoardDefer       func(item *db.HeraBoardItem, deferred bool)
@@ -1308,7 +1309,7 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 			p.drawBoardRegion(screen, p.agentX, y+rosterH, w, planH, p.focus.State() == FocusAgent)
 			return
 		}
-		p.plan.SetTitle(p.boardTitle())
+		p.plan.SetTitle(" Plan ")
 		p.plan.SetRect(p.agentX, y+rosterH, w, planH)
 		p.plan.SetFocused(p.focus.State() == FocusAgent)
 		p.plan.Draw(screen)
@@ -1324,13 +1325,9 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 func (p *HeraPage) drawBoardRegion(screen tcell.Screen, x, y, w, h int, focused bool) {
 	p.boardHeight = h
 	p.board.icons = p.BoardIcons
-	p.board.contextPct = 0
-	if o := p.rail.model.OrchByID(p.boardOrchID); o != nil {
-		if role := o.CoordRole(); role != nil {
-			p.board.contextPct = role.ContextPercent
-		}
-	}
-	p.board.draw(screen, x, y, w, h, p.boardTitle(), focused, p.keys())
+	keys := p.keys()
+	p.board.pickHint = p.board.decisionPickHint(keys, focused && !p.IsRemote() && p.OnBoardAnswer != nil)
+	p.board.draw(screen, x, y, w, h, " Plan · Board ", focused, keys)
 }
 
 func (p *HeraPage) BoardCanAnimate() bool { return len(p.board.edges) > 0 }

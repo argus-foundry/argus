@@ -27,20 +27,27 @@ func boardRecommendationBG(screen tcell.Screen) tcell.Color {
 	return theme.ColorBoardRecRow
 }
 
-func drawBoardContext(screen tcell.Screen, x, y, width, percent int) {
-	percent = min(100, percent)
-	segments := min(16, width-13)
-	filled := (percent*segments + 99) / 100
-	style := boardStyle.Foreground(theme.ColorBoardMuted)
-	widget.DrawText(screen, x, y, 8, "Context ", style)
-	for i := range segments {
-		r, color := '▱', theme.ColorBoardFaint
-		if i < filled {
-			r, color = '▰', widget.Aurora(float64(i)/float64(max(1, filled-1)))
+func (b *boardView) countPill() widget.Pill {
+	return widget.Pill{Icons: b.icons, Under: theme.ColorBoardBG, Ink: theme.ColorBoardBadgeInk, Fill: theme.ColorInReview}
+}
+
+func (b *boardView) drawTitle(screen tcell.Screen, x, y, width int, title string, style tcell.Style) {
+	widget.DrawText(screen, x, y, width, title, style)
+	col := runewidth.StringWidth(title)
+	if count := b.openAttentionCount(); count > 0 {
+		label := strconv.Itoa(count)
+		badge := b.countPill()
+		if col+badge.Width(label) <= width {
+			badge.Draw(screen, x+col, y, label)
+			col += badge.Width(label)
 		}
-		screen.SetContent(x+8+i, y, r, nil, style.Foreground(color))
 	}
-	widget.DrawText(screen, x+9+segments, y, 4, fmt.Sprintf("%d%%", percent), style)
+	if count := b.deferredCount(); count > 0 {
+		label := fmt.Sprintf(" · %d deferred ", count)
+		if col+runewidth.StringWidth(label) <= width {
+			widget.DrawText(screen, x+col, y, width-col, label, style)
+		}
+	}
 }
 
 func (b *boardView) cardLines(item *db.HeraBoardItem, width int) []boardLine {
@@ -165,8 +172,12 @@ func (b *boardView) resolvedLine(item *db.HeraBoardItem, width int) boardLine {
 	label := fmt.Sprintf("#%d %s", item.ID, boardText(item.Subject))
 	line := boardLine{text: label, ink: theme.ColorBoardMuted, strike: true}
 	check := widget.Pill{Icons: b.icons, Under: theme.ColorBoardBG, Ink: theme.ColorBoardBadgeInk, Ramp: widget.Aurora}
-	line.chips = []boardLineChip{{0, "✓", check}}
 	prefix := strings.Repeat(" ", check.Width("✓")+1)
+	if width <= len(prefix) {
+		line.text = runewidth.Truncate(label, width, "…")
+		return line
+	}
+	line.chips = []boardLineChip{{0, "✓", check}}
 	var outcome string
 	if item.Structured != nil {
 		for _, option := range item.Structured.Options {
@@ -180,8 +191,10 @@ func (b *boardView) resolvedLine(item *db.HeraBoardItem, width int) boardLine {
 		chip := widget.Pill{Icons: b.icons, Padded: true, Under: theme.ColorBoardBG, Ink: theme.ColorBoardOutcomeInk, Fill: theme.ColorBoardOutcome}
 		outcome = runewidth.Truncate(outcome, max(1, width/2-4), "…")
 		col := width - chip.Width(outcome)
-		line.chips = append(line.chips, boardLineChip{col, outcome, chip})
-		width = col - 1
+		if col > len(prefix)+1 {
+			line.chips = append(line.chips, boardLineChip{col, outcome, chip})
+			width = col - 1
+		}
 	}
 	line.text = prefix + runewidth.Truncate(label, max(0, width-len(prefix)), "…")
 	return line

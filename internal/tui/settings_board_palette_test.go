@@ -23,11 +23,12 @@ func TestSettingsBoardPaletteContext(t *testing.T) {
 	panel := app.taskBoard.panel
 	panel.Focused = true
 	panel.OnDecide = func() {}
-	const narrow = "D deferred · o decide · ←/→ tabs · ↑/↓ move"
-	const normal = narrow + " · ⏎ expand"
+	const narrow = "F show finished · D deferred · o decide"
+	const normal = narrow + " · ←/→ tabs · ↑/↓ move · ⏎ expand"
 	drawFooter := func(width int, want string) {
 		t.Helper()
 		sim := drawSim(t)
+		sim.SetSize(width, 10)
 		panel.SetRect(0, 0, width, 10)
 		panel.Draw(sim)
 		sim.Show()
@@ -40,7 +41,7 @@ func TestSettingsBoardPaletteContext(t *testing.T) {
 	}
 
 	testutil.False(t, d.Config().UI.BoardPaletteContext)
-	drawFooter(80, normal)
+	drawFooter(100, normal)
 	drawFooter(46, narrow)
 
 	for _, tc := range []struct {
@@ -59,8 +60,8 @@ func TestSettingsBoardPaletteContext(t *testing.T) {
 			testutil.NoError(t, err)
 			testutil.True(t, found)
 			testutil.Equal(t, saved, tc.want)
-			drawFooter(80, tc.wide)
-			drawFooter(60, normal)
+			drawFooter(100, tc.wide)
+			drawFooter(80, normal)
 			drawFooter(46, narrow)
 
 			restarted := New(d, agent.NewRunner(nil), false)

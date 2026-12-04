@@ -165,5 +165,5 @@ func TestBoardTitleCountsAttentionOnly(t *testing.T) {
 	p := NewHeraPage(memDB(t))
 	p.boardAuto = true
 	p.board.items = kindItems() // all unread; todo + pending are quiet
-	testutil.Contains(t, p.boardTitle(), "Board (4)")
+	testutil.Equal(t, p.board.openAttentionCount(), 4)
 }

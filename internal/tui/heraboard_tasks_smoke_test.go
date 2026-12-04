@@ -158,7 +158,7 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	press(tcell.KeyRune, 'o')
 	readUI(t, app.tapp, func() { testutil.Equal(t, browserItem, finished.ID) })
 	press(tcell.KeyCtrlK, 0)
-	for _, r := range "finished tasks" {
+	for _, r := range "finished items" {
 		sim.InjectKey(tcell.KeyRune, r, 0)
 	}
 	press(tcell.KeyEnter, 0) // Toggle via the palette and its active binding.
@@ -180,9 +180,10 @@ func TestSmoke_BoardTasksHistoryAndAttention(t *testing.T) {
 	readUI(t, app.tapp, func() { app.heraPage.Refresh() })
 	press(tcell.KeyCtrlG, 0)
 	testutil.Contains(t, screen(), "Release announcement")
+	testutil.Contains(t, screen(), "V show finished")
 	testutil.False(t, strings.Contains(screen(), "Release checklist"))
 	readUI(t, app.tapp, func() {
-		testutil.True(t, app.heraBoardActionRegistry()[keymap.ActBoardShowFinished] == nil)
+		testutil.True(t, app.heraBoardActionRegistry()[keymap.ActBoardShowFinished] != nil)
 		testutil.Equal(t, read, 0)
 	})
 	press(tcell.KeyEnter, 0)

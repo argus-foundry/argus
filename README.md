@@ -242,6 +242,8 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
 | Command palette       | Toggle the task board or open it in Decide. Optional bindings are `agent.task_board` and `agent.task_decide`. |
 | `o` (focused task board) | Open the task's board or selected item in Decide. Rebind with `[keybindings.hera_board] decide`. |
+| `1`–`9` (focused task board) | Answer the selected open decision by option number. Rebind each option with `[keybindings.hera_board] pick_1` through `pick_9`. |
+| `F` (focused task board) | Show or hide finished items on the current board tab. Rebind with `[keybindings.hera_board] show_finished`. |
 | `Enter` (checklist)    | Show or hide completed checklist steps. Use the pane arrows or click the checklist to focus it. |
 | `ctrl+l`              | Open link picker (fuzzy search all session URLs)                          |
 | `ctrl+t`              | Browse the current task's registered artifacts (intercepted before PTY input) |
@@ -296,6 +298,7 @@ When a **worker** is selected the details region shows its live agent terminal. 
 | `p` | Toggle plan / board (rail or details focused) |
 | `←` / `→` | Previous / next board kind tab (clamped). Decisions, FYIs, Actions, Todos, Tasks. Counts include visible open items, including coordinator-deferred Tasks. The TUI remembers each coordinator's tab for the session. Rebind with `[keybindings.hera_board] tab_prev` / `tab_next` |
 | `o` | Open the common Decide rail page with this coordinator preselected, including empty and FYI-only boards. On macOS, reuse an existing Decide tab in Safari or a compatible Chromium-based default browser when available. Use the active card’s number keys to choose an option or toggle a response. Select body or option text for Copy, Delete suggestion or Comment. Review queued sends with Submit (continue) or Submit & close. Requires the local REST API. Rebind with `[keybindings.hera_board] decide`. |
+| `1`–`9` | Answer the selected open decision by option number while the local board is focused. Rebind each option with `[keybindings.hera_board] pick_1` through `pick_9`. |
 | `Cmd+→` | Follow the focus ladder into the right details / board pane |
 | `↑` / `↓` / `j` / `k` | Select previous / next item |
 | `Enter` | Expand / collapse. Expanding an item marks it read on Decisions, FYIs, Actions and Todos. |
@@ -305,7 +308,7 @@ When a **worker** is selected the details region shows its live agent terminal. 
 | `s` | **Start it** on an open todo in a focused task or coordinator board. Records Aaron's approval and notifies the owning agent. The todo shows as Started until the owner marks it done or dropped. Rebind with `[keybindings.hera_board] start`. |
 | `d` | Defer / restore a selected Decision, FYI, Action or Todo at the displayed revision. Deferred items stay unread when updated but do not ring attention. Rebind with `[keybindings.hera_board] defer` |
 | `D` | Show / hide deferred items (hidden by default); the board header shows the deferred count. Rebind with `[keybindings.hera_board] show_deferred` |
-| `F` | Show / hide Done and Dropped items in the read-only Tasks tab. Rebind with `[keybindings.hera_board] show_finished` |
+| `F` | Show or hide finished items on the current board tab. Rebind with `[keybindings.hera_board] show_finished`. |
 | `c` | Copy the selected action's exact command / human step to the clipboard; nothing is executed. Rebind with `[keybindings.hera_board] copy` |
 
 Blocking actions show `[action BLOCKING]` and sort first. Trigger-pending actions and Todos render dimmed and sort last. Tasks group by effective state and show the blocker and linked PR/CI signal. Expand a Task for its authored state when it differs, evidence freshness, and any resolution note. Tasks, Todos and trigger-pending actions stay out of the unread badge, board auto-landing and `ctrl+g`.

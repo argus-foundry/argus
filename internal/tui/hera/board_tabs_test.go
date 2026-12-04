@@ -168,7 +168,7 @@ func TestBoardTabsRefreshAndFilteredActions(t *testing.T) {
 	testutil.Equal(t, p.board.selected().ID, int64(3))
 	testutil.Equal(t, p.board.tab, 2)
 	p.changeBoardTab(0)
-	testutil.Contains(t, p.boardTitle(), "Board (2)") // other kinds still count attention
+	testutil.Equal(t, p.board.openAttentionCount(), 3) // read decisions and other kinds still count
 }
 
 func TestBoardTabsAttentionJumpRevealsUnreadFYI(t *testing.T) {

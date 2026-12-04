@@ -32,11 +32,11 @@ type boardView struct {
 	expandedID   int64
 	followCursor bool
 	icons        bool
-	contextPct   int
 	startKey     string // task view's configured Start it binding
 	finishedKey  string // task view's configured Show finished binding
 	deferredKey  string // task view's configured Show deferred binding
 	decideKey    string // task view's configured Decide binding
+	pickHint     string
 	rect         widget.InnerRect
 	edges        []boardEdge
 	phase        int
@@ -65,6 +65,10 @@ func (p *HeraPage) BoardActions() []keymap.Action {
 		if p.showBoard {
 			var actions []keymap.Action
 			for _, act := range keymap.ContextOrder(keymap.CtxHeraBoard) {
+				if index := keymap.BoardOptionIndex(act); index >= 0 &&
+					(p.IsRemote() || p.OnBoardAnswer == nil || index >= len(boardDecisionOptions(p.board.selected()))) {
+					continue
+				}
 				if p.board.actionAvailable(act) {
 					actions = append(actions, act)
 				}
@@ -77,13 +81,48 @@ func (p *HeraPage) BoardActions() []keymap.Action {
 	}
 }
 
+func boardDecisionOptions(item *db.HeraBoardItem) []db.HeraBoardOption {
+	if item == nil || item.Kind != "decision" || item.Resolved || item.ResidentApproval || item.Structured == nil {
+		return nil
+	}
+	return item.Structured.Options
+}
+
+func (b *boardView) decisionPickHint(keys *keymap.Keymap, enabled bool) string {
+	count := len(boardDecisionOptions(b.selected()))
+	if !enabled || count == 0 {
+		return ""
+	}
+	bindings := keys.BoardOptionBindings()
+	count = min(count, len(bindings))
+	labels := make([]string, 0, count)
+	isDefault := true
+	for index, binding := range bindings[:count] {
+		label := binding.String()
+		labels = append(labels, label)
+		isDefault = isDefault && label == string(rune('1'+index))
+	}
+	if isDefault {
+		return "1-9 pick"
+	}
+	return strings.Join(labels, "/") + " pick"
+}
+
+func (b *boardView) pickDecisionOption(index int, answer func(*db.HeraBoardItem, db.HeraBoardOption)) {
+	item := b.selected()
+	options := boardDecisionOptions(item)
+	if answer == nil || index >= len(options) {
+		uxlog.Log("[board] action skipped tab=%s option=%d", boardTabKinds[b.tab], index+1)
+		return
+	}
+	answer(item, options[index])
+}
+
 func (b *boardView) actionAvailable(act keymap.Action) bool {
 	tasks := b.isTasksTab()
 	switch act {
 	case keymap.ActBoardDismiss, keymap.ActBoardDefer, keymap.ActBoardShowDeferred, keymap.ActBoardCopy:
 		return !tasks
-	case keymap.ActBoardShowFinished:
-		return tasks
 	default:
 		return true
 	}
@@ -224,30 +263,10 @@ func boardText(s string) string {
 	}, s)
 }
 
-func (p *HeraPage) boardTitle() string {
-	if !p.boardAuto && !p.showBoard {
-		return " Plan "
-	}
-	unread := 0
-	for _, i := range p.board.sourceItems() {
-		if heramodel.BoardAttention(i) {
-			unread++
-		}
-	}
-	if n := p.board.deferredCount(); n > 0 {
-		return fmt.Sprintf(" Plan · Board (%d) · %d deferred ", unread, n)
-	}
-	return fmt.Sprintf(" Plan · Board (%d) ", unread)
-}
-
-func (p *HeraPage) ClosedBoardAttention() int {
-	if !p.detailsMode || p.board.rect.W > 0 {
-		return 0
-	}
+func (b *boardView) openAttentionCount() int {
 	n := 0
-	for _, item := range p.board.sourceItems() {
-		if !item.Resolved && item.DeferredAt == nil &&
-			(item.Kind == "decision" || item.Kind == "fyi" || (item.Kind == "action" && !item.TriggerPending)) {
+	for _, item := range b.sourceItems() {
+		if !item.Resolved && !item.QuietForAttention() {
 			n++
 		}
 	}
@@ -274,13 +293,7 @@ func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 		"⏎ expand",
 		label(keymap.ActBoardReply) + " reply",
 	}
-	if b.isTasksTab() {
-		verb := "show finished"
-		if b.showFinished {
-			verb = "hide finished"
-		}
-		hints = append(hints, label(keymap.ActBoardShowFinished)+" "+verb)
-	} else {
+	if !b.isTasksTab() {
 		hints = append(hints,
 			label(keymap.ActBoardDismiss)+" clear",
 			label(keymap.ActBoardCopy)+" copy",
@@ -289,6 +302,13 @@ func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 		)
 	}
 	return append(hints, label(keymap.ActBoardDecide)+" decide", label(keymap.ActBoardToggle)+" plan", "ctrl+q back")
+}
+
+func (b *boardView) finishedHint(binding string) string {
+	if b.showFinished {
+		return binding + " hide finished"
+	}
+	return binding + " show finished"
 }
 
 func drawBoardHints(screen tcell.Screen, x, y, width int, hints []string) {
@@ -505,7 +525,7 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	if focused {
 		titleStyle = titleStyle.Foreground(theme.ColorBoardWhite)
 	}
-	widget.DrawText(screen, x+2, y, w-3, title, titleStyle)
+	b.drawTitle(screen, x+2, y, w-3, title, titleStyle)
 	inner := widget.InnerRect{X: x + 1, Y: y + 1, W: w - 2, H: h - 2}
 	if inner.W <= 0 || inner.H <= 0 {
 		b.offset = 0
@@ -517,17 +537,15 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		hints = []string{b.decideKey + " decide", "←/→ tabs", "↑/↓ move", "⏎ expand"}
 	}
 	startKey := b.startKey
+	finishedKey := b.finishedKey
 	if keys != nil {
 		hints = b.hints(keys, focused)
 		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok {
 			startKey = binding.String()
 		}
-	} else if focused && b.finishedKey != "" && b.isTasksTab() {
-		verb := "show finished"
-		if b.showFinished {
-			verb = "hide finished"
+		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowFinished); ok {
+			finishedKey = binding.String()
 		}
-		hints = append([]string{b.finishedKey + " " + verb}, hints...)
 	} else if focused && b.deferredKey != "" && !b.isTasksTab() {
 		hints = append([]string{b.deferredKey + " deferred"}, hints...)
 	}
@@ -546,6 +564,14 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	if b.showPaletteContext {
 		hints = append(hints, "Palette: Decide")
 	}
+	if focused && finishedKey != "" {
+		if hint := b.finishedHint(finishedKey); uniseg.StringWidth(hint) <= inner.W {
+			hints = append([]string{hint}, hints...)
+		}
+	}
+	if focused && b.pickHint != "" && uniseg.StringWidth(b.pickHint) <= inner.W {
+		hints = append([]string{b.pickHint}, hints...)
+	}
 	drawBoardHints(screen, inner.X, inner.Y+inner.H-1, inner.W, hints)
 	inner.H--
 	if inner.H == 0 {
@@ -559,11 +585,6 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	b.drawTabs(screen, inner.X, inner.Y, inner.W)
 	inner.Y++
 	inner.H--
-	if b.contextPct > 0 && inner.W >= 24 && inner.H >= 5 {
-		drawBoardContext(screen, inner.X, inner.Y, inner.W, b.contextPct)
-		inner.Y++
-		inner.H--
-	}
 	if inner.H <= 0 {
 		b.offset = 0
 		return
@@ -618,12 +639,17 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		}
 		lines = append(lines, boardLine{card: cardBottom, active: selected})
 	}
-	if cards {
+	if b.showFinished && !b.isTasksTab() {
 		for _, item := range b.sourceItems() {
-			if item.Resolved && !b.isTasksTab() && boardTabKinds[b.tab] == item.Kind {
+			if !item.Resolved || boardTabKinds[b.tab] != item.Kind {
+				continue
+			}
+			if cards {
 				line := b.resolvedLine(item, inner.W-4)
 				line.card = cardBody
 				lines = append(lines, boardLine{}, boardLine{card: cardTop}, line, boardLine{card: cardBottom})
+			} else {
+				lines = append(lines, b.resolvedLine(item, inner.W))
 			}
 		}
 	}
@@ -724,6 +750,14 @@ func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMous
 
 func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Primitive)) {
 	act, _ := p.keys().Resolve(keymap.CtxHeraBoard, event)
+	if index := keymap.BoardOptionIndex(act); index >= 0 {
+		answer := p.OnBoardAnswer
+		if p.IsRemote() {
+			answer = nil
+		}
+		p.board.pickDecisionOption(index, answer)
+		return
+	}
 	if !p.board.actionAvailable(act) {
 		uxlog.Log("[board] action skipped orch=%d tab=%s action=%s", p.boardOrchID, boardTabKinds[p.board.tab], act)
 		return
