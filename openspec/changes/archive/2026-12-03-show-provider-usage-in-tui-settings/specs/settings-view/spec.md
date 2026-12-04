@@ -59,4 +59,3 @@ The view SHALL present a fixed set of built-in categories (System, Sandbox, Proj
 
 - **WHEN** the user presses `j` or `k`
 - **THEN** the cursor moves down or up respectively, in either the rail (when rail-focused) or the row list (when pane-focused)
-
