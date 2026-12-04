@@ -5,6 +5,16 @@
 
 - **A partial browser scan retains independently verified results; only whole-scan failures invalidate the entire tick.** Track grace by captured process identity rather than worktree so an unreadable root/helper loses its own evidence without resetting healthy candidates sharing that worktree; Capture and doctor must preserve verified findings alongside the partial-inspection diagnostic.
 
+- **Managed browser cleanup must snapshot the ending generation before requesting graceful closure.** Capture OS process creation identity and exact ownership-record bytes, then recheck both before every fallback signal; a replacement generation or reused PID must not inherit the old cleanup.
+
+- **Freeze the managed and recordless browser snapshot before the outgoing session closes `Done`, including agent-only/rerender stops.** Managed closure and explicit full-stop recordless closure need separate idempotence gates; later full stops reuse the snapshot instead of discovering browsers from a replacement session.
+
+- **Browser ownership records live under `~/.argus/cache/browser-jobs` because that path is already writable inside the agent sandbox.** Keep removal discovery aligned with runtime policy creation, and never prune a generation while its owner or fallback cleanup can still be active.
+
+- **Nested sandboxes can reject `ps` while supported direct OS process APIs still work.** The managed helper inspects only a verified direct child of its invoking adapter and emits allowlisted identity fields; an inspection failure must never count as proof that a browser exited.
+
+- **gopsutil's Darwin process-status API shells out to `ps` even though its other identity APIs use kernel calls.** Managed inspection uses direct `kern.proc.pid` status instead and reports only fixed failure-stage codes; a zombie status diagnostic alone does not broaden cleanup eligibility.
+
 - **Seed Claude folder trust before runner.Start using the resolved account and backend config-dir override.** Default Claude reads `~/.claude.json`, explicit `CLAUDE_CONFIG_DIR` reads `<dir>/.claude.json`, and `projects[path].hasTrustDialogAccepted` uses the NFC-normalized physical worktree path; account directories already have sandbox write grants, and failures log `[trust]` without blocking creation.
 - **Hold Claude's own `<config>.lock` directory across fresh read, merge and atomic rename.** Verified in Claude 2.1.317's proper-lockfile writer (10s stale / 5s heartbeat): Argus waits at most 500ms, refreshes its owned inode with current wall time every second and immediately before rename (never a queued ticker timestamp after host suspend), never steals a lock and never removes a successor's lock; stale trust-entry deletion remains an account-aware follow-up.
 - **Claude 2.1.326+ shows a trust dialog for every untrusted `--add-dir` directory, so the Claude trust hook also seeds `~/.argus/skills`.** A real PTY probe showed the "Adding a new directory" dialog disappears once `projects["<home>/.argus/skills"].hasTrustDialogAccepted` is persisted; the hook materializes the workspace via `ensureSessionSkillsFn` first because trust resolves the path with `EvalSymlinks`. Not covered: accounts an ordinary task moves to after creation.
