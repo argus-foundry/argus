@@ -1,0 +1,3 @@
+- [x] Remove "Invoke First" and skill invocation instructions from the canonical `argus-handoff` skill; preserve reference-only delivery in both modes.
+- [x] Check the embedded skill and walk through the OpenSpec scenarios for direct and KB handoffs without creating live tasks.
+- [x] Archive the change into the base spec before merge.
