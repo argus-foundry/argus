@@ -41,6 +41,32 @@ async function openBoard(page: Page, items = [decision, { ...decision, id: 12, s
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
 const activeTab = (page: Page) => page.locator('[role="tab"][aria-selected="true"]');
 
+test('blocking action pill has visible, high-contrast text', async ({ page }) => {
+  await openBoard(page, [{ ...action, blocking: true }]);
+  await tab(page, 'Actions, 1 open').click();
+
+  const pill = page.locator(`#decision-${action.id} .pill.blocking`);
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveText('Blocking');
+
+  const { foreground, background } = await pill.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { foreground: style.color, background: style.backgroundColor };
+  });
+  const luminances = [foreground, background].map(color => {
+    expect(color).toMatch(/^rgba?\(/);
+    const [red, green, blue, alpha = 1] = color.slice(color.indexOf('(') + 1, -1).split(',').map(Number);
+    expect(alpha, `${color} must be opaque`).toBe(1);
+    const [r, g, b] = [red, green, blue].map(channel => {
+      const srgb = channel / 255;
+      return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  });
+  const contrast = (Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05);
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+});
+
 for (const { item, tabName, buttons } of [
   { item: fyi, tabName: 'FYIs', buttons: ['Comment', 'Dismiss', 'Comment and dismiss'] },
   { item: action, tabName: 'Actions', buttons: ['Done'] },
