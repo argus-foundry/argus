@@ -519,13 +519,12 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		return
 	}
 	widget.FillArea(screen, x, y, w, h, ' ', boardStyle)
-	border := boardStyle.Foreground(theme.ColorBoardCyan)
-	widget.DrawBorder(screen, x, y, w, h, border)
-	titleStyle := border.Bold(true)
+	border := theme.StyleBorder
 	if focused {
-		titleStyle = titleStyle.Foreground(theme.ColorBoardWhite)
+		border = theme.StyleFocusedBorder
 	}
-	b.drawTitle(screen, x+2, y, w-3, title, titleStyle)
+	widget.DrawBorder(screen, x, y, w, h, border)
+	b.drawTitle(screen, x+2, y, w-3, title, border.Bold(true))
 	inner := widget.InnerRect{X: x + 1, Y: y + 1, W: w - 2, H: h - 2}
 	if inner.W <= 0 || inner.H <= 0 {
 		b.offset = 0
