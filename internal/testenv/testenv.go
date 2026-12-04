@@ -21,6 +21,7 @@ package testenv
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/claudeenv"
@@ -62,9 +63,16 @@ var otherAgent = []string{
 	"CLAUDE_CONFIG_DIR",
 	"OPENCODE_CONFIG_CONTENT",
 	"OPENAI_API_KEY",
+	// Session-level Git injection otherwise reaches the real signing service
+	// even after a fixture replaces HOME with its isolated temporary directory.
+	"GIT_CONFIG_COUNT",
+	"GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_GLOBAL",
+	"GIT_CONFIG_SYSTEM",
 }
 
-// Names returns the full denylist: every variable Main removes.
+// Names returns the fixed denylist. Indexed Git overrides are discovered from
+// the environment separately, including stale entries beyond CONFIG_COUNT.
 func Names() []string {
 	var out []string
 	out = append(out, argusOwned...)
@@ -80,7 +88,7 @@ func Names() []string {
 // Scrub unsets every denylisted variable and returns the names that were set.
 func Scrub() []string {
 	var removed []string
-	for _, name := range Names() {
+	for _, name := range namesToScrub() {
 		if _, ok := os.LookupEnv(name); !ok {
 			continue
 		}
@@ -90,6 +98,17 @@ func Scrub() []string {
 		}
 	}
 	return removed
+}
+
+func namesToScrub() []string {
+	names := Names()
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // Main scrubs the environment and runs the package's tests. Use as
@@ -105,7 +124,7 @@ func Main(m *testing.M) int {
 // scrub even when the surrounding shell is a contaminated worker env.
 func AssertScrubbed(t testing.TB) {
 	t.Helper()
-	for _, name := range Names() {
+	for _, name := range namesToScrub() {
 		if v, ok := os.LookupEnv(name); ok {
 			t.Errorf("%s leaked into the test process (len %d): TestMain must call testenv.Main/Scrub", name, len(v))
 		}
