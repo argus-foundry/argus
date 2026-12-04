@@ -42,14 +42,15 @@ var _ SupervisorClient = (*browserSupervisorConnection)(nil)
 func TestSupBrowserBounce(t *testing.T) {
 	cache := os.Getenv("BROWSER_LIFECYCLE_SMOKE_CACHE")
 	helper := os.Getenv("BROWSER_LIFECYCLE_SMOKE_HELPER")
-	runtimeDir := os.Getenv("BROWSER_LIFECYCLE_SMOKE_RUNTIME")
-	if cache == "" || helper == "" || runtimeDir == "" {
-		t.Skip("requires explicit disposable browser cache, helper and runtime")
+	if cache == "" || helper == "" {
+		t.Skip("requires explicit disposable browser cache and helper")
 	}
 	if testing.Short() {
 		t.Skip("real browser lifecycle smoke")
 	}
 	t.Setenv("HOME", t.TempDir())
+	runtimeDir, err := filepath.Abs("../browserruntime/assets")
+	testutil.NoError(t, err)
 	for _, path := range []string{cache, helper, runtimeDir} {
 		testutil.True(t, filepath.IsAbs(path))
 	}
