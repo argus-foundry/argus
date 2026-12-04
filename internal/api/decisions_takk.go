@@ -23,8 +23,13 @@ import (
 
 const takkDecideSyncTimeout = 4 * time.Second
 
+type decideVersionObserver interface {
+	Version(context.Context) (int64, error)
+	Close() error
+}
+
 type takkDecideNavigation struct {
-	observer *db.DataVersionObserver
+	observer decideVersionObserver
 	version  atomic.Int64
 	refresh  singleflight.Group
 	gate     chan struct{}
@@ -67,9 +72,12 @@ func (s *Server) SetTakkDecide(endpoint string) error {
 	if s.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), takkDecideSyncTimeout)
 		defer cancel()
-		navigation.observer, err = s.db.ObserveDataVersion(ctx)
+		observer, err := s.db.ObserveDataVersion(ctx)
 		if err != nil {
 			return err
+		}
+		if observer != nil {
+			navigation.observer = observer
 		}
 	}
 	s.takkNavigation = navigation

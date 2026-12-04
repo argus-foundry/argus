@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
@@ -154,6 +156,83 @@ func TestTakkDecideNavigationCoalescesChangingVersions(t *testing.T) {
 	testutil.NoError(t, <-last)
 	testutil.Equal(t, store.snapshots.Load(), int64(2))
 	testutil.Equal(t, store.refreshes.Load(), int64(2))
+}
+
+type fixedDecideVersion struct{ atomic.Int64 }
+
+func (v *fixedDecideVersion) Version(context.Context) (int64, error) { return v.Load(), nil }
+func (*fixedDecideVersion) Close() error                             { return nil }
+
+func TestTakkDecideWaiterReceivesReplacementRefresh(t *testing.T) {
+	s, database := testServer(t)
+	testutil.NoError(t, s.SetTakkDecide("http://127.0.0.1:1"))
+	orch, err := database.CreateHeraOrchestrator("Team", "")
+	testutil.NoError(t, err)
+	role, err := database.CreateHeraRole(db.CreateHeraRoleInput{
+		OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator,
+	})
+	testutil.NoError(t, err)
+	versions := &fixedDecideVersion{}
+	versions.Store(1)
+	s.takkNavigation.observer = versions
+	synctest.Test(t, func(t *testing.T) {
+		started, release := make(chan struct{}), make(chan struct{})
+		var first sync.Once
+		store := &observedDecideNavigation{
+			Store: board.SQLite(database),
+			before: func(context.Context) error {
+				first.Do(func() {
+					close(started)
+					<-release
+				})
+				return nil
+			},
+		}
+		s.SetBoardStore(store)
+		older := make(chan error, 1)
+		go func() { older <- s.refreshTakkDecideNavigation(t.Context()) }()
+		<-started
+		testutil.NoError(t, database.ArchiveHeraRole(role.ID))
+		versions.Store(2)
+		newer := make(chan error, 1)
+		go func() { newer <- s.refreshTakkDecideNavigation(t.Context()) }()
+		synctest.Wait()
+		close(release)
+		testutil.NoError(t, <-older)
+		testutil.NoError(t, <-newer)
+		testutil.Equal(t, s.takkNavigation.version.Load(), int64(2))
+		testutil.Equal(t, store.snapshots.Load(), int64(2))
+	})
+}
+
+type deadlineDecideMinter struct {
+	board.Store
+	budget time.Duration
+}
+
+func (s *deadlineDecideMinter) MintDecideTicket(ctx context.Context, _ []heramodel.BoardCoordinator, _, _ int64) (string, int64, error) {
+	deadline, ok := ctx.Deadline()
+	if ok {
+		s.budget = time.Until(deadline)
+	}
+	return "test-ticket", 0, nil
+}
+
+func TestTakkDecisionLinkUsesProvisioningDeadline(t *testing.T) {
+	s, database := testServer(t)
+	store := &deadlineDecideMinter{Store: board.SQLite(database)}
+	s.SetBoardStore(store)
+	testutil.NoError(t, s.SetTakkDecide("http://127.0.0.1:1"))
+	orch, err := database.CreateHeraOrchestrator("Provisioning", "")
+	testutil.NoError(t, err)
+	_, err = database.CreateHeraRole(db.CreateHeraRoleInput{
+		OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator,
+	})
+	testutil.NoError(t, err)
+	w := httptest.NewRecorder()
+	s.httpHandler().ServeHTTP(w, authedReq("POST", "/api/hera/board/decision-link", "{}"))
+	testutil.Equal(t, w.Code, http.StatusOK)
+	testutil.True(t, store.budget > takkDecideSyncTimeout && store.budget <= board.DecideMintTimeout)
 }
 
 func TestTakkDecideNavigationFailsClosed(t *testing.T) {

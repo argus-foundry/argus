@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -14,8 +15,9 @@ type DataVersionObserver struct {
 	db   *sql.DB
 	gate chan struct{}
 	conn *sql.Conn
+	done chan struct{}
+	stop sync.Once
 
-	closed       bool
 	reconnecting bool
 	lastRaw      int64
 	version      int64
@@ -34,18 +36,22 @@ func (d *DB) ObserveDataVersion(ctx context.Context) (*DataVersionObserver, erro
 	if err != nil {
 		return nil, err
 	}
-	return &DataVersionObserver{db: d.conn, conn: conn, gate: make(chan struct{}, 1)}, nil
+	return &DataVersionObserver{db: d.conn, conn: conn, gate: make(chan struct{}, 1), done: make(chan struct{})}, nil
 }
 
 func (o *DataVersionObserver) Version(ctx context.Context) (int64, error) {
 	select {
 	case o.gate <- struct{}{}:
 		defer func() { <-o.gate }()
+	case <-o.done:
+		return 0, sql.ErrConnDone
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
-	if o.closed {
+	select {
+	case <-o.done:
 		return 0, sql.ErrConnDone
+	default:
 	}
 	if o.conn == nil {
 		timer := time.NewTimer(time.Until(o.retryAt))
@@ -53,6 +59,8 @@ func (o *DataVersionObserver) Version(ctx context.Context) (int64, error) {
 		select {
 		case <-ctx.Done():
 			return 0, ctx.Err()
+		case <-o.done:
+			return 0, sql.ErrConnDone
 		case <-timer.C:
 		}
 		conn, err := o.db.Conn(ctx)
@@ -90,9 +98,9 @@ func (o *DataVersionObserver) Version(ctx context.Context) (int64, error) {
 }
 
 func (o *DataVersionObserver) Close() error {
+	o.stop.Do(func() { close(o.done) })
 	o.gate <- struct{}{}
 	defer func() { <-o.gate }()
-	o.closed = true
 	if o.conn == nil {
 		return nil
 	}

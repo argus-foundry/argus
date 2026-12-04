@@ -1,8 +1,11 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -66,4 +69,25 @@ func TestDataVersionObserverReopensAfterConnectionError(t *testing.T) {
 	after, err := observer.Version(t.Context())
 	testutil.NoError(t, err)
 	testutil.True(t, after > before)
+}
+
+func TestDataVersionObserverCloseInterruptsReconnectBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		observer := &DataVersionObserver{
+			gate:    make(chan struct{}, 1),
+			done:    make(chan struct{}),
+			retryAt: time.Now().Add(time.Minute),
+		}
+		result := make(chan error, 1)
+		go func() {
+			_, err := observer.Version(t.Context())
+			result <- err
+		}()
+		synctest.Wait()
+		testutil.Equal(t, len(observer.gate), 1)
+		before := time.Now()
+		testutil.NoError(t, observer.Close())
+		testutil.Equal(t, time.Since(before), time.Duration(0))
+		testutil.ErrorIs(t, <-result, sql.ErrConnDone)
+	})
 }
