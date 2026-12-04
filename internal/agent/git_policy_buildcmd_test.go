@@ -22,12 +22,15 @@ func stubAgentSigning(t *testing.T, pub, priv string, ok bool, exe string) *[]st
 	t.Helper()
 	var sources []string
 	prevResolve, prevExe := resolveAgentSigningPublicKey, argusExecutable
-	resolveAgentSigningPublicKey = func(_ config.Config, source string) (string, bool) {
+	resolveAgentSigningPublicKey = func(_ config.Config, source string) (string, error) {
 		sources = append(sources, source)
 		if source == testAgentKeyRef+"/public key" {
-			return pub, ok
+			if !ok {
+				return "", errors.New("test key unavailable")
+			}
+			return pub, nil
 		}
-		return priv, true
+		return priv, nil
 	}
 	argusExecutable = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { resolveAgentSigningPublicKey, argusExecutable = prevResolve, prevExe })
@@ -91,7 +94,7 @@ func TestBuildCmd_AgentKeyUnresolvedStillRoutesToHelper(t *testing.T) {
 func TestAgentSigningEnvFor_ExecutableError(t *testing.T) {
 	prevResolve, prevExe := resolveAgentSigningPublicKey, argusExecutable
 	t.Cleanup(func() { resolveAgentSigningPublicKey, argusExecutable = prevResolve, prevExe })
-	resolveAgentSigningPublicKey = func(config.Config, string) (string, bool) { return " ssh-ed25519 AAAA ", true }
+	resolveAgentSigningPublicKey = func(config.Config, string) (string, error) { return " ssh-ed25519 AAAA ", nil }
 	argusExecutable = func() (string, error) { return "", errors.New("no exe") }
 	logText := captureUXLog(t)
 	got := agentSigningEnvFor(config.Config{Git: config.GitConfig{AgentSigningKey: testAgentKeyRef}}, "t")
@@ -153,15 +156,18 @@ func TestAgentSigningEnvFor_PublicKeyUncached(t *testing.T) {
 	t.Cleanup(func() { argusExecutable = prevExe })
 	argusExecutable = func() (string, error) { return "/opt/argus/bin/argus", nil }
 	pub := "ssh-ed25519 OLD"
-	installSubprocessRunner(t, func(_ context.Context, name string, _ []string, _ []string, _ time.Duration) (string, bool) {
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "")
+	old := signingSecretCommand
+	t.Cleanup(func() { signingSecretCommand = old })
+	signingSecretCommand = func(_ context.Context, name string, _ []string, _ []string, _ time.Duration) (string, error) {
 		switch name {
 		case "security":
-			return "bootstrap", true
+			return "bootstrap", nil
 		case "op":
-			return pub, true
+			return pub, nil
 		}
-		return "", false
-	})
+		return "", errors.New("unexpected command")
+	}
 	cfg := config.Config{
 		Git:     config.GitConfig{AgentCommitSigning: config.GitSigningAgentKey, AgentSigningKey: testAgentKeyRef},
 		Secrets: config.SecretsConfig{Op: config.OpConfig{BootstrapSource: "keychain://svc", BootstrapTarget: "OP_SERVICE_ACCOUNT_TOKEN"}},

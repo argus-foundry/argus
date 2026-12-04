@@ -325,7 +325,9 @@ const (
 	// board Tasks and reserve board Todos for Aaron-owned stories.
 	// 68: new sessions receive the argus-artifact builtin and routing guidance
 	// for saving HTML to the current task (add-argus-artifact-skill).
-	SupervisorSpawnSurface = 68
+	// 69: signing-key public lookups use service-account-only authentication
+	// and carry the safe cause of a lookup failure into the helper.
+	SupervisorSpawnSurface = 69
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -414,7 +416,8 @@ const (
 	// v28: a queued managed restart identifies its predecessor before the
 	// retiring session's exit callback publishes its receipt.
 	// v29: slot observations and exit baselines are captured together.
-	SupervisorStreamSurface = 29
+	// v30: live agents sign through the supervisor's memory-only signer.
+	SupervisorStreamSurface = 30
 )
 
 // SurfaceVersion is a supervisor's declared executed-surface identity: the pair
@@ -618,6 +621,7 @@ var SupervisorSpawnPaths = []string{
 	"internal/agent/spawnpath.go",                 // ~/.local/bin PATH guarantee BuildCmd applies
 	"internal/agent/secret.go",                    // point-of-use secret resolution inside BuildCmd
 	"internal/agent/secretregistry.go",            // the resolver registry BuildCmd resolves through
+	"internal/agent/signing_secret.go",            // service-account policy for signing fields
 	"internal/skills/builtin.go",                  // builtin skills materialized at spawn time
 	"internal/skills/builtin/hera/SKILL.md",       // bridge delivery instructions materialized for Hera agents
 	"internal/skills/skills.go",                   // --add-dir skill provisioning
@@ -656,6 +660,9 @@ var SupervisorStreamPaths = []string{
 	"internal/agent/sessionsize.go",           // the PTY-size sidecar session.go writes on resize
 	"internal/daemon/sessioncore.go",          // the R/S handlers both daemon and supervisor mount
 	"internal/daemon/supervisor.go",           // the supervisor process itself: Hello, exit caching, serve loop
+	"internal/daemon/git_signer.go",           // authenticated signing RPC and signer lifetime
+	"internal/gitsign/gitsign.go",             // SSHSIG wire construction and signing
+	"internal/gitsign/keyholder.go",           // lazy, single-flight private-key holder
 }
 
 // SpawnSurfaceDigest and StreamSurfaceDigest are the recorded SHA-256 of each
@@ -677,8 +684,8 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "f186b18f2a5eb44d59c6adf956ab65f23da90abe5238730f2c5874c62479d4f7"
-	StreamSurfaceDigest = "7395e8e993d7078871d4c4f765140aa6f97345cbb9aaf12ec725832b88aab8cd"
+	SpawnSurfaceDigest  = "89492c0de8d7ff6aafbc602a6cb54e88b2781a07ce5f9be52c89e21f4e45ac63"
+	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

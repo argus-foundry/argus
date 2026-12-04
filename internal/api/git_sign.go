@@ -44,7 +44,7 @@ type gitSignRequest struct {
 // signature, or key material.
 func (s *Server) handleGitSign(w http.ResponseWriter, r *http.Request) {
 	if cause := gitSignCallerRefusal(r); cause != "" {
-		logGitSign("-", cause)
+		logGitSignAuthFailure(r, cause)
 		writeErr(w, http.StatusForbidden, cause, nil)
 		return
 	}
@@ -84,6 +84,12 @@ func (s *Server) handleGitSign(w http.ResponseWriter, r *http.Request) {
 	}
 	logGitSign(task, "")
 	writeJSON(w, http.StatusOK, map[string]string{"signature": string(sig)})
+}
+
+func logGitSignAuthFailure(r *http.Request, cause string) {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/git/sign" {
+		logGitSign("-", "REST auth: "+cause)
+	}
 }
 
 // gitSignCallerRefusal returns why a caller may not sign, or "". Only the

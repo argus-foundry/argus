@@ -17,13 +17,15 @@ import (
 // AgentSigningEnv carries what the agent-key policy needs in the child env:
 // the agent key's PUBLIC half (authorized_keys form) and the absolute path of
 // the argus executable acting as gpg.ssh.program. It never holds private key
-// material — the private half stays in the daemon.
+// material — the private half stays with the host signer.
 type AgentSigningEnv struct {
 	PublicKey, Program string
 	// ConfigError, when set, is a rejected config.toml's load error. It is
 	// exported as gitsign.ConfigErrorEnv so the helper refuses every
 	// signature with that cause (fail-closed-signing-on-bad-config).
 	ConfigError string
+	// PublicKeyError records why Git will receive an empty public key file.
+	PublicKeyError string
 }
 
 // agentGitPolicy appends command-scope Git config to the child environment.
@@ -41,6 +43,7 @@ type AgentSigningEnv struct {
 // fail a healthy session's commits.
 func agentGitPolicy(env []string, policy string, sign AgentSigningEnv) ([]string, error) {
 	env = withoutEnv(env, gitsign.ConfigErrorEnv)
+	env = withoutEnv(env, gitsign.PublicKeyErrorEnv)
 	var entries [][2]string
 	switch policy {
 	case config.GitSigningUnsigned:
@@ -89,6 +92,9 @@ func agentGitPolicy(env []string, policy string, sign AgentSigningEnv) ([]string
 	if policy == config.GitSigningAgentKey && sign.ConfigError != "" {
 		out = append(out, gitsign.ConfigErrorEnv+"="+sign.ConfigError)
 	}
+	if policy == config.GitSigningAgentKey && sign.PublicKeyError != "" {
+		out = append(out, gitsign.PublicKeyErrorEnv+"="+sign.PublicKeyError)
+	}
 	return out, nil
 }
 
@@ -119,11 +125,11 @@ func gitConfigParameter(s string) string {
 
 // resolveAgentSigningPublicKey resolves a secret source (always the agent
 // key's "/public key" field) for agentSigningEnvFor. A test seam; production
-// reads the field fresh on every spawn via ResolveUncached (op:// through the
+// reads the field fresh on every spawn via ResolveSigningSecret (op:// through the
 // memoized service-account bootstrap), so a key rotated behind the same
 // reference reaches new sessions without a session-supervisor restart.
-var resolveAgentSigningPublicKey = func(cfg config.Config, source string) (string, bool) {
-	return ResolveUncached(cfg.Secrets, source)
+var resolveAgentSigningPublicKey = func(cfg config.Config, source string) (string, error) {
+	return ResolveSigningSecret(cfg.Secrets, source)
 }
 
 // argusExecutable returns the absolute path of the running argus binary,
@@ -168,6 +174,7 @@ func configRejectedSigningEnv(loadErr, taskID string) AgentSigningEnv {
 	sign := AgentSigningEnv{Program: unavailableSigningHelper}
 	if exe, err := argusExecutable(); err != nil {
 		uxlog.Log("[agent-git] task %q: cannot locate argus executable for gpg.ssh.program: %v", taskID, err)
+		slog.Warn("[agent-git] signing helper unavailable", "task", taskID, "err", err)
 	} else {
 		sign.Program = exe
 	}
@@ -208,10 +215,15 @@ func agentSigningEnvFor(cfg config.Config, taskID string) AgentSigningEnv {
 	} else {
 		sign.Program = exe
 	}
-	pub, ok := resolveAgentSigningPublicKey(cfg, gitsign.PublicKeyRef(strings.TrimSpace(cfg.Git.AgentSigningKey)))
+	pub, err := resolveAgentSigningPublicKey(cfg, gitsign.PublicKeyRef(strings.TrimSpace(cfg.Git.AgentSigningKey)))
 	pub = strings.TrimSpace(pub)
-	if !ok || pub == "" {
+	if err != nil || pub == "" {
+		sign.PublicKeyError = "key field was empty"
+		if err != nil {
+			sign.PublicKeyError = err.Error()
+		}
 		uxlog.Log("[agent-git] task %q: agent signing public key did not resolve; commits will fail in the signing helper", taskID)
+		slog.Warn("[agent-git] launch public key resolution failed", "task", taskID, "reason", sign.PublicKeyError)
 		return sign
 	}
 	sign.PublicKey = pub

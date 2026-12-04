@@ -59,13 +59,16 @@ func newStubResolver(values map[string]string) *stubResolver {
 	return &stubResolver{values: values, calls: map[string]*atomic.Int32{}}
 }
 
-func (s *stubResolver) resolve(source string) (string, bool) {
+func (s *stubResolver) resolve(source string) (string, error) {
 	if s.calls[source] == nil {
 		s.calls[source] = &atomic.Int32{}
 	}
 	s.calls[source].Add(1)
 	v, ok := s.values[source]
-	return v, ok
+	if !ok {
+		return "", errors.New("test field not found")
+	}
+	return v, nil
 }
 
 func (s *stubResolver) count(source string) int32 {

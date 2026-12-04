@@ -192,6 +192,7 @@ func authMiddleware(token string, database *db.DB, pm *push.Manager, next http.H
 		} else if t := r.URL.Query().Get("token"); t != "" {
 			provided = t
 		} else {
+			logGitSignAuthFailure(r, "missing or invalid Authorization header")
 			http.Error(w, `{"error":"missing or invalid Authorization header"}`, http.StatusUnauthorized)
 			return
 		}
@@ -220,6 +221,7 @@ func authMiddleware(token string, database *db.DB, pm *push.Manager, next http.H
 				return
 			}
 		}
+		logGitSignAuthFailure(r, "invalid token")
 		http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
 	})
 }

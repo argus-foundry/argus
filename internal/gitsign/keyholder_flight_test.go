@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+var errTestUnavailable = errors.New("test resolver unavailable")
 
 // waiters reports how many callers are parked on the in-flight attempt.
 func (h *KeyHolder) waiters() int {
@@ -32,7 +35,7 @@ func TestKeyHolder_SingleFlight(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	var privCalls, pubCalls atomic.Int32
-	resolve := func(source string) (string, bool) {
+	resolve := func(source string) (string, error) {
 		switch source {
 		case PrivateKeyRef(testRef):
 			if privCalls.Add(1) == 1 {
@@ -42,7 +45,7 @@ func TestKeyHolder_SingleFlight(t *testing.T) {
 		case PublicKeyRef(testRef):
 			pubCalls.Add(1)
 		}
-		return "", false // 1Password outage: nothing resolves
+		return "", errTestUnavailable
 	}
 	h := NewKeyHolder(resolve, testRef)
 
@@ -112,17 +115,17 @@ func TestKeyHolder_PassphraseProtected(t *testing.T) {
 func TestKeyHolder_PanicDoesNotWedge(t *testing.T) {
 	k := newTestKey(t)
 	var healthy atomic.Bool
-	resolve := func(source string) (string, bool) {
+	resolve := func(source string) (string, error) {
 		if !healthy.Load() {
 			panic("resolver exploded")
 		}
 		switch source {
 		case PrivateKeyRef(testRef):
-			return k.priv, true
+			return k.priv, nil
 		case PublicKeyRef(testRef):
-			return k.pub, true
+			return k.pub, nil
 		}
-		return "", false
+		return "", errTestUnavailable
 	}
 	h := NewKeyHolder(resolve, testRef)
 

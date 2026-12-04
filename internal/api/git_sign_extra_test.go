@@ -47,6 +47,18 @@ func TestGitSign_LogsToSlog(t *testing.T) {
 	testutil.False(t, strings.Contains(got, "SSH SIGNATURE"))
 }
 
+func TestGitSign_AuthenticationFailureLogsToSlog(t *testing.T) {
+	var logs lockedBuf
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	h := testGitSignAPI(t, nil)
+	res := doGitSign(t, h, "invalid-signing-secret", "{}")
+	testutil.Equal(t, res.Code, http.StatusUnauthorized)
+	testutil.Contains(t, logs.String(), "REST auth: invalid token")
+	testutil.False(t, strings.Contains(logs.String(), "invalid-signing-secret"))
+}
+
 func TestGitSign_EmptySignatureIs503(t *testing.T) {
 	sign, _, _ := recordingSigner(nil, nil)
 	w := doGitSign(t, testGitSignAPI(t, sign), "test-token", gitSignBody(t, "git", gitSignData, "task-1"))
