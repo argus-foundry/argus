@@ -1,0 +1,88 @@
+## ADDED Requirements
+
+### Requirement: Takk is the board store
+
+Argus SHALL store all coordinator and standalone task board items, answers, receipts and attention state in Takk. Argus SHALL access Takk only through Takk's exported Go packages and its REST API, never through Takk's database. Every board behavior specified by `coordinator-board`, `board-decision-page`, `resident-approvals`, `hera-auto-archive`, `rest-api`, `mcp-server`, `hera-view` and `macos-app` SHALL behave the same with Takk as the store, including MCP tool names, arguments and results, REST paths and response shapes, item IDs, summary message text and attention counts.
+
+#### Scenario: MCP parity
+
+- **WHEN** a coordinator calls `hera_board_post`, `hera_board_update`, `hera_board_list` or `hera_board_resolve` with the same arguments as before the cutover
+- **THEN** the result has the same shape and meaning, and the item is stored in Takk
+
+#### Scenario: No direct database access
+
+- **WHEN** the Argus source is searched for Takk table names or opens of Takk's SQLite file
+- **THEN** there are none outside Takk's own module
+
+### Requirement: Pinned Takk version
+
+Argus SHALL depend on Takk as a Go module pinned to a semver release tag in `go.mod`, with no committed `replace` directive. Argus SHALL pick up Takk changes only by changing that pin, and SHALL provide a documented bump procedure.
+
+#### Scenario: Bump
+
+- **WHEN** a maintainer runs the documented bump with a new Takk tag
+- **THEN** `go.mod` and `go.sum` change to that tag and `make pre-pr` verifies the build
+
+### Requirement: Daemon-hosted service
+
+The Argus daemon SHALL host Takk in-process from the pinned module on a dedicated loopback listener (default `127.0.0.1:7745`, configurable), with its data under `~/.argus/takk/`. The daemon SHALL create and store its own Takk administrator credential with owner-only permissions and SHALL never send it to a browser or put it in a URL. When `[board] url` is configured, the daemon SHALL use that external Takk server instead of hosting one.
+
+#### Scenario: First start
+
+- **WHEN** the daemon starts with no `~/.argus/takk/` directory
+- **THEN** it creates the directory, starts Takk on the loopback listener, writes the credential file with mode 0600 and the endpoint file, and board operations succeed
+
+#### Scenario: External server
+
+- **WHEN** `[board] url` and `token_file` are set
+- **THEN** the daemon starts no embedded Takk and all board operations use the external server
+
+### Requirement: Board identity mapping
+
+Each Argus coordinator role that owns a board SHALL map to exactly one Takk board keyed by its role ID. Argus SHALL keep that board's title, parent board, order and visibility in step with the Hera rail's canonical board navigation.
+
+#### Scenario: Nested sub-coordinator
+
+- **WHEN** a visible coordinator has a visible sub-coordinator with board items
+- **THEN** the sub-coordinator's Takk board names the coordinator's board as its parent, in rail order
+
+### Requirement: Board notices use the Hera doorbell
+
+When the human responds to board items, Argus SHALL turn each resulting Takk notice into exactly one self-addressed Hera message with the existing `Aaron (board)` summary text, and SHALL acknowledge the Takk notice only after that message is stored. Delivery to the coordinator SHALL use the existing Hera doorbell. Argus SHALL NOT use Takk's Claude plugin or wake-on-idle.
+
+#### Scenario: Crash between store and ack
+
+- **WHEN** the daemon stores the Hera message for a notice and stops before acknowledging it
+- **THEN** after restart the notice is seen again, no second Hera message is created, and the notice is acknowledged
+
+### Requirement: One-time board migration
+
+On the first daemon start with Takk enabled, Argus SHALL import all existing board data from its SQLite database into Takk, preserving item IDs, kinds, content, structured options, answers, read, deferred, started and resolved state, outcomes, resolvers, timestamps, Task data and evidence, and FYI receipts. The import SHALL be idempotent, SHALL verify counts by board, kind and state, SHALL produce no new notices, and SHALL leave the legacy tables unchanged. A failed or mismatched import SHALL make the board report unavailable instead of empty.
+
+#### Scenario: Re-run
+
+- **WHEN** the migration runs again after a successful import
+- **THEN** it changes nothing and reports the same counts
+
+#### Scenario: Mismatch
+
+- **WHEN** an item already in Takk differs from the legacy row with the same ID
+- **THEN** the migration stops with an error naming the item, and board surfaces report unavailable
+
+### Requirement: Decide through Argus
+
+The Argus daemon SHALL serve `/decide` from Takk's Decide page by proxying to the embedded Takk listener, so the existing decision-link flow, Tailscale access and mobile use keep working. The proxy SHALL forward only the routes the page needs, SHALL strip `Authorization` headers, and SHALL rely on Takk's scoped human session for authorization. Decide links SHALL cover the boards visible on the Hera rail and SHALL carry a return link to the Argus web app.
+
+#### Scenario: Bearer token through the proxy
+
+- **WHEN** a request to a proxied route carries an `Authorization` header
+- **THEN** the header is removed before forwarding and the request is authorized only by its human session cookie
+
+### Requirement: Board unavailability
+
+If Takk cannot be reached or returns an error, every board surface SHALL report the board as unavailable and SHALL NOT present an empty, successful or archivable state. An archive guarded by open board items SHALL be refused while the board is unavailable, unless forced. Non-board Argus features SHALL keep working.
+
+#### Scenario: Archive while unavailable
+
+- **WHEN** a sub-coordinator archive is requested and Takk is unreachable
+- **THEN** the archive is refused with a board-unavailable error
