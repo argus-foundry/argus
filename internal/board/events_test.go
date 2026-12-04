@@ -1,0 +1,67 @@
+package board
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/events"
+	"github.com/argus-foundry/argus/internal/model"
+	"github.com/argus-foundry/argus/internal/testutil"
+)
+
+type boardEventSink func(model.Event)
+
+func (f boardEventSink) Emit(event model.Event) { f(event) }
+
+func exerciseBoardEvents(t *testing.T, s Store, database *db.DB, roleID int64) {
+	t.Helper()
+	const taskID = "board-events"
+	testutil.NoError(t, database.Add(&model.Task{ID: taskID, Name: "Board events", Status: model.StatusInProgress}))
+	role, err := database.HeraRole(roleID)
+	testutil.NoError(t, err)
+	_, err = database.CreateHeraBinding(db.CreateHeraBindingInput{
+		RoleID: roleID, OrchestratorID: role.OrchestratorID, ArgusTaskID: taskID,
+		WorktreePath: t.TempDir(),
+	})
+	testutil.NoError(t, err)
+	type payload struct {
+		ItemID    int64  `json:"item_id"`
+		RoleID    int64  `json:"role_id"`
+		Unread    int    `json:"unread_count"`
+		Operation string `json:"operation"`
+	}
+	var got []payload
+	prior := events.SetSink(boardEventSink(func(e model.Event) {
+		if e.Type != model.EventTypeHeraBoardChanged {
+			return
+		}
+		testutil.Equal(t, e.TaskID, taskID)
+		var p payload
+		testutil.NoError(t, json.Unmarshal(e.Payload, &p))
+		got = append(got, p)
+	}))
+	defer events.SetSink(prior)
+	i, err := s.PostHeraBoardItem(roleID, "decision", "Proceed?", "")
+	testutil.NoError(t, err)
+	testutil.NoError(t, s.ReadHeraBoardItemAt(roleID, i.ID, i.UpdatedAt))
+	i, err = s.UpdateHeraBoardItem(roleID, i.ID, i.Kind, i.Subject, "Revised")
+	testutil.NoError(t, err)
+	_, _, err = s.SetHeraBoardItemDeferred(roleID, i.ID, true, i.UpdatedAt)
+	testutil.NoError(t, err)
+	_, _, err = s.DismissHeraBoardItem(roleID, i.ID, i.UpdatedAt, "Withdrawn")
+	testutil.NoError(t, err)
+	want := []payload{
+		{i.ID, roleID, 1, "posted"},
+		{i.ID, roleID, 0, "read_state"},
+		{i.ID, roleID, 1, "updated"},
+		{i.ID, roleID, 0, "deferred"},
+		{i.ID, roleID, 0, "resolved"},
+	}
+	if takk, ok := s.(*takkStore); ok {
+		testutil.NoError(t, takk.DrainNotices(t.Context()))
+		testutil.NoError(t, takk.DrainNotices(t.Context()))
+		want = append(want, payload{i.ID, roleID, 0, "notice"})
+	}
+	testutil.DeepEqual(t, got, want)
+}

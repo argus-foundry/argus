@@ -261,40 +261,16 @@ func (d *DB) UpdateHeraBoardTaskEvidence(expected *HeraBoardItem, sample HeraBoa
 			skip = "task snapshot superseded"
 			return nil
 		}
-		observed := i.Task.observation
-		if i.Task.WorkLink != nil {
-			observed.WorkAvailability, observed.RoleStatus, observed.NodeStatus = sample.WorkAvailability, sample.RoleStatus, sample.NodeStatus
-			if sample.DerivedPRURL != "" {
-				observed.DerivedPRURL, err = gitutil.ParsePRURL(sample.DerivedPRURL)
-				if err != nil {
-					return ErrHeraBoardInvalid
-				}
-			}
-			recorded, err := readBoardTaskDerivedPR(tx, i.Task.WorkLink)
-			if err != nil {
-				return err
-			}
-			if recorded != "" && !strings.EqualFold(recorded, observed.DerivedPRURL) {
-				skip = "work link PR superseded"
-				return nil
-			}
+		recorded, err := readBoardTaskDerivedPR(tx, i.Task.WorkLink)
+		if err != nil {
+			return err
 		}
-		tracked, _ := trackedBoardTaskPR(i.Task.record, observed)
-		if !strings.EqualFold(observed.PR.URL, tracked) {
-			observed.PR = HeraBoardTaskPRObservation{}
+		observed, reason, err := mergeBoardTaskEvidence(i.Task, sample, recorded)
+		if err != nil {
+			return err
 		}
-		if sample.PR != nil {
-			p := *sample.PR
-			p.URL, err = gitutil.ParsePRURL(p.URL)
-			if err != nil || !strings.EqualFold(p.URL, tracked) || p.ObservedAt.IsZero() {
-				return ErrHeraBoardInvalid
-			}
-			p.ObservedAt = p.ObservedAt.UTC()
-			if !observed.PR.confirmedMerge(tracked) && p.ObservedAt.After(observed.PR.ObservedAt) {
-				observed.PR = p
-			} else {
-				skip = "PR observation superseded or already merged"
-			}
+		if reason != "" {
+			skip = reason
 		}
 		if observed == i.Task.observation {
 			return nil
@@ -317,6 +293,68 @@ func (d *DB) UpdateHeraBoardTaskEvidence(expected *HeraBoardItem, sample HeraBoa
 		d.emitBoardChanged(expected.RoleID, expected.ID, "task_evidence")
 	}
 	return changed && err == nil, err
+}
+
+func mergeBoardTaskEvidence(t *HeraBoardTask, sample HeraBoardTaskObservation, recorded string) (boardTaskObservation, string, error) {
+	var err error
+	var skip string
+	observed := t.observation
+	if t.WorkLink != nil {
+		observed.WorkAvailability, observed.RoleStatus, observed.NodeStatus = sample.WorkAvailability, sample.RoleStatus, sample.NodeStatus
+		if sample.DerivedPRURL != "" {
+			observed.DerivedPRURL, err = gitutil.ParsePRURL(sample.DerivedPRURL)
+			if err != nil {
+				return t.observation, "", ErrHeraBoardInvalid
+			}
+		}
+		if recorded != "" && !strings.EqualFold(recorded, observed.DerivedPRURL) {
+			return t.observation, "work link PR superseded", nil
+		}
+	}
+	tracked, _ := trackedBoardTaskPR(t.record, observed)
+	if !strings.EqualFold(observed.PR.URL, tracked) {
+		observed.PR = HeraBoardTaskPRObservation{}
+	}
+	if sample.PR != nil {
+		p := *sample.PR
+		p.URL, err = gitutil.ParsePRURL(p.URL)
+		if err != nil || !strings.EqualFold(p.URL, tracked) || p.ObservedAt.IsZero() {
+			return t.observation, "", ErrHeraBoardInvalid
+		}
+		p.ObservedAt = p.ObservedAt.UTC()
+		if !observed.PR.confirmedMerge(tracked) && p.ObservedAt.After(observed.PR.ObservedAt) {
+			observed.PR = p
+		} else {
+			skip = "PR observation superseded or already merged"
+		}
+	}
+	return observed, skip, nil
+}
+
+// PrepareHeraBoardTaskEvidence accepts only a sample for the current authored
+// item and the exact observation the producer began with.
+func (d *DB) PrepareHeraBoardTaskEvidence(current, expected *HeraBoardItem, sample HeraBoardTaskObservation, now time.Time) (*HeraBoardTask, error) {
+	if current.Resolved || current.Task == nil || !current.UpdatedAt.Equal(expected.UpdatedAt) || current.Task.observation != expected.Task.observation {
+		return nil, nil
+	}
+	var next *HeraBoardTask
+	err := d.WithTx(func(tx *sql.Tx) error {
+		recorded, err := readBoardTaskDerivedPR(tx, current.Task.WorkLink)
+		if err != nil {
+			return err
+		}
+		observed, reason, err := mergeBoardTaskEvidence(current.Task, sample, recorded)
+		if err != nil {
+			return err
+		}
+		if observed == current.Task.observation {
+			uxlog.Log("[board] Task evidence unchanged role=%d item=%d reason=%s", current.RoleID, current.ID, reason)
+			return nil
+		}
+		next = projectBoardTask(current.Task.record, observed, now, false)
+		return nil
+	})
+	return next, err
 }
 
 // CompareHeraBoardTasks orders projected Task rows for UI and recovery.

@@ -20,7 +20,7 @@ type HeraBoardMetadataPatch struct {
 	Command        *string             `json:"command,omitempty"`
 }
 
-type boardWorkMetadata struct {
+type BoardWorkMetadata struct {
 	Blocking       bool
 	Trigger        string
 	TriggerPending bool
@@ -46,10 +46,11 @@ func (i *HeraBoardItem) QuietForAttention() bool {
 	return i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
 }
 
-func boardMetadata(kind string, before *HeraBoardItem, p HeraBoardMetadataPatch) (boardWorkMetadata, error) {
-	var m boardWorkMetadata
+// MergeBoardWorkMetadata applies Argus's authored metadata rules.
+func MergeBoardWorkMetadata(kind string, before *HeraBoardItem, p HeraBoardMetadataPatch) (BoardWorkMetadata, error) {
+	var m BoardWorkMetadata
 	if before != nil {
-		m = boardWorkMetadata{before.Blocking, before.Trigger, before.TriggerPending, before.Command}
+		m = BoardWorkMetadata{before.Blocking, before.Trigger, before.TriggerPending, before.Command}
 	}
 	if kind != "action" {
 		m.Blocking, m.Command = false, ""
@@ -103,15 +104,21 @@ func (d *DB) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subject, bo
 	return i, err
 }
 
-func boardWorkOutcome(kind, outcome string) bool {
+func BoardWorkOutcome(kind, outcome string) bool {
 	return kind == "action" && outcome == "done" || kind == "todo" && (outcome == "done" || outcome == "dropped")
 }
 
-func boardHumanWorkAction(kind, action string) bool {
-	return boardWorkOutcome(kind, action) || kind == "todo" && action == "start" || action == "comment"
+func BoardHumanWorkAction(kind, action string) bool {
+	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || action == "comment"
 }
 
 func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, note string, sentAt time.Time) error {
+	body, tldr := RenderBoardWorkNotice(i, outcome, note)
+	_, err := tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(sentAt), HeraDeliveryPending)
+	return err
+}
+
+func RenderBoardWorkNotice(i *HeraBoardItem, outcome, note string) (string, string) {
 	tldr := fmt.Sprintf("Aaron (board) %s %s #%d", outcome, i.Kind, i.ID)
 	if i.ResolvedBy == "agent" {
 		tldr = fmt.Sprintf("Coordinator %s board %s #%d", outcome, i.Kind, i.ID)
@@ -129,8 +136,7 @@ func writeBoardWorkNotice(tx *sql.Tx, roleID int64, i *HeraBoardItem, outcome, n
 	if note != "" {
 		body += "\n\n" + note
 	}
-	_, err := tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(sentAt), HeraDeliveryPending)
-	return err
+	return body, tldr
 }
 
 // ResolveHeraBoardWorkItem is the agent's explicit done/dropped path. Human
@@ -149,7 +155,7 @@ func (d *DB) ResolveHeraBoardWorkItem(roleID, id int64, outcome, note string) er
 			changed, err = resolveBoardTask(tx, i, outcome, note)
 			return err
 		}
-		if !boardWorkOutcome(i.Kind, outcome) {
+		if !BoardWorkOutcome(i.Kind, outcome) {
 			return ErrHeraBoardInvalid
 		}
 		if i.Resolved {

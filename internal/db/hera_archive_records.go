@@ -166,7 +166,7 @@ type BoardPost struct{ Kind, Subject, Body string }
 
 func postBoardTx(tx *sql.Tx, roleID int64, p BoardPost) (int64, error) {
 	p.Subject = TruncateUTF8(strings.ReplaceAll(p.Subject, "\n", " "), 240)
-	if !validBoardContent(p.Kind, p.Subject, p.Body) {
+	if !ValidBoardContent(p.Kind, p.Subject, p.Body) {
 		return 0, ErrHeraBoardInvalid
 	}
 	now := formatTime(time.Now())

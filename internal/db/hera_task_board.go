@@ -64,6 +64,24 @@ func taskBoardBinding(q rowQuerier, taskID string) (*HeraBinding, error) {
 	return scanHeraBinding(q.QueryRow(taskBoardBindings+` AND o.solo_task_id=t.id AND t.id=?`, taskID))
 }
 
+// EnsureHeraTaskBoard reserves the stable board role after provisioning its
+// external board. The provision callback must not call back into this DB.
+func (d *DB) EnsureHeraTaskBoard(taskID string, provision func(roleID int64) error) (*HeraBinding, error) {
+	var binding *HeraBinding
+	err := d.WithTx(func(tx *sql.Tx) error {
+		var err error
+		binding, err = taskBoardBinding(tx, taskID)
+		if errors.Is(err, ErrHeraNotFound) {
+			binding, err = createTaskBoard(tx, taskID)
+			if err == nil {
+				return provision(binding.RoleID)
+			}
+		}
+		return err
+	})
+	return binding, err
+}
+
 func (d *DB) HeraTaskBoardInbox(taskID string) (*HeraBinding, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
