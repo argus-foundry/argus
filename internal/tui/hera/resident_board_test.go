@@ -26,7 +26,7 @@ func TestResidentBoardLoadsAndHandlesKeys(t *testing.T) {
 	f.p.SetBoardAuto(true)
 	f.enter(t)
 	testutil.True(t, f.p.showBoard)
-	testutil.Equal(t, f.p.boardTitle(), " Plan · Board (2) ")
+	testutil.Equal(t, f.p.board.openAttentionCount(), 2)
 	testutil.Equal(t, f.p.rail.Model().Active[0].CoordRole().BoardUnread, 2)
 	testutil.Equal(t, f.p.board.selected().ID, first.ID)
 	f.p.Machine().ToRail()

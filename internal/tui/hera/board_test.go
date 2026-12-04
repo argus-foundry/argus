@@ -60,6 +60,134 @@ func TestBoardDecideKey(t *testing.T) {
 	}
 }
 
+func TestBoardNumberKeys(t *testing.T) {
+	options := &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "wait"}, {ID: "send"}}}
+	for _, tc := range []struct {
+		name       string
+		kind       string
+		structure  *db.HeraBoardStructure
+		resolved   bool
+		expanded   bool
+		input      rune
+		rebind     string
+		wantChoice string
+	}{
+		{name: "collapsed", kind: "decision", structure: options, input: '2', wantChoice: "send"},
+		{name: "expanded", kind: "decision", structure: options, expanded: true, input: '1', wantChoice: "wait"},
+		{name: "out of range", kind: "decision", structure: options, input: '9'},
+		{name: "non-decision", kind: "fyi", structure: options, input: '1'},
+		{name: "resolved", kind: "decision", structure: options, resolved: true, input: '1'},
+		{name: "unstructured", kind: "decision", input: '1'},
+		{name: "empty options", kind: "decision", structure: &db.HeraBoardStructure{}, input: '1'},
+		{name: "rebound", kind: "decision", structure: options, input: 'v', rebind: "v", wantChoice: "send"},
+		{name: "old binding", kind: "decision", structure: options, input: '2', rebind: "v"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selected := &db.HeraBoardItem{ID: 28, RoleID: 17, Kind: tc.kind, Structured: tc.structure, Resolved: tc.resolved}
+			other := &db.HeraBoardItem{ID: 27, RoleID: 17, Kind: "decision", Structured: options}
+			items := []*db.HeraBoardItem{other, selected}
+			keys, warnings := keymap.Build(config.Keybindings{HeraBoard: map[string]string{"pick_2": tc.rebind}})
+			testutil.Equal(t, len(warnings), 0)
+			p := NewHeraPage(memDB(t))
+			task := NewTaskBoard()
+			p.Keys = func() *keymap.Keymap { return keys }
+			task.Keys = p.Keys
+			for _, surface := range []struct {
+				name   string
+				view   *boardView
+				bind   func(func(*db.HeraBoardItem, db.HeraBoardOption))
+				handle func(*tcell.EventKey)
+			}{
+				{"coordinator", p.board, func(f func(*db.HeraBoardItem, db.HeraBoardOption)) { p.OnBoardAnswer = f }, func(e *tcell.EventKey) { p.handleBoardKey(e, nil) }},
+				{"task", task.view, func(f func(*db.HeraBoardItem, db.HeraBoardOption)) { task.OnAnswer = f }, task.HandleKey},
+			} {
+				t.Run(surface.name, func(t *testing.T) {
+					surface.view.items, surface.view.cursor = items, 1
+					if tc.expanded {
+						surface.view.expandedID = selected.ID
+					}
+					var chosen []string
+					surface.bind(func(item *db.HeraBoardItem, option db.HeraBoardOption) {
+						testutil.Equal(t, item, selected)
+						chosen = append(chosen, option.ID)
+					})
+					surface.handle(key(tc.input))
+					if tc.wantChoice == "" {
+						testutil.Equal(t, len(chosen), 0)
+					} else {
+						testutil.DeepEqual(t, chosen, []string{tc.wantChoice})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestBoardNumberKeyRemote(t *testing.T) {
+	p := NewHeraPage(nil)
+	p.board.items = []*db.HeraBoardItem{{ID: 1, Kind: "decision", Structured: &db.HeraBoardStructure{
+		Options: []db.HeraBoardOption{{ID: "wait"}, {ID: "send"}},
+	}}}
+	p.OnBoardAnswer = func(*db.HeraBoardItem, db.HeraBoardOption) { t.Fatal("remote answer requested") }
+	p.handleBoardKey(key('1'), nil)
+}
+
+func TestBoardNumberKeyFooter(t *testing.T) {
+	const width, height = 24, 8
+	for _, tc := range []struct {
+		name, rebind, hint string
+		focused, resolved  bool
+	}{
+		{name: "focused", focused: true, hint: "1-9 pick"},
+		{name: "rebound", focused: true, rebind: "v", hint: "1/v pick"},
+		{name: "unfocused"},
+		{name: "resolved", focused: true, resolved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := &db.HeraBoardItem{ID: 1, Kind: "decision", Resolved: tc.resolved, Structured: &db.HeraBoardStructure{
+				Options: []db.HeraBoardOption{{ID: "wait"}, {ID: "send"}},
+			}}
+			keys, warnings := keymap.Build(config.Keybindings{HeraBoard: map[string]string{"pick_2": tc.rebind}})
+			testutil.Equal(t, len(warnings), 0)
+			sim := tcell.NewSimulationScreen("UTF-8")
+			testutil.NoError(t, sim.Init())
+			t.Cleanup(sim.Fini)
+			sim.SetSize(width, height)
+			p := NewHeraPage(memDB(t))
+			p.Keys = func() *keymap.Keymap { return keys }
+			p.OnBoardAnswer = func(*db.HeraBoardItem, db.HeraBoardOption) {}
+			p.board.items = []*db.HeraBoardItem{item}
+			task := NewTaskBoard()
+			task.Keys, task.OnAnswer, task.Focused = p.Keys, p.OnBoardAnswer, tc.focused
+			task.view.items = p.board.items
+			task.SetRect(0, 0, width, height)
+			for _, surface := range []struct {
+				name string
+				draw func(tcell.Screen)
+			}{
+				{"coordinator", func(s tcell.Screen) { p.drawBoardRegion(s, 0, 0, width, height, tc.focused) }},
+				{"task", task.Draw},
+			} {
+				t.Run(surface.name, func(t *testing.T) {
+					surface.draw(sim)
+					sim.Show()
+					var footer strings.Builder
+					for x := 1; x < width-1; x++ {
+						text, _, _ := sim.Get(x, height-2)
+						footer.WriteString(text)
+					}
+					if tc.hint != "" {
+						testutil.True(t, strings.HasPrefix(footer.String(), tc.hint))
+					} else {
+						testutil.False(t, strings.Contains(footer.String(), "pick"))
+					}
+					testutil.False(t, strings.HasSuffix(strings.TrimSpace(footer.String()), "·"))
+				})
+			}
+		})
+	}
+}
+
 func TestStructuredBoardBody(t *testing.T) {
 	i := &db.HeraBoardItem{Body: "Situation", Structured: &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "retry", Label: "Retry 漢字", Upside: "Recover", Downside: "Cost"}, {ID: "wait", Label: "Wait"}}, Recommended: "retry", Reason: "Faster"}}
 	for _, width := range []int{18, 40, 100} {
@@ -273,7 +401,6 @@ func TestBoardRefreshMailboxAndToggle(t *testing.T) {
 	testutil.Equal(t, p.rail.coordMarker(oid), rune(0xf01ee))
 	p.SetBoardAuto(false)
 	testutil.Equal(t, p.rail.coordMarker(oid), heraIconCoord)
-	testutil.Equal(t, p.boardTitle(), " Plan ")
 	keys, _ := keymap.Build(config.Keybindings{HeraBoard: map[string]string{"toggle": "b"}})
 	p.Keys = func() *keymap.Keymap { return keys }
 	p.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'b', 0), noFocus)
@@ -283,7 +410,7 @@ func TestBoardRefreshMailboxAndToggle(t *testing.T) {
 	testutil.Equal(t, p.showBoard, true)
 	p.SetBoardAuto(true)
 	testutil.Equal(t, p.rail.coordMarker(oid), heraIconCoord)
-	testutil.Equal(t, p.boardTitle(), " Plan · Board (0) ")
+	testutil.Equal(t, p.board.openAttentionCount(), 1)
 }
 
 type boardReplySession struct {
@@ -500,23 +627,23 @@ func TestBoardHintRendering(t *testing.T) {
 		want           string
 	}{
 		{"unfocused empty", false, true, 120, 6, nil, "⌘→ open board · p plan"},
-		{"focused empty", true, true, 120, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"focused scrolling", true, false, 120, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
-		{"44 interior columns", true, false, 46, 6, nil, "←/→ tabs · j/k move · ⏎ expand · r reply"},
+		{"focused empty", true, true, 140, 6, nil, "F show finished · ←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"focused scrolling", true, false, 140, 6, nil, "F show finished · ←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"44 interior columns", true, false, 46, 6, nil, "F show finished · ←/→ tabs · j/k move"},
 		{"narrow", true, false, 12, 6, nil, "←/→ tabs"},
 		{"one column", true, false, 3, 6, nil, ""},
-		{"wide key exceeds width", true, false, 42, 6, map[string]string{"reply": "界"}, "←/→ tabs · j/k move · ⏎ expand"},
-		{"wide key fits", true, false, 43, 6, map[string]string{"reply": "界"}, "←/→ tabs · j/k move · ⏎ expand · 界 reply"},
-		{"literal bracket key", true, false, 120, 6, map[string]string{"reply": "["}, "←/→ tabs · j/k move · ⏎ expand · [ reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
+		{"wide key exceeds width", true, false, 60, 6, map[string]string{"reply": "界"}, "F show finished · ←/→ tabs · j/k move · ⏎ expand"},
+		{"wide key fits", true, false, 61, 6, map[string]string{"reply": "界"}, "F show finished · ←/→ tabs · j/k move · ⏎ expand · 界 reply"},
+		{"literal bracket key", true, false, 140, 6, map[string]string{"reply": "["}, "F show finished · ←/→ tabs · j/k move · ⏎ expand · [ reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back"},
 		{"one interior row", false, false, 120, 3, nil, "⌘→ open board · p plan"},
-		{"rebound focused", true, false, 120, 6, map[string]string{"down": "n", "up": "u", "reply": "a", "dismiss": "z", "toggle": "b"}, "←/→ tabs · n/u move · ⏎ expand · a reply · z clear · c copy · d defer · D deferred · o decide · b plan · ctrl+q back"},
+		{"rebound focused", true, false, 140, 6, map[string]string{"down": "n", "up": "u", "reply": "a", "dismiss": "z", "toggle": "b"}, "F show finished · ←/→ tabs · n/u move · ⏎ expand · a reply · z clear · c copy · d defer · D deferred · o decide · b plan · ctrl+q back"},
 		{"rebound unfocused", false, true, 120, 6, map[string]string{"toggle": "b"}, "⌘→ open board · b plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sim := tcell.NewSimulationScreen("UTF-8")
 			testutil.NoError(t, sim.Init())
 			t.Cleanup(sim.Fini)
-			sim.SetSize(130, 10)
+			sim.SetSize(145, 10)
 			keys, warnings := keymap.Build(config.Keybindings{HeraBoard: tc.bindings})
 			testutil.Equal(t, len(warnings), 0)
 			b := newBoardView()

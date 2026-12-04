@@ -113,6 +113,33 @@ func (a *App) mutateHeraBoard(d *db.DB, roleID, itemID int64, updatedAt time.Tim
 	})
 }
 
+// answerHeraBoardDecision uses the same revision-checked transaction as Decide.
+func (a *App) answerHeraBoardDecision(d *db.DB, item *db.HeraBoardItem, option db.HeraBoardOption) {
+	results, err := d.AnswerHeraBoardItems(item.RoleID, []db.HeraBoardAnswer{{
+		ItemID:            item.ID,
+		ExpectedUpdatedAt: item.UpdatedAt,
+		Choice:            option.ID,
+	}})
+	outcome := ""
+	if err == nil && len(results) == 1 {
+		outcome = results[0].Outcome
+	}
+	uxlog.Log("[board] pick role=%d item=%d outcome=%q err=%v", item.RoleID, item.ID, outcome, err)
+	a.tapp.QueueUpdateDraw(func() {
+		switch outcome {
+		case "resolved":
+			a.statusbar.SetInfo(fmt.Sprintf("Answered #%d: %s", item.ID, option.Label))
+		case "conflict":
+			a.statusbar.SetError(fmt.Sprintf("#%d changed; review it and try again", item.ID))
+		case "already_resolved":
+			a.statusbar.SetInfo(fmt.Sprintf("#%d is already resolved", item.ID))
+		default:
+			a.statusbar.SetError(fmt.Sprintf("Could not answer #%d", item.ID))
+		}
+		a.heraPage.Refresh()
+	})
+}
+
 // completeHeraBoardItem starts a todo or resolves a work item
 // through the shared batch path at the revision the operator saw. It runs off
 // the UI thread; command text is never logged.

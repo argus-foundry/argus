@@ -195,8 +195,10 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 	app.tapp.QueueUpdateDraw(func() {
 		testutil.False(t, app.taskBoard.open)
 		testutil.Equal(t, app.agentFocus, focusTerminal)
-		count, _ := app.boardAttentionChip()
-		testutil.Equal(t, count, 1)
+	})
+	readUI(t, app.tapp, func() {
+		w, h := screen.Size()
+		testutil.False(t, strings.Contains(screenText(screen, w, h), "◆ board"))
 	})
 }
 
@@ -226,12 +228,4 @@ func TestTaskBoardDisplay(t *testing.T) {
 			testutil.False(t, state.wantsRail(tc.zoom))
 		})
 	}
-}
-
-func TestTaskBoardAttention(t *testing.T) {
-	items := []*db.HeraBoardItem{
-		{Kind: "decision"}, {Kind: "fyi", Read: true}, {Kind: "action", Blocking: true},
-		{Kind: "action", TriggerPending: true}, {Kind: "todo"},
-	}
-	testutil.Equal(t, taskBoardAttention(items), 3)
 }

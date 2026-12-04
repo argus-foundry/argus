@@ -1137,7 +1137,6 @@ func (a *App) buildUI() {
 	a.heraPage.BoardIcons = a.db.Config().UI.ShowIcons
 	a.heraPage.BoardInFocus = taskBoardDisplayIndex(a.taskBoard.display) == 2
 	a.heraPage.Keys = a.activeKeymap
-	a.statusbar.BoardIndicator = a.boardAttentionChip
 	a.statusbar.ChecklistIndicator = a.checklistChip
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
@@ -1154,10 +1153,14 @@ func (a *App) buildUI() {
 			}()
 		}
 		a.heraPage.OnBoardDismiss = func(roleID, itemID int64) { go a.mutateHeraBoard(d, roleID, itemID, time.Time{}, true) }
+		a.heraPage.OnBoardAnswer = func(item *db.HeraBoardItem, option db.HeraBoardOption) {
+			go a.answerHeraBoardDecision(d, item, option)
+		}
 		a.heraPage.OnBoardComplete = func(item *db.HeraBoardItem, outcome string) {
 			go a.completeHeraBoardItem(d, item, outcome)
 		}
 		a.taskBoard.panel.Keys = a.activeKeymap
+		a.taskBoard.panel.OnAnswer = a.heraPage.OnBoardAnswer
 		a.taskBoard.panel.OnStart = func(item *db.HeraBoardItem) { a.heraPage.OnBoardComplete(item, "start") }
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand

@@ -97,7 +97,11 @@
 
 - **The board’s `o` opens the coordinator’s complete decision round without acknowledging or changing the board selection.** Resolve it through `hera_board.decide`; `d` suggests dismissal and `a` conflicts with the rail archive mnemonic, so neither is the default.
 - **Resolve `hera_board.decide` in the focused Tasks board after agent-terminal and modal focus have been routed.** The Tasks palette and board share the existing Decide launch method and selected-item handling.
+
+- **Numbered board picks target the displayed option position and send its stored ID and the displayed item revision.** The shared Decide transaction rejects stale selections and duplicate answers. Keep the pick hint first in the focused board footer so narrow panes can show it as a whole.
 - **Board `x` clears by kind: dismiss FYI/decision, complete action/todo as done, or retain resident approval review-and-deny.** Completion uses `FYIHeraBoardItems` with the visible `expected_updated_at` off the UI thread; todo dropping remains on web Decide. The retired `hera_board.done` override is silently ignored by the keymap's unknown-action handling; command contents never enter logs.
-- **Board attention uses the shared `BoardAttention` predicate.** Every Task stays quiet, including a Task blocked on Aaron. Use the predicate for the title, resident auto-show and attention jumps even while Tasks is visible.
+- **Count title attention from the full board snapshot, including read items.** The rail, resident auto-show and attention jumps still use the unread predicate. Keep both based on `QuietForAttention` so Tasks and deferred work stay quiet.
+
+- **Show finished reveals non-Task history as display-only rows.** Keep them out of the actionable cursor list so the board's numeric picks and mutations continue to target open items.
 
 - **Task evidence can expire without a database write.** The visible Tasks tab reopens the ordinary refresh gate at the earliest projected PR evidence expiry. Keep effective-state computation in the store so a stale open PR loses readiness even when the database fingerprint stays unchanged.
