@@ -28,6 +28,58 @@ function fixture(options = {}) {
 }
 afterEach(() => vi.useRealTimers());
 describe("browser job lifecycle", () => {
+  it("a late failed operation closes only its captured old job", async () => {
+    const began = deferred();
+    const failure = deferred();
+    const { jobs, owners } = fixture();
+    const oldOperation = jobs.run(
+      async () => {
+        began.resolve();
+        await failure.promise;
+        throw new Error("late transport failure");
+      },
+      { closeOnError: true },
+    );
+    const rejected = expect(oldOperation).rejects.toThrow("late transport");
+    await began.promise;
+    const oldJob = jobs.job;
+    // A concurrent request loses its transport and closes this shared job.
+    await expect(
+      jobs.run(
+        async () => {
+          throw new Error("first transport failure");
+        },
+        { closeOnError: true },
+      ),
+    ).rejects.toThrow("first transport");
+    expect(owners[0].close).toHaveBeenCalledTimes(1);
+    await jobs.start();
+    const replacement = jobs.job;
+    expect(replacement.id).not.toBe(oldJob.id);
+    failure.resolve();
+    await rejected;
+    expect(oldJob.active).toBe(0);
+    expect(jobs.job).toBe(replacement);
+    expect(owners[0].close).toHaveBeenCalledTimes(1);
+    expect(owners[1].close).not.toHaveBeenCalled();
+    await jobs.shutdown();
+  });
+  it("refuses replacement jobs when transport-failure cleanup fails", async () => {
+    const { jobs, owners } = fixture();
+    await jobs.start();
+    owners[0].close.mockRejectedValue(new Error("cleanup unavailable"));
+    await expect(
+      jobs.run(
+        async () => {
+          throw new Error("transport failure");
+        },
+        { closeOnError: true },
+      ),
+    ).rejects.toThrow("cleanup unavailable");
+    expect(owners[0].close).toHaveBeenCalledTimes(1);
+    await expect(jobs.start()).rejects.toThrow("shutting down");
+    expect(owners).toHaveLength(1);
+  });
   it("reports failed late-owner cleanup to terminal shutdown", async () => {
     const opening = deferred();
     const began = deferred();

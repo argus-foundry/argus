@@ -169,7 +169,7 @@ export class BrowserJobs {
       return job.id;
     });
   }
-  async run(operation, { signal } = {}) {
+  async run(operation, { signal, closeOnError = false } = {}) {
     if (signal?.aborted) throw new Error("Browser operation cancelled");
     const { job, expired } = await this.locked(async () => {
       const current = await this.ensure(false, signal);
@@ -198,6 +198,14 @@ export class BrowserJobs {
       .then(() => {
         if (signal?.aborted) throw new Error("Browser operation cancelled");
         return operation(job.owner, { expired });
+      })
+      .catch(async (error) => {
+        // A transport rejection can precede the upstream handler's unwind.
+        // Close the captured job before settling activity, never a replacement
+        // that another completed/cancelled operation may already have opened.
+        if (closeOnError)
+          await this.locked(() => this.close(job, "cancelled"));
+        throw error;
       })
       .finally(() =>
         this.locked(() => {
