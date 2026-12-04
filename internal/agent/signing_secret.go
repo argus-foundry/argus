@@ -28,22 +28,27 @@ func ResolveSigningSecret(sc config.SecretsConfig, source string) (string, error
 	if err != nil {
 		return "", fmt.Errorf("1Password bootstrap: %w", err)
 	}
-	env := []string{
-		opServiceAccountVar + "=" + token,
+	ambient := os.Environ()
+	env := make([]string, 0, len(ambient))
+	for _, entry := range ambient {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case opServiceAccountVar, "OP_BIOMETRIC_UNLOCK_ENABLED", "OP_CACHE", "OP_DEBUG",
+			"OP_CONNECT_HOST", "OP_CONNECT_TOKEN", "OP_ACCOUNT", "OP_SESSION":
+			continue
+		}
+		if !strings.HasPrefix(name, "OP_SESSION_") {
+			env = append(env, entry)
+		}
+	}
+	// An empty OP_CONNECT_HOST/OP_CONNECT_TOKEN still selects Connect in
+	// 1Password CLI 2.34.0. Omit competing auth settings from the child.
+	env = append(env,
+		opServiceAccountVar+"="+token,
 		"OP_BIOMETRIC_UNLOCK_ENABLED=false",
 		"OP_CACHE=false",
 		"OP_DEBUG=false",
-		"OP_CONNECT_HOST=",
-		"OP_CONNECT_TOKEN=",
-		"OP_ACCOUNT=",
-		"OP_SESSION=",
-	}
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, "OP_SESSION_") {
-			env = append(env, name+"=")
-		}
-	}
+	)
 	value, err := signingSecretCommand(context.Background(), "op", []string{"read", source}, env, opCommandTimeout)
 	if err != nil {
 		return "", fmt.Errorf("op read (service account): %w", err)

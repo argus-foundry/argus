@@ -296,13 +296,17 @@ func commandResolvable(name string) bool {
 // that inherits and holds open the stdout/stderr pipes (proven empirically in
 // PR #928/b6813697: a 300ms timeout waited the full 30s without this fix).
 func defaultSecretSubprocessRunner(ctx context.Context, name string, args []string, extraEnv []string, timeout time.Duration) (string, bool) {
-	value, err := runSecretSubprocess(ctx, name, args, extraEnv, timeout)
+	var env []string
+	if len(extraEnv) > 0 {
+		env = append(os.Environ(), extraEnv...)
+	}
+	value, err := runSecretSubprocess(ctx, name, args, env, timeout)
 	return value, err == nil
 }
 
 // runSecretSubprocess returns only fixed diagnostics, even when the tool
 // embeds a secret or a reference in stderr.
-func runSecretSubprocess(ctx context.Context, name string, args []string, extraEnv []string, timeout time.Duration) (string, error) {
+func runSecretSubprocess(ctx context.Context, name string, args []string, env []string, timeout time.Duration) (string, error) {
 	if !commandResolvable(name) {
 		return "", errors.New("executable not found on PATH")
 	}
@@ -311,9 +315,7 @@ func runSecretSubprocess(ctx context.Context, name string, args []string, extraE
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	cmd.Env = env
 	// Put the subprocess (and anything it forks) in its own process group so
 	// a timeout kill can reach descendants, not just the direct child.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -341,8 +343,8 @@ func runSecretSubprocess(ctx context.Context, name string, args []string, extraE
 				return "", errors.New("macOS Keychain item was not found")
 			case name == "security" && (strings.Contains(detail, "interaction is not allowed") || strings.Contains(detail, "authorization was denied")):
 				return "", errors.New("macOS Keychain access was denied")
-			case name == "op" && (strings.Contains(detail, "unauthorized") || strings.Contains(detail, "invalid service account token")):
-				return "", errors.New("service-account authentication was rejected")
+			case name == "op":
+				return "", safeOpExitError(detail, exit.ExitCode())
 			default:
 				return "", fmt.Errorf("subprocess exited with status %d", exit.ExitCode())
 			}
@@ -350,4 +352,29 @@ func runSecretSubprocess(ctx context.Context, name string, args []string, extraE
 		return "", errors.New("could not run subprocess or read its output")
 	}
 	return strings.TrimSpace(string(stdout)), nil
+}
+
+// Emit a fixed explanation for each recognized stderr pattern. References,
+// URLs and other tool output can contain credentials or vault metadata.
+func safeOpExitError(detail string, status int) error {
+	switch {
+	case strings.Contains(detail, "/v1/vaults") && strings.Contains(detail, "unsupported protocol scheme"):
+		return errors.New("1Password CLI selected Connect without a valid server URL")
+	case strings.Contains(detail, "invalid service account token"), strings.Contains(detail, "unauthorized"):
+		return errors.New("service-account authentication was rejected")
+	case strings.Contains(detail, "not signed in"), strings.Contains(detail, "no accounts configured"):
+		return errors.New("1Password CLI did not accept a signed-in account")
+	case strings.Contains(detail, "not found"), strings.Contains(detail, "could not be found"), strings.Contains(detail, "isn't an item"):
+		return errors.New("1Password vault, item, or field was not found")
+	case strings.Contains(detail, "permission denied"), strings.Contains(detail, "forbidden"):
+		return errors.New("1Password denied access to the requested field")
+	case strings.Contains(detail, "too many requests"), strings.Contains(detail, "rate limit"):
+		return errors.New("1Password rate limit exceeded")
+	case strings.Contains(detail, "connection refused"), strings.Contains(detail, "no such host"), strings.Contains(detail, "tls handshake"):
+		return errors.New("1Password connection failed")
+	case strings.TrimSpace(detail) == "":
+		return fmt.Errorf("1Password CLI exited with status %d and no error detail", status)
+	default:
+		return fmt.Errorf("1Password CLI exited with status %d (unrecognized error detail suppressed)", status)
+	}
 }
