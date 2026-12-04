@@ -329,7 +329,8 @@ const (
 	// and carry the safe cause of a lookup failure into the helper.
 	// 70: signing lookups omit competing 1Password authentication settings.
 	// 71: materialized argus-handoff instructions no longer prescribe skills.
-	SupervisorSpawnSurface = 71
+	// 72: argus-handoff uses the current global default unless explicitly overridden.
+	SupervisorSpawnSurface = 72
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -688,7 +689,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "5e4cdf9ab19e442eed66790957727691a3684795439b101a20b7e59e465cdfc9"
+	SpawnSurfaceDigest  = "bf7de22d0c4413fb91ab002a1376f4cb651eed6b577b23aba23842b9e02e60fd"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 

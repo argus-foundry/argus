@@ -2396,6 +2396,8 @@ func headlessInputFromMCP(input mcp.TaskCreateInput) HeadlessInput {
 		Account:          input.Account,
 		InheritedAccount: input.InheritedAccount,
 		SandboxOverride:  input.SandboxOverride,
+
+		UseDefaultBackend: input.UseDefaultBackend,
 	}
 }
 
