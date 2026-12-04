@@ -30,6 +30,54 @@ type boardEventSink func(model.Event)
 
 func (f boardEventSink) Emit(event model.Event) { f(event) }
 
+func TestTakkAnswerNoticeAndReceiptReplayPublishOneEvent(t *testing.T) {
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	conn, _ := embeddedClient(t)
+	store, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	roleID := coordinator(t, database, "answer events")
+	role, err := database.HeraRole(roleID)
+	testutil.NoError(t, err)
+	task := &model.Task{Name: "Answer events", Status: model.StatusInProgress, Worktree: t.TempDir()}
+	testutil.NoError(t, database.Add(task))
+	_, err = database.CreateHeraBinding(db.CreateHeraBindingInput{
+		RoleID: roleID, OrchestratorID: role.OrchestratorID, ArgusTaskID: task.ID, WorktreePath: task.Worktree,
+	})
+	testutil.NoError(t, err)
+	item, err := store.PostHeraBoardItem(roleID, "decision", "Proceed?", "")
+	testutil.NoError(t, err)
+
+	var got []model.Event
+	prior := events.SetSink(boardEventSink(func(e model.Event) {
+		if e.Type == model.EventTypeHeraBoardChanged {
+			got = append(got, e)
+		}
+	}))
+	defer events.SetSink(prior)
+	answer := []db.HeraBoardAnswer{{
+		ActionID: "answer-once", ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Choice: "other", Note: "Proceed",
+	}}
+	first, err := store.AnswerHeraBoardItems(roleID, answer)
+	testutil.NoError(t, err)
+	testutil.Equal(t, first[0].Outcome, "resolved")
+	inbox, err := database.HeraInbox(roleID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(inbox), 0)
+
+	testutil.NoError(t, store.DrainNotices(t.Context()))
+	testutil.NoError(t, store.DrainNotices(t.Context()))
+	replay, err := store.AnswerHeraBoardItems(roleID, answer)
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, replay, first)
+	inbox, err = database.HeraInbox(roleID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(inbox), 1)
+	testutil.Equal(t, len(got), 1)
+	testutil.Equal(t, got[0].TaskID, task.ID)
+}
+
 func exerciseBoardEvents(t *testing.T, s Store, database *db.DB, roleID int64) {
 	t.Helper()
 	const taskID = "board-events"

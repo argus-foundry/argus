@@ -63,6 +63,33 @@ func TestPermanentLifecycleJobDoesNotBlockFreshBoardWork(t *testing.T) {
 	}))
 }
 
+func TestPurgedSoloBoardIsHiddenByLifecycleJobWithoutNavigationSync(t *testing.T) {
+	database, err := db.OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	conn, _ := embeddedClient(t)
+	store, err := NewTakkStore(t.Context(), database, conn, humanPrincipal)
+	testutil.NoError(t, err)
+	task := &model.Task{Name: "Purge solo task", Status: model.StatusComplete}
+	testutil.NoError(t, database.Add(task))
+	item, err := store.PostHeraTaskBoardItem(task.ID, "fyi", "Retained history", "", db.HeraBoardMetadataPatch{})
+	testutil.NoError(t, err)
+	wire, err := conn.GetItem(t.Context(), item.ID)
+	testutil.NoError(t, err)
+
+	testutil.NoError(t, database.Delete(task.ID))
+	visible, err := conn.GetBoard(t.Context(), wire.BoardID)
+	testutil.NoError(t, err)
+	testutil.False(t, visible.Hidden)
+	testutil.NoError(t, store.drainLifecycleJobs(t.Context()))
+	hidden, err := conn.GetBoard(t.Context(), wire.BoardID)
+	testutil.NoError(t, err)
+	testutil.True(t, hidden.Hidden)
+	retained, err := conn.GetItem(t.Context(), item.ID)
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, retained, wire)
+}
+
 func TestTakkHumanFeedbackDoesNotGrantAResidentApproval(t *testing.T) {
 	database, err := db.OpenInMemory()
 	testutil.NoError(t, err)
