@@ -613,8 +613,9 @@ func (s *Session) StopScoped(scope StopScope) error {
 
 func (s *Session) stopScoped(scope StopScope, cleanWorktreeBrowsers bool) error {
 	if s.browsers != nil {
+		s.browsers.snapshot()
 		if scope == StopTree {
-			s.browsers.close("full_stop")
+			s.browsers.closeScope("full_stop", cleanWorktreeBrowsers)
 		} else {
 			// Rerender/recycle can preserve an MCP owner outside the agent PID.
 			// EOF handling in that owner still closes genuinely ended transports.

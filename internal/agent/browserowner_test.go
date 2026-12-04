@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,8 +30,11 @@ func browserPolicyFixture(t *testing.T, taskID, generation, worktree string) str
 
 func TestManagedSessionNaturalExitClosesGeneration(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	oldCapture, oldStop, oldWait := captureManagedBrowsers, stopCapturedBrowsers, browserCloseGrace
-	t.Cleanup(func() { captureManagedBrowsers, stopCapturedBrowsers, browserCloseGrace = oldCapture, oldStop, oldWait })
+	oldCapture, oldRaw, oldStop, oldWait := captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace
+	t.Cleanup(func() {
+		captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace = oldCapture, oldRaw, oldStop, oldWait
+	})
+	captureBrowsers = func(string, string) []browserproc.Process { return nil }
 	wt := t.TempDir()
 	path := browserPolicyFixture(t, "task", "old", wt)
 	var captured atomic.Int32
@@ -77,18 +81,151 @@ func TestManagedScopedStopPreservesSurvivingOwner(t *testing.T) {
 			done := make(chan struct{})
 			close(done)
 			s := &Session{TaskID: "task", Cmd: cmd, done: done, browsers: newSessionBrowserOwner("task", cmd)}
-			oldCapture, oldWait := captureManagedBrowsers, browserCloseGrace
-			t.Cleanup(func() { captureManagedBrowsers, browserCloseGrace = oldCapture, oldWait })
+			oldCapture, oldRaw, oldWait := captureManagedBrowsers, captureBrowsers, browserCloseGrace
+			t.Cleanup(func() { captureManagedBrowsers, captureBrowsers, browserCloseGrace = oldCapture, oldRaw, oldWait })
 			captures := 0
 			captureManagedBrowsers = func(string, string, string, string, string) []browserproc.Process { captures++; return nil }
+			captureBrowsers = func(string, string) []browserproc.Process { return nil }
 			browserCloseGrace = func() {}
 			testutil.NoError(t, s.StopScoped(scope))
 			s.closeBrowsersOnExit()
-			want := 0
-			if scope == StopTree {
-				want = 1
+			testutil.Equal(t, captures, 1)
+			_, markerErr := os.Stat(filepath.Join(filepath.Dir(path), "owners", "close-request"))
+			testutil.Equal(t, markerErr == nil, scope == StopTree)
+		})
+	}
+}
+
+func TestManagedFullStopIncludesRecordlessSnapshot(t *testing.T) {
+	for _, mode := range []string{"full stop", "natural exit", "PID scoped stop"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			wt := t.TempDir()
+			policyPath := browserPolicyFixture(t, "task", "old", wt)
+			cmd := exec.Command("unused")
+			cmd.Dir = wt
+			cmd.Env = []string{"ARGUS_BROWSER_POLICY_FILE=" + policyPath}
+			done := make(chan struct{})
+			close(done)
+			s := &Session{TaskID: "task", Cmd: cmd, done: done, browsers: newSessionBrowserOwner("task", cmd)}
+			managed := browserproc.Process{PID: 20, Started: 100, Root: true, RecordPath: "old/job.json", Record: "old generation"}
+			raw := browserproc.Process{PID: 21, Started: 101, Root: true}
+			oldManaged, oldRaw, oldStop, oldWait := captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace
+			t.Cleanup(func() {
+				captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace = oldManaged, oldRaw, oldStop, oldWait
+			})
+			managedScans, rawScans := 0, 0
+			captureManagedBrowsers = func(string, string, string, string, string) []browserproc.Process {
+				managedScans++
+				return []browserproc.Process{managed}
 			}
-			testutil.Equal(t, captures, want)
+			captureBrowsers = func(string, string) []browserproc.Process {
+				rawScans++
+				_, err := os.Stat(filepath.Join(filepath.Dir(policyPath), "owners", "close-request"))
+				testutil.Equal(t, os.IsNotExist(err), true)
+				// A scanner root without record metadata must not replace the
+				// managed generation's stricter captured identity.
+				return []browserproc.Process{{PID: 20, Started: 100, Root: true}, raw}
+			}
+			stopped := make(chan []browserproc.Process, 1)
+			stopCapturedBrowsers = func(p []browserproc.Process, _ browserproc.Options) { stopped <- p }
+			browserCloseGrace = func() {}
+			switch mode {
+			case "full stop":
+				testutil.NoError(t, s.Stop())
+			case "PID scoped stop":
+				testutil.NoError(t, s.stopScoped(StopTree, false))
+			default:
+				s.closeBrowsersOnExit()
+			}
+			// A replacement generation appears after the fixed snapshot.
+			raw = browserproc.Process{PID: 22, Started: 102, Root: true}
+			s.closeBrowsersOnExit()
+			select {
+			case got := <-stopped:
+				testutil.Equal(t, got[0].Record, "old generation")
+				if mode == "full stop" {
+					testutil.Equal(t, len(got), 2)
+					testutil.Equal(t, got[1].PID, 21)
+				} else {
+					testutil.Equal(t, len(got), 1)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("browser cleanup did not run")
+			}
+			testutil.Equal(t, managedScans, 1)
+			testutil.Equal(t, rawScans, 1)
+		})
+	}
+}
+
+func TestManagedLaterFullStopUsesOriginalSnapshot(t *testing.T) {
+	for _, first := range []string{"natural exit", "PID scoped stop", "agent only", "rerender", "natural exit race"} {
+		t.Run(first, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			wt := t.TempDir()
+			policy := browserPolicyFixture(t, "task", "old", wt)
+			cmd := exec.Command("unused")
+			cmd.Dir, cmd.Env = wt, []string{"ARGUS_BROWSER_POLICY_FILE=" + policy}
+			done := make(chan struct{})
+			close(done)
+			s := &Session{TaskID: "task", Cmd: cmd, done: done, browsers: newSessionBrowserOwner("task", cmd)}
+			oldManaged, oldRaw, oldStop, oldWait := captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace
+			t.Cleanup(func() {
+				captureManagedBrowsers, captureBrowsers, stopCapturedBrowsers, browserCloseGrace = oldManaged, oldRaw, oldStop, oldWait
+			})
+			managed := browserproc.Process{PID: 20, Started: 100, RecordPath: "old/job.json", Record: "old generation"}
+			raw := browserproc.Process{PID: 21, Started: 101}
+			managedScans, rawScans := 0, 0
+			captureManagedBrowsers = func(string, string, string, string, string) []browserproc.Process {
+				managedScans++
+				return []browserproc.Process{managed}
+			}
+			captureBrowsers = func(string, string) []browserproc.Process {
+				rawScans++
+				return []browserproc.Process{{PID: 20, Started: 100}, raw}
+			}
+			stopped := make(chan []browserproc.Process, 3)
+			stopCapturedBrowsers = func(p []browserproc.Process, _ browserproc.Options) { stopped <- p }
+			browserCloseGrace = func() {}
+			switch first {
+			case "natural exit":
+				s.closeBrowsersOnExit()
+			case "PID scoped stop":
+				testutil.NoError(t, s.stopScoped(StopTree, false))
+			case "agent only":
+				testutil.NoError(t, s.StopScoped(StopAgentOnly))
+			case "rerender":
+				testutil.NoError(t, s.StopScoped(StopRerender))
+			case "natural exit race":
+				var done sync.WaitGroup
+				done.Add(2)
+				go func() { defer done.Done(); s.closeBrowsersOnExit() }()
+				go func() { defer done.Done(); testutil.NoError(t, s.Stop()) }()
+				done.Wait()
+			}
+			// Runner only publishes the replacement after the outgoing Done.
+			// A later Stop on the stale handle must never scan these new roots.
+			managed = browserproc.Process{PID: 30, Started: 200, Record: "new generation"}
+			raw = browserproc.Process{PID: 31, Started: 201}
+			testutil.NoError(t, s.Stop())
+			testutil.NoError(t, s.Stop())
+			got := make(map[int]browserproc.Process)
+			for len(got) < 2 {
+				select {
+				case processes := <-stopped:
+					for _, process := range processes {
+						got[process.PID] = process
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("full stop did not clean the original complete snapshot")
+				}
+			}
+			testutil.Equal(t, len(got), 2)
+			testutil.Equal(t, got[20].Record, "old generation")
+			testutil.Equal(t, got[21].Started, int64(101))
+			testutil.Equal(t, managedScans, 1)
+			testutil.Equal(t, rawScans, 1)
 		})
 	}
 }
@@ -125,7 +262,7 @@ func TestRemovalRequestsOnlyMatchingWorktreeGenerations(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	wt := t.TempDir()
 	for _, generation := range []string{"old", "new", "unrelated"} {
-		dir := filepath.Join(db.DataDir(), "browser-jobs", "task", generation)
+		dir := filepath.Join(db.DataDir(), "cache", "browser-jobs", "task", generation)
 		owners := filepath.Join(dir, "owners")
 		testutil.NoError(t, os.MkdirAll(owners, 0700))
 		worktree := wt
@@ -141,7 +278,7 @@ func TestRemovalRequestsOnlyMatchingWorktreeGenerations(t *testing.T) {
 	testutil.Equal(t, requested, true)
 	testutil.DeepEqual(t, got, procs) // discovery must not widen the captured PID set.
 	for _, generation := range []string{"old", "new", "unrelated"} {
-		_, err := os.Stat(filepath.Join(db.DataDir(), "browser-jobs", "task", generation, "owners", "close-request"))
+		_, err := os.Stat(filepath.Join(db.DataDir(), "cache", "browser-jobs", "task", generation, "owners", "close-request"))
 		testutil.Equal(t, err == nil, generation != "unrelated")
 	}
 }

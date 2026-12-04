@@ -29,11 +29,15 @@ type sessionBrowserPolicy struct {
 }
 
 type sessionBrowserOwner struct {
-	policy   sessionBrowserPolicy
-	valid    bool
-	worktree string
-	once     sync.Once
-	preserve atomic.Bool
+	policy        sessionBrowserPolicy
+	valid         bool
+	worktree      string
+	snapshotOnce  sync.Once
+	managedOnce   sync.Once
+	unmanagedOnce sync.Once
+	managed       []browserproc.Process
+	unmanaged     []browserproc.Process
+	preserve      atomic.Bool
 }
 
 var captureManagedBrowsers = browserproc.CaptureManaged
@@ -103,27 +107,60 @@ func requestBrowserClose(owners string) bool {
 }
 
 func (owner *sessionBrowserOwner) close(reason string) {
+	owner.closeScope(reason, false)
+}
+
+// snapshot runs before the terminating session can release its runner slot.
+// Retaining the raw subset lets a later full stop close an old escaped browser
+// without discovering children created by a replacement generation.
+func (owner *sessionBrowserOwner) snapshot() {
 	if !owner.valid {
 		return
 	}
-	owner.once.Do(func() {
+	owner.snapshotOnce.Do(func() {
 		p := owner.policy
-		captured := captureManagedBrowsers(owner.worktree, filepath.Join(db.DataDir(), "worktrees"), p.TaskID, p.Generation, p.OwnershipDir)
-		requested := requestBrowserClose(p.OwnershipDir)
-		uxlog.Log("[browsercleanup] close requested task=%s generation=%s reason=%s captured=%d graceful=%t", p.TaskID, p.Generation, reason, len(captured), requested)
-		if len(captured) == 0 {
-			return
+		owner.managed = captureManagedBrowsers(owner.worktree, filepath.Join(db.DataDir(), "worktrees"), p.TaskID, p.Generation, p.OwnershipDir)
+		managed := make(map[int]struct{}, len(owner.managed))
+		for _, process := range owner.managed {
+			managed[process.PID] = struct{}{}
 		}
+		for _, process := range captureBrowsers(owner.worktree, filepath.Join(db.DataDir(), "worktrees")) {
+			if _, ok := managed[process.PID]; !ok {
+				owner.unmanaged = append(owner.unmanaged, process)
+			}
+		}
+	})
+}
+
+func (owner *sessionBrowserOwner) closeScope(reason string, includeUnmanaged bool) {
+	if !owner.valid {
+		return
+	}
+	owner.snapshot()
+	var captured []browserproc.Process
+	requested := false
+	owner.managedOnce.Do(func() {
+		captured = append(captured, owner.managed...)
+		requested = requestBrowserClose(owner.policy.OwnershipDir)
+	})
+	if includeUnmanaged {
+		owner.unmanagedOnce.Do(func() { captured = append(captured, owner.unmanaged...) })
+	}
+	uxlog.Log("[browsercleanup] close requested task=%s generation=%s reason=%s captured=%d graceful=%t", owner.policy.TaskID, owner.policy.Generation, reason, len(captured), requested)
+	if len(captured) > 0 {
 		go func() {
 			browserCloseGrace()
 			stopCapturedBrowsers(captured, browserproc.Options{})
 		}()
-	})
+	}
 }
 
 func (s *Session) closeBrowsersOnExit() {
-	if s.browsers != nil && !s.browsers.preserve.Load() {
-		s.browsers.close("natural_exit")
+	if s.browsers != nil {
+		s.browsers.snapshot()
+		if !s.browsers.preserve.Load() {
+			s.browsers.close("natural_exit")
+		}
 	}
 }
 
@@ -131,7 +168,7 @@ func (s *Session) closeBrowsersOnExit() {
 // from the owned data directory, never from a task-provided path, and narrow
 // attribution to the already captured browser set before sending close requests.
 func requestWorktreeBrowserClose(worktree string, captured []browserproc.Process) ([]browserproc.Process, bool) {
-	root := filepath.Join(db.DataDir(), "browser-jobs")
+	root := filepath.Join(db.DataDir(), "cache", "browser-jobs")
 	tasks, err := os.ReadDir(root)
 	if err != nil {
 		return captured, false
