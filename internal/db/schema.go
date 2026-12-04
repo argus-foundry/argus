@@ -883,6 +883,10 @@ func (d *DB) createHeraTables() error {
 	if _, err := d.conn.Exec(ddl); err != nil {
 		return fmt.Errorf("creating hera tables: %w", err)
 	}
+	d.conn.Exec(`ALTER TABLE hera_messages ADD COLUMN takk_notice_id INTEGER`) //nolint:errcheck
+	if _, err := d.conn.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_hera_msg_takk_notice ON hera_messages(takk_notice_id)`); err != nil {
+		return fmt.Errorf("indexing Takk board notices: %w", err)
+	}
 	d.conn.Exec(`ALTER TABLE hera_board_items ADD COLUMN structured TEXT NOT NULL DEFAULT ''`)        //nolint:errcheck
 	d.conn.Exec(`ALTER TABLE hera_board_items ADD COLUMN resolution_choice TEXT NOT NULL DEFAULT ''`) //nolint:errcheck
 	for _, def := range []string{

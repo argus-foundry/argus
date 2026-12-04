@@ -21,7 +21,7 @@ func archiveRefuse(format string, a ...any) error {
 	return &ArchiveRefusedError{Reason: fmt.Sprintf(format, a...)}
 }
 
-// maxFyiBody mirrors validBoardContent's body cap (64 KiB).
+// maxFyiBody mirrors ValidBoardContent's body cap (64 KiB).
 const maxFyiBody = 64 * 1024
 
 // archiveUnitStepHook is a test seam: it runs after each named write step
@@ -413,7 +413,7 @@ func archivePushFyiUp(tx *sql.Tx, role *HeraRole, kids []int64) (posted, resolve
 			if exists == 0 {
 				subject := TruncateUTF8("["+role.Name+"] "+it.subject, 240)
 				body := TruncateUTF8(it.body, maxFyiBody-len(marker)-2) + "\n\n" + marker
-				if !validBoardContent("fyi", subject, body) {
+				if !ValidBoardContent("fyi", subject, body) {
 					return nil, nil, ErrHeraBoardInvalid
 				}
 				res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES(?,?,?,?,?,?)`, parentID, "fyi", subject, body, now, now)

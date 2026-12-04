@@ -103,15 +103,7 @@ func validBoardTaskBlocker(b *HeraBoardTaskBlocker) bool {
 	return false
 }
 
-func mergeBoardTask(tx *sql.Tx, roleID int64, before *HeraBoardTask, p *HeraBoardTaskPatch, now time.Time) (boardTaskRecord, boardTaskObservation, error) {
-	var next boardTaskRecord
-	var observed boardTaskObservation
-	if before != nil {
-		next, observed = before.record, before.observation
-	}
-	if p == nil {
-		p = &HeraBoardTaskPatch{}
-	}
+func mergeBoardTaskState(next boardTaskRecord, p *HeraBoardTaskPatch) (boardTaskRecord, error) {
 	if p.State != nil {
 		next.State = *p.State
 	}
@@ -121,15 +113,35 @@ func mergeBoardTask(tx *sql.Tx, roleID int64, before *HeraBoardTask, p *HeraBoar
 	switch next.State {
 	case HeraBoardTaskBlocked:
 		if !validBoardTaskBlocker(next.Blocker) {
-			return next, observed, ErrHeraBoardInvalid
+			return next, ErrHeraBoardInvalid
 		}
 	case HeraBoardTaskPending, HeraBoardTaskInProgress, HeraBoardTaskReadyToRelease, HeraBoardTaskDeferred:
 		if p.Blocker.Set && next.Blocker != nil {
-			return next, observed, ErrHeraBoardInvalid
+			return next, ErrHeraBoardInvalid
 		}
 		next.Blocker = nil
 	default:
-		return next, observed, ErrHeraBoardInvalid
+		return next, ErrHeraBoardInvalid
+	}
+	return next, nil
+}
+
+func ValidBoardTaskContent(subject, body string, p HeraBoardMetadataPatch, structure []*HeraBoardStructure) bool {
+	return ValidBoardText(subject, body) && len(structure) == 0 && p.Blocking == nil && p.Trigger == nil && p.TriggerPending == nil && p.Command == nil
+}
+
+func mergeBoardTask(tx *sql.Tx, roleID int64, before *HeraBoardTask, p *HeraBoardTaskPatch, now time.Time) (boardTaskRecord, boardTaskObservation, error) {
+	var next boardTaskRecord
+	var observed boardTaskObservation
+	if before != nil {
+		next, observed = before.record, before.observation
+	}
+	if p == nil {
+		p = &HeraBoardTaskPatch{}
+	}
+	next, err := mergeBoardTaskState(next, p)
+	if err != nil {
+		return next, observed, err
 	}
 	oldWork, oldPR := next.Work, next.PRURL
 	if p.WorkLink.Set {
@@ -243,7 +255,7 @@ func (d *DB) writeHeraBoardTask(roleID, id int64, subject, body string, p HeraBo
 }
 
 func writeBoardTaskTx(tx *sql.Tx, roleID, id int64, subject, body string, p HeraBoardMetadataPatch, structure []*HeraBoardStructure) (*HeraBoardItem, bool, error) {
-	if !validBoardText(subject, body) || len(structure) > 0 || p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil {
+	if !ValidBoardTaskContent(subject, body, p, structure) {
 		return nil, false, ErrHeraBoardInvalid
 	}
 	var item *HeraBoardItem
@@ -305,7 +317,7 @@ func encodeBoardTask(record boardTaskRecord, observation boardTaskObservation) (
 }
 
 func resolveBoardTask(tx *sql.Tx, i *HeraBoardItem, outcome, note string) (bool, error) {
-	if !utf8.ValidString(note) || (outcome != "done" && outcome != "dropped") || (outcome == "dropped" && strings.TrimSpace(note) == "") {
+	if !validBoardTaskResolution(outcome, note) {
 		return false, ErrHeraBoardInvalid
 	}
 	if i.Resolved {
@@ -317,24 +329,10 @@ func resolveBoardTask(tx *sql.Tx, i *HeraBoardItem, outcome, note string) (bool,
 	if err := boardTaskOwner(tx, i.RoleID); err != nil {
 		return false, err
 	}
-	task := i.Task.record
-	observed := i.Task.observation
-	if outcome == "done" {
-		if task.PRURL == "" {
-			recorded, err := readBoardTaskDerivedPR(tx, task.Work)
-			if err != nil {
-				return false, err
-			}
-			if recorded != "" {
-				observed.DerivedPRURL = recorded
-			}
-		}
-		if pr, _ := trackedBoardTaskPR(task, observed); pr != "" && !observed.PR.confirmedMerge(pr) {
-			return false, fmt.Errorf("%w: cannot finish a task until its tracked PR is confirmed merged (%s)", ErrHeraBoardInvalid, observed.PR.mergeDetail(pr))
-		}
-		task.State, task.Blocker = HeraBoardTaskDone, nil
+	task, observed, err := settleBoardTask(tx, i.Task, outcome)
+	if err != nil {
+		return false, err
 	}
-	task.Grant = nil
 	raw, evidence, err := encodeBoardTask(task, observed)
 	if err != nil {
 		return false, err
@@ -342,6 +340,28 @@ func resolveBoardTask(tx *sql.Tx, i *HeraBoardItem, outcome, note string) (bool,
 	_, err = tx.Exec(`UPDATE hera_board_items SET resolved=1,resolved_by='agent',resolution_choice=?,resolution_note=?,updated_at=?,task_data=?,task_evidence=? WHERE id=?`,
 		outcome, note, formatTime(nextBoardRevision(i.UpdatedAt)), raw, evidence, i.ID)
 	return err == nil, err
+}
+
+func settleBoardTask(tx *sql.Tx, before *HeraBoardTask, outcome string) (boardTaskRecord, boardTaskObservation, error) {
+	task := before.record
+	observed := before.observation
+	if outcome == "done" {
+		if task.PRURL == "" {
+			recorded, err := readBoardTaskDerivedPR(tx, task.Work)
+			if err != nil {
+				return task, observed, err
+			}
+			if recorded != "" {
+				observed.DerivedPRURL = recorded
+			}
+		}
+		if pr, _ := trackedBoardTaskPR(task, observed); pr != "" && !observed.PR.confirmedMerge(pr) {
+			return task, observed, fmt.Errorf("%w: cannot finish a task until its tracked PR is confirmed merged (%s)", ErrHeraBoardInvalid, observed.PR.mergeDetail(pr))
+		}
+		task.State, task.Blocker = HeraBoardTaskDone, nil
+	}
+	task.Grant = nil
+	return task, observed, nil
 }
 
 func logBoardTask(op string, roleID, id int64, changed bool, err error) {

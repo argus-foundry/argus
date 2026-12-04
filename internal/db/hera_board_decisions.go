@@ -29,7 +29,7 @@ type HeraBoardStructure struct {
 	Reason      string            `json:"reason"`
 }
 
-func firstBoardStructure(s []*HeraBoardStructure) *HeraBoardStructure {
+func FirstBoardStructure(s []*HeraBoardStructure) *HeraBoardStructure {
 	if len(s) == 0 {
 		return nil
 	}
@@ -38,7 +38,7 @@ func firstBoardStructure(s []*HeraBoardStructure) *HeraBoardStructure {
 
 var boardOptionID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
-func encodeBoardStructure(kind string, s *HeraBoardStructure) (string, error) {
+func EncodeBoardStructure(kind string, s *HeraBoardStructure) (string, error) {
 	if s == nil {
 		return "", nil
 	}
@@ -125,12 +125,7 @@ func (d *DB) answerHeraBoardItems(roleID int64, answers []HeraBoardAnswer) ([]He
 	answers = append([]HeraBoardAnswer(nil), answers...)
 	sort.SliceStable(answers, func(i, j int) bool { return answers[i].ItemID < answers[j].ItemID })
 	results := make([]HeraBoardAnswerResult, 0, len(answers))
-	var sections []string
-	var notes []string
-	var answeredIDs []int64
-	var receiptIDs []string
-	var feedbackAnnotations [][]HeraBoardAnnotation
-	answeredCount, commentCount := 0, 0
+	var feedback []BoardDecisionFeedback
 	now := formatTime(time.Now())
 	for _, a := range answers {
 		r := HeraBoardAnswerResult{ActionID: a.ActionID, ItemID: a.ItemID, Outcome: "invalid"}
@@ -195,28 +190,13 @@ func (d *DB) answerHeraBoardItems(roleID int64, answers []HeraBoardAnswer) ([]He
 				results = append(results, r)
 				continue
 			}
-			label := ""
-			if a.Choice == "other" && strings.TrimSpace(a.Note) != "" {
-				label = "Something else"
-			}
-			if i.Structured != nil {
-				for _, o := range i.Structured.Options {
-					if a.Choice == o.ID {
-						label = o.Label
-						if a.Choice == i.Structured.Recommended {
-							label += " (the recommendation)"
-						}
-					}
-				}
-			}
+			label := BoardDecisionChoiceLabel(i, a.Choice, a.Note)
 			if a.Action == "comment" {
 				if a.Choice != "" || (strings.TrimSpace(a.Note) == "" && len(a.Annotations) == 0) {
 					results = append(results, r)
 					continue
 				}
 				r.Outcome, r.Item = "commented", i
-				commentCount++
-				sections = append(sections, fmt.Sprintf("#%d %s\n  State: open; comment only\n  Note: ", i.ID, i.Subject))
 			} else if label != "" {
 				_, e = tx.Exec(`UPDATE hera_board_items SET resolved=1,resolved_by='human',resolution_choice=?,resolution_note=?,updated_at=? WHERE role_id=? AND id=?`, a.Choice, a.Note, now, roleID, a.ItemID)
 				if e != nil {
@@ -229,18 +209,9 @@ func (d *DB) answerHeraBoardItems(roleID int64, answers []HeraBoardAnswer) ([]He
 					r.Item = i
 				}
 				newlyResolved = append(newlyResolved, i.ID)
-				answeredCount++
-				sections = append(sections, fmt.Sprintf("#%d %s\n  Choice: %s\n  Note: ", i.ID, i.Subject, label))
 			}
 			if r.Outcome == "resolved" || r.Outcome == "commented" {
-				note := a.Note
-				if note == "" {
-					note = "none"
-				}
-				feedbackAnnotations = append(feedbackAnnotations, a.Annotations)
-				notes = append(notes, note)
-				answeredIDs = append(answeredIDs, i.ID)
-				receiptIDs = append(receiptIDs, a.ActionID)
+				feedback = append(feedback, BoardDecisionFeedback{Item: i, Action: a.Action, ChoiceLabel: label, Note: a.Note, ActionID: a.ActionID, Annotations: a.Annotations})
 				if durable {
 					receipt := HeraBoardFYIActionReceipt{HeraBoardFYIAction: HeraBoardFYIAction{ActionID: a.ActionID, ItemID: a.ItemID, ExpectedUpdatedAt: a.ExpectedUpdatedAt, Action: a.Action, Note: a.Note, Choice: a.Choice, Annotations: a.Annotations}, RoleID: roleID, Fingerprint: fingerprint, Outcome: r.Outcome, Item: i, CreatedAt: time.Now().UTC(), AnnotationOutcomes: r.AnnotationOutcomes}
 					raw, e = json.Marshal(receipt)
@@ -256,67 +227,15 @@ func (d *DB) answerHeraBoardItems(roleID int64, answers []HeraBoardAnswer) ([]He
 		}
 		results = append(results, r)
 	}
-	if len(sections) > 0 {
-		rows, e := tx.Query(`SELECT id,kind FROM hera_board_items WHERE role_id=? AND resolved=0 ORDER BY id`, roleID)
+	if len(feedback) > 0 {
+		open, openFYIs, e := openBoardSummaryIDs(tx, roleID)
 		if e != nil {
 			return nil, e
 		}
-		var open, openFYIs []string
-		for rows.Next() {
-			var id int64
-			var kind string
-			if e = rows.Scan(&id, &kind); e != nil {
-				rows.Close()
-				return nil, e
-			}
-			if kind == "decision" {
-				open = append(open, fmt.Sprintf("#%d", id))
-			} else if kind == "fyi" {
-				openFYIs = append(openFYIs, fmt.Sprintf("#%d", id))
-			}
-		}
-		e = rows.Err()
-		rows.Close()
+		body, tldr, e := RenderBoardDecisionSummary(roleID, feedback, open, openFYIs)
 		if e != nil {
 			return nil, e
 		}
-		tldr := fmt.Sprintf("Aaron answered %d board decisions", answeredCount)
-		if commentCount > 0 {
-			tldr += fmt.Sprintf("; commented on %d open decisions", commentCount)
-		}
-		head := tldr + ". Act on these; each is already resolved.\n\n"
-		if commentCount > 0 {
-			head = tldr + ". Act on answers and address every annotation; comment-only decisions remain open.\n\n"
-		}
-		tail := "\n\nStill open: " + strings.Join(open, ", ") + "\nStill open FYIs: " + strings.Join(openFYIs, ", ")
-		budget := (64*1024 - len(head) - len(tail) - len(strings.Join(sections, "\n\n"))) / len(sections)
-		for n := range sections {
-			note := notes[n]
-			if len(feedbackAnnotations[n]) > 0 {
-				note, e = boardFeedback(note, feedbackAnnotations[n], budget, roleID, receiptIDs[n])
-				if e != nil {
-					return nil, e
-				}
-				sections[n] += note
-				continue
-			}
-			if len(note) > budget {
-				marker := fmt.Sprintf("… [truncated — full note on board item #%d; hera_board_list include_resolved=true]", answeredIDs[n])
-				if receiptIDs[n] != "" {
-					marker = fmt.Sprintf("… [truncated — full feedback: authenticated GET /api/hera/roles/%d/board/fyi-actions/%s]", roleID, receiptIDs[n])
-				}
-				limit := budget - len(marker)
-				if limit < 0 {
-					return nil, ErrHeraBoardInvalid
-				}
-				for limit > 0 && !utf8.ValidString(note[:limit]) {
-					limit--
-				}
-				note = note[:limit] + marker
-			}
-			sections[n] += note
-		}
-		body := head + strings.Join(sections, "\n\n") + tail
 		_, e = tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, now, HeraDeliveryPending)
 		if e != nil {
 			return nil, e

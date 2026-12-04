@@ -340,7 +340,7 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 		created := formatTime(now)
 		subject := "Approve call: " + call.Tool
 		body := approvalBoardBody(call, input)
-		if !validBoardContent("decision", subject, body) {
+		if !ValidBoardContent("decision", subject, body) {
 			return ErrResidentApproval
 		}
 		res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES (?,'decision',?,?,?,?)`, roleID, subject, body, created, created)

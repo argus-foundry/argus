@@ -89,13 +89,15 @@ func (d *DB) HeraBoardOpenCounts() (map[int64]HeraBoardKindCounts, error) {
 
 var boardFYIActionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-func validFYIEnvelope(actions []HeraBoardFYIAction) bool {
+func ValidBoardActionID(id string) bool { return boardFYIActionID.MatchString(id) }
+
+func ValidFYIEnvelope(actions []HeraBoardFYIAction) bool {
 	if len(actions) == 0 || len(actions) > 16 {
 		return false
 	}
 	ids, items := map[string]bool{}, map[int64]bool{}
 	for _, a := range actions {
-		if !boardFYIActionID.MatchString(a.ActionID) || ids[a.ActionID] || items[a.ItemID] || len(a.Note) > 4096 || !utf8.ValidString(a.Note) || (a.Action == "dismiss" && a.Note != "") {
+		if !ValidBoardActionID(a.ActionID) || ids[a.ActionID] || items[a.ItemID] || len(a.Note) > 4096 || !utf8.ValidString(a.Note) || (a.Action == "dismiss" && a.Note != "") {
 			return false
 		}
 		ids[a.ActionID], items[a.ItemID] = true, true
@@ -131,7 +133,7 @@ func readFYIReceipt(q interface{ QueryRow(string, ...any) *sql.Row }, roleID int
 // coordinator summary together. Replay is checked before current item state;
 // failed per-action outcomes have no receipt and may be tried again.
 func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]HeraBoardFYIResult, error) {
-	if !validFYIEnvelope(actions) {
+	if !ValidFYIEnvelope(actions) {
 		uxlog.Log("[board] FYI rejected invalid batch role=%d count=%d", roleID, len(actions))
 		return nil, ErrHeraBoardInvalid
 	}
@@ -180,7 +182,7 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 			case i.Kind != "fyi" && i.Kind != "action" && i.Kind != "todo":
 				r.Outcome = "not_found"
 			case a.ExpectedUpdatedAt.IsZero():
-			case i.Kind != "fyi" && (!boardHumanWorkAction(i.Kind, a.Action) || len(a.Annotations) > 0 || a.Choice != ""):
+			case i.Kind != "fyi" && (!BoardHumanWorkAction(i.Kind, a.Action) || len(a.Annotations) > 0 || a.Choice != ""):
 			case i.Kind == "fyi" && a.Action != "dismiss" && a.Action != "comment" && a.Action != "comment_and_dismiss":
 			case (a.Action == "comment" || a.Action == "comment_and_dismiss") && strings.TrimSpace(a.Note) == "" && len(a.Annotations) == 0:
 			case i.Kind == "fyi" && a.Action == "dismiss" && len(a.Annotations) > 0:
@@ -271,30 +273,24 @@ func (d *DB) FYIHeraBoardItems(roleID int64, actions []HeraBoardFYIAction) ([]He
 }
 
 func writeFYISummary(tx *sql.Tx, roleID int64, comments []*HeraBoardFYIActionReceipt) error {
-	sort.Slice(comments, func(i, j int) bool { return comments[i].ItemID < comments[j].ItemID })
-	rows, err := tx.Query(`SELECT id,kind FROM hera_board_items WHERE role_id=? AND resolved=0 ORDER BY id`, roleID)
+	decisions, fyis, err := openBoardSummaryIDs(tx, roleID)
 	if err != nil {
 		return err
 	}
-	var decisions, fyis []string
-	for rows.Next() {
-		var id int64
-		var kind string
-		if err = rows.Scan(&id, &kind); err != nil {
-			rows.Close()
-			return err
-		}
-		if kind == "decision" {
-			decisions = append(decisions, fmt.Sprintf("#%d", id))
-		} else if kind == "fyi" {
-			fyis = append(fyis, fmt.Sprintf("#%d", id))
-		}
-	}
-	err = rows.Err()
-	rows.Close()
+	body, tldr, err := RenderBoardFYISummary(roleID, comments, decisions, fyis)
 	if err != nil {
 		return err
 	}
+	_, err = tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, formatTime(time.Now()), HeraDeliveryPending)
+	return err
+}
+
+// RenderBoardFYISummary formats committed feedback from either board store.
+// The open IDs come from the snapshot after the responses.
+func RenderBoardFYISummary(roleID int64, comments []*HeraBoardFYIActionReceipt, decisions, fyis []string) (string, string, error) {
+	comments = append([]*HeraBoardFYIActionReceipt(nil), comments...)
+	sort.SliceStable(comments, func(i, j int) bool { return comments[i].ItemID < comments[j].ItemID })
+	var err error
 	tldr := fmt.Sprintf("Aaron (board) commented on %d FYIs", len(comments))
 	head := tldr + ". Feedback from Aaron (board):\n\n"
 	tail := "\n\nStill open decisions: " + strings.Join(decisions, ", ") + "\nStill open FYIs: " + strings.Join(fyis, ", ")
@@ -308,14 +304,14 @@ func writeFYISummary(tx *sql.Tx, roleID int64, comments []*HeraBoardFYIActionRec
 	}
 	budget := (64*1024 - len(head) - len(tail) - len(strings.Join(sections, "\n\n"))) / len(comments)
 	if budget < 0 {
-		return ErrHeraBoardInvalid
+		return "", "", ErrHeraBoardInvalid
 	}
 	for n, c := range comments {
 		note := c.Note
 		if len(c.Annotations) > 0 {
 			note, err = boardFeedback(c.Note, c.Annotations, budget, roleID, c.ActionID)
 			if err != nil {
-				return err
+				return "", "", err
 			}
 			sections[n] += note
 			continue
@@ -324,7 +320,7 @@ func writeFYISummary(tx *sql.Tx, roleID int64, comments []*HeraBoardFYIActionRec
 			marker := fmt.Sprintf("… [truncated — full comment: authenticated GET /api/hera/roles/%d/board/fyi-actions/%s; role %d action %s]", roleID, c.ActionID, roleID, c.ActionID)
 			limit := budget - len(marker)
 			if limit < 0 {
-				return ErrHeraBoardInvalid
+				return "", "", ErrHeraBoardInvalid
 			}
 			for limit > 0 && !utf8.ValidString(note[:limit]) {
 				limit--
@@ -333,6 +329,33 @@ func writeFYISummary(tx *sql.Tx, roleID int64, comments []*HeraBoardFYIActionRec
 		}
 		sections[n] += note
 	}
-	_, err = tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, head+strings.Join(sections, "\n\n")+tail, tldr, formatTime(time.Now()), HeraDeliveryPending)
-	return err
+	return head + strings.Join(sections, "\n\n") + tail, tldr, nil
+}
+
+func openBoardSummaryIDs(tx *sql.Tx, roleID int64) ([]string, []string, error) {
+	rows, err := tx.Query(`SELECT id,kind FROM hera_board_items WHERE role_id=? AND resolved=0 ORDER BY id`, roleID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var decisions, fyis []string
+	for rows.Next() {
+		var id int64
+		var kind string
+		if err = rows.Scan(&id, &kind); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		switch kind {
+		case "decision":
+			decisions = append(decisions, fmt.Sprintf("#%d", id))
+		case "fyi":
+			fyis = append(fyis, fmt.Sprintf("#%d", id))
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, nil, err
+	}
+	return decisions, fyis, nil
 }

@@ -7,3 +7,9 @@
 - **The daemon singleton owns the embedded listener and store.** Argus binds IPv4 loopback, publishes the actual bound address after bootstrap, and drains HTTP before closing Takk and releasing the singleton lock. An independent `takk serve` uses its own data directory and port. An external `[board] url` disables local hosting.
 
 - **Reuse `argus.token` across starts and keep it at mode 0600.** Takk validates the saved administrator token on bootstrap. The endpoint document only carries the listener URL and human identity. Read them through `internal/board/takkconn`, and keep the administrator credential out of logs, browser sessions and URLs.
+
+- **Promotion updates an existing Takk board's external key.** The standalone and team prefixes share the same Argus role ID. Discover both prefixes before creating a board so promotion and restarts preserve item IDs, receipts and draft targets.
+
+- **Assign every Argus item to `argus`, and persist bridge mail before acknowledging its notice.** Takk sends feedback to the assignee's integration inbox. Persist a whole batch with one unique notice ID in the local outbox transaction, then acknowledge it. On replay, skip rendering once the ID already exists because open items may have changed.
+
+- **Use the board's current preset versions for imports.** Takk keeps existing pins on their original transition definitions. Importing Argus decisions, FYIs or todos onto older preset versions can lose dismissal or completion actions even when the stored values match.

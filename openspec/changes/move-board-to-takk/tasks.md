@@ -8,7 +8,7 @@
 
 - [x] 2.1 Pin Takk in `go.mod`; add `make takk-bump` and `gotchas/board-service.md`.
 - [x] 2.2 Host Takk in the daemon (D2, D3), with `[board]` config, the recovering middleware, endpoint and credential files, and external-server mode.
-- [ ] 2.3 Add `internal/board` with the adapter (D5), role-to-board mapping and metadata sync (D4), the `argus/task` kind (D6) and the temporary backend switch (D11). Test against an embedded Takk in `t.TempDir()`.
+- [x] 2.3 Add `internal/board` with the adapter (D5), role-to-board mapping and metadata sync (D4), the `argus/task` kind (D6), the durable notice bridge (D7) and the temporary backend switch (D11). Run the shared contract against SQLite and an embedded Takk in `t.TempDir()`.
 
 ## 3. Migration
 

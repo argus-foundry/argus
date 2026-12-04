@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -52,11 +51,11 @@ type HeraBoardItem struct {
 
 const boardColumns = `id, role_id, kind, subject, body, created_at, updated_at, is_read, resolved, resolved_by, resolution_note, structured, resolution_choice, COALESCE((SELECT a.state FROM resident_approvals a WHERE a.board_id=hera_board_items.id),''), blocking, trigger, trigger_pending, command, deferred_at, started_at, task_data, task_evidence`
 
-func validBoardContent(kind, subject, body string) bool {
-	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && validBoardText(subject, body)
+func ValidBoardContent(kind, subject, body string) bool {
+	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && ValidBoardText(subject, body)
 }
 
-func validBoardText(subject, body string) bool {
+func ValidBoardText(subject, body string) bool {
 	return strings.TrimSpace(subject) != "" && len(subject) <= 240 && !strings.ContainsFunc(subject, unicode.IsControl) && len(body) <= 64*1024
 }
 
@@ -124,14 +123,14 @@ type boardInserter interface {
 }
 
 func insertHeraBoardItem(q boardInserter, roleID int64, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
-	if patch.Task != nil || !validBoardContent(kind, subject, body) {
+	if patch.Task != nil || !ValidBoardContent(kind, subject, body) {
 		return nil, ErrHeraBoardInvalid
 	}
-	raw, err := encodeBoardStructure(kind, firstBoardStructure(structure))
+	raw, err := EncodeBoardStructure(kind, FirstBoardStructure(structure))
 	if err != nil {
 		return nil, err
 	}
-	m, err := boardMetadata(kind, nil, patch)
+	m, err := MergeBoardWorkMetadata(kind, nil, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +160,7 @@ func insertHeraBoardItem(q boardInserter, roleID int64, kind, subject, body stri
 // replaces that item's body, bumps updated_at and marks it unread instead of
 // posting a duplicate. Otherwise it posts a new item.
 func (d *DB) PostOrRefreshHeraBoardItem(roleID int64, kind, subject, body string) (*HeraBoardItem, error) {
-	if !validBoardContent(kind, subject, body) {
+	if !ValidBoardContent(kind, subject, body) {
 		return nil, ErrHeraBoardInvalid
 	}
 	d.mu.Lock()
@@ -205,7 +204,7 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 	if kind == HeraBoardKindTask {
 		return d.writeHeraBoardTask(roleID, id, subject, body, patch, structure)
 	}
-	if patch.Task != nil || !validBoardContent(kind, subject, body) {
+	if patch.Task != nil || !ValidBoardContent(kind, subject, body) {
 		return nil, false, ErrHeraBoardInvalid
 	}
 	d.mu.Lock()
@@ -227,12 +226,12 @@ func (d *DB) updateHeraBoardItem(roleID, id int64, kind, subject, body string, p
 	if len(structure) > 0 {
 		next = structure[0]
 	}
-	raw, err := encodeBoardStructure(kind, next)
+	raw, err := EncodeBoardStructure(kind, next)
 	if err != nil {
 		return nil, false, err
 	}
-	old, _ := encodeBoardStructure(before.Kind, before.Structured)
-	m, err := boardMetadata(kind, before, patch)
+	old, _ := EncodeBoardStructure(before.Kind, before.Structured)
+	m, err := MergeBoardWorkMetadata(kind, before, patch)
 	if err != nil {
 		return nil, false, err
 	}
@@ -538,11 +537,8 @@ func (d *DB) resolveHeraBoardItem(roleID, id int64, by, note, expected string) (
 		}
 	}
 	if by == "human" && i.Kind == "decision" {
-		body := fmt.Sprintf("Aaron dropped board decision #%d: %s. Do not act on a stale assumption. Follow up on the board if needed.", id, i.Subject)
-		if note != "" {
-			body += "\n\n" + note
-		}
-		_, err = tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, fmt.Sprintf("Aaron dropped board decision #%d", id), now, HeraDeliveryPending)
+		body, tldr := RenderBoardDroppedDecision(i, note)
+		_, err = tx.Exec(`INSERT INTO hera_messages(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode) VALUES(?,?,?,?,?,?)`, roleID, roleID, body, tldr, now, HeraDeliveryPending)
 		if err != nil {
 			return false, err
 		}

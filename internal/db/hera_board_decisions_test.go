@@ -45,11 +45,11 @@ func TestBoardStructuredValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := decisionFixture()
 			tc.change(s)
-			_, err := encodeBoardStructure("decision", s)
+			_, err := EncodeBoardStructure("decision", s)
 			testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 		})
 	}
-	_, err := encodeBoardStructure("fyi", decisionFixture())
+	_, err := EncodeBoardStructure("fyi", decisionFixture())
 	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 }
 

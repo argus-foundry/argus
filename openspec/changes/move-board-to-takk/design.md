@@ -30,7 +30,7 @@ On first start the daemon creates an administrator principal and token through T
 
 ### D4. One Takk board per Argus coordinator role
 
-Each coordinator role that owns a board (team coordinators, sub-coordinators and standalone task-board roles) maps to one Takk board with external key `argus:role:<role_id>`, created on first use. Argus keeps role identity, visibility and the solo `@task-board/` orchestrator rows. Argus syncs each board's title, `parent_board_id`, `sort_order` and hidden flag from the rail's canonical navigation (`heramodel.BoardNavigation`) before minting a Decide link and on the notify tick when navigation changes. Item IDs are global in both systems and are preserved by the migration (D8), so Argus has no item ID mapping table. A role-to-board cache is rebuilt from Takk by external key.
+Each coordinator role that owns a board maps to one Takk board, created on first use. Team and sub-coordinator boards use external key `argus:role:<role_id>`. Standalone task boards use `argus:task:<role_id>` so Decide groups them separately. Promotion changes the existing board's key and preserves its board and item IDs. Argus keeps role identity, visibility and the solo `@task-board/` orchestrator rows. Argus syncs each board's title, `parent_board_id`, `sort_order` and hidden flag from the rail's canonical navigation (`heramodel.BoardNavigation`) before minting a Decide link and on the notify tick when navigation changes. Item IDs are global in both systems and are preserved by the migration (D8). A role-to-board cache is rebuilt from Takk by external key.
 
 ### D5. One adapter, same method set
 
@@ -40,7 +40,7 @@ This departs from routing TUI reads through the daemon's board REST routes. Thos
 
 ### D6. Argus-specific kinds
 
-Takk's presets cover decision, FYI, action and todo, including structured options with `recommended` and `reason`, free-text decisions, `blocking`, `command`, `trigger` and `trigger_pending`. Argus publishes one custom kind, `argus/task`, at startup. Its fields hold the authored task state, blocker, work link, PR URL, `allow_no_ci` and cached evidence (all JSON or text), and Argus is the only writer. The human and the coordinator resolve it as done or dropped, and dropped requires a note. Evidence polling, expiry and the PR poller stay in the Argus daemon, which writes evidence with revision-guarded updates.
+Takk's presets cover decision, FYI, action and todo, including structured options with `recommended` and `reason`, free-text decisions, `blocking`, `command`, `trigger` and `trigger_pending`. Argus publishes one custom kind, `argus/task`, at startup. Its integration-only fields match Decide's contract: `state`, `effective_state`, `blocker` (`kind` and `detail`), `work_link`, `pr_url`, `allow_no_ci`, `evidence` (Argus PR evidence keys), and optional `evidence_summary` and `ready_to_release`. Argus assigns each posted item to its administrator principal `argus` so the integration inbox receives human-response notices. The human and the coordinator resolve Tasks as done or dropped, and dropped requires a note. Evidence polling, expiry and the PR poller stay in the Argus daemon, which writes evidence with revision-guarded updates.
 
 ### D7. Notices and the `Aaron (board)` message
 
