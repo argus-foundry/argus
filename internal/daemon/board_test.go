@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/takk/client"
 	"github.com/argus-foundry/takk/embed"
@@ -114,6 +116,123 @@ func TestBoardRecovery(t *testing.T) {
 			resp := httptest.NewRecorder()
 			handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 			testutil.Equal(t, resp.Code, http.StatusInternalServerError)
+		})
+	}
+}
+
+func TestBoardRecoveryAfterCommit(t *testing.T) {
+	for _, write := range []struct {
+		name   string
+		commit func(http.ResponseWriter)
+		status int
+		body   string
+	}{
+		{"status", func(w http.ResponseWriter) { w.WriteHeader(http.StatusAccepted) }, http.StatusAccepted, ""},
+		{"body", func(w http.ResponseWriter) { _, _ = w.Write([]byte("partial")) }, http.StatusOK, "partial"},
+	} {
+		t.Run(write.name, func(t *testing.T) {
+			handler := recoverBoard(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				write.commit(w)
+				panic(http.ErrAbortHandler)
+			}))
+			resp := httptest.NewRecorder()
+			defer func() {
+				testutil.Equal(t, recover(), any(http.ErrAbortHandler))
+				testutil.Equal(t, resp.Code, write.status)
+				testutil.Equal(t, resp.Body.String(), write.body)
+			}()
+			handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		})
+	}
+}
+
+func TestEmbeddedBoardStartupFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file string
+		body string
+		mode os.FileMode
+		port int
+		want string
+	}{
+		{name: "invalid listener", port: -1, want: "listen:"},
+		{name: "data directory is a file", file: ".", mode: 0o600, want: "open Takk:"},
+		{name: "weak credential mode", file: takkconn.TokenFileName, body: "token", mode: 0o644, want: "mode 0600"},
+		{name: "empty credential", file: takkconn.TokenFileName, mode: 0o600, want: "must contain one token"},
+		{name: "unrecognized credential", file: takkconn.TokenFileName, body: "token", mode: 0o600, want: "bootstrap Takk principals:"},
+		{name: "discovery path is a directory", file: takkconn.EndpointFileName, want: "publish board endpoint:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			dir := takkconn.DataDir()
+			path := filepath.Join(dir, tc.file)
+			if tc.file != "" {
+				if tc.mode == 0 {
+					testutil.NoError(t, os.MkdirAll(path, 0o700))
+				} else {
+					testutil.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+					testutil.NoError(t, os.WriteFile(path, []byte(tc.body), tc.mode))
+					testutil.NoError(t, os.Chmod(path, tc.mode))
+				}
+			}
+			cfg := config.DefaultConfig().Board
+			cfg.Port = tc.port
+			host, err := startBoard(t.Context(), cfg, dir)
+			if host != nil {
+				t.Cleanup(host.stop)
+				t.Fatal("failed startup returned a live host")
+			}
+			if err == nil {
+				t.Fatal("expected startup error")
+			}
+			testutil.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestServeWithBoard(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		wantHosted     bool
+	}{
+		{"embedded", "port = 0", true},
+		{"bad port", "port = -1", false},
+		{"external", "url = 'http://127.0.0.1:7337'", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			database, err := db.Open(db.DefaultPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+			testutil.NoError(t, os.WriteFile(filepath.Join(db.DataDir(), config.FileName), []byte("[board]\n"+tc.settings+"\n"), 0o600))
+			d := New(database)
+			d.usageBudgetProbe = nil
+			d.codexProbe = nil
+			d.EnableBoardService()
+			sockPath := filepath.Join(t.TempDir(), "test.sock")
+			serveErr := serveTestServer(t, d, sockPath)
+			waitForSocket(t, sockPath)
+			var resp PongResp
+			testutil.NoError(t, dialRPC(t, sockPath).Call("Daemon.Ping", &Empty{}, &resp))
+			testutil.True(t, resp.OK)
+
+			if tc.wantHosted {
+				version, err := takkconn.Health(t.Context(), database.Config().Board)
+				testutil.NoError(t, err)
+				testutil.Equal(t, version, embed.Version)
+			}
+			d.Shutdown()
+			select {
+			case err := <-serveErr:
+				testutil.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Serve did not stop")
+			}
+			testutil.Equal(t, d.boardHost != nil, tc.wantHosted)
+			_, err = os.Stat(filepath.Join(takkconn.DataDir(), takkconn.EndpointFileName))
+			testutil.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
 }
