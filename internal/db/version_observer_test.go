@@ -1,0 +1,52 @@
+package db
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/argus-foundry/argus/internal/model"
+	"github.com/argus-foundry/argus/internal/testutil"
+)
+
+func TestDataVersionObserverSeesLocalAndExternalWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sql")
+	database, err := Open(path)
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	other, err := Open(path)
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, other.Close()) })
+
+	observer, err := database.ObserveDataVersion(t.Context())
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, observer.Close()) })
+	version, err := observer.Version(t.Context())
+	testutil.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		store *DB
+	}{
+		{"local", database},
+		{"external", other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stable, err := observer.Version(t.Context())
+			testutil.NoError(t, err)
+			testutil.Equal(t, stable, version)
+			testutil.NoError(t, tc.store.Add(&model.Task{Name: tc.name}))
+			next, err := observer.Version(t.Context())
+			testutil.NoError(t, err)
+			testutil.True(t, next > version)
+			version = next
+		})
+	}
+}
+
+func TestInMemoryDBDoesNotReserveDataVersionObserver(t *testing.T) {
+	database, err := OpenInMemory()
+	testutil.NoError(t, err)
+	t.Cleanup(func() { testutil.NoError(t, database.Close()) })
+	observer, err := database.ObserveDataVersion(t.Context())
+	testutil.NoError(t, err)
+	testutil.Nil(t, observer)
+}

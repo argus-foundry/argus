@@ -137,6 +137,7 @@ func (s *Server) handleHeraArchive(archive bool) func(http.ResponseWriter, *http
 			}()
 		}
 		uxlog.Log("[api-hera] archive=%v orch=%v id=%d", archive, t.orch, t.id)
+		s.refreshDecideAfterArchive()
 		heraOK(w)
 	}
 }
@@ -312,6 +313,7 @@ func (s *Server) handleHeraNukeOrch(w http.ResponseWriter, r *http.Request) {
 	p := hera.PreviewNukeSubtree(s.db, subtree)
 	reclaimed, bg, nerr := hera.NukeSubtree(s.db, s.nukeRunner(), subtree)
 	s.goHeraBG(bg)
+	s.refreshDecideAfterArchive() // a cascade can commit some removals before an error
 	if nerr != nil {
 		s.writeNukeRefusal(w, "orch", id, nerr, "hera nuke failed")
 		return
@@ -348,6 +350,7 @@ func (s *Server) handleHeraNukeRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.goHeraBG(bg)
+	s.refreshDecideAfterArchive()
 	uxlog.Log("[api-hera] nuke role %d", id)
 	heraOK(w)
 }

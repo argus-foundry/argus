@@ -14,7 +14,7 @@ import (
 func (s *takkStore) MintDecideTicket(ctx context.Context, rows []heramodel.BoardCoordinator, role, focus int64) (string, int64, error) {
 	ctx, cancel := boardContext(ctx)
 	defer cancel()
-	if err := s.syncNavigation(ctx, rows); err != nil {
+	if err := s.syncNavigation(ctx, rows, true); err != nil {
 		return "", 0, err
 	}
 	ids := make([]int64, 0, len(rows))

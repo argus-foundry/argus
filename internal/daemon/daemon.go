@@ -2020,7 +2020,7 @@ func (d *Daemon) Serve(sockPath string) error {
 			}, pushMgr)
 			apiSrv.SetBoardStore(d.board)
 			if cfg.Board.Backend == "takk" {
-				var endpoint string
+				endpoint := cfg.Board.URL
 				if d.boardHost != nil {
 					endpoint = d.boardHost.endpoint.URL
 				}

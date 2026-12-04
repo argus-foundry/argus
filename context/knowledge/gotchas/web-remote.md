@@ -397,6 +397,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Keep Takk's Decide page, assets and session traffic outside the PWA cache.** The proxy preserves the public Host, rebuilds forwarded headers and sends only Takk's review cookie. Takk checks the browser origin and CSRF token, so its startup allowlist includes the API bind retry ports and the MagicDNS HTTPS address used by Tailscale Serve.
 
+- **The embedded Decide origin list is a startup snapshot.** Restart the daemon after Tailscale comes online or the MagicDNS name changes. The two Tailscale CLI lookups are bounded to five seconds each during startup.
+
 - **Keep the Takk ticket and focus in the URL fragment for browser relaunch.** The page consumes the fragment and translates board and item into its local query. Finished-item launches also need the scoped item read and closed board-item list.
 
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.

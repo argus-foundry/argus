@@ -366,10 +366,18 @@ func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
 func (s *takkStore) SyncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
 	ctx, cancel := boardContext(ctx)
 	defer cancel()
-	return s.syncNavigation(ctx, navigation)
+	return s.syncNavigation(ctx, navigation, true)
 }
 
-func (s *takkStore) syncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
+// RefreshDecideNavigation updates boards that already exist without creating
+// empty boards in response to browser traffic.
+func (s *takkStore) RefreshDecideNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator) error {
+	ctx, cancel := boardContext(ctx)
+	defer cancel()
+	return s.syncNavigation(ctx, navigation, false)
+}
+
+func (s *takkStore) syncNavigation(ctx context.Context, navigation []heramodel.BoardCoordinator, provision bool) error {
 	unlock, err := s.lockMapping(ctx)
 	if err != nil {
 		return err
@@ -380,14 +388,20 @@ func (s *takkStore) syncNavigation(ctx context.Context, navigation []heramodel.B
 	}
 	visible := make(map[int64]int64, len(navigation))
 	for order, row := range navigation {
-		b, err := s.ensureBoardLocked(ctx, row.RoleID, roleKey(row.RoleID, row.OwnerKind == "task"))
-		if err != nil {
-			return err
+		b := s.cachedBoard(row.RoleID)
+		if provision {
+			b, err = s.ensureBoardLocked(ctx, row.RoleID, roleKey(row.RoleID, row.OwnerKind == "task"))
+			if err != nil {
+				return err
+			}
+		}
+		if b.ID == 0 {
+			continue
 		}
 		var parentID int64
 		if row.ParentRoleID != nil {
 			parentID = visible[*row.ParentRoleID]
-			if parentID == 0 {
+			if parentID == 0 && provision {
 				return fmt.Errorf("board navigation for role %d has no preceding parent", row.RoleID)
 			}
 		}

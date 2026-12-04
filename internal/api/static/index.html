@@ -8343,7 +8343,7 @@ async function openDecide(){
     const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});
     const data=await response.json();
     if(!response.ok){
-      if(data.code==='board_unavailable'||data.code==='no_boards'){showToast(data.error);return;}
+      if(['board_unavailable','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
       throw Error();
     }
     if(data.url?.startsWith('/decide#ticket=')){

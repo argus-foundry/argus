@@ -1129,6 +1129,10 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `GET` | `/api/hera/board/decision-counts` | Master/device only. Returns `decisions`, `fyis`, `actions`, `todos`, `tasks`, `ready_actions`, `total` and per-role counts. Human-deferred items are excluded. Coordinator-deferred Tasks count as open. The Decide badge totals decisions, FYIs and ready actions. |
 | `GET` | `/api/hera/board/decision-navigation` | Master/device or rail-board session; visible coordinator rows in rail order with `parent_role_id` and open-kind counts; hidden/archived branches are excluded. |
 | `GET` | `/api/hera/board/decision-events` | SQLite only. Requires a rail-board session. Payload-free SSE invalidations prompt clients to load current scoped board snapshots. |
+| `GET`, `HEAD` | `/decide`, `/decide/*` | Decide page and its allowlisted Takk assets. No Argus bearer token required. |
+| `POST` | `/api/v1/human-sessions` | Takk Decide only. Exchange a one-time ticket at the Argus origin for the scoped review cookie. |
+| `GET` | `/api/v1/human-sessions/current`, `/api/v1/boards`, `/api/v1/boards/{id}/items`, `/api/v1/items/{id}`, `/api/v1/events` | Takk Decide only. Takk authorizes these reads with the scoped review cookie. |
+| `PATCH`, `POST` | `/api/v1/items/{id}/attention`, `/api/v1/boards/{id}/responses` | Takk Decide only. Takk requires the scoped review cookie, matching browser origin and CSRF token. Argus strips bearer credentials from every proxied route. |
 | `GET` | `/api/hera/roles/{role_id}/board/decide-items` | Master/device or rail-board session. Returns open items, kind counts and typed metadata. Set `include_deferred=true` for human-deferred items or `include_finished_tasks=true` for Done and Dropped Tasks with their resolution notes. |
 | `POST` | `/api/hera/roles/{role_id}/board/fyi-actions` | `{actions:[{action_id,item_id,expected_updated_at,action,note,annotations?}]}` (1–16). FYIs accept `comment`, `dismiss`, or `comment_and_dismiss`. Open actions and todos accept `comment` with a nonblank note and stay open. Actions accept `done`. Unstarted todos accept `done`, `dropped`, or `start`. These work actions accept optional notes. A `started` receipt returns the open todo with `started_at`. Durable revision checks and idempotent receipts. Up to 20 COMMENT/DELETION annotations on FYIs. Notes and comments have a 4 KiB UTF-8 limit. |
 | `GET` | `/api/hera/roles/{role_id}/board/fyi-actions/{action_id}` | Master/device only. Returns a successful FYI, decision, action, or todo response receipt with kind/action, full annotations and original outcome. Recover shortened summaries through the authenticated API proxy using the role/action pointer. Rail-board sessions and scope tokens are denied. |
@@ -1560,12 +1564,14 @@ The daemon reads these settings at startup. Argus board operations continue to u
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `port` | int | `7745` | Embedded Takk listener on `127.0.0.1`. Use `0` for an OS-assigned port reported in `~/.argus/takk/endpoint.json`. |
-| `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener. |
+| `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener. Decide requires a loopback URL and uses `trusted_origins` and `trust_forwarded_headers` from standalone Takk's TOML. |
 | `token_file` | string | `""` | File containing the credential for the external server. A leading `~/` expands to your home directory. |
 | `human_name` | string | `"Aaron"` | Display name of the human principal on the embedded server. |
 | `backend` | string | `"sqlite"` | Temporary rollout setting. `takk` triggers the one-time import at daemon start. Keep `sqlite` for live use until board callers are wired to the Takk adapter. |
 
 Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to print per-board counts from an offline `data.sql` copy. Omit `--dry-run` to import and verify that copy. The daemon performs the live migration at startup.
+
+To serve Decide through Argus with an external `[board] url`, point the URL at loopback and configure the browser-facing Argus origins in Takk's `trusted_origins`. Set `trust_forwarded_headers = true` in standalone Takk when Tailscale Serve terminates HTTPS.
 
 #### `[voice]`
 

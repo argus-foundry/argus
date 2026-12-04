@@ -6,6 +6,8 @@
 
 - **The daemon singleton owns the embedded listener and store.** Argus binds IPv4 loopback, publishes the actual bound address after bootstrap, and drains HTTP before closing Takk and releasing the singleton lock. An independent `takk serve` uses its own data directory and port. An external `[board] url` disables local hosting.
 
+- **An external Decide listener must be on loopback.** Put Argus's browser-facing origins in standalone Takk's `trusted_origins` and enable `trust_forwarded_headers` for Tailscale Serve. These are Takk startup settings.
+
 - **Reuse `argus.token` across starts and keep it at mode 0600.** Takk validates the saved administrator token on bootstrap. The endpoint document only carries the listener URL and human identity. Read them through `internal/board/takkconn`, and keep the administrator credential out of logs, browser sessions and URLs.
 
 - **Promotion updates an existing Takk board's external key.** The standalone and team prefixes share the same Argus role ID. Discover both prefixes before creating a board so promotion and restarts preserve item IDs, receipts and draft targets.
@@ -45,3 +47,7 @@
 - **TUI mutations wake the cursor poll.** A successful mutation can already be visible through the Store's event stream before its status callback runs. An unchanged projection keeps the same revision and skips another rail rebuild.
 
 - **Scope Decide tickets from the rail snapshot after syncing navigation.** Takk membership can include hidden and historical boards. Build the ticket's explicit scope from visible Argus roles, translated to Takk board IDs, and validate a focused item against its selected board. The resident team's board is outside the ordinary Hera rail.
+
+- **Refresh existing boards before forwarding a ticket exchange or browser-session request.** Takk's hidden-board check uses the published metadata. Serialize the Argus rail read and publication with ticket minting so an older snapshot cannot reopen an archived board. Only ticket minting provisions empty boards.
+
+- **Read Decide's SQLite change fingerprint from a dedicated observer connection.** A writer's own `PRAGMA data_version` misses its writes. Group refreshes by observed version, sample before reading navigation, and discard the cached snapshot after a failed publication because it may have updated only some boards.

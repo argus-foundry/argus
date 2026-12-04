@@ -7,14 +7,37 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
+	"golang.org/x/sync/singleflight"
 )
+
+const takkDecideSyncTimeout = 4 * time.Second
+
+type takkDecideNavigation struct {
+	observer *db.DataVersionObserver
+	version  atomic.Int64
+	refresh  singleflight.Group
+	gate     chan struct{}
+	rows     []heramodel.BoardCoordinator // last successful publication, guarded by gate
+}
+
+func (n *takkDecideNavigation) lock(ctx context.Context) (func(), error) {
+	select {
+	case n.gate <- struct{}{}:
+		return func() { <-n.gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 var (
 	takkItemRoute      = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
@@ -24,19 +47,49 @@ var (
 )
 
 // SetTakkDecide selects the Takk page before serving HTTP. An empty endpoint
-// leaves the page unavailable when no embedded listener is running.
+// leaves the page unavailable when no listener is running.
 func (s *Server) SetTakkDecide(endpoint string) error {
 	s.takkDecide = true
+	s.takkDecideProxy = nil
+	s.takkDecideError = ""
 	if endpoint == "" {
 		return nil
 	}
 	target, err := url.Parse(endpoint)
-	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" ||
-		target.Port() == "" || target.User != nil || target.Path != "" ||
-		target.RawQuery != "" || target.ForceQuery || target.Fragment != "" {
-		return errors.New("embedded loopback endpoint required for Takk Decide")
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") ||
+		(!strings.EqualFold(target.Hostname(), "localhost") && !net.ParseIP(target.Hostname()).IsLoopback()) ||
+		target.User != nil || target.RawQuery != "" || target.ForceQuery || target.Fragment != "" {
+		s.takkDecideError = "Decide requires a loopback Takk server"
+		return errors.New("loopback HTTP(S) endpoint required for Takk Decide")
+	}
+	navigation := &takkDecideNavigation{gate: make(chan struct{}, 1)}
+	if s.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), takkDecideSyncTimeout)
+		defer cancel()
+		navigation.observer, err = s.db.ObserveDataVersion(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	s.takkNavigation = navigation
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err == nil && strings.EqualFold(host, "localhost") {
+			// Resolve localhost within loopback even if the host resolver
+			// is overridden. Keep localhost as the TLS server name.
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
+			if err == nil {
+				return conn, nil
+			}
+			address = net.JoinHostPort("::1", port)
+		}
+		return dialer.DialContext(ctx, network, address)
 	}
 	s.takkDecideProxy = &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
 			p.Out.Host = p.In.Host
@@ -46,10 +99,11 @@ func (s *Server) SetTakkDecide(endpoint string) error {
 				p.Out.AddCookie(cookie)
 			}
 			p.SetXForwarded()
-			// Tailscale Serve terminates HTTPS and connects over loopback.
-			// Ignore protocol assertions from direct remote callers.
-			if host, _, err := net.SplitHostPort(p.In.RemoteAddr); err == nil &&
-				net.ParseIP(host).IsLoopback() && p.In.Header.Get("X-Forwarded-Proto") == "https" {
+			// Tailscale Serve terminates HTTPS on loopback. Takk binds
+			// its HttpOnly cookie to the browser origin and checks it
+			// against rebuilt forwarding headers. Ignore protocol
+			// assertions from direct remote callers.
+			if p.In.Header.Get("X-Forwarded-Proto") == "https" && remoteIsLoopback(p.In) {
 				p.Out.Header.Set("X-Forwarded-Proto", "https")
 			}
 		},
@@ -105,12 +159,106 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 				return
 			}
 			if s.takkDecideProxy == nil {
-				writeCodedErr(w, http.StatusServiceUnavailable, "board_unavailable", "Board unavailable")
+				s.writeTakkDecideUnavailable(w)
 				return
+			}
+			_, cookieErr := r.Cookie("board_review")
+			if strings.HasPrefix(path, "/api/v1/") && (cookieErr == nil || path == "/api/v1/human-sessions") {
+				if err := s.refreshTakkDecideNavigation(r.Context()); err != nil {
+					uxlog.Log("[decide] Takk navigation refresh failed: %v", err)
+					writeCodedErr(w, http.StatusServiceUnavailable, "board_unavailable", "Board unavailable")
+					return
+				}
 			}
 			s.takkDecideProxy.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+func (s *Server) writeTakkDecideUnavailable(w http.ResponseWriter) {
+	if s.takkDecideError != "" {
+		writeCodedErr(w, http.StatusServiceUnavailable, "decide_loopback_required", s.takkDecideError)
+		return
+	}
+	writeCodedErr(w, http.StatusServiceUnavailable, "board_unavailable", "Board unavailable")
+}
+
+func (s *Server) refreshTakkDecideNavigation(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, takkDecideSyncTimeout)
+	defer cancel()
+	navigation := s.takkNavigation
+	if navigation.observer == nil {
+		return s.publishTakkDecideNavigation(ctx)
+	}
+	version, err := navigation.observer.Version(ctx)
+	if err != nil || version == navigation.version.Load() {
+		return err
+	}
+	// Different versions must not share a result. A request that observes an
+	// archive cannot join a refresh that began before that archive committed.
+	pending := navigation.refresh.DoChan(strconv.FormatInt(version, 10), func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), takkDecideSyncTimeout)
+		defer cancel()
+		return nil, s.publishTakkDecideNavigation(ctx)
+	})
+	select {
+	case result := <-pending:
+		return result.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Server) publishTakkDecideNavigation(ctx context.Context) error {
+	store, ok := s.board.(interface {
+		RefreshDecideNavigation(context.Context, []heramodel.BoardCoordinator) error
+	})
+	if !ok {
+		return errors.New("board navigation unavailable for Takk Decide")
+	}
+	navigation := s.takkNavigation
+	unlock, err := navigation.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var version int64
+	if navigation.observer != nil {
+		// Sample before reading the rail so a concurrent commit never marks
+		// an older snapshot as covering a newer database version.
+		version, err = navigation.observer.Version(ctx)
+		if err != nil || version == navigation.version.Load() {
+			return err
+		}
+	}
+	rows, err := s.decisionBoardRows()
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(rows, navigation.rows) {
+		navigation.rows = nil
+		navigation.version.Store(0)
+		if err := store.RefreshDecideNavigation(ctx, rows); err != nil {
+			return err
+		}
+		navigation.rows = rows
+	}
+	navigation.version.Store(version)
+	return nil
+}
+
+func (s *Server) refreshDecideAfterArchive() {
+	if s.takkDecideProxy == nil {
+		return
+	}
+	s.goHeraBG(func() {
+		if err := s.refreshTakkDecideNavigation(context.Background()); err != nil {
+			uxlog.Log("[decide] Takk archive navigation refresh failed: %v", err)
 		}
 	})
 }
@@ -122,9 +270,19 @@ func (s *Server) mintTakkDecisionLink(w http.ResponseWriter, r *http.Request, ro
 		MintDecideTicket(context.Context, []heramodel.BoardCoordinator, int64, int64) (string, int64, error)
 	})
 	if !ok || s.takkDecideProxy == nil {
+		s.writeTakkDecideUnavailable(w)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), takkDecideSyncTimeout)
+	defer cancel()
+	unlock, err := s.takkNavigation.lock(ctx)
+	if err != nil {
 		writeCodedErr(w, http.StatusServiceUnavailable, "board_unavailable", "Board unavailable")
 		return
 	}
+	defer unlock()
+	s.takkNavigation.version.Store(0)
+	s.takkNavigation.rows = nil
 	rows, err := s.decisionBoardRows()
 	if err != nil {
 		uxlog.Log("[decide] Takk ticket navigation failed")
@@ -135,7 +293,7 @@ func (s *Server) mintTakkDecisionLink(w http.ResponseWriter, r *http.Request, ro
 		writeCodedErr(w, http.StatusConflict, "no_boards", "No visible boards")
 		return
 	}
-	ticket, boardID, err := minter.MintDecideTicket(r.Context(), rows, role, focus)
+	ticket, boardID, err := minter.MintDecideTicket(ctx, rows, role, focus)
 	if errors.Is(err, db.ErrHeraBoardNotFound) {
 		writeErr(w, http.StatusBadRequest, "focus is not an item on this board", nil)
 		return

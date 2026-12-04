@@ -50,6 +50,8 @@ type Server struct {
 	board           board.Store
 	takkDecide      bool
 	takkDecideProxy http.Handler
+	takkDecideError string
+	takkNavigation  *takkDecideNavigation
 
 	// Archive guard seams (SetArchiveGuard): the same verdict inputs hera_archive uses.
 	archiveRunner  hera.ArchiveRunner
@@ -436,6 +438,9 @@ func (s *Server) rehydratePluginSections() {
 // Shutdown gracefully stops the HTTP server and signals background goroutines
 // (idle watcher) to exit.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.takkNavigation != nil && s.takkNavigation.observer != nil {
+		defer s.takkNavigation.observer.Close() //nolint:errcheck // observer teardown
+	}
 	deleteErr := s.stopDeleteJobs(ctx)
 	// Signal goroutines first so they don't race with DB close downstream.
 	select {

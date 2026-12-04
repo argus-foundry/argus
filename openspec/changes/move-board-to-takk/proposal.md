@@ -34,11 +34,12 @@ None in behavior. `coordinator-board`, `board-decision-page`, `resident-approval
 - macOS gets no client changes. It keeps using the same Argus REST routes, which are now backed by Takk.
 - Generic Takk features with no Argus surface today (custom kinds authored by users, board creation by agents, Takk MCP tools for Argus agents) are not exposed through Argus.
 - Multi-user or off-machine Takk hosting.
+- Decide proxying to a non-loopback Takk URL. Standalone Takk on the same machine can serve Decide after its administrator configures Argus's browser origins.
 
 ## Impact
 
 - `go.mod` gains `github.com/argus-foundry/takk`.
 - `internal/db` board files are replaced by a new `internal/board` adapter. The callers in `internal/mcp`, `internal/api`, `internal/daemon`, `internal/hera`, `internal/tui`, `internal/bouncerecovery` and `cmd/argus` switch to the adapter.
-- `internal/api/static/decide.html` is removed and `/decide` is proxied to Takk. `SW_VERSION` is bumped.
+- `/decide` is proxied to Takk when the Takk backend is active. The renamed SQLite shell `internal/api/static/decide-sqlite.html` remains through stage 8a. `SW_VERSION` is bumped.
 - The daemon owns a new loopback listener (default `127.0.0.1:7745`) and `~/.argus/takk/`.
 - Deploying requires restarting the daemon. The supervisor spawn surface is unaffected.

@@ -49,6 +49,9 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 			case "board_unavailable":
 				uxlog.Log("[board] browser board unavailable role=%d", roleID)
 				return "Board unavailable"
+			case "decide_loopback_required":
+				uxlog.Log("[board] browser external Takk is not on loopback role=%d", roleID)
+				return "Decide requires a loopback Takk server"
 			}
 		}
 		uxlog.Log("[board] browser mint failed role=%d", roleID)

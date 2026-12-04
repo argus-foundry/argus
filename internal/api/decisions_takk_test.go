@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -11,10 +12,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
+	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"github.com/argus-foundry/takk/client"
 )
+
+type decideNavigationFixture struct{ board.Store }
+
+func (decideNavigationFixture) RefreshDecideNavigation(context.Context, []heramodel.BoardCoordinator) error {
+	return nil
+}
 
 func TestTakkDecideProxy(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +36,8 @@ func TestTakkDecideProxy(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
-	s := &Server{}
+	s, database := testServer(t)
+	s.SetBoardStore(decideNavigationFixture{board.SQLite(database)})
 	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
 	fallback := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
@@ -75,14 +86,113 @@ func TestTakkDecideProxy(t *testing.T) {
 	}
 }
 
+func TestTakkDecideRevokesArchivedBoard(t *testing.T) {
+	s, database := testServer(t)
+	const origin = "http://127.0.0.1:7743"
+	store, upstream := boardtest.Takk(t, database, origin)
+	s.SetBoardStore(store)
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	makeDecision := func(name string) *db.HeraBoardItem {
+		t.Helper()
+		orch, err := database.CreateHeraOrchestrator(name, "")
+		testutil.NoError(t, err)
+		role, err := database.CreateHeraRole(db.CreateHeraRoleInput{
+			OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator,
+		})
+		testutil.NoError(t, err)
+		item, err := store.PostHeraBoardItem(role.ID, "decision", "Ship the release", "Context", &db.HeraBoardStructure{
+			Options: []db.HeraBoardOption{
+				{ID: "ship", Label: "Ship"},
+				{ID: "wait", Label: "Wait"},
+			},
+		})
+		testutil.NoError(t, err)
+		return item
+	}
+	archived, visible := makeDecision("Archive this"), makeDecision("Keep this")
+	handler := s.httpHandler()
+	var cookie *http.Cookie
+	var session client.HumanSession
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, origin+path, strings.NewReader(body))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Authorization", "Bearer test-token")
+		if cookie != nil {
+			req.AddCookie(cookie)
+			req.Header.Set("X-CSRF-Token", session.CSRF)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	w := call("POST", "/api/hera/board/decision-link", "{}")
+	testutil.Equal(t, w.Code, http.StatusOK)
+	var link struct{ URL string }
+	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &link))
+	target, err := url.Parse(link.URL)
+	testutil.NoError(t, err)
+	launch, err := url.ParseQuery(target.Fragment)
+	testutil.NoError(t, err)
+	w = call("POST", "/api/v1/human-sessions", fmt.Sprintf(`{"ticket":%q}`, launch.Get("ticket")))
+	testutil.Equal(t, w.Code, http.StatusCreated)
+	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &session))
+	cookie = w.Result().Cookies()[0]
+	read := func(id int64) *httptest.ResponseRecorder {
+		return call("GET", fmt.Sprintf("/api/v1/items/%d", id), "")
+	}
+	loadItem := func(id int64) client.Item {
+		t.Helper()
+		w := read(id)
+		testutil.Equal(t, w.Code, http.StatusOK)
+		var item client.Item
+		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &item))
+		return item
+	}
+	hiddenItem, visibleItem := loadItem(archived.ID), loadItem(visible.ID)
+	answer := func(item client.Item) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(client.ResponsesRequest{Actions: []client.Response{
+			{ActionID: fmt.Sprintf("answer-%d", item.ID), ItemID: item.ID, ExpectedRevision: item.Revision, Action: "answer", Choice: "ship"},
+		}})
+		testutil.NoError(t, err)
+		return call("POST", fmt.Sprintf("/api/v1/boards/%d/responses", item.BoardID), string(body))
+	}
+	t.Run("archived board", func(t *testing.T) {
+		testutil.NoError(t, database.ArchiveHeraRole(archived.RoleID))
+		testutil.Equal(t, read(archived.ID).Code, http.StatusNotFound)
+		w := call("GET", "/api/v1/boards", "")
+		testutil.Equal(t, w.Code, http.StatusOK)
+		testutil.False(t, strings.Contains(w.Body.String(), "Archive this"))
+		testutil.NoError(t, database.UnarchiveHeraRole(archived.RoleID))
+		testutil.Equal(t, read(archived.ID).Code, http.StatusOK)
+		testutil.NoError(t, database.ArchiveHeraRole(archived.RoleID))
+		testutil.Equal(t, answer(hiddenItem).Code, http.StatusForbidden)
+	})
+	t.Run("visible sibling", func(t *testing.T) {
+		testutil.Equal(t, read(visible.ID).Code, http.StatusOK)
+		w := answer(visibleItem)
+		testutil.Equal(t, w.Code, http.StatusOK)
+		var result client.ResponsesResult
+		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		testutil.Equal(t, len(result.Results), 1)
+		testutil.True(t, result.Results[0].Receipt != nil)
+	})
+}
+
 func TestTakkDecideProxyUnavailable(t *testing.T) {
-	s := &Server{}
+	s, _ := testServer(t)
 	testutil.Error(t, s.SetTakkDecide("http://remote.example:7745"))
 	r := httptest.NewRequest("GET", "/decide", nil)
 	w := httptest.NewRecorder()
 	s.takkDecideMiddleware(nil).ServeHTTP(w, r)
 	testutil.Equal(t, w.Code, http.StatusServiceUnavailable)
-	testutil.Contains(t, w.Body.String(), "board_unavailable")
+	testutil.Equal(t, codeOf(t, w), "decide_loopback_required")
+	testutil.Contains(t, w.Body.String(), "Decide requires a loopback Takk server")
+	w = httptest.NewRecorder()
+	s.httpHandler().ServeHTTP(w, authedReq("POST", "/api/hera/board/decision-link", "{}"))
+	testutil.Equal(t, w.Code, http.StatusServiceUnavailable)
+	testutil.Contains(t, w.Body.String(), "Decide requires a loopback Takk server")
 
 	upstream := httptest.NewServer(http.NewServeMux())
 	upstream.Close()
@@ -92,6 +202,39 @@ func TestTakkDecideProxyUnavailable(t *testing.T) {
 	testutil.Equal(t, w.Code, http.StatusBadGateway)
 	testutil.Contains(t, w.Body.String(), "board_unavailable")
 	testutil.NoError(t, s.SetTakkDecide(""))
+}
+
+func TestTakkDecideExternalLoopback(t *testing.T) {
+	for _, tc := range []struct{ host, network, listen string }{
+		{"127.0.0.1", "tcp4", "127.0.0.1:0"},
+		{"localhost", "tcp4", "127.0.0.1:0"},
+		{"::1", "tcp6", "[::1]:0"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			listener, err := net.Listen(tc.network, tc.listen)
+			if err != nil && tc.network == "tcp6" {
+				t.Skipf("no IPv6 loopback: %v", err)
+			}
+			testutil.NoError(t, err)
+			upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				testutil.Equal(t, r.Host, "argus.tail.ts.net:7743")
+				testutil.Equal(t, r.Header.Get("Authorization"), "")
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			_ = upstream.Listener.Close()
+			upstream.Listener = listener
+			upstream.Start()
+			defer upstream.Close()
+			endpoint := "http://" + net.JoinHostPort(tc.host, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+			s := &Server{}
+			testutil.NoError(t, s.SetTakkDecide(endpoint))
+			req := httptest.NewRequest("GET", "http://argus.tail.ts.net:7743/decide", nil)
+			req.Header.Set("Authorization", "Bearer test-token")
+			w := httptest.NewRecorder()
+			s.takkDecideMiddleware(http.NotFoundHandler()).ServeHTTP(w, req)
+			testutil.Equal(t, w.Code, http.StatusNoContent)
+		})
+	}
 }
 
 func TestTakkDecisionLinkWithoutBoards(t *testing.T) {
