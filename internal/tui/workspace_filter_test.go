@@ -107,6 +107,10 @@ func TestSmoke_WorkspaceFilter(t *testing.T) {
 				testutil.False(t, app.filePanel.HasFileQuery())
 				testutil.Equal(t, app.agentFocus, focusFiles)
 				testutil.DeepEqual(t, app.filePanel.SelectedFile(), &gitutil.ChangedFile{Path: "a.txt", Status: "??"})
+				app.applyWorkspaceDiff(app.workspaceGit, gitutil.FileDiffMsg{
+					TaskID: task.ID, FilePath: newMatch, Diff: "@@ -0,0 +1 @@\n+content\n",
+				})
+				testutil.False(t, app.agentPane.InDiffMode())
 			})
 			app.tapp.QueueUpdateDraw(func() {
 				// Simulate a stale response after rebinding the very same task ID.

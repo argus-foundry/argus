@@ -5518,15 +5518,23 @@ func (a *App) openFileDiff() {
 	opts := gitutil.Options{BaseBranch: a.worktreeBase}
 	go func() {
 		msg := gitutil.FetchFileDiff(taskID, dir, filePath, opts)
-		a.tapp.QueueUpdateDraw(func() {
-			if watch != a.workspaceGit || taskID != a.agentState.TaskID || a.editingWorkspaceFilter() {
-				return
-			}
-			if msg.Diff != "" {
-				a.agentPane.EnterDiffMode(msg.Diff, msg.FilePath)
-			}
-		})
+		a.tapp.QueueUpdateDraw(func() { a.applyWorkspaceDiff(watch, msg) })
 	}()
+}
+
+func (a *App) applyWorkspaceDiff(watch *workspaceGitWatch, msg gitutil.FileDiffMsg) {
+	selected := a.filePanel.SelectedFile()
+	// Clearing the query or leaving the pane while Git runs must not open a
+	// late diff over the newly selected file or the terminal.
+	if watch != a.workspaceGit || msg.TaskID != a.agentState.TaskID ||
+		a.mode != modeAgent || a.agentFocus != focusFiles || a.editingWorkspaceFilter() ||
+		selected == nil || selected.Path != msg.FilePath {
+		uxlog.Log("[workspace-filter] skipped stale diff task=%s", msg.TaskID)
+		return
+	}
+	if msg.Diff != "" {
+		a.agentPane.EnterDiffMode(msg.Diff, msg.FilePath)
+	}
 }
 
 // systemOpener is the package-level seam for the macOS `open` command. Tests
