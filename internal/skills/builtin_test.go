@@ -18,11 +18,13 @@ func TestBuiltinItems_IncludesAllExpectedSkills(t *testing.T) {
 	}
 	testutil.DeepEqual(t, names, []string{
 		"argus-archive",
+		"argus-artifact",
 		"argus-complete",
 		"argus-handoff",
 		"argus-recycle",
 		"argus-resolve-model",
 		"argus-schedule",
+		"argus-voice-control",
 		"hera",
 		"hera-plan",
 		"hera-remind-me",
@@ -30,6 +32,16 @@ func TestBuiltinItems_IncludesAllExpectedSkills(t *testing.T) {
 		"hera-review-test-adversary",
 		"hera-spawn-review",
 	})
+}
+
+func TestArgusHandoff_BackendDirective(t *testing.T) {
+	body, err := builtinFS.ReadFile("builtin/argus-handoff/SKILL.md")
+	testutil.NoError(t, err)
+	arguments, taskCreation, found := strings.Cut(string(body), "Call `mcp__argus__task_create` with:")
+	testutil.True(t, found)
+	testutil.Contains(t, arguments, "/argus-handoff backend=codex")
+	testutil.Contains(t, taskCreation, "- `backend`: the exact value")
+	testutil.Contains(t, taskCreation, "same backend")
 }
 
 // TestBuiltinItems_HaveNoProjectLocalMirror pins internal/skills/builtin as
@@ -175,11 +187,13 @@ func TestMaterializeBuiltinSkillsInto_WritesEmbeddedSet(t *testing.T) {
 	}
 	testutil.DeepEqual(t, names, []string{
 		"argus-archive",
+		"argus-artifact",
 		"argus-complete",
 		"argus-handoff",
 		"argus-recycle",
 		"argus-resolve-model",
 		"argus-schedule",
+		"argus-voice-control",
 		"hera",
 		"hera-plan",
 		"hera-remind-me",
@@ -191,6 +205,21 @@ func TestMaterializeBuiltinSkillsInto_WritesEmbeddedSet(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(skillsDir, "hera", skillManifestFile)); err != nil {
 		t.Fatalf("expected hera/SKILL.md to exist: %v", err)
 	}
+}
+
+func TestArgusArtifactSkill_Discovery(t *testing.T) {
+	t.Parallel()
+	const name = "argus-artifact"
+	root := t.TempDir()
+	dir, err := materializeBuiltinSkillsInto(BuiltinSkillsDir(root), true)
+	testutil.NoError(t, err)
+
+	path := filepath.Join(dir, name, skillManifestFile)
+	testutil.Equal(t, readFrontmatterField(path, "name"), name)
+	description := readFrontmatterField(path, "description")
+	testutil.Contains(t, description, "write an Argus artifact")
+	testutil.Contains(t, description, "open or reveal")
+	testutil.Contains(t, description, "explicitly")
 }
 
 func TestMaterializeBuiltinSkillsInto_WritesOwnershipMarker(t *testing.T) {
@@ -903,4 +932,14 @@ func TestEnsureCodexSkills_GeneratesAgentsMd(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.Equal(t, len(matches), 1)
 	})
+}
+
+func TestReadBuiltin(t *testing.T) {
+	body, ok := ReadBuiltin("argus-voice-control")
+	testutil.True(t, ok)
+	testutil.Contains(t, body, "name: argus-voice-control")
+	for _, bad := range []string{"", "missing-skill", "../hera", "a/b", `a\b`, ".x"} {
+		_, ok := ReadBuiltin(bad)
+		testutil.False(t, ok)
+	}
 }

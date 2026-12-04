@@ -14,7 +14,10 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-type boardCompletionSink struct{ completed chan int64 }
+type boardCompletionSink struct {
+	completed chan int64
+	operation string
+}
 
 func (s boardCompletionSink) Emit(e model.Event) {
 	if e.Type != model.EventTypeHeraBoardChanged {
@@ -24,7 +27,7 @@ func (s boardCompletionSink) Emit(e model.Event) {
 		ItemID    int64  `json:"item_id"`
 		Operation string `json:"operation"`
 	}
-	if json.Unmarshal(e.Payload, &p) == nil && p.Operation == "resolved" {
+	if json.Unmarshal(e.Payload, &p) == nil && p.Operation == s.operation {
 		select {
 		case s.completed <- p.ItemID:
 		default:
@@ -32,7 +35,7 @@ func (s boardCompletionSink) Emit(e model.Event) {
 	}
 }
 
-func TestSmoke_BoardActionClearAndCopy(t *testing.T) {
+func TestSmoke_BoardActionClearCopyAndStartTodo(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d := testDB(t)
 	o, err := d.CreateHeraOrchestrator("kinds", "")
@@ -41,6 +44,8 @@ func TestSmoke_BoardActionClearAndCopy(t *testing.T) {
 	testutil.NoError(t, err)
 	blocking, command := true, "make  migrate **now**"
 	act, err := d.PostHeraBoardItemWithMetadata(c.ID, "action", "Run it", "Human step", db.HeraBoardMetadataPatch{Blocking: &blocking, Command: &command})
+	testutil.NoError(t, err)
+	todo, err := d.PostHeraBoardItem(c.ID, "todo", "Team follow-up", "Body")
 	testutil.NoError(t, err)
 	app := New(d, agent.NewRunner(nil), false)
 	copied := make(chan string, 1)
@@ -63,7 +68,7 @@ func TestSmoke_BoardActionClearAndCopy(t *testing.T) {
 		t.Fatal("copy key did not copy the exact step")
 	}
 	completed := make(chan int64, 1)
-	previous := events.SetSink(boardCompletionSink{completed: completed})
+	previous := events.SetSink(boardCompletionSink{completed: completed, operation: "resolved"})
 	defer events.SetSink(previous)
 	app.tapp.QueueEvent(tcell.NewEventKey(tcell.KeyRune, 'x', 0))
 	select {
@@ -80,4 +85,19 @@ func TestSmoke_BoardActionClearAndCopy(t *testing.T) {
 	messages, err := d.HeraInbox(c.ID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(messages), 1)
+
+	events.SetSink(boardCompletionSink{completed: completed, operation: "updated"})
+	app.tapp.QueueEvent(tcell.NewEventKey(tcell.KeyRight, 0, 0))
+	app.tapp.QueueEvent(tcell.NewEventKey(tcell.KeyRune, 's', 0))
+	select {
+	case id := <-completed:
+		testutil.Equal(t, id, todo.ID)
+	case <-time.After(uiTimeout):
+		t.Fatal("start key did not approve the todo")
+	}
+	items, err = d.ListHeraBoardItems(c.ID, false)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(items), 1)
+	testutil.Equal(t, items[0].ID, todo.ID)
+	testutil.NotNil(t, items[0].StartedAt)
 }

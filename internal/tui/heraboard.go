@@ -9,8 +9,11 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/decidelaunch"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
+
+var decideOpener = func(url string) error { return decidelaunch.Open(url, browserOpener) }
 
 // openBoardDecisions runs entirely off the UI thread; its caller queues only
 // the final status. Never pass the credential URL through openURL, which logs it.
@@ -48,7 +51,7 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 		uxlog.Log("[board] browser invalid link role=%d", roleID)
 		return "Could not open decisions"
 	}
-	if err = browserOpener(client.baseURL + link.Path + "#t=" + link.Ticket); err != nil {
+	if err = decideOpener(client.baseURL + link.Path + "#t=" + link.Ticket); err != nil {
 		uxlog.Log("[board] browser launch failed role=%d", roleID)
 		return "Could not launch the browser"
 	}
@@ -110,7 +113,7 @@ func (a *App) mutateHeraBoard(d *db.DB, roleID, itemID int64, updatedAt time.Tim
 	})
 }
 
-// completeHeraBoardItem resolves an action (done) or todo (done/dropped)
+// completeHeraBoardItem starts a todo or resolves a work item
 // through the shared batch path at the revision the operator saw. It runs off
 // the UI thread; command text is never logged.
 func (a *App) completeHeraBoardItem(d *db.DB, item *db.HeraBoardItem, outcome string) {
@@ -132,6 +135,9 @@ func (a *App) completeHeraBoardItem(d *db.DB, item *db.HeraBoardItem, outcome st
 			a.statusbar.SetError("Board update failed: " + err.Error())
 		case result == "resolved":
 			a.statusbar.SetInfo(fmt.Sprintf("#%d marked %s", item.ID, outcome))
+			a.heraPage.Refresh()
+		case result == "started":
+			a.statusbar.SetInfo(fmt.Sprintf("#%d started · agent notified", item.ID))
 			a.heraPage.Refresh()
 		case result == "conflict":
 			a.statusbar.SetError(fmt.Sprintf("#%d changed; review it and try again", item.ID))

@@ -19,6 +19,7 @@
 #     test     -> test            (Makefile RACE_FLAGS + -count=1 ./...)
 #     cover    -> test-cover-gate  (race suite + coverage floor)
 #     build    -> build            (go build ./...)
+#     decide-browser -> Playwright Decide browser suite
 #
 # The resolved `make` command is exec'd so its exit code and combined output
 # pass straight through to iris (which surfaces a non-zero exit + output verbatim).
@@ -31,10 +32,10 @@ cd "$(dirname "$0")/.."
 export GOFLAGS="${GOFLAGS:--p=3}"
 
 usage() {
-	echo "usage: script/iris-check <pre-pr|lint|fmt|vet|vuln|test|cover|build>" >&2
+	echo "usage: script/iris-check <pre-pr|lint|fmt|vet|vuln|test|cover|build|decide-browser>" >&2
 }
 
-if [ "$#" -ne 1 ]; then
+if [ "$#" -ne 1 ] && [ "${1:-}" != decide-browser ]; then
 	usage
 	exit 2
 fi
@@ -48,6 +49,11 @@ case "$1" in
 	test)   target=test ;;
 	cover)  target=test-cover-gate ;;
 	build)  target=build ;;
+	decide-browser)
+		shift
+		cd web-tests
+		exec ./node_modules/.bin/playwright test --config playwright.decide-live.config.ts "$@"
+		;;
 	*)
 		echo "unknown check: $1" >&2
 		usage

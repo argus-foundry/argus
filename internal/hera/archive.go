@@ -287,7 +287,7 @@ func childrenVerdict(store ArchiveStore, role *db.HeraRole, taskID string) Archi
 				return refuse("board unreadable (%v)", err)
 			}
 			for _, it := range items {
-				if (it.Kind == "decision" || it.Kind == "action" || it.Kind == "todo") && !it.Resolved {
+				if (it.Kind == "decision" || it.Kind == "action" || it.Kind == "todo" || it.Kind == db.HeraBoardKindTask) && !it.Resolved {
 					return refuse("open %s board item %q", it.Kind, it.Subject)
 				}
 			}

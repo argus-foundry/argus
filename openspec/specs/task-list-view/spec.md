@@ -144,7 +144,7 @@ Pressing Enter on a non-complete task SHALL fire the select callback; Enter on a
 #### Scenario: Copy key opens the copy-choice menu
 
 - **WHEN** the user presses `c` on the selected task
-- **THEN** the copy callback fires with that task (regardless of whether the prompt is empty), so the caller can present a choice of copying the name or the prompt
+- **THEN** the copy callback fires with that task (regardless of whether the prompt is empty), so the caller can present the available clipboard targets defined by the Copy-choice modal requirement in forms-and-modals
 
 ### Requirement: Per-task status indicator
 

@@ -163,6 +163,8 @@ type Family struct {
 	// read-only and bounded. UsageProvider and UsageSource label responses.
 	UsageReader                func(task *model.Task, cfg config.Config) (UsageReading, bool, error)
 	UsageProvider, UsageSource string
+	// ChecklistReader tails the task's local plan when supported.
+	ChecklistReader checklistReader
 
 	// Naming declares an isolated utility; nil means retain the fallback slug.
 	// NamingAccount resolves its auth directory and inherited credential denylist.
@@ -226,8 +228,11 @@ type Family struct {
 	// widen permissions outside the resident's inline settings.
 	ResidentCommandCheck func(command string) error
 
-	// Prelaunch runs before the fork (Pi's ollama warmup); nil skips.
-	Prelaunch func(ctx context.Context, task *model.Task, backend config.Backend) error
+	// LaunchModels optionally adjusts the launch command, overrides injected
+	// model selection, and selects the model for the prelaunch hook.
+	LaunchModels func(command *string, resolved string, resuming bool) (inject, preload string)
+	// Prelaunch runs before the fork; nil skips.
+	Prelaunch func(ctx context.Context, task *model.Task, model string) error
 	// StartTimeout overrides the daemon client's Start RPC budget when
 	// Prelaunch can legitimately take longer than a normal round trip.
 	StartTimeout time.Duration
@@ -741,6 +746,7 @@ var families = []*Family{
 		Capture:              captureClaude,
 		TransferSession:      claudeTransferSession,
 		ResumeAvailable:      claudeResumeAvailable,
+		ChecklistReader:      readClaudeChecklist,
 		RecaptureEveryExit:   true,
 		SessionSwitcher:      true,
 		BridgeMod:            true,
@@ -796,9 +802,10 @@ var families = []*Family{
 		UsageReader:     readCodexUsage,
 		UsageProvider:   ContextProviderOpenAI,
 		UsageSource:     ContextSourceCodex,
+		ChecklistReader: readCodexChecklist,
 		// Keep this list synced with the Codex CLI's own `/model` picker and
 		// the seed diligence profiles' archetype.*.models.codex entries.
-		KnownModels:   []string{"gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"},
+		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra"},
 		ModelDelivery: ModelFlag,
 		SkillDelivery: SkillsCodexHome,
 		MCPFlag:       codexMCPFlag,
@@ -821,6 +828,7 @@ var families = []*Family{
 			uxlog.Log("[pi] MCP registration port=%d error=%v", port, err)
 			return err
 		},
+		LaunchModels: piLaunchModels,
 		Prelaunch:    piPrelaunch,
 		StartTimeout: PiStartTimeout,
 		SandboxGrants: []SandboxGrant{

@@ -84,7 +84,9 @@ func (l *FileLoader) Path() string {
 // Apply overlays the TOML file onto base, overriding only the fields present in
 // the file, and returns the merged Config. A missing file (or an empty/nil
 // loader) returns base unchanged. Stat/read/parse errors also return base
-// unchanged and are retrievable via Err().
+// otherwise unchanged, with the error retrievable via Err() and copied into
+// the returned Config's ConfigFileError (cleared on every other outcome of a
+// non-nil loader).
 //
 // base's map fields (Backends, Projects) are cloned before merging, so the
 // caller's maps are never mutated even though TOML decoding writes into them.
@@ -112,12 +114,17 @@ func (l *FileLoader) Apply(base Config) Config {
 		l.residentSources = ResidentSources{}
 		l.projectsDefined = nil
 		if l.err != nil && prevErr == nil {
-			slog.Warn("argus config: cannot read config.toml, keeping current config", "path", l.path, "err", l.err)
+			slog.Warn("argus config: cannot read config.toml, keeping current config; agent commit signing fails closed until fixed", "path", l.path, "err", l.err)
+		}
+		base.ConfigFileError = ""
+		if l.err != nil {
+			base.ConfigFileError = l.err.Error()
 		}
 		return base
 	}
 
 	merged := base
+	merged.ConfigFileError = ""
 	merged.Backends = cloneBackends(base.Backends)
 	merged.Projects = cloneProjects(base.Projects)
 	merged.Accounts = maps.Clone(base.Accounts)
@@ -144,8 +151,9 @@ func (l *FileLoader) Apply(base Config) Config {
 		l.residentSources = ResidentSources{}
 		l.projectsDefined = nil
 		if prevErr == nil {
-			slog.Warn("argus config: ignoring config.toml (parse error)", "path", l.path, "err", derr)
+			slog.Warn("argus config: ignoring config.toml (parse error); agent commit signing fails closed until fixed", "path", l.path, "err", derr)
 		}
+		base.ConfigFileError = l.err.Error()
 		return base
 	}
 	l.backendRoutingTierDefined = meta.IsDefined("backend_routing", "tier") && len(merged.BackendRouting.Tiers) > 0

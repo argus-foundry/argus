@@ -183,12 +183,7 @@ func Resolve(sc config.SecretsConfig, source string) (string, bool) {
 	}
 	secretMemoMu.Unlock()
 
-	scheme, rest := splitSecretScheme(source)
-	resolver, ok := secretSchemeResolver(scheme)
-	if !ok {
-		return "", false
-	}
-	v, ok := resolver(sc, rest)
+	v, ok := ResolveUncached(sc, source)
 	if !ok {
 		return "", false
 	}
@@ -197,6 +192,20 @@ func Resolve(sc config.SecretsConfig, source string) (string, bool) {
 	secretMemo[source] = v
 	secretMemoMu.Unlock()
 	return v, true
+}
+
+// ResolveUncached resolves source through the same scheme registry as
+// Resolve but never reads or writes the process-wide memo for source, so a
+// value changed behind the same descriptor (a rotated agent signing key) is
+// seen on the next call and the old value is not retained. The op scheme's
+// bootstrap credential is still resolved through the memoized Resolve.
+func ResolveUncached(sc config.SecretsConfig, source string) (string, bool) {
+	scheme, rest := splitSecretScheme(source)
+	resolver, ok := secretSchemeResolver(scheme)
+	if !ok {
+		return "", false
+	}
+	return resolver(sc, rest)
 }
 
 // ResolverFor returns a SecretResolver bound to sc, dispatching any source

@@ -189,7 +189,12 @@ func (d *DB) Update(t *model.Task) error {
 	defer unlock()
 	d.resultMu.Lock()
 	defer d.resultMu.Unlock()
-	old, err := d.updateLocked(t)
+	var old *model.Task
+	err = d.WithTx(func(tx *sql.Tx) error {
+		var err error
+		old, err = updateTaskTx(tx, t)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -231,24 +236,21 @@ func (d *DB) ResultAt(id string) time.Time {
 	return parseTime(at)
 }
 
-func (d *DB) updateLocked(t *model.Task) (*model.Task, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
+func updateTaskTx(tx *sql.Tx, t *model.Task) (*model.Task, error) {
 	// Snapshot the row BEFORE the write so the post-unlock emission sees the
 	// transition. A missing row (old=nil) falls through to ErrTaskNotFound
 	// below and suppresses events.
-	old, _ := scanTask(d.conn.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE id=?`, t.ID))
+	old, _ := scanTask(tx.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE id=?`, t.ID))
 	if err := residentUpdateGuard(old, t); err != nil {
 		return old, err
 	}
 	// Archiving through Update (REST archive, MCP task_archive, raw PUT) must
 	// honour the same pending-graduation block as SetArchived.
 	if old != nil && !old.Archived && t.Archived {
-		if err := graduationPendingGuard(d.conn, t.ID); err != nil {
+		if err := graduationPendingGuard(tx, t.ID); err != nil {
 			return old, err
 		}
-		if err := heraRoleLiveGuard(d.conn, t.ID); err != nil {
+		if err := heraRoleLiveGuard(tx, t.ID); err != nil {
 			return old, err
 		}
 	}
@@ -272,7 +274,7 @@ func (d *DB) updateLocked(t *model.Task) (*model.Task, error) {
 			resultAt = time.Now()
 		}
 	}
-	res, err := d.conn.Exec(`UPDATE tasks SET name=?, status=?, project=?, branch=?, prompt=?, backend=?, model=?, worktree=?, agent_pid=?, session_id=?, sandboxed=?, archived=?, pinned=?, base_branch=?, result=?, archetype=?, profile=?, sandbox_override=?, account=?, account_routed=?, created_at=?, started_at=?, ended_at=?, result_at=? WHERE id=?`,
+	res, err := tx.Exec(`UPDATE tasks SET name=?, status=?, project=?, branch=?, prompt=?, backend=?, model=?, worktree=?, agent_pid=?, session_id=?, sandboxed=?, archived=?, pinned=?, base_branch=?, result=?, archetype=?, profile=?, sandbox_override=?, account=?, account_routed=?, created_at=?, started_at=?, ended_at=?, result_at=? WHERE id=?`,
 		t.Name, t.Status.String(), t.Project, t.Branch, t.Prompt, t.Backend, t.Model, t.Worktree, t.AgentPID, t.SessionID, sandboxedInt, archivedInt, pinnedInt,
 		t.BaseBranch, t.Result, t.Archetype, t.Profile, t.SandboxOverride, t.Account, boolToInt(t.AccountRouted),
 		formatTime(t.CreatedAt), formatTime(t.StartedAt), formatTime(t.EndedAt), formatTime(resultAt), t.ID)
@@ -282,6 +284,11 @@ func (d *DB) updateLocked(t *model.Task) (*model.Task, error) {
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return old, fmt.Errorf("%w: %s", ErrTaskNotFound, t.ID)
+	}
+	if old != nil && old.Archived != t.Archived {
+		if err := updateTaskBoardArchive(tx, t.ID, t.Archived); err != nil {
+			return old, err
+		}
 	}
 	t.ResultAt = resultAt
 	return old, nil
@@ -521,6 +528,11 @@ func setArchivedTx(tx *sql.Tx, id string, archived bool) (oldArchived, oldPinned
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return 0, 0, fmt.Errorf("%w: %s", ErrTaskNotFound, id)
+	}
+	if (oldArchived != 0) != archived {
+		if err := updateTaskBoardArchive(tx, id, archived); err != nil {
+			return 0, 0, err
+		}
 	}
 	// On archive, drop queued messages so a stale recipient doesn't sit on
 	// the unread cap blocking other senders. Unarchive leaves messages
@@ -871,7 +883,7 @@ func (d *DB) StuckTaskCandidates() ([]*StuckTaskCandidate, error) {
 		(SELECT ho.name FROM hera_bindings hb
 		 JOIN hera_roles hr ON hr.id = hb.role_id
 		 JOIN hera_orchestrators ho ON ho.id = hr.orchestrator_id
-		 WHERE hb.argus_task_id = t.id
+		 WHERE hb.argus_task_id = t.id AND ho.solo_task_id IS NULL
 		 ORDER BY hb.started_at DESC LIMIT 1) AS orchestrator_name
 		FROM tasks t
 		WHERE t.kind='' AND t.archived=1 AND t.status='in_review'
@@ -915,7 +927,7 @@ func (d *DB) CoordinatorTaskForOrchestrator(name string) (*model.Task, bool, err
 		JOIN hera_bindings hb ON hb.argus_task_id = t.id
 		JOIN hera_roles hr ON hr.id = hb.role_id AND hr.kind = 'coordinator'
 		JOIN hera_orchestrators ho ON ho.id = hr.orchestrator_id
-		WHERE ho.name = ?
+		WHERE ho.name = ? AND ho.solo_task_id IS NULL
 		ORDER BY hb.started_at DESC LIMIT 1`, name)
 	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -967,7 +979,7 @@ func (d *DB) pruneTasksLocked(ids []string, reclaim bool) (pruned []*model.Task,
 	inClause := `kind='' AND id IN (` + strings.Join(placeholders, ",") + `)`
 	// A pending graduate is also kept: deleting it would drop the restart intent
 	// (see graduationPendingGuard).
-	notLiveHeraBound := `hera_reclaim_pid=0 AND id NOT IN (SELECT argus_task_id FROM hera_bindings WHERE ended_at IS NULL) AND id NOT IN (SELECT task_id FROM task_meta WHERE namespace='hera' AND key='` + HeraMetaKeyGraduationPendingRestart + `')`
+	notLiveHeraBound := `hera_reclaim_pid=0 AND id NOT IN (SELECT argus_task_id FROM hera_bindings WHERE ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)) AND id NOT IN (SELECT task_id FROM task_meta WHERE namespace='hera' AND key='` + HeraMetaKeyGraduationPendingRestart + `')`
 	if !reclaim {
 		notLiveHeraBound += ` AND NOT ` + heraReclaimOwnsTaskSQL
 	}

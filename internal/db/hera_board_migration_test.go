@@ -80,6 +80,61 @@ UPDATE sqlite_sequence SET seq=9000 WHERE name='hera_board_items';`)
 		testutil.NoError(t, d.ReadHeraBoardItem(c.ID, work.ID))
 		testutil.NoError(t, d.conn.QueryRow(`SELECT COUNT(*) FROM board_audit WHERE id=?`, work.ID).Scan(&count))
 		testutil.Equal(t, count, 1)
+		task, e := d.PostHeraBoardItemWithMetadata(c.ID, HeraBoardKindTask, "team work", "body", HeraBoardMetadataPatch{Task: &HeraBoardTaskPatch{State: boardText(HeraBoardTaskDeferred)}})
+		testutil.NoError(t, e)
+		testutil.Equal(t, task.Task.State, HeraBoardTaskDeferred)
+		testutil.NoError(t, d.Close())
+	}
+}
+
+func TestBoardTasksMigrationPreservesActionTodoHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "four-kinds.sql")
+	d, err := Open(path)
+	testutil.NoError(t, err)
+	c := mkRole(t, d, mkOrch(t, d, "legacy-work").ID, "coord", HeraKindCoordinator)
+	open, err := d.PostHeraBoardItemWithMetadata(c.ID, "action", "step", "body", HeraBoardMetadataPatch{Blocking: boardBool(true)})
+	testutil.NoError(t, err)
+	todo, err := d.PostHeraBoardItem(c.ID, "todo", "later", "body")
+	testutil.NoError(t, err)
+	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, todo.ID, "dropped", "No longer needed"))
+	started, err := d.PostHeraBoardItem(c.ID, "todo", "Approved work", "body")
+	testutil.NoError(t, err)
+	result, err := d.FYIHeraBoardItems(c.ID, []HeraBoardFYIAction{{ActionID: "start-before-migration", ItemID: started.ID, ExpectedUpdatedAt: started.UpdatedAt, Action: "start"}})
+	testutil.NoError(t, err)
+	testutil.Equal(t, result[0].Outcome, "started")
+	before, err := d.ListHeraBoardItems(c.ID, true)
+	testutil.NoError(t, err)
+	ctx := context.Background()
+	conn, err := d.conn.Conn(ctx)
+	testutil.NoError(t, err)
+	var ddl string
+	testutil.NoError(t, conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='hera_board_items'`).Scan(&ddl))
+	ddl = strings.Replace(ddl, "hera_board_items", "hera_board_previous", 1)
+	ddl = strings.Replace(ddl, ",'task'", "", 1)
+	_, err = conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`)
+	testutil.NoError(t, err)
+	_, err = conn.ExecContext(ctx, ddl)
+	testutil.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `ALTER TABLE hera_board_previous DROP COLUMN task_data;
+		ALTER TABLE hera_board_previous DROP COLUMN task_evidence;`)
+	testutil.NoError(t, err)
+	const oldCols = `id,role_id,kind,subject,body,created_at,updated_at,is_read,resolved,resolved_by,resolution_note,structured,resolution_choice,blocking,trigger,trigger_pending,command,deferred_at,started_at`
+	_, err = conn.ExecContext(ctx, `INSERT INTO hera_board_previous(`+oldCols+`) SELECT `+oldCols+` FROM hera_board_items;
+		DROP TABLE hera_board_items; ALTER TABLE hera_board_previous RENAME TO hera_board_items;`)
+	testutil.NoError(t, err)
+	testutil.NoError(t, conn.Close())
+	testutil.NoError(t, d.Close())
+	for range 2 {
+		d, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := d.ListHeraBoardItems(c.ID, true)
+		testutil.NoError(t, err)
+		testutil.DeepEqual(t, after, before)
+		testutil.Equal(t, after[0].ID, open.ID)
+		testutil.Equal(t, after[1].ResolutionNote, "No longer needed")
+		testutil.Equal(t, *after[2].StartedAt, *result[0].Item.StartedAt)
 		testutil.NoError(t, d.Close())
 	}
 }

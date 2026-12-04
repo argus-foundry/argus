@@ -79,6 +79,11 @@ func (s *decisionStore) mint(role int64, session bool) (string, time.Time, error
 	return plain, expires, nil
 }
 func (s *decisionStore) lookup(plain string, consume bool) (int64, bool) {
+	entry, ok := s.credential(plain, consume)
+	return entry.role, ok
+}
+
+func (s *decisionStore) credential(plain string, consume bool) (decisionCredential, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweep(s.clock())
@@ -88,10 +93,10 @@ func (s *decisionStore) lookup(plain string, consume bool) (int64, bool) {
 			if consume {
 				s.entries = append(s.entries[:n], s.entries[n+1:]...)
 			}
-			return e.role, true
+			return e, true
 		}
 	}
-	return 0, false
+	return decisionCredential{}, false
 }
 
 // This branch precedes the ordinary auth middleware, including its public-path
@@ -210,7 +215,7 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeDecisionJSON(w, r, &p, 2048) {
 		return
 	}
-	items, err := s.db.ListHeraBoardItems(role, false)
+	items, err := s.db.ListHeraBoardDecideItems(role, p.Focus != 0)
 	if err != nil {
 		writeErr(w, 500, "decisions unavailable", nil)
 		return
@@ -224,7 +229,7 @@ func (s *Server) handleDecisionLink(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			writeErr(w, 400, "focus is not an open board item", nil)
+			writeErr(w, 400, "focus is not an open board item or finished task", nil)
 			return
 		}
 		path += fmt.Sprintf("&focus=%d", p.Focus)
@@ -310,6 +315,10 @@ func (s *Server) handleDecisionAnswers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results, err := s.db.AnswerHeraBoardItems(role, p.Answers)
+	if errors.Is(err, db.ErrHeraBoardNotFound) {
+		writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
+		return
+	}
 	if err != nil {
 		uxlog.Log("[decide] answers failed role=%d", role)
 		writeErr(w, 500, "answers unavailable", nil)

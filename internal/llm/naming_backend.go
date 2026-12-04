@@ -15,6 +15,6 @@ type NamingBackend struct {
 // CodexNameArgs pins the inexpensive Luna tier, independently of task model
 // profiles. Ignore user configuration (including MCP/hooks) but retain login.
 func CodexNameArgs(prompt, instructions string) []string {
-	return []string{"exec", "--model", "gpt-6-luna", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--json",
+	return []string{"exec", "--model", "gpt-6.2-sol", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--json",
 		"-c", "model_reasoning_effort=\"low\"", "-c", "features.shell_tool=false", "-c", "features.apps=false", "-c", "features.browser_use=false", "-c", "features.computer_use=false", "-c", "web_search=\"disabled\"", "-c", "project_doc_max_bytes=0", "-c", "developer_instructions=" + strconv.Quote(instructions), "--", "Task description: " + prompt}
 }

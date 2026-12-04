@@ -641,3 +641,15 @@ func parseFrontmatterLines(lines []string, field string) string {
 func isTestBinary() bool {
 	return strings.HasSuffix(os.Args[0], ".test")
 }
+
+// ReadBuiltin returns the embedded SKILL.md of the named builtin skill.
+func ReadBuiltin(name string) (string, bool) {
+	if name == "" || strings.ContainsAny(name, `/\.`) {
+		return "", false
+	}
+	b, err := fs.ReadFile(builtinFS, builtinRoot+"/"+name+"/"+skillManifestFile)
+	if err != nil {
+		return "", false
+	}
+	return string(b), true
+}

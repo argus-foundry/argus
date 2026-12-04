@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 
 	"github.com/argus-foundry/argus/internal/config"
@@ -2393,6 +2394,77 @@ func TestSettingsView_ModelEditPaste(t *testing.T) {
 
 	sv.PasteHandler()("sonnet", nil)
 	testutil.Equal(t, sv.editModelBuf, "sonnet")
+}
+
+func TestSettingsView_ModelEditCaret(t *testing.T) {
+	d := testDB(t)
+	testutil.NoError(t, d.SetBackend("pi", config.Backend{Command: "pi", Model: "界x"}))
+	sv := NewSettingsView(d)
+	sv.Refresh()
+	sv.setCategory(catBackends)
+	for i, row := range sv.rows {
+		if row.kind == srBackend && row.key == "pi" {
+			sv.cursor = i
+			break
+		}
+	}
+	testutil.Equal(t, sv.SelectedRow().key, "pi")
+
+	key := func(k tcell.Key) { sv.HandleKey(tcell.NewEventKey(k, 0, 0)) }
+	sv.HandleKey(tcell.NewEventKey(tcell.KeyRune, 'm', 0))
+	key(tcell.KeyRight) // clamped at end
+	key(tcell.KeyLeft)
+	key(tcell.KeyBackspace2) // remove all bytes of 界, not x
+	key(tcell.KeyLeft)       // clamped at start
+	key(tcell.KeyBackspace)
+	testutil.Equal(t, sv.editModelBuf, "x")
+
+	sv.PasteHandler()("αβ", nil)
+	testutil.Equal(t, sv.editModelBuf, "αβx")
+	key(tcell.KeyLeft)
+	key(tcell.KeyRight)
+	sv.HandleKey(tcell.NewEventKey(tcell.KeyRune, '!', 0))
+	testutil.Equal(t, sv.editModelBuf, "αβ!x")
+	sv.PasteHandler()("/v2", nil)
+	testutil.Equal(t, sv.editModelBuf, "αβ!/v2x")
+
+	key(tcell.KeyEscape)
+	testutil.Equal(t, sv.IsEditing(), false)
+	backends, err := d.Backends()
+	testutil.NoError(t, err)
+	testutil.Equal(t, backends["pi"].Model, "界x")
+}
+
+func TestSettingsView_DrawModelEditCaret(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after, want string
+		width                     int
+	}{
+		{"middle", "界", "x", "  Model: 界▎x", 13},
+		{"clipped", "longmodel", "x", "  Model: del▎", 13},
+		{"literal", "[red]", "x", "  Model: [red]▎x", 16},
+		{"label only", "model", "", "  Model: ", 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sim := tcell.NewSimulationScreen("UTF-8")
+			testutil.NoError(t, sim.Init())
+			t.Cleanup(sim.Fini)
+			sim.SetSize(24, 1)
+			sim.SetContent(tc.width, 0, '|', nil, tcell.StyleDefault)
+			sv := SettingsView{editModelBuf: tc.before + tc.after, editModelCaret: len(tc.before)}
+			sv.drawModelEdit(sim, 0, 0, tc.width)
+
+			var line strings.Builder
+			for col := 0; col < tc.width; {
+				s, _, _ := sim.Get(col, 0)
+				line.WriteString(s)
+				col += max(runewidth.StringWidth(s), 1)
+			}
+			testutil.Equal(t, line.String(), tc.want)
+			edge, _, _ := sim.Get(tc.width, 0)
+			testutil.Equal(t, edge, "|")
+		})
+	}
 }
 
 // The backend detail panel's hints row must fit inside the minimum detail

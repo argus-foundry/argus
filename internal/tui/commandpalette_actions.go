@@ -148,12 +148,7 @@ func (a *App) agentActionRegistry() map[keymap.Action]func() {
 				a.flashNotice("Nothing to copy")
 			}
 		},
-		keymap.ActAgentPaneLeft: func() {
-			if !a.agentZen && a.agentFocus > focusTerminal {
-				a.agentFocus--
-				a.updateFocusIndicators()
-			}
-		},
+		keymap.ActAgentPaneLeft:  a.agentPaneLeft,
 		keymap.ActAgentPaneRight: a.agentPaneRight,
 		keymap.ActAgentTaskPrev:  func() { a.navigateAgentTask(-1) },
 		keymap.ActAgentTaskNext:  func() { a.navigateAgentTask(1) },
@@ -340,6 +335,7 @@ func (a *App) paletteApplicableActions() []paletteRow {
 		// that nonetheless fires from the agent view, so it is the one global
 		// row offered here; the rest of the global set stays gated off.
 		rows := rowsForContext(km, keymap.CtxAgent, a.agentActionRegistry())
+		rows = append(rows, a.taskBoardPaletteRows(km)...)
 		globals := map[keymap.Action]func(){
 			keymap.ActGlobalSwitcher: a.openJumpSwitcher,
 		}
@@ -373,12 +369,16 @@ func (a *App) paletteApplicableActions() []paletteRow {
 	case a.mode == modeTaskList && a.header.ActiveTab() == widget.TabHera && a.heraPage != nil && !a.heraPage.IsRemote():
 		rows := a.heraLiteralRows()
 		rows = append(rows, rowsForContext(km, keymap.CtxHeraRail, a.heraRailActionRegistry())...)
+		rows = append(rows, rowsForContext(km, keymap.CtxHeraBoard, a.heraBoardActionRegistry())...)
 		return append(rowsForContext(km, keymap.CtxGlobal, a.globalActionRegistry()), rows...)
 	case a.mode == modeTaskList && a.header.ActiveTab() == widget.TabSettings:
 		rows := rowsForContext(km, keymap.CtxSettings, a.settingsActionRegistry())
 		return append(rowsForContext(km, keymap.CtxGlobal, a.globalActionRegistry()), rows...)
 	case a.mode == modeTaskList:
 		rows := rowsForContext(km, keymap.CtxTaskList, a.taskListActionRegistry())
+		if a.tasksRailViewing {
+			rows = append(rows, a.taskBoardPaletteRows(km)...)
+		}
 		return append(rowsForContext(km, keymap.CtxGlobal, a.globalActionRegistry()), rows...)
 	default:
 		return nil

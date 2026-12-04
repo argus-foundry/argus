@@ -157,6 +157,19 @@ func (b *ArtifactBrowser) InputHandler() func(*tcell.EventKey, func(tview.Primit
 	})
 }
 
+// openFilename selects by manifest identity rather than list position: a new
+// registration may have shifted rows since the Workspace pane was rendered.
+func (b *ArtifactBrowser) openFilename(filename string) {
+	for i, art := range b.entries {
+		if art.Filename == filename {
+			b.cursor = i
+			b.openSelected(false)
+			return
+		}
+	}
+	b.SetInfo("Artifact is no longer registered")
+}
+
 func (b *ArtifactBrowser) openSelected(external bool) {
 	a := b.selected()
 	if a == nil {

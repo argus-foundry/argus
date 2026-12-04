@@ -1,10 +1,7 @@
 import ArgusKit
 import SwiftUI
 
-/// The root window: a sidebar of tasks + a detail pane, with a connection
-/// indicator in the toolbar and non-blocking error banners overlaid on top.
-/// Also owns the New Task / Rename sheets and the single app-wide
-/// confirmation dialog for Stop/Delete — see ``TaskActions.swift``.
+/// The root window: sidebar, detail, status bar, and the palette floating above them.
 struct ContentView: View {
     @Environment(AppState.self) private var app
     @Environment(\.openWindow) private var openWindow
@@ -13,23 +10,50 @@ struct ContentView: View {
         @Bindable var app = app
         NavigationSplitView {
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
+                .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 460)
         } detail: {
-            if app.sidebarMode == .hera {
-                HeraDetailView()
-            } else {
-                DetailView()
+            VStack(spacing: 0) {
+                Group {
+                    if app.sidebarMode == .hera {
+                        HeraDetailView()
+                    } else {
+                        DetailView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                StatusBar()
             }
         }
+        .onAppear { app.openWindowHandler = { openWindow(id: $0) } }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    app.jumpToNextNeedsInput()
+                } label: {
+                    Label("\(app.needsInputTaskIDs.count)", systemImage: "questionmark.circle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(app.needsInputTaskIDs.isEmpty ? Color.secondary : .orange)
+                }
+                .disabled(app.needsInputTaskIDs.isEmpty)
+                .help("Jump to the next task that needs you (\u{21E7}\u{2318}J)")
+            }
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    app.openDecide()
+                } label: {
+                    Label("\(app.pendingDecisionCount)", systemImage: "checkmark.seal.fill")
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(app.pendingDecisionCount == 0 ? Color.secondary : .orange)
+                }
+                .help(decideHelp)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    app.isPresentingNewTask = true
+                    app.palette = .jump
                 } label: {
-                    Label("New Task", systemImage: "plus")
+                    Label("Jump to Task", systemImage: "magnifyingglass")
                 }
-                .keyboardShortcut("n", modifiers: .command)
-                .help("New Task (\u{2318}N)")
+                .help("Jump to a task (\u{2318}J)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -37,14 +61,15 @@ struct ContentView: View {
                 } label: {
                     Label("Schedules", systemImage: "clock")
                 }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
                 .help("Schedules (\u{21E7}\u{2318}S)")
             }
             ToolbarItem(placement: .primaryAction) {
-                overflowMenu
-            }
-            ToolbarItem(placement: .status) {
-                ConnectionIndicator()
+                Button {
+                    app.isPresentingNewTask = true
+                } label: {
+                    Label("New Task", systemImage: "plus")
+                }
+                .help("New Task (\u{2318}N)")
             }
         }
         .overlay(alignment: .top) {
@@ -55,12 +80,22 @@ struct ContentView: View {
             .padding(.horizontal)
             .padding(.top, 8)
         }
-        .background(globalShortcuts)
+        .overlay { CommandPaletteOverlay() }
+        .animation(.easeOut(duration: 0.12), value: app.palette)
         .sheet(isPresented: $app.isPresentingNewTask) {
             NewTaskSheet()
         }
         .sheet(item: $app.renamingTask) { task in
             RenameSheet(task: task)
+        }
+        .sheet(item: $app.renamingHera) { target in
+            HeraRenameSheet(target: target)
+        }
+        .sheet(isPresented: $app.isPresentingDecide) {
+            DecideSheet()
+        }
+        .sheet(isPresented: $app.isPresentingCleanup, onDismiss: { app.closeCleanup() }) {
+            CleanupSheet()
         }
         .sheet(isPresented: $app.isPresentingShortcutsHelp) {
             ShortcutsHelpSheet()
@@ -68,38 +103,12 @@ struct ContentView: View {
         .sheet(item: $app.claudeSessionPicker) { state in
             ClaudeSessionPickerSheet(state: state)
         }
-        .taskConfirmationDialog(app: app)
+        .taskConfirmationDialog(app: app, active: !app.isPresentingDecide && !app.isPresentingCleanup
+            && app.pendingConfirmation?.isSettingsAdmin != true)
     }
 
-    /// The toolbar's "…" overflow menu — a genuinely new, app-chrome-level
-    /// menu (distinct from the per-task "Actions" menu in
-    /// ``TaskDetailTabs``) for global/daemon-wide maintenance actions that
-    /// aren't scoped to any one task. Currently holds only "Prune Stale
-    /// Worktrees" (design.md D6: low-frequency maintenance action, no
-    /// shortcut needed — reachability, not speed).
-    private var overflowMenu: some View {
-        Menu {
-            Button("Prune Stale Worktrees") {
-                app.pendingConfirmation = .pruneCompleted
-            }
-        } label: {
-            Label("More", systemImage: "ellipsis.circle")
-        }
-        .help("More actions")
-    }
-
-    /// Chrome-level shortcuts that don't require a task to be selected, so
-    /// they're attached here (always mounted for the whole window) rather
-    /// than inside the detail pane. Hidden, zero-size buttons rather than a
-    /// centralized dispatch table (design.md D1).
-    private var globalShortcuts: some View {
-        Group {
-            Button("") { app.isPresentingShortcutsHelp = true }
-                .keyboardShortcut("/", modifiers: [.command, .shift])
-            Button("") { app.jumpToNextNeedsInput() }
-                .keyboardShortcut("j", modifiers: [.command, .shift])
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
+    private var decideHelp: String {
+        guard let counts = app.decisionCounts else { return "Decide: team boards" }
+        return "Decide: \(DecideSheet.summary(counts)) across all teams (Next Decision \u{21E7}\u{2318}D)"
     }
 }

@@ -9,10 +9,13 @@ type BoardCoordinator struct {
 	ParentRoleID *int64 `json:"parent_role_id"`
 	Orchestrator string `json:"orchestrator"`
 	Coordinator  string `json:"coordinator"`
+	OwnerKind    string `json:"owner_kind,omitempty"`
+	TaskName     string `json:"task_name,omitempty"`
 	Decisions    int    `json:"decisions"`
 	FYIs         int    `json:"fyis"`
 	Actions      int    `json:"actions"`
 	Todos        int    `json:"todos"`
+	Tasks        int    `json:"tasks"`
 	ReadyActions int    `json:"ready_actions"`
 	Deferred     int    `json:"deferred"`
 }

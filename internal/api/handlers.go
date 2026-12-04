@@ -1581,6 +1581,7 @@ type resizeReq struct {
 	ExpectedPID   int    `json:"expected_pid,omitempty"`
 	CommittedCols uint16 `json:"committed_cols,omitempty"`
 	RerenderNow   bool   `json:"rerender_now,omitempty"`
+	RerenderForce bool   `json:"rerender_force,omitempty"`
 }
 
 // kickClientState carries the keep-place signals a client reported with a
@@ -1591,6 +1592,7 @@ type kickClientState struct {
 	ExpectedPID   int
 	CommittedCols uint16
 	RerenderNow   bool
+	RerenderForce bool
 }
 
 func (cs kickClientState) deferReason(reason string) string {
@@ -1629,8 +1631,8 @@ func (s *Server) handleResize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ExpectedPID < 0 || req.ExpectedPID > 1<<31-1 || req.CommittedCols > 1000 ||
-		(req.ExpectedPID == 0 && (req.CommittedCols != 0 || req.RerenderNow)) {
-		writeErr(w, http.StatusBadRequest, "rerender requires a positive expected_pid and committed_cols in range", nil)
+		(req.ExpectedPID == 0 && (req.CommittedCols != 0 || req.RerenderNow || req.RerenderForce)) || (req.RerenderForce && !req.RerenderNow) {
+		writeErr(w, http.StatusBadRequest, "rerender requires a positive expected_pid and committed_cols in range; rerender_force also requires rerender_now", nil)
 		return
 	}
 	if err := agent.ResizeSessionForPID(sess, req.Rows, req.Cols, req.ExpectedPID); err != nil {
@@ -1655,7 +1657,7 @@ func (s *Server) handleResize(w http.ResponseWriter, r *http.Request) {
 	// entire conversation. Best-effort: never let this fail the resize.
 	rerendered, deferred := s.evalKickRerender(id, req.Rows, req.Cols, kickClientState{
 		ScrolledUp: req.ScrolledUp, ComposerDirty: req.ComposerDirty,
-		ExpectedPID: req.ExpectedPID, CommittedCols: req.CommittedCols, RerenderNow: req.RerenderNow,
+		ExpectedPID: req.ExpectedPID, CommittedCols: req.CommittedCols, RerenderNow: req.RerenderNow, RerenderForce: req.RerenderForce,
 	})
 	writeJSON(w, http.StatusOK, resizeResponse{Cols: int(req.Cols), Rows: int(req.Rows), Rerendered: rerendered, Deferred: deferred})
 }
@@ -1712,6 +1714,9 @@ func (s *Server) maybeKickRerender(taskID string, rows, cols uint16) bool {
 // keep-place gate that held an otherwise-eligible kick ("draft" or "scrolled")
 // so the client knows it owes a same-size retry; it is empty otherwise.
 func (s *Server) evalKickRerender(taskID string, rows, cols uint16, cs kickClientState) (kicked bool, deferred string) {
+	if cs.RerenderNow {
+		uxlog.Log("[rerender] forced immediate owner evaluation task=%s cols=%d expected_pid=%d scroll_hold_bypassed=%t safety_override=%t", taskID, cols, cs.ExpectedPID, cs.ScrolledUp, cs.RerenderForce)
+	}
 	sess := s.runner.Get(taskID)
 	if s.runner.HasPendingRestart(taskID) {
 		return false, cs.deferReason("restarting")
@@ -1733,7 +1738,7 @@ func (s *Server) evalKickRerender(taskID string, rows, cols uint16, cs kickClien
 	// gate above is cheaper still (mutex-protected map op) and short-
 	// circuits before this gate even reads InitialPTYSize.
 	initCols, _ := sess.InitialPTYSize()
-	if !agent.MarginExceedsRerenderThreshold(initCols, int(cols)) && !committedDrift {
+	if !cs.RerenderNow && !agent.MarginExceedsRerenderThreshold(initCols, int(cols)) && !committedDrift {
 		return false, ""
 	}
 	unlockSession, acquired, err := s.db.TryLockSessionLaunch(taskID)
@@ -1763,13 +1768,13 @@ func (s *Server) evalKickRerender(taskID string, rows, cols uint16, cs kickClien
 	}
 	// Now the expensive lookups. Re-check IsIdle here so the idle gate
 	// reflects state at-the-moment-of-stop, not earlier.
-	if !sess.IsIdle() {
+	if !cs.RerenderForce && !sess.IsIdle() {
 		// Agent is mid-tool-call — invalidate so the next same-cols
 		// /resize re-evaluates when the agent goes idle.
 		s.invalidateColsCache(taskID)
 		return false, cs.deferReason("busy")
 	}
-	if agent.BlockedOnPrompt(sess) {
+	if !cs.RerenderForce && agent.BlockedOnPrompt(sess) {
 		// Agent is idle because it's blocked on a user prompt (AskUserQuestion
 		// overlay, permission, plan-mode confirm). A kick would stop+restart
 		// and silently dismiss the prompt the user is about to answer.
@@ -1781,7 +1786,7 @@ func (s *Server) evalKickRerender(taskID string, rows, cols uint16, cs kickClien
 	// decision — an unsent draft outranks scroll position. With the setting off
 	// every client signal is ignored and no screen is read.
 	cfg := s.db.Config()
-	if cfg.UI.RerenderKeepPlace {
+	if cfg.UI.RerenderKeepPlace && !cs.RerenderForce {
 		if hold, reason := s.keepPlaceHold(taskID, sess, cols, cs); hold {
 			s.invalidateColsCache(taskID)
 			return false, reason
@@ -2832,7 +2837,7 @@ func (s *Server) keepPlaceHold(taskID string, sess agent.SessionHandle, cols uin
 	switch {
 	case has:
 		reason = "draft"
-	case cs.ScrolledUp:
+	case cs.ScrolledUp && !cs.RerenderNow:
 		reason = "scrolled"
 	default:
 		return false, ""

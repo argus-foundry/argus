@@ -7,9 +7,15 @@
 - **Output-only repaints coalesce at 40ms (25fps); only echo frames keep the 8ms cap, and "echo" means a key reached `handleGlobalKey` or a pane forwarded a paste in the last 150ms.** `repaintPump.noteKey` stamps an atomic and pokes a size-1 channel so a throttle already sleeping out 40ms is recomputed with the 8ms interval, otherwise an echo arriving mid-throttle waits up to 40ms. Bracketed paste and forwarded mouse clicks bypass `InputCapture`, so `TerminalPane` reports both through `OnUserInput` (wired in `startOutputRepaint` for the Tasks pane and both Hera panes, and only when a live session takes the input; click press and release each report, wheel scrolling deliberately does not since holding the fast cap open for a whole scroll would defeat the cap). Keep the single-slot wake channel: it is what guarantees the final output of a burst paints. The `[repaint]` diagnostic line splits `echo_frames` from `output_frames` (classified at draw time); when judging CPU, measure with `ARGUS_PAINT_WORKLOAD=1` (a polling harness inflated the first baseline by about 4 points).
 
 - **Quit through `stopTUI`, which stops output wakes and lets the single queued repaint return before stopping tview.** `QueueUpdateDraw` is synchronous and cannot be cancelled after enqueue; stopping the event loop first would strand the pump.
+- **Board animation may reuse only the selected perimeter from the latest full draw on the front page.** Its timer wakes the repaint pump, which queues the cell writes on the tview event loop. A hidden board, overlay, terminal blur or shutdown cancels the timer, and a resize waits for the next full draw to establish coordinates.
+
+- **Checklist animation shares the board timer and paints only its current marker and meter cell.** Refresh transcripts off the UI thread and publish copied steps. A partial JSONL record must remain unread until its newline arrives.
+- **A checklist step waits on the operator only while it is in progress and its task board has an open, undeferred decision or blocking action.** Read status on the board item does not affect whether it blocks.
 
 - **Output subscriptions follow panes actually drawn, including Hera fullscreen, rather than tab or focus guesses.** The shared pump coalesces notifications before a draw, preserving output that arrives during it; its writers never block, and each Done watcher is cancelled when its pane hides or rebinds.
 - **Keep the historical redraw-loop generation guard on the renamed PTY-only loop (`ptySyncLoopGen`, `startAgentPTYSyncLoop`, `ptySyncLoopShouldExit`).** The fast leave/return leak described below still applies to size sync, but that timer no longer queues draws.
+
+- **The background PTY sync loop reads only the published task ID and generation under `App.mu`.** The UI publishes visibility when it starts the loop and after each draw because modal handlers write `App.mode` on the UI goroutine without that mutex.
 - **Use existing `AddWriterFrom` for repaint notifications; do not add a signal to `agent/session.go` or change its ring buffer.** Those files participate in the supervisor stream digest, while an in-process writer subscription needs only a TUI relaunch.
 
 - **Typing timing is opt-in per TUI launch (`ARGUS_TYPING_LOG=1`); `afterDraw` precedes the actual terminal flush.** Keep key/closure bookkeeping on the UI goroutine, record stream arrival through atomics only, and finish latency samples after `lazyScreen.Show` delegates; no input content belongs in the log.
@@ -81,6 +87,10 @@ For tcell v2.13.x:
 5. **Read this entire post-mortem before adding any rendering-related code.** And then update it if the situation evolves — but don't delete the history. Future agents need the context.
 
 ## Widget painting
+
+- **Append the optional task-board palette label after the regular footer hints.** The renderer fits complete hints in terminal cells, including each separator. The label must have the lowest priority so toggling it cannot displace a control.
+
+- **The agent Workspace artifact folder is a virtual tail, not a Git path.** Keep its selection separate from the Git cursor so a manifest entry with the same filename cannot reach diff or worktree actions. Fence background manifest results by view binding, not just task ID: leaving and returning to the same task can overlap two reads.
 
 - **Every widget that uses `DrawBorderedPanel` inherits an interior blank-fill.** `DrawBorderedPanel` calls `FillArea` on the inner rect with `(' ', StyleDefault)` before drawing the border. Defense-in-depth on top of `tview.Clear()`'s screen-wide blank.
 - **If you add a new widget that does NOT go through `DrawBorderedPanel`, fill its full bounding box yourself in `Draw`.** `StatusBar` and `Header` already do this (they fill their row with a background-styled space).

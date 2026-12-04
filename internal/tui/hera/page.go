@@ -3,6 +3,7 @@ package hera
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -209,6 +210,8 @@ type HeraPage struct {
 	boardOrchID        int64
 	boardTabs          map[int64]int
 	showBoard          bool
+	BoardIcons         bool
+	BoardInFocus       bool
 	boardAuto          bool
 	boardHeight        int
 	OnBoardDecide      func(roleID, focusItemID int64)
@@ -749,18 +752,9 @@ func (p *HeraPage) JumpToNextNeedsInput() bool {
 		// selected; ordinary refresh must continue preserving the plan view.
 		p.showBoard = true
 		p.focus.SetRegion(FocusAgent)
-		// A remembered filter must not conceal the target of an explicit
-		// attention jump. Broaden only when this tab has no attention item.
-		visibleAttention := false
-		for _, item := range p.board.items {
-			visibleAttention = visibleAttention || heramodel.BoardAttention(item)
-		}
-		if !visibleAttention {
-			p.changeBoardTab(4)
-		}
-		for n, item := range p.board.items {
+		for _, item := range p.board.sourceItems() {
 			if heramodel.BoardAttention(item) {
-				p.board.cursor = n
+				p.selectBoardItem(item)
 				break
 			}
 		}
@@ -932,24 +926,42 @@ func (p *HeraPage) SetTasks(tasks []*model.Task) {
 	p.tasksKnown = true
 }
 
-// tasksReader wraps a heramodel.HeraReader and serves a pre-fetched task snapshot from
-// Tasks() instead of the wrapped reader's own fetch — see SetTasks. Every
-// other heramodel.HeraReader method passes through unchanged via interface embedding.
+// tuiModelReader includes finished Tasks and serves the pre-fetched Argus task
+// snapshot (see SetTasks) when available.
 // Constructed transiently at the heramodel.BuildModel call site (never stored back
 // into HeraPage.reader itself), so it never interferes with dbFingerprint's
 // type-assertion against the original, unwrapped reader.
-type tasksReader struct {
+type tuiModelReader struct {
 	heramodel.HeraReader
-	tasks []*model.Task
+	tasks      []*model.Task
+	tasksKnown bool
 }
 
-func (r *tasksReader) Tasks() ([]*model.Task, error) { return r.tasks, nil }
+func (r *tuiModelReader) Tasks() ([]*model.Task, error) {
+	if r.tasksKnown {
+		return r.tasks, nil
+	}
+	return r.HeraReader.Tasks()
+}
 
-func (r *tasksReader) ListHeraBoardItems(id int64, resolved bool) ([]*db.HeraBoardItem, error) {
+type orchLinkReader interface {
+	ListHeraOrchLinks() ([]db.HeraOrchLink, error)
+}
+
+// The TUI snapshot carries finished Tasks so toggling history requires no I/O.
+func (r *tuiModelReader) ListHeraBoardItems(id int64, _ bool) ([]*db.HeraBoardItem, error) {
+	if br, ok := r.HeraReader.(interface {
+		ListHeraBoardItemsForTUI(int64) ([]*db.HeraBoardItem, error)
+	}); ok {
+		return br.ListHeraBoardItemsForTUI(id)
+	}
 	if br, ok := r.HeraReader.(interface {
 		ListHeraBoardItems(int64, bool) ([]*db.HeraBoardItem, error)
 	}); ok {
-		return br.ListHeraBoardItems(id, resolved)
+		items, err := br.ListHeraBoardItems(id, true)
+		return slices.DeleteFunc(items, func(item *db.HeraBoardItem) bool {
+			return item.Resolved && item.Kind != db.HeraBoardKindTask
+		}), err
 	}
 	return nil, nil
 }
@@ -1060,6 +1072,13 @@ func (p *HeraPage) shouldRebuild() bool {
 	if !hasFP || fp != p.lastFingerprint {
 		return true
 	}
+	// The projection can age out without a DB write. Rebuild through the
+	// regular refresh path so the store owns the freshness transition.
+	if !p.building && p.showBoard && p.board.tab == boardTasksTab &&
+		!p.board.prFreshUntil.IsZero() && time.Now().After(p.board.prFreshUntil) {
+		uxlog.Log("[board] task evidence expired orch=%d", p.boardOrchID)
+		return true
+	}
 	return !maps.Equal(p.needsInput, p.lastNeedsInput) ||
 		!maps.Equal(p.sessionIdle, p.lastSessionIdle) ||
 		!maps.Equal(p.sessionRunning, p.lastSessionRunning) ||
@@ -1112,6 +1131,7 @@ func (p *HeraPage) InvalidateChangeGate() {
 func (p *HeraPage) Draw(screen tcell.Screen) {
 	// Only a board painted in this frame may receive mouse events.
 	p.board.rect = widget.InnerRect{}
+	p.board.edges = p.board.edges[:0]
 	p.DrawForSubclass(screen, p)
 	x, y, w, h := p.GetInnerRect()
 	if w <= 0 || h <= 0 {
@@ -1138,6 +1158,10 @@ func (p *HeraPage) Draw(screen tcell.Screen) {
 	if rw > 0 {
 		coordW = rw / 2
 		agentW = rw - coordW
+		if p.detailsMode && p.showBoard && rw >= 70 {
+			agentW = min(max(agentW, 44), rw-28)
+			coordW = rw - agentW
+		}
 	}
 	// Reconcile focus-machine present flags from the NORMAL split geometry —
 	// independent of fullscreen — so Tab traversal can still walk to the hidden
@@ -1197,12 +1221,19 @@ func (p *HeraPage) Draw(screen tcell.Screen) {
 	if p.focus.Fullscreen() && rw > 0 && p.focus.State() != FocusRail {
 		switch p.focus.State() {
 		case FocusCoord:
-			p.coordX, p.coordW = rx, rw
-			p.agentX, p.agentW = rx+rw, 0
+			boardW := 0
+			if p.detailsMode && p.showBoard && p.BoardInFocus && rw >= 76 {
+				boardW = min(48, max(38, rw/2))
+			}
+			p.coordX, p.coordW = rx, rw-boardW
+			p.agentX, p.agentW = rx+p.coordW, boardW
 			p.coordPane.SetFocused(true)
-			p.coordPane.SetRect(rx, y, rw, h)
-			p.maybeKickPaneRerender(p.coordKickBound(), &p.coordKickedFor, rw, &p.coordKickPending, p.coordPane.ScrollOffset() > 0)
+			p.coordPane.SetRect(rx, y, p.coordW, h)
+			p.maybeKickPaneRerender(p.coordKickBound(), &p.coordKickedFor, p.coordW, &p.coordKickPending, p.coordPane.ScrollOffset() > 0)
 			p.coordPane.Draw(screen)
+			if boardW > 0 {
+				p.drawBoardRegion(screen, p.agentX, y, boardW, h, false)
+			}
 		case FocusAgent:
 			p.agentX, p.agentW = rx, rw
 			p.coordX, p.coordW = rx, 0
@@ -1273,9 +1304,8 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 	planH := h - rosterH
 	if planH >= 2 {
 		if p.showBoard {
-			p.boardHeight = planH
 			p.plan.SetRect(0, 0, 0, 0)
-			p.board.draw(screen, p.agentX, y+rosterH, w, planH, p.boardTitle(), p.focus.State() == FocusAgent, p.keys())
+			p.drawBoardRegion(screen, p.agentX, y+rosterH, w, planH, p.focus.State() == FocusAgent)
 			return
 		}
 		p.plan.SetTitle(p.boardTitle())
@@ -1290,6 +1320,22 @@ func (p *HeraPage) drawDetailsRegion(screen tcell.Screen, y, w, h int) {
 		p.plan.SetRect(0, 0, 0, 0)
 	}
 }
+
+func (p *HeraPage) drawBoardRegion(screen tcell.Screen, x, y, w, h int, focused bool) {
+	p.boardHeight = h
+	p.board.icons = p.BoardIcons
+	p.board.contextPct = 0
+	if o := p.rail.model.OrchByID(p.boardOrchID); o != nil {
+		if role := o.CoordRole(); role != nil {
+			p.board.contextPct = role.ContextPercent
+		}
+	}
+	p.board.draw(screen, x, y, w, h, p.boardTitle(), focused, p.keys())
+}
+
+func (p *HeraPage) BoardCanAnimate() bool { return len(p.board.edges) > 0 }
+
+func (p *HeraPage) AnimateBoard(screen tcell.Screen) bool { return p.board.animateBorder(screen) }
 
 // drawRemoteBanner renders the remote-mode degradation message over the whole
 // page area.

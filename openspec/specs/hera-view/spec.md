@@ -2842,7 +2842,7 @@ The Hera coordinator and agent panes SHALL render the Tasks view's LAUNCH banner
 
 ### Requirement: Board hint and mailbox presentation
 
-The Hera TUI SHALL render the coordinator-board focus-aware muted hint on a reserved bottom interior row, clipping at narrow widths and scrolling items above it, including when empty. Its rebindable labels SHALL track the active keymap. Mailbox markers on orchestrator headers and bridging sub-coordinator rows SHALL keep the envelope glyph and take their color from the most urgent open attention item, graded through the shared attention predicate: red for an open blocking action, orange for an open decision or a ready non-blocking action, blue when only FYIs are open. A coordinator whose open items are only todos and/or trigger-pending actions SHALL show the normal coordinator marker with its existing style. The color SHALL retain selected-row attributes. The next-needs-input jump hotkey SHALL continue to target only coordinators with an unread decision; neither an FYI nor an action (blocking or not) SHALL by itself make a coordinator a jump target.
+The Hera TUI SHALL render the coordinator-board focus-aware muted hint on a reserved bottom interior row, clipping at narrow widths and scrolling items above it, including when empty. Its rebindable labels SHALL track the active keymap. Mailbox markers on orchestrator headers and bridging sub-coordinator rows SHALL keep the envelope glyph and take their color from the most urgent open attention item, graded through the shared attention predicate: red for an open blocking action, orange for an open decision or a ready non-blocking action, blue when only FYIs are open. A coordinator whose open items are only todos and/or trigger-pending actions SHALL show the normal coordinator marker with its existing style. The color SHALL retain selected-row attributes. With coordinator-board attention enabled, the next-needs-input jump hotkey SHALL include every coordinator with a colored attention envelope, using the same shared attention predicate: unread, unresolved, non-deferred decisions, ready actions (blocking or not), and FYIs. Existing worker needs-input and coordinator own blocked/needs-input signals SHALL remain candidates independently of board attention. Jump traversal, attention counts, fold reveal and excursion identity tracking SHALL agree on this eligibility, deduplicating coordinators with multiple signals. A jump SHALL select the exact coordinator header or nested bridge representing its board.
 
 #### Scenario: Board focus changes
 
@@ -2879,19 +2879,34 @@ The Hera TUI SHALL render the coordinator-board focus-aware muted hint on a rese
 - **WHEN** a coordinator's open items are only todos and/or trigger-pending actions
 - **THEN** it shows no envelope and the normal coordinator marker
 
-#### Scenario: Blocking action does not make a jump target
+#### Scenario: Blocking action makes a jump target
 
 - **WHEN** a coordinator's only attention item is a blocking action
-- **THEN** the next-needs-input jump does not select that coordinator
+- **THEN** the next-needs-input jump selects that coordinator and opens its board without marking the item read
 
-#### Scenario: FYI does not make a jump target
+#### Scenario: FYI makes a jump target
 
 - **WHEN** a coordinator's only attention items are FYIs
-- **THEN** the next-needs-input jump does not select that coordinator
+- **THEN** the next-needs-input jump selects that coordinator
+
+#### Scenario: Quiet or acknowledged items do not make a jump target
+
+- **WHEN** a coordinator has only read, resolved, deferred, todo or trigger-pending items and no own needs-input signal
+- **THEN** board attention contributes no hopper candidate or excursion identity
+
+#### Scenario: Folded nested coordinator cycles alongside workers
+
+- **WHEN** a folded nested coordinator has an attention-worthy board and a worker elsewhere needs input
+- **THEN** repeated jumps reach both, expand ancestors and select the nested coordinator's exact bridge without duplicate targets for its own needs-input signal
+
+#### Scenario: Coordinator-board attention disabled
+
+- **WHEN** coordinator-board attention is disabled
+- **THEN** board-only candidates are excluded while worker and coordinator own needs-input signals still qualify
 
 ### Requirement: Single expanded board item
 
-The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains in the open board; when it is resolved or removed, nothing SHALL remain expanded.
+The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expand it, collapse any previously expanded item, and acknowledge the expanded revision as read for human-facing kinds. Enter on the expanded item SHALL collapse it. Cursor movement SHALL NOT change expansion. Refreshes SHALL preserve the expanded item by id while it remains visible. When it leaves the visible list, nothing SHALL remain expanded.
 
 #### Scenario: Expand a different item
 
@@ -2915,7 +2930,7 @@ The TUI board SHALL behave as an accordion. Enter on a collapsed item SHALL expa
 
 #### Scenario: Expanded item disappears
 
-- **WHEN** the expanded item is resolved or removed during refresh
+- **WHEN** the expanded item leaves the visible list during refresh
 - **THEN** no item is expanded, including if that id later returns
 
 ### Requirement: The tier readout resolves once per model build
@@ -3102,12 +3117,12 @@ With a visible coordinator board focused, the bound hera_board.decide key (defau
 
 ### Requirement: Coordinator board kind tabs
 
-The TUI coordinator board SHALL show a single-row Decisions, FYIs, Actions, Todos, All tab strip, in that order, separated by ` · `. Counts SHALL include all open items of each kind on that coordinator's board, regardless of read or deferred state; All SHALL sum the counts. Every label SHALL be followed by one plain space before its count or count box. The selected tab SHALL be a single filled block containing one leading space, label, space, count and one trailing space, using its kind's existing color (decisions blue, FYIs teal, actions orange/brown, todos slate, All blue) and contrasting dark text, including when its count is zero. Unselected labels SHALL use normal/dim text followed by one plain unfilled space; nonzero counts SHALL retain a symmetric colored count box with one padding cell on each side, while zero counts SHALL remain dim with no fill or extra trailing padding. Rendering SHALL stay within the panel, abbreviating labels and clipping around the selected tab when necessary; the selected tab SHALL never be clipped entirely out of view at positive widths. Visible strips SHALL NOT begin or end with an orphan separator.
+The TUI coordinator board SHALL show a single-row Decisions, FYIs, Actions, Todos, Tasks tab strip, in that order, separated by ` · `. Counts SHALL include open visible items of each kind on that coordinator's board regardless of read state. Human-deferred items are included when deferred visibility is enabled. The Tasks count SHALL include coordinator-deferred tasks. Every label SHALL be followed by one plain space before its count or count box. The selected tab SHALL be a single filled block containing one leading space, label, space, count and one trailing space, using its kind's existing color (decisions blue, FYIs teal, actions orange/brown, todos slate, Tasks a distinct kind color) and contrasting dark text, including when its count is zero. Unselected labels SHALL use normal/dim text followed by one plain unfilled space; nonzero counts SHALL retain a symmetric colored count box with one padding cell on each side, while zero counts SHALL remain dim with no fill or extra trailing padding. Rendering SHALL stay within the panel, abbreviating labels and clipping around the selected tab when necessary; the selected tab SHALL never be clipped entirely out of view at positive widths. Visible strips SHALL NOT begin or end with an orphan separator.
 
 #### Scenario: Mixed board
 
-- **WHEN** a board contains four decisions, three FYIs, two actions and six todos
-- **THEN** the tabs show counts 4, 3, 2, 6 and 15 and filtering does not change those totals
+- **WHEN** a board contains four decisions, three FYIs, two actions, six todos and five open tasks, one of which is coordinator-deferred
+- **THEN** the tabs show counts 4, 3, 2, 6 and 5 when all five kinds are visible
 
 #### Scenario: Navigation and selection
 
@@ -3118,7 +3133,7 @@ The TUI coordinator board SHALL show a single-row Decisions, FYIs, Actions, Todo
 #### Scenario: Initial and remembered selection
 
 - **WHEN** a coordinator is shown for the first time
-- **THEN** Decisions is selected if nonempty, otherwise the first nonempty kind, otherwise All
+- **THEN** Decisions is selected if nonempty, otherwise the first nonempty kind, otherwise Decisions
 - **AND** subsequent visits restore the session's chosen tab for that coordinator without persistence
 
 #### Scenario: Pane traversal
@@ -3129,7 +3144,7 @@ The TUI coordinator board SHALL show a single-row Decisions, FYIs, Actions, Todo
 #### Scenario: Explicit attention jump
 
 - **WHEN** ctrl+g targets a board whose current kind has no attention item
-- **THEN** the board switches to All and selects its first attention item
+- **THEN** the board selects its first attention item in shared priority order and opens that item's kind tab
 
 #### Scenario: Narrow and empty board
 
@@ -3153,3 +3168,13 @@ The TUI coordinator board SHALL show a single-row Decisions, FYIs, Actions, Todo
 - **WHEN** the strip cannot fit every abbreviated tab
 - **THEN** whole neighboring tabs are omitted around the selected tab without leaving a leading or trailing separator
 - **AND** only the selected tab itself is clipped when it cannot fit by itself
+
+### Requirement: Show finished tasks keybinding
+
+The focused TUI Tasks tab SHALL offer the rebindable `hera_board.show_finished` action, default `F`, to toggle Done and Dropped rows. The active binding SHALL appear in the Tasks hint and Help. The command palette SHALL expose the action in the Tasks context, and the README Reference SHALL document the default binding. The action SHALL apply only while Tasks is selected.
+
+#### Scenario: Toggle from the current keymap
+
+- **WHEN** Aaron rebinds Show finished and invokes it on the Tasks tab
+- **THEN** the effective key toggles task history, and the hint, Help and palette reflect the active binding
+- **AND** the action leaves human-facing tabs and their selection alone

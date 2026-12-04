@@ -1007,7 +1007,7 @@ func TestSupListInfo(t *testing.T) {
 //
 // We prove it by running a REAL session through the full client→RPC→
 // supervisor→BuildCmd→exec.Cmd chain (not calling ResolveModel/BuildCmd
-// directly) with a fake "claude" binary on PATH that records its argv, and
+// directly) with a fake "claude" binary that records its argv, and
 // asserting the resolved model actually reached the invoked command line.
 func TestSupArchModel(t *testing.T) {
 	d, sc, database := supE2E(t)
@@ -1020,17 +1020,15 @@ func TestSupArchModel(t *testing.T) {
 	testutil.NoError(t, os.MkdirAll(profDir, 0o750))
 	testutil.NoError(t, os.WriteFile(filepath.Join(profDir, "lean.toml"), []byte("[archetype.docs]\nmodels = { claude = \"haiku\" }\n"), 0o600))
 
-	// A fake "claude" binary on PATH records its argv so the assertion below
-	// observes the command line the supervisor ACTUALLY executed, not just
-	// what a resolution function returned in isolation.
-	binDir := t.TempDir()
+	// Configure the fixture by path so a background Claude usage probe
+	// cannot resolve it through PATH and overwrite the session's argv.
+	claudePath := filepath.Join(t.TempDir(), "claude")
 	argvFile := filepath.Join(t.TempDir(), "argv.txt")
 	script := "#!/bin/sh\necho \"$@\" > " + argvFile + "\n"
-	testutil.NoError(t, os.WriteFile(filepath.Join(binDir, "claude"), []byte(script), 0o755))
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	testutil.NoError(t, os.WriteFile(claudePath, []byte(script), 0o755))
 
 	bk := "be-archrpc"
-	testutil.NoError(t, database.SetBackend(bk, config.Backend{Command: "claude"}))
+	testutil.NoError(t, database.SetBackend(bk, config.Backend{Command: claudePath}))
 	task := &model.Task{
 		ID: "archrpc", Name: "archrpc", Status: model.StatusInProgress,
 		Backend: bk, Worktree: t.TempDir(),

@@ -28,8 +28,11 @@ func (s *Server) handleHeraBoard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "board unavailable", err)
 		return
 	}
-	unread, deferred := 0, 0
+	unread, deferred, tasks := 0, 0, 0
 	for _, i := range items {
+		if !i.Resolved && i.Kind == db.HeraBoardKindTask {
+			tasks++
+		}
 		if !i.Resolved && i.DeferredAt != nil {
 			deferred++
 		}
@@ -37,6 +40,6 @@ func (s *Server) handleHeraBoard(w http.ResponseWriter, r *http.Request) {
 			unread++
 		}
 	}
-	uxlog.Log("[board] REST list role=%d count=%d unread=%d", id, len(items), unread)
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "unread_count": unread, "deferred_count": deferred})
+	uxlog.Log("[board] REST list role=%d count=%d unread=%d tasks=%d", id, len(items), unread, tasks)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "unread_count": unread, "deferred_count": deferred, "tasks": tasks})
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/model"
 )
@@ -243,6 +244,7 @@ func (r *taskRecycleRunner) restart(taskID string, buildSeed func(*model.Task) s
 		role = db.InitialPTYRoleResident
 	}
 	seed := buildSeed(task)
+	seed += hera.TaskBoardSummary(r.database, task.ID)
 	if task.IsResident() && r.repick != nil {
 		if note := r.repick(task); note != "" {
 			seed += "\n\n" + note

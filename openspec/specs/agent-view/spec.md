@@ -20,16 +20,16 @@ The agent view state SHALL default to focusing the terminal panel with the diff 
 
 ### Requirement: Focus navigation between focusable panels
 
-The agent view SHALL allow focus to move between the terminal panel (leftmost focusable) and the files panel (rightmost focusable). Moving focus left from the terminal panel and right from the files panel SHALL be no-ops, so focus never leaves the focusable range.
+The agent view SHALL allow focus to move between the terminal and the visible interactive panes in the right column, including Files and Board when present. Existing traversal at the visible edges SHALL still apply.
 
 #### Scenario: Move right then left
 
 - **WHEN** focus is on the terminal panel and the user moves focus right
-- **THEN** focus is on the files panel, and moving focus left returns to the terminal panel
+- **THEN** focus moves into the visible right column, and moving focus left returns to the terminal panel
 
 #### Scenario: Edges are clamped
 
-- **WHEN** the user moves focus left from the terminal panel or right from the files panel
+- **WHEN** cross-tab arrows are disabled and the user moves focus left from the terminal panel or right from the right column
 - **THEN** focus stays unchanged
 
 ### Requirement: Terminal scrollback bounds
@@ -323,22 +323,67 @@ A left click on the owed re-render notice SHALL run the same on-demand re-render
 
 ### Requirement: On-demand re-render hotkey
 
-The `agent.rerender` action SHALL run the size-drift kick (stop and resume at the current pane width, with keep-place and draft restore) for the focused agent. It SHALL bypass the debounce but SHALL NOT bypass the safety gates: a busy, prompt-blocked, scrolled-up, or draft-holding agent SHALL defer with a status-bar explanation and the existing "Re-render pending" status. In the Tasks agent view a deferred hotkey re-render SHALL be retried through the existing keep-place retry (even with the automatic kick off) until it succeeds or 10 minutes pass; a deferral from a Hera pane SHALL NOT retry automatically (press the key again). With no drift it SHALL be a no-op with a status-bar notice. Each invocation SHALL be logged with its outcome.
+The `agent.rerender` action SHALL stop and resume the focused agent at the current pane width, including when the width already matches. It SHALL bypass debounce, automatic retry timers and the scrolled-up keep-place hold in both Tasks and Hera, including a remote TUI. A first press on a busy, prompt-blocked or draft-holding agent SHALL queue with an explanation, the existing "Re-render pending" status, and a hint naming the live rerender binding to press again to force. A second explicit invocation on the same pane and process within three seconds SHALL bypass busy, prompt and unsent-draft checks. A different pane/process or an expired window SHALL begin a fresh safe request. Automatic queue retries SHALL never arm or consume the double-press window. Both Tasks and Hera SHALL retry a queued safe request on the next UI tick while its pane is visible, without the automatic dwell or backoff, until it succeeds or 10 minutes pass. Each invocation and safety override SHALL be logged. Process identity, resumable session/transcript, in-flight restart, resident ownership, graduation and operation-lock guards SHALL remain enforced on both presses. Automatic rerenders SHALL retain all existing gates and width-margin behavior.
 
 #### Scenario: Hotkey re-renders
 
 - **WHEN** the notice is showing, the agent is idle and the user presses the bound key
 - **THEN** the session is stopped and resumed at the pane width and the notice clears
 
+#### Scenario: Hotkey ignores the scroll hold
+
+- **WHEN** an idle agent's pane is scrolled up and the user requests a forced rerender
+- **THEN** repair begins without waiting for the bottom, the debounce dwell or an automatic retry timer
+
 #### Scenario: Hotkey respects the prompt gate
 
-- **WHEN** the agent is blocked on an AskUserQuestion prompt and the user presses the key
-- **THEN** the agent is not stopped and the status bar says the re-render is pending
+- **WHEN** the agent is blocked on an AskUserQuestion prompt and the user presses the key once
+- **THEN** the agent is not stopped and a queued notice explains how to force
 
 #### Scenario: Hotkey with no drift
 
 - **WHEN** the width is inside the margin and the user presses the key
-- **THEN** nothing restarts and the status bar says history already matches this width
+- **THEN** the agent stops and resumes at the pane's current width
+
+#### Scenario: Second press overrides work-loss gates
+
+- **WHEN** a busy, prompt-blocked or draft-holding agent queues on the first press and the same pane receives a second press within three seconds
+- **THEN** the agent stops and resumes without waiting for those gates to clear
+
+#### Scenario: Confirmation window expires
+
+- **WHEN** more than three seconds pass before a second press
+- **THEN** the new press queues safely and begins a fresh confirmation window
+
+#### Scenario: Queue retries cannot confirm a force
+
+- **WHEN** the UI tick retries a queued busy request within the confirmation window
+- **THEN** the agent remains running and only a second explicit invocation can bypass its safety checks
+
+#### Scenario: Hard restart guards survive confirmation
+
+- **WHEN** a second press would target a replaced process, a pending restart, a missing transcript or a task whose restart belongs to graduation/resident ownership
+- **THEN** the existing hard guard prevents an unsafe restart
+
+#### Scenario: Queued request stays with its process
+
+- **WHEN** the process that queued a safe rerender is replaced before the retry
+- **THEN** the queued request is dropped instead of restarting the replacement
+
+#### Scenario: Remote force needs explicit identity
+
+- **WHEN** a remote client sends `rerender_force` without `rerender_now` or a positive `expected_pid`
+- **THEN** the request is rejected without restarting a session
+
+#### Scenario: Automatic no-drift evaluation preserves explicit intent
+
+- **WHEN** an explicit same-width request is queued and an automatic evaluation finds no width drift
+- **THEN** the queued explicit request remains pending
+
+#### Scenario: Queued Hera request retries when safe
+
+- **WHEN** a Hera forced rerender queues while busy and the agent becomes idle
+- **THEN** the next UI tick retries at that pane's current width without a 300ms dwell or 10s retry delay
 
 ### Requirement: Setting restores the automatic size-drift kick
 
@@ -362,4 +407,105 @@ The Tasks-tab agent pane SHALL, on each tick, replace a dead session handle with
 
 - **WHEN** the daemon reports no session and the user presses Enter
 - **THEN** startSession runs as before
+
+### Requirement: Task board in the agent view
+
+The expanded TUI task view SHALL widen the right column when the board is open and show a vertical split with the task's Git and GitHub area above the board. File browsing and diff access SHALL remain available. In full-screen focus mode the right column SHALL contain only the board when open. The persistent left task navigation SHALL continue to obey its own setting. The board SHALL let the user browse the current task's open items by kind and open Decide on the board or a selected item.
+
+The TUI SHALL persist a display preference with the choices On demand, Expanded view, and Expanded and focus views. Expanded view SHALL be the default. The preference SHALL control initial visibility for tasks with a board. A discoverable, rebindable action SHALL toggle the current task's board in either layout. The override SHALL remain scoped to that task for the TUI session and apply across zoom changes. Toggling or previewing an empty board SHALL NOT create board storage. Hiding a focused board SHALL return focus to the terminal. Layout changes SHALL NOT alter board items.
+
+A positive current-task board attention count SHALL remain visible in the status bar whether the board is open or closed and SHALL follow Decide attention rules. An incoming item SHALL update the count without reopening a hidden rail or taking focus. A discoverable, rebindable Decide action SHALL open the current task's board from either layout when a board exists.
+
+#### Scenario: Expanded right rail
+
+- **WHEN** the board is visible in the expanded layout
+- **THEN** the right rail is wider than the closed layout and shows the Git and GitHub area above the board
+
+#### Scenario: Board arrival with the board closed
+
+- **WHEN** the selected task posts an item needing attention while the board is closed
+- **THEN** the count refreshes without opening the rail, changing terminal width, or moving input focus
+
+#### Scenario: Open a selected item
+
+- **WHEN** the user selects a board item in the right column and opens Decide
+- **THEN** Decide opens on the same task board and focuses that item
+
+#### Scenario: Keep the board in focus mode
+
+- **WHEN** Expanded and focus views is enabled and the user enters focus mode on a task with a visible board
+- **THEN** the board remains in the right rail, the upper Git and GitHub area is collapsed, and the left task navigation follows its own preference
+
+#### Scenario: Show the board on demand
+
+- **WHEN** the user toggles a closed board open in focus mode and later toggles it closed
+- **THEN** the right rail appears and collapses without a zoom change, and the status bar still shows any positive attention count
+
+#### Scenario: Narrow terminal
+
+- **WHEN** the terminal becomes too narrow to show the requested board rail alongside a usable terminal pane
+- **THEN** the rail collapses while retaining the attention count and direct Decide action, and returns when the available width recovers
+
+#### Scenario: Switch tasks
+
+- **WHEN** the user switches from a task with a populated board to another task
+- **THEN** the right column and status bar use only the new task's board state and the previous task's toggle does not carry over
+
+### Requirement: Shared terminal board presentation
+
+The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
+
+#### Scenario: Browse an open decision
+
+- **WHEN** the operator expands a structured decision
+- **THEN** each option has a numbered display chip and the recommendation has a tinted row, a pastel Recommended chip and an italic pastel-blue rationale where present
+
+#### Scenario: Browse recent resolutions
+
+- **WHEN** the current board has recently resolved items matching the kind filter
+- **THEN** their cards show struck-through subjects and gradient check chips without changing the open counts or the open-item cursor
+
+#### Scenario: Animate a selected card
+
+- **WHEN** the selected card has a visible border on the front page and the terminal has focus
+- **THEN** the board draws a one-cell tinted ring and cycles the border through violet, indigo, cyan and pastel blue at about six frames per second
+- **AND** timer frames update only the visible selected border
+
+#### Scenario: Pause the selected border
+
+- **WHEN** the selected border is hidden or the terminal loses focus
+- **THEN** the animation pauses until the border is visible and the terminal has focus again
+
+### Requirement: Tasks board enable preference
+
+The TUI SHALL expose a persistent Tasks board toggle under Settings → Appearance. It SHALL default to enabled. Disabling it SHALL hide the Tasks board panel in both agent layouts, including task previews, and prevent per-task display overrides from showing it. Re-enabling it SHALL restore the existing Tasks board display policy. The change SHALL apply without restarting and SHALL preserve Hera board availability.
+
+#### Scenario: Existing settings
+
+- **WHEN** the toggle has never been saved
+- **THEN** the Tasks board uses the existing display preference and per-task overrides
+
+#### Scenario: Disable and re-enable
+
+- **WHEN** the user turns the Tasks board off and then back on in Settings
+- **THEN** the panel is hidden while off and follows the prior display policy when enabled again, within the same running TUI
+
+#### Scenario: Persist selection
+
+- **WHEN** the user saves the Tasks board toggle and reopens Settings or restarts the TUI
+- **THEN** the saved state is used
+
+### Requirement: Focused Tasks board opens Decide
+
+With a Tasks board focused, the TUI SHALL resolve the `hera_board.decide` binding, default `o`, and use the existing Tasks palette action to open that board in Decide. The footer and help SHALL show the binding. The shortcut SHALL leave terminal and text input keystrokes available to the focused input.
+
+#### Scenario: Open Decide with the selected item
+
+- **WHEN** the user presses the board's Decide binding while focused on a Tasks board with a selected item
+- **THEN** Decide opens on that task's board and selected item using the existing browser launch path
+
+#### Scenario: Type in the terminal or a text input
+
+- **WHEN** the user presses the board's Decide binding while the agent terminal or a text input owns the keyboard
+- **THEN** the key goes to the focused input
 

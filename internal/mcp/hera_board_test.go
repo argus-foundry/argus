@@ -11,6 +11,42 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
+func TestSoloBoardMCP(t *testing.T) {
+	s, d := testHeraServer(t)
+	task := addHeraTestTask(t, d, "/wt/solo")
+	call := func(name, args string) ToolCallResult {
+		t.Helper()
+		return callResult(t, doRequest(t, s, "tools/call", ToolCallParams{Name: name, Arguments: json.RawMessage(args)}))
+	}
+	list := call("hera_board_list", `{"cwd":"/wt/solo"}`)
+	testutil.False(t, list.IsError)
+	testutil.Equal(t, list.Content[0].Text, "[]")
+	work := call("hera_board_post", `{"cwd":"/wt/solo","scope":"task","kind":"task","subject":"Ship","body":"Context","task":{"state":"pending"}}`)
+	testutil.False(t, work.IsError)
+	var taskItem db.HeraBoardItem
+	testutil.NoError(t, json.Unmarshal([]byte(work.Content[0].Text), &taskItem))
+	testutil.Equal(t, taskItem.Task.State, db.HeraBoardTaskPending)
+	testutil.True(t, taskItem.Read)
+	update := call("hera_board_update", fmt.Sprintf(`{"cwd":"/wt/solo","scope":"task","id":%d,"kind":"task","subject":"Ship","body":"Updated","task":{"state":"in_progress"}}`, taskItem.ID))
+	testutil.False(t, update.IsError)
+	testutil.Contains(t, call("hera_board_list", `{"cwd":"/wt/solo","scope":"task","kind":"task"}`).Content[0].Text, "in_progress")
+	resolve := call("hera_board_resolve", fmt.Sprintf(`{"cwd":"/wt/solo","scope":"task","id":%d,"outcome":"done"}`, taskItem.ID))
+	testutil.False(t, resolve.IsError)
+	post := call("hera_board_post", `{"cwd":"/wt/solo","kind":"decision","subject":"Choose","body":"Context"}`)
+	testutil.False(t, post.IsError)
+	testutil.Contains(t, call("hera_spawn_worker", `{"cwd":"/wt/solo","prompt":"Work"}`).Content[0].Text, "not bound")
+	var item db.HeraBoardItem
+	testutil.NoError(t, json.Unmarshal([]byte(post.Content[0].Text), &item))
+	testutil.NoError(t, d.ResolveHeraBoardItem(item.RoleID, item.ID, "human", "Answer"))
+	testutil.Contains(t, call("hera_inbox", `{"cwd":"/wt/solo","scope":"task"}`).Content[0].Text, "Aaron (board)")
+	promote := call("hera_new_orchestrator", `{"cwd":"/wt/solo","name":"now-team","coordinator_role_name":"coord"}`)
+	testutil.False(t, promote.IsError)
+	binding, err := d.HeraLiveBindingByTask(task.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, binding.RoleID, item.RoleID)
+	testutil.Contains(t, call("hera_board_list", `{"cwd":"/wt/solo","include_resolved":true}`).Content[0].Text, "Choose")
+}
+
 func TestHeraBoardTools(t *testing.T) {
 	s, d := testHeraServer(t)
 	task := seedCoordinator(t, s, d, "board", "/wt/board")

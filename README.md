@@ -62,13 +62,13 @@ Argus ships a real, installable Progressive Web App. Tap **Add to Home Screen** 
 
 ### 🖥️ macOS app — native point-and-click mission control
 
-A native SwiftUI app (`make mac-app`) that turns the same daemon into a Mac-first control room — no browser tab, no keyboard chords to memorize. A source-list sidebar of tasks grouped into per-project folders (mirroring the TUI task list, with a collapsed Archived section at the bottom), a live agent terminal powered by SwiftTerm, and detail tabs for the session, the diff, the file tree, and task info. **Reach for it** when you're at your Mac and want the OS working for you: native notifications when an agent needs input or goes idle, a **Dock badge** counting how many are waiting, and a **menu-bar extra** for a glance without switching windows.
+A native SwiftUI app (`make mac-app`) that turns the same daemon into a Mac-first control room — no browser tab, no keyboard chords to memorize. A sidebar ordered by attention (Needs you, Pinned, then per-project sections with a collapsed Archived section at the bottom, plus a Teams mode for Hera), a live agent terminal powered by SwiftTerm, and detail tabs for the session, the changes, the file tree, task info, and messages. **Reach for it** when you're at your Mac and want the OS working for you: native notifications when an agent needs input or goes idle, a **Dock badge** counting how many are waiting, and a **menu-bar extra** for a glance without switching windows.
 
 - **Full task lifecycle** — create (a project / backend / model / prompt sheet), fork, stop, restart, resume, rename, archive, and delete, each with native confirmations.
 - **Live everything** — the task list and every terminal update ride the daemon's SSE event stream, not polling; a connection banner appears the moment the daemon is unreachable.
-- **Diff & files tabs** — a unified diff with per-file collapsible sections and a browsable worktree file tree, parsed client-side by ArgusKit.
+- **Changes & files tabs** — a unified diff with per-file collapsible sections and a browsable worktree file tree, parsed client-side by ArgusKit.
 - **Schedules & System windows** — manage scheduled tasks (⇧⌘S) and watch host load / agent-session counts, the same data the TUI and PWA show.
-- **Hera roster** — the orchestration tree, read-only (see the parity note in the Reference).
+- **Hera teams and decisions** — the orchestration tree with rail mutations, each coordinator's board, and a cross-team Decide sheet (see the parity note in the Reference).
 - **Keychain-backed remote settings** — point it at any daemon by overriding the server URL; the token lives in the macOS Keychain, never on disk. Defaults to `http://127.0.0.1:7743` with the token from `~/.argus/api-token`.
 
 Requires macOS 15+ and the Swift 6.3 Command Line Tools — no Xcode. Build and run details are in the [macOS app](#macos-app) reference below.
@@ -84,6 +84,7 @@ Argus exposes itself as a Model Context Protocol server, so any agent can drive 
 - **Schedule itself.** `schedule_create` accepts cron, `@every 30m`, or a one-shot `run_once_at` timestamp. An agent can plant a tomorrow-morning follow-up before signing off.
 - **Stage clipboard text** with `argus_clipboard_set` — solves the iOS Safari rule that `clipboard.writeText` requires a synchronous user gesture. The agent stages, you tap **Copy** (PWA) or hit `ctrl+y` (TUI). One tap, no escape-character mangling.
 - **Rename, fork, stop, resume** — every TUI verb has an MCP equivalent.
+- **Drive it by voice.** Short, token-free tools such as `task_overview`, `task_start` and `task_answer_prompt` return a `speech` sentence a voice assistant can read aloud. See [Voice control](#voice-control).
 
 Argus passes its MCP server to each Claude Code and Codex task it launches, including resumed sessions. The connection is scoped to Argus tasks; ordinary Claude and Codex sessions keep their own MCP configuration.
 
@@ -115,7 +116,7 @@ Disabled by default — see **[Knowledge Base setup](docs/knowledge-base.md)** t
 - **Session resume** — `--resume` on Claude Code, `codex resume <id>` on Codex, `--session <id>` on opencode, `--conversation <id>` on Antigravity, `--resume <id>` on Cursor and Oh My Pi. Your conversation survives a daemon restart.
 - **Consistent scrollback across viewers** — switch between the TUI and the PWA at very different widths and the agent re-emits the conversation at the new size. Idle-gated so it never fires mid-tool-call; the SPA reattaches transparently.
 - **Agent forking** — duplicate a running task with full context (source info, recent output, git diff) injected into the new worktree.
-- **Smart auto-naming** — the task’s resolved backend quietly turns a free-form prompt into a kebab-case task name (Claude Haiku or Codex’s low-cost `gpt-6-luna`, independent of the task model). Unsupported or unavailable naming backends keep the initial regex slug; Argus never falls back to another backend.
+- **Smart auto-naming** — the task’s resolved backend quietly turns a free-form prompt into a kebab-case task name (Claude Haiku or Codex’s `gpt-6.2-sol`, independent of the task model). Unsupported or unavailable naming backends keep the initial regex slug; Argus never falls back to another backend.
 - **Scheduled tasks** — cron, descriptors, intervals, or one-shot runs. Each fire spawns a fresh task. Manage from TUI, PWA, or MCP.
 - **macOS sandbox-exec** — per-session SBPL profiles. `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.config/gcloud` blocked by default.
 - **Session-supervisor** — agent PTYs live in a long-lived out-of-process supervisor, not the daemon, so bouncing the daemon (for an upgrade or a config change) re-attaches to still-running agents instead of killing them. On by default; one flag rolls back to the legacy in-process runner.
@@ -188,7 +189,7 @@ below. The `?` overlay always shows your active bindings.
 | `s` / `S` | Advance / revert status                                         |
 | `a`       | Toggle archive                                                  |
 | `P`       | Toggle pin (★ section pinned to the top of the task list)       |
-| `c`       | Open copy menu (copy task name or prompt to clipboard)          |
+| `c`       | Copy task name, prompt, ID, or worktree directory              |
 | `r`       | Rename task (display name only; branch/worktree stay locked)    |
 | `H`       | Toggle visibility of Hera-managed tasks (workers + coordinators; visible inline by default, each with a hera-role indicator — press `H` to hide) |
 | `F`       | Keep all Tasks projects open / return to only the focused project (both Tasks layouts; remembered locally across restarts; rebind with `tasklist.expand_all`) |
@@ -238,12 +239,15 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+k`              | Open the command palette (see the Task List table above — same global action) |
 | `ctrl+g`              | Jump directly to the next role needing input or coordinator with an unread board — no popup, no typing (see the Task List table above — same global action) |
 | `ctrl+b`              | Restore the rail's pre-interruption fold/selection snapshot at any time (see the Task List table above — same global action) |
-| `ctrl+z`              | Toggle the git + file side panes (default layout set by Settings → Appearance → "Default agent view") |
+| `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
+| Command palette       | Toggle the task board or open it in Decide. Optional bindings are `agent.task_board` and `agent.task_decide`. |
+| `o` (focused task board) | Open the task's board or selected item in Decide. Rebind with `[keybindings.hera_board] decide`. |
+| `Enter` (checklist)    | Show or hide completed checklist steps. Use the pane arrows or click the checklist to focus it. |
 | `ctrl+l`              | Open link picker (fuzzy search all session URLs)                          |
 | `ctrl+t`              | Browse the current task's registered artifacts (intercepted before PTY input) |
 | `ctrl+r`              | Switch Claude session (searchable picker of this task's conversations; resumes the chosen one). Claude backends only |
 | `ctrl+p`              | Open PR for the worktree branch in browser (via `gh pr view --web`)       |
-| `ctrl+n`              | Re-render at this width: kill + `--resume` the agent so its history reprints at the current pane width. A width change alone only resizes the PTY; when history is owed a re-render the pane's top border shows `width changed · ctrl+n re-render` (clicking it does the same). Busy / prompt-blocked / scrolled-up / unsent-draft agents defer; no drift is a no-op. Also in the Projects view when a terminal pane is focused, and in the command palette |
+| `ctrl+n`              | Kill + `--resume` at the current pane width, even if the width already matches. Ignores scroll position and automatic retry delays. Busy / prompt-blocked / unsent-draft agents queue and retry on each UI tick in Tasks and Projects; press again on the same pane within 3 seconds to force immediately. Restart ownership, process identity and resumable-transcript checks always apply. The `width changed · ctrl+n re-render` border notice and command palette invoke the same action |
 | `ctrl+y`              | Copy agent-staged text; flashes "Nothing to copy" if no payload is pending (always intercepted — never sent to the PTY) |
 | `Shift+↑` / `Shift+↓` | Scroll terminal (with acceleration)                                       |
 
@@ -290,19 +294,22 @@ When a **worker** is selected the details region shows its live agent terminal. 
 | Key (coordinator board) | Action |
 | --- | --- |
 | `p` | Toggle plan / board (rail or details focused) |
-| `←` / `→` | Previous / next board kind tab (clamped): Decisions, FYIs, Actions, Todos, All. Counts include visible open items; selection is remembered per coordinator for this TUI session. Rebind with `[keybindings.hera_board] tab_prev` / `tab_next` |
-| `o` | Open the common Decide rail page with this coordinator preselected, including empty and FYI-only boards; select body/option text for Copy, Delete suggestion or Comment. Review queued sends with Submit (continue) or Submit & close; requires the local REST API. Rebind with `[keybindings.hera_board] decide`. |
+| `←` / `→` | Previous / next board kind tab (clamped). Decisions, FYIs, Actions, Todos, Tasks. Counts include visible open items, including coordinator-deferred Tasks. The TUI remembers each coordinator's tab for the session. Rebind with `[keybindings.hera_board] tab_prev` / `tab_next` |
+| `o` | Open the common Decide rail page with this coordinator preselected, including empty and FYI-only boards. On macOS, reuse an existing Decide tab in Safari or a compatible Chromium-based default browser when available. Use the active card’s number keys to choose an option or toggle a response. Select body or option text for Copy, Delete suggestion or Comment. Review queued sends with Submit (continue) or Submit & close. Requires the local REST API. Rebind with `[keybindings.hera_board] decide`. |
 | `Cmd+→` | Follow the focus ladder into the right details / board pane |
 | `↑` / `↓` / `j` / `k` | Select previous / next item |
-| `Enter` | Expand / collapse; expanding marks the item read |
+| `Enter` | Expand / collapse. Expanding an item marks it read on Decisions, FYIs, Actions and Todos. |
 | `PgUp` / `PgDn` | Scroll expanded text |
 | `r` | Compose a coordinator reply without submitting; on a resident approval item, review the expanded exact call and confirm **Approve once** (the agent then has 60 minutes to run it); a decided or lapsed item shows its state instead |
-| `x` | Clear the selected item: dismiss an **FYI** or **decision**, mark an **action** or **todo** **Done** at the revision on screen (no note; stale revisions report a conflict), or confirm **Deny** on a resident approval call. Decisions and completed work leave durable coordinator notices. Todo **Dropped** remains available on web Decide. Rebind with `[keybindings.hera_board] dismiss` |
-| `d` | Defer / restore any selected board item at the displayed revision. Deferred items stay unread when updated but do not ring attention. Rebind with `[keybindings.hera_board] defer` |
+| `x` | Clear the selected item: dismiss an **FYI** or **decision**, mark an **action** or **unstarted todo** **Done** at the revision on screen (no note; stale revisions report a conflict), or confirm **Deny** on a resident approval call. Decisions and completed work leave durable coordinator notices. Web Decide also offers **Dropped** for unstarted todos. Rebind with `[keybindings.hera_board] dismiss` |
+| `s` | **Start it** on an open todo in a focused task or coordinator board. Records Aaron's approval and notifies the owning agent. The todo shows as Started until the owner marks it done or dropped. Rebind with `[keybindings.hera_board] start`. |
+| `d` | Defer / restore a selected Decision, FYI, Action or Todo at the displayed revision. Deferred items stay unread when updated but do not ring attention. Rebind with `[keybindings.hera_board] defer` |
 | `D` | Show / hide deferred items (hidden by default); the board header shows the deferred count. Rebind with `[keybindings.hera_board] show_deferred` |
+| `F` | Show / hide Done and Dropped items in the read-only Tasks tab. Rebind with `[keybindings.hera_board] show_finished` |
 | `c` | Copy the selected action's exact command / human step to the clipboard; nothing is executed. Rebind with `[keybindings.hera_board] copy` |
 
-Board rows label all four kinds. Blocking actions show `[action BLOCKING]` in the attention color and sort first; trigger-pending actions and todos show `later`/`todo`, render dimmed and sort last, and never count toward the unread badge, board auto-landing or `ctrl+g`. Expanding an item shows its trigger and readiness and the literal step.
+Blocking actions show `[action BLOCKING]` and sort first. Trigger-pending actions and Todos render dimmed and sort last. Tasks group by effective state and show the blocker and linked PR/CI signal. Expand a Task for its authored state when it differs, evidence freshness, and any resolution note. Tasks, Todos and trigger-pending actions stay out of the unread badge, board auto-landing and `ctrl+g`.
+
 The plan DAG shows the coordinator-authored worker dependency graph; a coordinator without an authored plan shows the empty-plan hint.
 
 | Key (plan DAG)       | Action                                                                            |
@@ -316,11 +323,13 @@ The plan DAG shows the coordinator-authored worker dependency graph; a coordinat
 
 End-of-life has **two resting states**, and **no DB row is ever hard-deleted** — "done with" always means gone from the rail + worktree gone from disk, with the role / orchestrator / inbox / task all retained and recoverable: **Hide** (`a`, Tier 1) nests a worker / sub-coordinator in its parent coordinator's archive and keeps its session + worktree alive (reversible — un-hide restores it exactly); **Nuke** (`ctrl+d`, Tier 2; or `C` for a coordinator's whole archive) removes the row from the rail entirely, reclaims its worktree + branch, and stops its session, leaving only the DB rows behind. Every nuke is confirm-gated and honors multi-binding isolation (a task bound live under another orchestrator is never touched).
 
-#### File Panel
+#### Workspace Pane
+
+The terminal agent view’s right pane lists changed files and, when present, a **✦ Artifacts** folder for the current task’s registered artifacts.
 
 | Key     | Action                    |
 | ------- | ------------------------- |
-| `Enter` | Open diff                 |
+| `Enter` | Open diff, expand/collapse the Artifacts folder, or open an artifact |
 | `s`     | Toggle split/unified diff |
 | `f`     | Reveal in Finder          |
 | `o`     | Open file (default app)   |
@@ -350,6 +359,7 @@ The **Bridge** section provides **Enabled**, **Message delivery**, **Hera band**
 | `d`                   | Delete project / set default backend / delete schedule / remove backend tier / delete account (press twice) or reset the default / a project's account |
 | `a`                   | Edit project's AppleEvents allowlist (on a project row)  |
 | `m`                   | Edit backend's default model (on a backend row)          |
+| `←` / `→`             | Move the caret while editing the default model           |
 | `p`                   | Cycle probe kind (on a Backend Tiers row)                |
 | `A`                   | Cycle account (on a Backend Tiers row)                   |
 | `K` / `J`             | Move backend tier up / down (on a Backend Tiers row)     |
@@ -377,21 +387,26 @@ A native SwiftUI client (`Argus`) built on **ArgusKit**, a typed Swift SDK over 
 
 | Target          | Command                                        | What it does                                                                                     |
 | --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `make mac-build` | `swift build --disable-sandbox`               | Compile ArgusKit + Argus.                                                                        |
-| `make mac-test`  | `swift run --disable-sandbox ArgusKitTests`   | Run the ArgusKit test suite. **This is the test entry point, not `swift test`** (see below).     |
-| `make mac-run`   | `swift run --disable-sandbox Argus`           | Build and launch the app from source.                                                            |
+| `make mac-build` | `swift build --disable-sandbox --build-system native` | Compile ArgusKit + Argus.                                                                |
+| `make mac-test`  | `swift run --disable-sandbox --build-system native ArgusKitTests` | Run the ArgusKit test suite. **This is the test entry point, not `swift test`** (see below).     |
+| `make mac-run`   | `swift run --disable-sandbox --build-system native Argus` | Build and launch the app from source.                                                            |
 | `make mac-app`   | `./scripts/mac-app.sh`                         | Assemble the double-clickable `macos/dist/Argus.app` (release build + `Info.plist` + codesign) and print the `open` command. |
 
-`--disable-sandbox` is required because macOS forbids nested `sandbox-exec` profiles: when you build from inside an argus agent sandbox (how this repo is dogfooded), SwiftPM's own manifest sandbox fails to apply. The app's own manifest needs no protection from us, so disabling it makes the targets work everywhere.
+`--disable-sandbox` is required because macOS forbids nested `sandbox-exec` profiles: when you build from inside an argus agent sandbox (how this repo is dogfooded), SwiftPM's own manifest sandbox fails to apply. The app's own manifest needs no protection from us, so disabling it makes the targets work everywhere. `--build-system native` is required because SwiftPM's default build system compiles SwiftTerm's Metal shader, which fails without the separately-downloaded Metal Toolchain; `scripts/mac-app.sh` passes it too. Run the same flags if you invoke `swift` in `macos/` by hand.
 
 **Why not `swift test`:** on a CLT-only install (no Xcode) `swift test` builds the `.xctest` bundle but cannot execute it — it silently runs **zero** tests and exits `0`, so even failing tests "pass". The suite is therefore an *executable* swift-testing target (`ArgusKitTests`) run via `make mac-test`, which executes it for real and propagates a correct exit code.
 
 **Launch env hooks** (automation / deep-linking; each read once at startup):
 
-| Variable                | Value                                       | Effect                                                                                          |
-| ----------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `ARGUS_MAC_SELECT_TASK` | task id or exact name                       | Selects that task at launch, overriding the default auto-select.                                |
-| `ARGUS_MAC_INITIAL_TAB` | `terminal` \| `diff` \| `files` \| `info`   | Sets the initial detail tab regardless of which task is selected. Unrecognized values ignored.  |
+| Variable                | Value                                                   | Effect                                                                                          |
+| ----------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `ARGUS_MAC_SELECT_TASK` | task id or exact name                                   | Selects that task at launch, overriding the default auto-select.                                |
+| `ARGUS_MAC_INITIAL_TAB` | `terminal` \| `diff` \| `files` \| `info` \| `messages` | Sets the initial detail tab regardless of which task is selected. Unrecognized values ignored.  |
+| `ARGUS_MAC_PALETTE`     | `jump` \| `commands`                                    | Opens the task switcher or command palette at launch.                                           |
+| `ARGUS_MAC_SIDEBAR`     | `teams`                                                 | Starts in the Teams (Hera) sidebar mode.                                                        |
+| `ARGUS_MAC_SPLIT`       | `1`                                                     | Turns split view on; this is saved to `UserDefaults` and persists on later launches.            |
+| `ARGUS_MAC_SNAPSHOT`    | PNG path                                                | Dev hook: renders the main window to the file after a delay, then quits. It opens a real window, attaches to the live daemon and resizes the selected task's PTY, so use it only where that is acceptable. |
+| `ARGUS_MAC_SNAPSHOT_DELAY` | seconds                                              | Delay before the snapshot (default 5).                                                          |
 
 ```sh
 # run the bundle binary directly — `open` does not pass environment variables through
@@ -399,46 +414,58 @@ ARGUS_MAC_SELECT_TASK=my-task ARGUS_MAC_INITIAL_TAB=diff \
   macos/dist/Argus.app/Contents/MacOS/Argus
 ```
 
-**Settings:** by default the app connects to `http://127.0.0.1:7743` using the master token from `~/.argus/api-token`. To drive a **remote** daemon (e.g. over Tailscale), set a **Server URL override** (stored in `UserDefaults`) and a **token override** in Preferences — the token is written to the macOS **Keychain**, never to disk. Preferences also carries the needs-input / idle notification toggles and the menu-bar-extra toggle.
+**Settings:** by default the app connects to `http://127.0.0.1:7743` using the master token from `~/.argus/api-token`. To drive a **remote** daemon (e.g. over Tailscale), set a **Server URL override** (stored in `UserDefaults`) and a **token override** in Preferences — the token is written to the macOS **Keychain**, never to disk. Preferences also carries the needs-input / idle notification toggles and the menu-bar-extra toggle. The Settings window also has **Projects**, **Backends** and **Accounts** tabs to add, edit and delete them (Backends that carry TUI-set env vars are locked from editing; Accounts defined in `config.toml` are read-only).
 
 **Feature surface:**
 
 | Area          | What's there                                                                                              |
 | ------------- | -------------------------------------------------------------------------------------------------------- |
-| Task rail     | Sidebar of tasks grouped into per-project folders (TUI-parity ordering; Archived collapsed at the bottom), with status icons, needs-input markers, and a live connection indicator. |
-| Detail tabs   | **Terminal** (live SwiftTerm session), **Diff** (unified, per-file collapsible), **Files** (worktree tree), **Info**. |
-| Lifecycle     | New-task sheet (project / backend / model / prompt), fork, stop, restart, resume, rename, archive, delete — with confirmations. |
+| Task rail     | Sidebar ordered by attention (Needs you, Pinned, per-project sections with in-review and done folded, Archived collapsed), state filter chips with counts, status icons, needs-input markers, and a live connection indicator. |
+| Detail tabs   | **Terminal** (live SwiftTerm session), **Changes** (unified diff, per-file collapsible, discard a file), **Files** (worktree tree), **Info**, **Messages** (read-only), plus a split view that keeps the terminal beside another tab. |
+| Lifecycle     | New-task sheet (project / backend / model / account / prompt), fork, stop, restart, resume, rename, pin, archive, delete, advance/revert status, Claude session switcher, stop all, prune — destructive ones with confirmations. |
+| Switchers     | Cmd+J task switcher and Cmd+K command palette; the menu bar and palette are generated from one action list. |
+| Status bar    | Connection, fleet counts that filter the rail, pending decisions, and per-account usage. |
 | Live updates  | Task list + terminals driven by the SSE event stream; a 30 s safety-net poll; offline/connection banner. |
 | Notifications | Native `UNUserNotificationCenter` alerts on needs-input / idle (when not frontmost), a Dock badge counting tasks awaiting you, and an optional menu-bar extra. |
-| Windows       | Main window, **Schedules** (⇧⌘S), **System** (host metrics + session counts), and standard **Settings**. |
-| Hera          | Orchestration roster (`GET /api/hera`) plus nuke / hide / pin / rename / status / kanban actions.          |
+| Windows       | Main window, **Schedules** (⇧⌘S), **System** (host metrics + session counts), and **Settings** (General, Projects, Backends, Accounts, System, Sandbox). |
+| Hera          | Teams sidebar mode: roster tree with kanban, role status, nuke (with preview), pin, rename and hide/unhide; roles with no live session fold away; a coordinator's Board (read, answer decisions, mark read, defer, dismiss); a cross-team **Decide** sheet and **Next Decision** action. |
+| Cleanup       | **Clean Up Merged Work…** lists the daemon's safe / not-safe / unchecked candidates grouped by coordinator and cleans the safe scope. |
 
-**Parity note:** the **Hera view is read-only in both the macOS app and the web app** — they render the roster and plan but expose no coordinator mutations (spawn / block / status). Driving a hera team stays **TUI-only** until the hera mutation endpoints are exposed over REST. Everything else — task lifecycle, terminal I/O, diffs, schedules, settings — is at full parity across all three clients.
+**Parity note:** the macOS Hera surface has the rail mutations (kanban, role status, nuke, pin, rename, hide), the coordinator Board and Decide, and a Cleanup sheet that only cleans the `safe` scope (no per-task selection). **Spawn, new coordinator, move, join, detach and inbox remain TUI-only** over REST. macOS also has no resident view, account move, message sending/acknowledging, or Bridge and usage-routing settings controls; these are named follow-ups. Everything else — task lifecycle, terminal I/O, diffs, schedules, settings — is at full parity.
 
-**Keyboard shortcuts:**
+**Keyboard shortcuts:** every shortcut is a menu-bar command generated from the app's action list, so each also appears in the Cmd+K command palette and the ⇧⌘/ help sheet.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘N | New task |
+| ⌘. | Stop session |
+| ⇧⌘R | Resume session |
 | ⌘R | Rename selected task |
-| ⇧⌘S | Schedules window |
-| ⌘Q | Quit |
-| ⌘1 / ⌘2 / ⌘3 / ⌘4 | Switch detail tab: Terminal / Diff / Files / Info |
-| ⇧⌘/ | Shortcuts help sheet |
-| ⌘⌫ | Destroy selected task (with confirmation) |
 | ⇧⌘B | Fork selected task |
-| ⇧⌘E | Open selected task's worktree in Finder |
-| ⇧⌘U | Open selected task's PR in the browser — works from the app's global scope and while the Terminal tab has focus |
-| ⇧⌘J | Jump to the next task whose session needs input |
-| ⇧⌘A | Archive/unarchive selected task |
 | ⇧⌘P | Pin/unpin selected task |
+| ⇧⌘A | Archive/unarchive selected task |
+| ⇧⌘U | Open selected task's PR in the browser — works from the app's global scope and while the Terminal tab has focus |
+| ⇧⌘E | Open selected task's worktree in Finder |
+| ⌘⌫ | Delete selected task (with confirmation) |
+| ⌘J / ⌘K | Task switcher / command palette |
+| ⇧⌘J | Jump to the next task whose session needs input |
+| ⇧⌘D | Jump to the next coordinator with an open decision |
+| ⌘⌥↑ / ⌘⌥↓ | Previous/next task |
 | ⌘F | Focus the sidebar's filter field |
+| ⌘T | Focus the terminal |
+| ⌃⌘1 / ⌃⌘2 | Show Tasks / Teams in the sidebar |
+| ⌘1 … ⌘5 | Switch detail tab: Terminal / Changes / Files / Info / Messages |
+| ⌘\ | Toggle split view |
+| ⌘= / ⌘- / ⌘0 | Bigger / smaller / default terminal text |
+| ⇧⌘S | Schedules window |
+| ⇧⌘/ | Shortcuts help sheet |
+| ⌘Q | Quit |
 | ⌘↑ / ⌘↓ | Previous/next task, while the Terminal tab has focus |
 | ⌘← / ⌘→ | Cycle the detail tab, while the Terminal tab has focus |
 | ⇧↑ / ⇧↓ / ⇧PageUp / ⇧PageDown / ⇧End | Scroll the terminal's scrollback, while the Terminal tab has focus |
-| ⇧⌘C | Copy the terminal's visible output |
+| ⇧⌘C | Copy the terminal's visible output, while the Terminal tab has focus |
 
-The Cmd-modified chords listed as "while the Terminal tab has focus" are intercepted by a local key monitor before they reach the live terminal — they never leak into the agent's input stream. Every other keystroke, including all Ctrl chords, reaches the agent unchanged. Right-clicking a task row also surfaces status-advance/status-revert; the toolbar's "…" overflow menu has "Prune Stale Worktrees"; the sidebar's filter bar has a persistent hera-managed-tasks visibility toggle; and the Terminal tab's toolbar has a button that opens the Claude session switcher (see the REST endpoints above).
+The chords listed as "while the Terminal tab has focus" are intercepted by a local key monitor before they reach the live terminal — they never leak into the agent's input stream; the menu-bar shortcuts still fire while the terminal is focused. Every other keystroke, including all Ctrl chords, reaches the agent unchanged. Right-clicking a task row also surfaces status-advance/status-revert; the Argus menu has Prune Completed Tasks, Stop All Sessions and Clean Up Merged Work; the sidebar's filter bar has a persistent hera-managed-tasks visibility toggle; and the Terminal tab's toolbar has a button that opens the Claude session switcher (see the REST endpoints above).
 
 ### Self-Update
 
@@ -501,7 +528,7 @@ A task's **archetype** names *what kind of job* it is. It is an optional task pr
 
 #### Model-naming convention
 
-A profile's `model` field uses each backend's built-in model list. Claude's are **stable CLI aliases** that always map to the current model, so a profile does not churn per model release: `opus`, `sonnet`, `haiku`, `fable`. Codex has no such alias layer — its model IDs are versioned and OpenAI renames/retires them per release, so this list drifts and needs refreshing from time to time (current as of this writing: `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`). Validation accepts any model in the **union** of these built-in aliases and every configured backend's `models` list – so adding a foreign reviewer model under `[backends.<name>] models` makes it a valid profile model with no Argus code change. A profile model is applied only when it is valid for the worker's *resolved* backend; otherwise resolution falls through (e.g. `opus` named for a codex worker falls open to that backend's default).
+A profile's `model` field uses each backend's built-in model list. Claude's are **stable CLI aliases** that always map to the current model, so a profile does not churn per model release: `opus`, `sonnet`, `haiku`, `fable`. Codex has no such alias layer — its model IDs are versioned and OpenAI renames/retires them per release, so this list drifts and needs refreshing from time to time (Argus offers only `gpt-6.2-sol` and `gpt-6.2-astra`; `agent.KnownModels` is the source of truth). Validation accepts any model in the **union** of these built-in aliases and every configured backend's `models` list – so adding a foreign reviewer model under `[backends.<name>] models` makes it a valid profile model with no Argus code change. A profile model is applied only when it is valid for the worker's *resolved* backend; otherwise resolution falls through (e.g. `opus` named for a codex worker falls open to that backend's default).
 
 #### Profiles
 
@@ -623,7 +650,7 @@ Each account is a separate config directory per tool. A Claude task runs with `C
 
 #### Setup
 
-Easiest: open **Settings → Accounts** in the TUI. Press `n` to add an account (it starts with `~/.claude-<name>`), then `e` on its rows to set the Claude config dir, Codex home, or label. `▶`/`Enter` on the **Default account** row, or on a project row, cycles which account is the default. Deleting an account (press `d` twice) also resets any default or project selection that pointed at it, so tasks never silently fall through to another login. Settings also refuses two accounts that share a directory, since that would share a login. Edits take effect for the next task, with no restart. Anything defined in `config.toml` (below) overrides the same name from Settings and shows as `(config.toml)`, read-only. The web and macOS apps pick an account when you start a task but can't edit accounts yet; `--remote` mode shows them read-only.
+Easiest: open **Settings → Accounts** in the TUI. Press `n` to add an account (it starts with `~/.claude-<name>`), then `e` on its rows to set the Claude config dir, Codex home, or label. `▶`/`Enter` on the **Default account** row, or on a project row, cycles which account is the default. Deleting an account (press `d` twice) also resets any default or project selection that pointed at it, so tasks never silently fall through to another login. Settings also refuses two accounts that share a directory, since that would share a login. Edits take effect for the next task, with no restart. Anything defined in `config.toml` (below) overrides the same name from Settings and shows as `(config.toml)`, read-only. The web app picks an account when you start a task but can't edit accounts yet; the macOS Settings window has an Accounts tab to add, edit and delete them; `--remote` mode shows them read-only.
 
 Or edit the file directly:
 
@@ -786,7 +813,7 @@ Argus runs an MCP server on port 7742 by default (or the next available port) an
 
 | Tool                   | Description                                                                                                                                                        |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `task_create`          | Create a task with worktree and start an agent. Params: `name`, `prompt`, `project`, `model` (optional `--model` override), `base_branch` (stacked-PR start point), `upsert`, `account` (explicit [account](#accounts), `"default"` included), `sandbox_override` (`"enabled"` \| `"disabled"`; `disabled` is rejected when the caller is sandboxed or unidentified), `caller_id` / `cwd` (identify the calling task so the new task inherits its account when pinned; unpinned callers' children route by usage). The session starts immediately. |
+| `task_create`          | Create a task with worktree and start an agent. Params: `name`, `prompt`, `project`, `backend` (optional configured name or `dynamic`), `model` (optional `--model` override), `base_branch` (stacked-PR start point), `upsert`, `account` (explicit [account](#accounts), `"default"` included), `sandbox_override` (`"enabled"` \| `"disabled"`; `disabled` is rejected when the caller is sandboxed or unidentified), `caller_id` / `cwd` (identify the calling task so the new task inherits its account when pinned; unpinned callers' children route by usage). The session starts immediately. |
 | `task_move_account`    | Move a Claude task to another [account](#moving-a-task-to-another-account) and resume it there (same task/worktree/branch/hera role). Params: `task_id`, `account` (name, `"default"`, or `"auto"` for the lowest current usage), `force` (interrupt a busy agent), `caller_id` / `cwd` (a task cannot move itself). For a coordinator rescuing workers stuck on a usage cap; check usage first with `argus_api_get` on `/api/accounts`. Pass `backend` (a configured backend of the other CLI) to restart on Codex, or back on Claude, with a handoff instead of a resume (`account` defaults to `default`); the result adds `from_backend`, `to_backend`, `handoff`, `conversation_carried` (always false). Codex loses the bridge mod and context indicator, accurate needs-input detection, and `hera_new_orchestrator`. |
 | `task_list`            | List tasks, filtered by `status` and/or `project`.                                                                                                                |
 | `task_get`             | Get task details by `id`                                                                                                                                           |
@@ -824,13 +851,13 @@ If the recipient has a live agent session the daemon also writes a single notifi
 | `hera_send`             | Send a role-addressed message. **`status` is required for worker/freelance senders** (`idle`/`working`/`blocked`/`done`/`failed`) and is applied synchronously before send. Workers/freelancers default to the coordinator when `to` is omitted; coordinators must name a recipient. |
 | `hera_inbox`            | Fetch unread role messages immediately, or block up to 120s with `timeout_seconds`; returned messages are marked read and pane deliveries cancelled. Managed Claude/Codex/OpenCode MCP clients use a 150s deadline so long waits can finish. |
 | `hera_mark_read`        | Mark a specific list of message IDs read and cancel their pending deliveries.                                                                     |
-| `hera_board_post` | Coordinator-only: post `decision`, `fyi`, `action` (Aaron-only step) or board `todo` (future team work), with `subject` and `body`. Actions require explicit `blocking`; action/todo accept `trigger` and `trigger_pending`, actions accept exact copyable `command`/step (never executed). A trigger defaults pending. Decisions accept 2–4 `options`, `recommended` and `reason`. Returns stable numeric id. |
-| `hera_board_update` | Replace own open item's `kind`, `subject`, `body` by `id`; omitted metadata/options preserve values; `options: []` clears structure. Kind changes clear incompatible metadata. Coordinators verify triggers and set `trigger_pending=false` explicitly. Material changes mark unread. Resident approval items are immutable. |
-| `hera_board_resolve` | Resolve own item by `id`, with optional `note`; records agent as resolver. Action outcome is `done`; board todo is `done` or `dropped` (default `done`), with a durable completion notice. On a resident approval item this only withdraws the agent's own pending request (never a grant); approve/deny stay human TUI actions. |
-| `hera_board_list` | List own open items including `deferred_at` (human-owned, preserved by updates), optionally filtered by any of the four `kind` values, or history with `include_resolved=true`. Blocking actions sort first; pending items and all board todos stay visible without human-attention counts. Join/status/recycle include ids, subjects and readiness. Address every COMMENT/DELETION annotation; deletion is a suggestion. Board todo is separate from Things 3 `todo_*`; no sync or historical reclassification. |
+| `hera_board_post` | Post to the caller's coordinator or standalone task board, with `subject` and `body`. Kinds are `decision`, `fyi`, `action` (Aaron-only step), `todo` (Aaron-owned follow-up) and `task` (work owned by the team or solo task). The Task kind requires `task.state` and accepts a blocker, work link and PR URL. Actions require explicit `blocking` and accept a copyable `command`. Actions and todos accept `trigger` and `trigger_pending`. Decisions accept 2–4 `options`, `recommended` and `reason`. Returns a stable numeric ID. |
+| `hera_board_update` | Supply the item's `kind`, `subject`, `body` and `id`. Omitted metadata and options retain their values; `options: []` clears structure. Task kind is fixed. Null clears a task link, and leaving Blocked clears the blocker. Setting `task.allow_no_ci` requires Ready to release and fresh evidence of an open non-draft PR without checks. Resident approval items are immutable. |
+| `hera_board_resolve` | Resolve own item by `id`; outcome defaults to `done`. Action and board todo outcomes produce a durable notice. Tasks resolve quietly. Task `done` requires a confirmed merge for any tracked PR, and `dropped` requires a nonblank `note`. For a resident approval this withdraws the coordinator's own pending request. |
+| `hera_board_list` | List own open items with optional `kind` filter, or include history with `include_resolved=true`. Use `scope=task` to select a standalone task board. Task rows include effective state and cached evidence. Todos approved by Aaron via Start it include `started_at`. Blocking actions sort first. Tasks, todos and trigger-pending items stay quiet. Board todos are separate from Things 3 `todo_*`. |
 | `hera_status`           | Set the caller role's status (`idle`/`working`/`blocked`/`done`/`failed`), mirrored to `task_meta`; `done` rolls the worker's task to in-review + `ready_to_close`; `failed` rolls to in-review without `ready_to_close`. Optional `handoff_note` (string) and `request_recycle` (bool) are accepted from **any hera-bound role kind** (coordinator, worker, or freelance): `handoff_note` is stamped to `task_meta` for the next recycle's seed prompt, `request_recycle=true` flags a pending [self-service recycle](#context-budget-stop-hook) that the daemon acts on once the session goes idle — for a coordinator this is driven by the `coord-hook` budget nudge, for a worker/freelance role only by a human-initiated rail `B` bounce. |
 | `hera_revive`           | Coordinator-only PULL-revive of one role the caller coordinates, by `role_name`. A dead session (no live process) restarts in place; a live session that is idle and not blocked on a prompt is **kicked** (stopped and resumed in place, recovering fresh with its original prompt when its transcript is missing). A kick restarts the agent and kills any background jobs it started in-session, so it is a last resort for a truly wedged session, not a progress check. Anything else (busy, blocked on a question, a live coordinator, a kick already in flight) is left untouched and reported as such. `hera_send`'s auto-revive only ever restarts a *dead* recipient; it never kicks a live one. |
-| `hera_archive`          | Coordinator-only, fail-closed archive of finished roles. **Merged:** task `complete`, not blocked, nothing sent left unread, no live plan dependents, sub-coordinator children archived + no open decision/action/todo items (`fyi` items pushed to the parent board), git work confirmed landed with a clean worktree. **Handed off** (no merge wait): PR open and CI not failing, branch pushed (local == remote == PR head), clean worktree, task `in_review`/`complete`; the PR poller keeps watching it (merge settles it, a close without merge un-archives + revives the role and posts a board decision). Unread mail to the role is marked read and forwarded as one digest to the coordinator. Params: `role_name` (omit to sweep), `dry_run`, `force` + `reason` (single role only; overrides the checks, reason stored durably; coordinators, pinned, resident, standing-team and multi-bound tasks stay refused). Archives the task, hides the role, stops an idle session; never deletes the worktree or branch. Top-level coordinators are not archivable. |
+| `hera_archive`          | Coordinator-only, fail-closed archive of finished roles. **Merged:** task `complete`, not blocked, nothing sent left unread, no live plan dependents, sub-coordinator children archived + no open decisions, actions, todos or Tasks (`fyi` items pushed to the parent board), git work confirmed landed with a clean worktree. **Handed off** (no merge wait): PR open and CI not failing, branch pushed (local == remote == PR head), clean worktree, task `in_review`/`complete`; the PR poller keeps watching it (merge settles it, a close without merge un-archives + revives the role and posts a board decision). Unread mail to the role is marked read and forwarded as one digest to the coordinator. Params: `role_name` (omit to sweep), `dry_run`, `force` + `reason` (single role only; overrides the checks, reason stored durably; coordinators, pinned, resident, standing-team and multi-bound tasks stay refused). Archives the task, hides the role, stops an idle session; never deletes the worktree or branch. Top-level coordinators are not archivable. |
 | `hera_unarchive`        | Coordinator-only: bring an archived worker/freelance role back (task un-archived, task back to `in_progress`, handoff record settled as handed back); starts no session. |
 | `hera_tree_updates`     | Scan the caller's orchestrator subtree for messages since a per-role cursor; returns TLDR subject lines only and auto-advances the cursor.        |
 | `hera_get_messages`     | Fetch full message bodies by ID (after `hera_tree_updates`), scoped to the caller's orchestrator subtree.                                         |
@@ -895,6 +922,8 @@ Configuring a backend in Settings makes these tools appear on the very next `too
 
 **Artifacts:**
 
+Ask an Argus-launched agent that supports built-in skills to “write an Argus artifact” to save a rendered HTML page to the current task. The `argus-artifact` skill registers the page for viewing under **Artifacts** in Argus Web or the TUI. Ask to open or reveal a registered file on the Mac running Argus, or explicitly request Claude.ai publishing or an update.
+
 | Tool                | Description                                                                                                                                                                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `artifact_register` | Register a file the agent produced (HTML report, PDF, markdown, image, or text) so it renders in Argus Web. Params: `path` (required — a file, or a **directory** to register a whole folder shown as a thumbnail gallery in Argus Web; ≤500 files / 2 GiB), `title`, `type`, `id` or `cwd`. Self-contained files render best; 25 MiB max per file. The path must be inside the calling task's worktree, temp dirs or `extra_write` paths (no symlinks or hard links). |
@@ -934,6 +963,48 @@ curl -s http://127.0.0.1:7742/mcp \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"argus_command","arguments":{"command":"stop","name":"review","confirm":true,"idempotency_key":"turn-7"}}}'
 ```
 
+#### Lumi tools (no API token)
+
+These tools are for a voice assistant that cannot hold the API token. Mutating ones require a loopback request (loopback Host, no foreign `Origin`); none returns or needs the token. Every result is `{ok, speech, ...}`; read `speech` aloud. Tools that name a task take `id` (or a unique prefix of 3+ characters) or a fuzzy spoken `name`, plus an optional `project`; an ambiguous name fails with `error: "ambiguous"` and the candidates. The builtin skill `argus-voice-control` documents the whole workflow.
+
+| Tool | Description |
+| --- | --- |
+| `task_overview` | Every live session, needs-input first, with `state`, `needs_input`, elapsed time, a one-line `say`, and `prompt_kind` for blocked ones. Params: `query`, `project`, `include_finished`, `limit`. |
+| `task_activity` | Last `limit` (default 12, max 50) events from the agent's transcript: assistant text, tool calls, files edited, test outcomes. Other backends return cleaned terminal `lines`. |
+| `task_changes` | Files, lines added/removed, commits ahead of base and uncommitted files for the task's worktree. |
+| `task_send_input` | Type `text` (or press `key: "enter"`) in a live session. Refused when not live or blocked on a prompt. Queues for the next turn if the agent is mid-turn. |
+| `task_pending_prompts` | Questions, plans and permission requests as structured data with `prompt_id`, `options`, `risk` and `risk_reason`. No target lists every blocked session. |
+| `task_answer_prompt` | Answer by `option` (index, label fragment, `approve`/`deny`) or `text`. Destructive approvals need `confirmed_by_user: true`; a stale `prompt_id` is refused. |
+| `task_pr_status` / `task_pr_open` / `task_pr_merge` | PR state, CI, review and mergeability; open via `gh` or by typing `/pr` into the session; merge only with `confirm: true` and a green, non-draft, approved-or-unreviewed PR. |
+| `argus_projects` | Spoken list of project names plus the accepted model aliases: `speech`, `projects`, `model_aliases`. Takes no arguments. |
+| `task_start` | Create a task from spoken input. Params: `project` and `prompt` (required), `name`, `model`. See [Starting a task by voice](#starting-a-task-by-voice). |
+| `skill_list` / `skill_read` / `skill_save_from_task` | Read builtin, user and draft skills; save a draft to `~/.argus/skill-drafts/<name>/SKILL.md` (never the KB, never a live skills directory). |
+
+#### Starting a task by voice
+
+`argus_projects` first, so the assistant knows what it can say. Then `task_start`:
+
+```bash
+curl -s http://127.0.0.1:7742/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_start","arguments":{"project":"argus","prompt":"Add a retry to the webhook sender","name":"webhook retry","model":"opus 5.5"}}}'
+```
+
+- **Project.** Matched case-insensitively against the configured project names: an exact name wins, otherwise a unique best fuzzy match (exact words, then prefix, then every spoken word contained in the name). A tie fails with `error: "ambiguous_project"` and up to five `projects` to choose from; no match fails with `unknown_project` and the full list.
+- **Model.** Spoken aliases resolve to a model id: `sonnet`, `opus`, `haiku` and `fable` pass through as those names; versioned forms map to the pinned ids (`sonnet 5.5`, `sonnet five` and `sonnet 5` to `claude-sonnet-5-5`, likewise `opus`, `haiku`, and `fable 5.2`/`fable 5` to `claude-fable-5-2`). Case, spaces, hyphens and underscores are ignored. Anything else is passed to the backend unchanged, so an explicit model id still works; the result then carries `model_note` and `speech` says the name went through unchanged. Omit `model` to use the default.
+- **Name.** Optional. Spaces become hyphens; without a name Argus uses the first 40 characters of the prompt. If a task with that name already exists in the project, nothing is started and the result is `created: false` with that task. A new task returns `created: true` and a `task` object (`id`, `name`, `project`, `status`, `branch`, `model`).
+
+#### The `speech` field
+
+Every voice-tool result, success or failure, is JSON with `ok` and `speech`. `speech` is one or a few plain sentences written to be read aloud, with no markdown. `argus_projects` speaks project names with hyphens and underscores turned into spaces. A voice client should read `speech`, then branch on `ok` and the machine `error` code (`not_local`, `ambiguous`, `name_too_loose`, `needs_confirm`, ...). Failures also set the MCP `isError` flag and their `speech` is always safe to read.
+
+#### Security and limitations
+
+- **Loopback only.** The MCP server listens on `127.0.0.1`. A mutating Lumi tool (`task_start`, `task_send_input`, `task_answer_prompt`, `task_pr_open`, `task_pr_merge`, `skill_save_from_task`) additionally requires a request whose `Host` is `localhost` or a loopback address and whose `Origin`, if present, matches it; otherwise it fails with `not_local`. Read tools (`task_overview`, `task_activity`, `task_changes`, `task_pending_prompts`, `task_pr_status`, `argus_projects`, `skill_list`, `skill_read`) need no check beyond reaching the port.
+- **No tokens.** The Lumi tools neither accept nor return the Argus API token, so put nothing secret in a voice client's config for them. Only the `argus_command` mutations (`start`, `stop`, `resume`, `send`) take the token, from the client's own environment (`ARGUS_VOICE_API_TOKEN` above is just a placeholder name). Never paste a token into a prompt or a log.
+- **Guard rails.** Tools that change something need the full task name or id (`name_too_loose` otherwise). `task_answer_prompt` requires the current `prompt_id` and refuses approval of anything not recognized as routine without `confirmed_by_user: true`, which the assistant should set only after the person said yes. `task_pr_merge` needs `confirm: true` and a green, non-draft PR. `task_send_input` refuses text that starts with `!` or `/`, and refuses sessions that are not live or are blocked on a prompt.
+- **Limitations.** `task_start` only takes `project`, `prompt`, `name` and `model`: no account, base branch, or sandbox override (use `task_create`). Tools are registered only when the MCP server and the REST API are both running. Prompts with several questions or multi-select options cannot be answered by voice. Recognition quality is the voice client's job; Argus only fuzzy-matches the text it is given.
+
 To hear about changes without polling, set a loopback URL:
 
 ```toml
@@ -947,12 +1018,14 @@ Argus POSTs `{"type","task_id","task_name","speech"}` when a session begins need
 
 A Claude session inside an argus worktree sees the `mcp__argus__*` tool names but not when to reach for them or how they compose. Argus ships that orientation automatically — no install step, nothing to symlink or append:
 
-- **Skill bodies** — `argus-archive`, `argus-complete`, `argus-handoff`, `argus-recycle`, `argus-resolve-model`, `argus-schedule`, `hera`, `hera-plan`, `hera-remind-me`, `hera-review`, `hera-review-test-adversary`, and `hera-spawn-review` are embedded from their sole in-repo sources at `internal/skills/builtin/<name>/SKILL.md` via `go:embed`. They are materialized into `~/.argus/skills/.claude/skills/<name>` and reach every spawned Claude backend session via an appended `--add-dir` flag — a documented exception where Claude Code loads `.claude/skills/` from an `--add-dir` root instead of just granting file access.
-- **Routing content** (`internal/routing/builtin/*.md`, embedded the same way) — orientation text that points the agent at the skills above, plus the `argus-artifacts` publish rule (see [Artifact home account](#artifact-home-account)) — is materialized and injected into every spawned Claude backend session via an appended `--append-system-prompt-file` flag.
+- **Skill bodies** — `argus-archive`, `argus-artifact`, `argus-complete`, `argus-handoff`, `argus-recycle`, `argus-resolve-model`, `argus-schedule`, `hera`, `hera-plan`, `hera-remind-me`, `hera-review`, `hera-review-test-adversary`, and `hera-spawn-review` are embedded from their sole in-repo sources at `internal/skills/builtin/<name>/SKILL.md` via `go:embed`. They are materialized into `~/.argus/skills/.claude/skills/<name>` and reach every spawned Claude backend session via an appended `--add-dir` flag — a documented exception where Claude Code loads `.claude/skills/` from an `--add-dir` root instead of just granting file access.
+- **Routing content** (`internal/routing/builtin/*.md`, embedded the same way) — orientation text that points the agent at the skills above, plus the `argus-artifacts` registration and publishing guidance (see [Artifact home account](#artifact-home-account)) — is materialized and injected into every spawned Claude backend session via an appended `--append-system-prompt-file` flag.
+
+`/argus-handoff backend=codex` selects the configured `codex` backend for the follow-up task. Omit `backend=` to use normal task routing.
 
 `internal/skills/builtin/` is the sole in-repo source for Argus builtins; none is mirrored under `.agents/skills/`, which remains available for project-only skills such as `update-agent-models`. `hera-spawn-review` resolves configured review and lens instructions by exact ID from the child session's native skill catalog before spawning any finder; a project-scoped same-ID skill remains an intentional override when the backend's catalog selects it.
 
-Both are unconditional across every session kind (coordinator, worker, freelance, plain solo task) and self-gating at read time — each section checks `ARGUS_TASK_ID`/`$PWD` sandbox residency (the artifacts section checks `ARGUS_ARTIFACT_ACCOUNT`), so injecting them into a non-argus spawn is inert. Materialization failure is logged and the launch continues without them rather than blocking. See `internal/skills/builtin.go` and `internal/routing/routing.go`.
+Both are unconditional across every session kind (coordinator, worker, freelance, plain solo task) and self-gating at read time — each section checks `ARGUS_TASK_ID`/`$PWD` sandbox residency (the Claude.ai publishing section checks `ARGUS_ARTIFACT_ACCOUNT`), so injecting them into a non-argus spawn is inert. Materialization failure is logged and the launch continues without them rather than blocking. See `internal/skills/builtin.go` and `internal/routing/routing.go`.
 
 **Codex and opencode get Argus's skills through mechanisms native to each CLI, not the flags above** (neither has a `--add-dir`/`--append-system-prompt-file` equivalent). Argus-launched Codex sessions use a child-only `CODEX_HOME` at `~/.local/share/argus/codex-home` (or a `custom-<hash>` subdirectory for a custom `CODEX_HOME`), where Argus's skill bodies live alongside links to the user's existing Codex config, auth, system skills, and other installed skills; ordinary Codex sessions do not see the Argus skills. Files created only in the overlay remain there. If a later launch finds the same name in the normal Codex home, it preserves the overlay copy under `.argus-preserved-*` and links the normal entry; newly installed user skills also take precedence over colliding Argus skills. Pi gets the same Argus skill directory through a per-launch `--skill` flag. OpenCode gets it through child-only `OPENCODE_CONFIG_CONTENT`, preserving any existing inline config and skill paths; Argus removes its old global skill-path entry on daemon startup. Routing orientation is delivered natively too, never prepended to the prompt: Codex gets a generated `AGENTS.md` in that overlay (your own global `AGENTS.md`/`AGENTS.override.md` content first, never linked or modified), Pi a per-launch `--append-system-prompt`, and OpenCode an `instructions` entry in the same inline config. Antigravity (`agy`) has no per-process hook at all — it reads only `~/.gemini/config` — so the daemon registers Argus's MCP server in `~/.gemini/config/mcp_config.json` and Argus's skill directory in `~/.gemini/config/skills.json` at startup (idempotent, other entries preserved), and Argus writes an always-on rule file, `~/.gemini/config/rules/argus-routing.md` (self-gating, so inert outside Argus sessions), at daemon startup when `agy` is installed and again before each launch. Cursor (`cursor-agent`) currently gets no routing orientation: it has no per-process or file-based global instruction hook. Oh My Pi (`omp`) is fully per-launch: Argus's MCP server arrives as a generated Claude-style plugin under `~/.argus/cache/omp-mcp/` passed with `--plugin-dir`, the skill directory through a `--config` overlay (`skills.customDirectories`) under `~/.argus/cache/omp-config/`, and routing through `--append-system-prompt`; omp's own `~/.omp` config is never written. See `internal/agent/backends.go` (the per-backend family registry), `internal/agent/nonclaude_context.go`, `internal/skills.EnsureCodexSkills`, `internal/inject/opencode.InjectGlobal`, and `internal/inject/antigravity.InjectGlobal`.
 
@@ -1013,7 +1086,7 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `POST` | `/api/tasks/{id}/upload` | Upload files mid-session. `multipart/form-data` with `files` parts; saved to `<worktree>/.context/<name>` (auto-suffixed on collision) and returns `{paths:[]}`. Same 100MB/250MB/20-file caps as create.                                                                                                                     |
 | `GET`  | `/api/tasks/{id}/stream` | SSE stream of base64-encoded output. Pass the snapshot cursor as `since` and its PID as `expected_pid`. A 409 `stale_session` response calls for a fresh snapshot. The stream reports its PID and initial terminal dimensions in `X-Argus-Session-Pid`, `X-Argus-Session-Initial-Cols`, and `X-Argus-Session-Initial-Rows`. |
 | `GET`  | `/api/tasks/{id}/size`   | Current PTY dimensions: `{cols, rows}`                                                                                                                                                                                                                                                                                      |
-| `POST` | `/api/tasks/{id}/resize` | Resize the PTY with `{"cols":N,"rows":M}`. Optional `scrolled_up` and `composer_dirty` report client state. The remote TUI can scope a request to `expected_pid` and supply `committed_cols` or `rerender_now` for width repair. The server checks for at least 15 columns of drift and a usable transcript before queuing a restart. Returns `{cols,rows,rerendered,deferred}`. A deferred response gives the reason the rerender did not run and the client can retry. The SPA reattaches automatically. |
+| `POST` | `/api/tasks/{id}/resize` | Resize the PTY with `{"cols":N,"rows":M}`. Optional `scrolled_up` and `composer_dirty` report client state. The remote TUI scopes repair to `expected_pid` and supplies `committed_cols` or `rerender_now`; explicit repair also runs at matching widths. A confirmed `rerender_force` (requires `rerender_now` and positive `expected_pid`) bypasses busy/prompt/draft holds while retaining identity, ownership, lock and usable-transcript checks. Automatic repair still needs 15 columns of drift. Returns `{cols,rows,rerendered,deferred}`; the client can retry deferred requests. The SPA reattaches automatically. |
 | `GET`  | `/api/tasks/{id}/claude-sessions` | List a Claude-backed task's available Claude Code sessions (`{"sessions":[{"id","title","branch","pr_ref","mod_time","size_bytes"}],"current_session_id"}`, newest first). `400` for a Codex/Pi/Opencode/Antigravity/Cursor/Omp-backed task. REST mirror of the TUI's `ctrl+r` session switcher. Optional `?check_session_id=<id>` returns `{available}` using exact transcript lookup without parsing metadata.                                    |
 | `POST` | `/api/tasks/{id}/claude-session`  | Switch a Claude-backed task to a different Claude session: `{"session_id":"..."}`. `{"status":"unchanged"}` if it's already the current session, otherwise stops/restarts (or starts fresh) resuming it and returns `{"status":"switched","pid":N}`.                                                        |
 | `POST` | `/api/sessions/stop-all` | Stop every running session                                                                                                                                                                                                                                                                                                  |
@@ -1035,6 +1108,7 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `GET`  | `/api/tasks/{id}/artifacts`               | List artifacts the agent registered via `artifact_register` (name, title, type, size)                                |
 | `GET`  | `/api/tasks/{id}/artifacts/{filename...}` | Serve one artifact's raw bytes (`filename` may be a nested `folder/x.png`; `?thumb=1` returns a ≤320px JPEG thumbnail for images/video, 404 if none). Scoped to the registered manifest set (no path traversal); HTML served in a sandbox. |
 | `POST` | `/api/artifacts/publish`                  | Publish an HTML page to claude.ai as a configured account (what `argus artifact publish` calls). Multipart form: `account` (required), `title`, `update` (existing artifact link), `file` (the page, ≤16 MiB). `200` with `{"status":"published","url":…}` or `{"status":"unavailable","available_accounts":[…]}`; `400` invalid page / no `[artifact_tokens]` entry; `502` endpoint failure (incl. an expired token). |
+| `POST` | `/api/git/sign`                           | Sign an agent commit with the agent signing key (what the `argus -Y sign` Git signing helper calls when `[git] agent_commit_signing = "agent-key"`). JSON `{"namespace":"git","data":<base64>,"task_id":…}`. `200` with `{"signature":<armored SSHSIG>}`; `400` bad body or any namespace other than `git`; `503` signing not configured or the key is unresolved or mismatched (named cause in `error`). Loopback callers with the master token only; device tokens and Tailscale or proxied callers get `403`. Logs task and outcome only. |
 
 #### Maintenance
 
@@ -1073,18 +1147,19 @@ Every authenticated token has the same permissions **except** a small master-onl
 | Method | Endpoint    | Description                                                                                                                                                                                                                            |
 | ------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/api/hera` | Read-only orchestration roster. Returns `{orchestrators:[{id,name,pinned,archived,kanban_status,subtree_cost_usd,bridge_parent_orch_id,bridge_parent_role_id,subtree_needs_input,roles:[…]}], freelance:[…]}`. Each role carries `kind` (coordinator/worker/freelance), `status`, bound `task_id`/`task_name`/`task_status`, `live`, `ready_to_close`, `needs_input`, per-rate-class token totals (`tokens_input`/`tokens_cache_write_1h`/`tokens_cache_write_5m`/`tokens_cache_read`/`tokens_output`), and `cost_usd` — all omitted (not `0`) when never measured. Each role also carries `archetype`, `model_resolution` (`requested_model`, `effective_model` — null when the CLI picks its default —, `effort`, `source`, `basis` `current_config`/`planned_intent`, `profile`, `warning`; resolved from current config, not observed launch telemetry) and `context` (null when unmeasured, else `tokens`, `denominator_tokens`, `denominator_kind`, `percent`, `observed_at` always null today). Claude roles accrue via `argus coord-hook` and the bridge; Codex roles accrue from a daemon sweeper that prices each call in the worker's Codex rollout files (sub-agent threads included) at the `rates.toml` entry for the model Codex recorded. `subtree_cost_usd` sums the orchestrator's own roles only, not a recursive walk into nested sub-coordinators (see `internal/pricing`). `bridge_parent_orch_id`/`bridge_parent_role_id` are `null` for a top-level orchestrator, else the parent orchestrator/role it nests beneath via a worker→coordinator bridge; `subtree_needs_input` is true when any role in the orchestrator's subtree (including nested sub-orchestrators) needs input. Feeds the webapp's **Hera** tab. |
-| `GET` | `/api/hera/roles/{id}/board` | Coordinator role's open board `{items, unread_count}`; `?include_resolved=true` includes history. Roster roles also expose `board_unread`. Reads do not acknowledge items. |
-| `POST` | `/api/hera/roles/{role_id}/board/decision-link` | Master/device token; optional `{focus_item_id}` → `{path,ticket,expires_at}`. Single-use 90-second fragment ticket for the shared `/decide` rail page, with coordinator/focus preselection; empty and FYI-only boards may launch. |
+| `GET` | `/api/hera/roles/{id}/board` | Coordinator role's open board with `items`, `unread_count`, `deferred_count` and `tasks`. Set `include_resolved=true` for history. Roster roles also expose `board_unread`. |
+| `POST` | `/api/hera/roles/{role_id}/board/decision-link` | Master/device token. Optional `{focus_item_id}` accepts an open item or finished Task on that board. Returns `{path,ticket,expires_at}` with a single-use 90-second fragment ticket for the shared `/decide` rail page. Empty and FYI-only boards may launch. |
 | `POST` | `/api/hera/board/decision-session` | No bearer required; `{ticket}` → `{session,initial_role_id,expires_at}`. In-memory 8-hour rail-board session permits only navigation and reads/actions on currently visible coordinator boards; restart invalidates it. |
 | `GET` | `/api/hera/roles/{role_id}/board/decisions` | Master/device or rail-board session for a currently visible coordinator; `{role_id,coordinator,items}` contains open decisions in id order, without acknowledging them. |
 | `POST` | `/api/hera/board/decision-link` | Master/device only; empty body or `{}` → `{path,ticket,expires_at}` for phone launch from the global Decide entry. Device credentials stay in headers. |
-| `GET` | `/api/hera/board/decision-counts` | Master/device only; `{decisions,fyis,actions,todos,ready_actions,total,roles}` counts open kinds across the visible coordinator rail. Deferred items are excluded from kind counts. Attention badge `total` = decisions + FYIs + ready actions; pending actions and board todos remain quiet. |
+| `GET` | `/api/hera/board/decision-counts` | Master/device only. Returns `decisions`, `fyis`, `actions`, `todos`, `tasks`, `ready_actions`, `total` and per-role counts. Human-deferred items are excluded. Coordinator-deferred Tasks count as open. The Decide badge totals decisions, FYIs and ready actions. |
 | `GET` | `/api/hera/board/decision-navigation` | Master/device or rail-board session; visible coordinator rows in rail order with `parent_role_id` and open-kind counts; hidden/archived branches are excluded. |
-| `GET` | `/api/hera/roles/{role_id}/board/decide-items` | Master/device or rail-board session; all four open kinds (deferred hidden unless `include_deferred=true`), `deferred_count`, typed metadata, kind counts and coordinator names in canonical priority order. No read acknowledgment. |
-| `POST` | `/api/hera/roles/{role_id}/board/fyi-actions` | `{actions:[{action_id,item_id,expected_updated_at,action,note,annotations?}]}` (1–16). FYI: comment, dismiss or comment_and_dismiss; dismiss is silent, comment leaves open. Action: `done`; board todo: `done` or `dropped`, optional note, atomic coordinator notice. Durable revision checks/idempotent receipts. Up to 20 COMMENT/DELETION annotations on FYIs; notes/comments at most 4 KiB UTF-8. |
-| `GET` | `/api/hera/roles/{role_id}/board/fyi-actions/{action_id}` | Master/device only; successful FYI, decision or action/todo completion receipt with kind/action, full annotations and original outcome. Recover shortened summaries through the authenticated API proxy using the role/action pointer. Rail-board sessions and scope tokens are denied. |
+| `GET` | `/api/hera/board/decision-events` | Requires a rail-board session. Payload-free SSE invalidations prompt clients to load current scoped board snapshots. |
+| `GET` | `/api/hera/roles/{role_id}/board/decide-items` | Master/device or rail-board session. Returns open items, kind counts and typed metadata. Set `include_deferred=true` for human-deferred items or `include_finished_tasks=true` for Done and Dropped Tasks with their resolution notes. |
+| `POST` | `/api/hera/roles/{role_id}/board/fyi-actions` | `{actions:[{action_id,item_id,expected_updated_at,action,note,annotations?}]}` (1–16). FYIs accept `comment`, `dismiss`, or `comment_and_dismiss`. Open actions and todos accept `comment` with a nonblank note and stay open. Actions accept `done`. Unstarted todos accept `done`, `dropped`, or `start`. These work actions accept optional notes. A `started` receipt returns the open todo with `started_at`. Durable revision checks and idempotent receipts. Up to 20 COMMENT/DELETION annotations on FYIs. Notes and comments have a 4 KiB UTF-8 limit. |
+| `GET` | `/api/hera/roles/{role_id}/board/fyi-actions/{action_id}` | Master/device only. Returns a successful FYI, decision, action, or todo response receipt with kind/action, full annotations and original outcome. Recover shortened summaries through the authenticated API proxy using the role/action pointer. Rail-board sessions and scope tokens are denied. |
 | `POST` | `/api/hera/roles/{role_id}/board/answers` | `{answers:[{item_id,expected_updated_at,choice,note,action?,action_id?,annotations?}]}` (1–16 answers, 4 KiB notes) → per-item results and unread count. Answer is the default action; comment leaves the decision open. Annotations and comments require a durable action ID. Commits receipts, answers and one coordinator summary atomically; full feedback remains in receipts. |
-| `PUT` | `/api/hera/roles/{role_id}/board/{item_id}/defer` | Human master/device or visible-board session; `{deferred, expected_updated_at}` → `{item, unread_count}`. Set/clear `deferred_at` on any open kind; preserves authored revision/read state, suppresses attention, idempotent; stale revision returns 409. No coordinator MCP mutation. |
+| `PUT` | `/api/hera/roles/{role_id}/board/{item_id}/defer` | Human master/device or visible-board session. `{deferred, expected_updated_at}` → `{item, unread_count}`. Sets or clears `deferred_at` on a decision, FYI, action or todo. Preserves authored revision and read state. Stale revisions return 409. |
 | `PUT` | `/api/hera/roles/{role_id}/board/{item_id}/read-state` | `{read, expected_updated_at}` → `{item, unread_count}`. Revision-checked (409 `revision_conflict` leaves a changed item unread; 409 `item_resolved`); never rewrites `updated_at`. Errors are `{error, code}`. |
 | `POST` | `/api/hera/roles/{role_id}/board/{item_id}/dismiss` | `{expected_updated_at, note?}` → `{item, unread_count}`. Human dismissal reusing the single durable coordinator-notice transaction; identical repeat is a no-op, changed revision is 409. |
 | `GET` | `/api/tasks/{id}/hera-messages?limit=&before_id=` | Read-only Hera mail history for every role the task is or was bound to: `{messages, next_before_id}` (limit 1–500, default 100; newest page by id, returned oldest first). Never marks read or touches delivery. |
@@ -1251,9 +1326,24 @@ Every option below is overridable. A ⚠️ marks options that are **read but no
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `agent_commit_signing` | string | `"inherit"` | `inherit` preserves Git signing settings; opt-in `unsigned` sets `commit.gpgsign=false` only in agent process trees, so ordinary commits do not wait for a signing prompt. Restart or recycle sessions to pick up changes. Explicit `git commit -S` or `git -c` options still win. |
+| `agent_commit_signing` | string | `"inherit"` | `inherit` preserves Git signing settings; opt-in `unsigned` sets `commit.gpgsign=false` only in agent process trees, so ordinary commits do not wait for a signing prompt; opt-in `agent-key` signs every agent commit with a dedicated agent SSH key that the daemon holds in memory (no prompt, verified on GitHub). Restart or recycle sessions to pick up changes. Explicit `git commit -S` or `git -c` options still win. If config.toml exists but is rejected (syntax or validation error), sessions launched meanwhile fail every commit with that error instead of falling back to `inherit`; the TUI status bar warns until the file loads again. |
+| `agent_signing_key` | string | `""` | Required with `agent-key`: an `op://` reference to a 1Password SSH Key item, e.g. `"op://claude/Argus agent signing key"`. Resolved through `[secrets.op]`; agents receive only the public key, and a missing or mismatched key fails the commit loudly instead of committing unsigned. |
 
 To opt in, add `[git]` with `agent_commit_signing = "unsigned"` to `~/.argus/config.toml`. Unsigned feature commits have no individual signature; a GitHub squash-merge signature attests the merge. Confirm repository rules permit unsigned feature commits. The setting follows the session across branch switches and leaves global/shared Git configuration unchanged. An upgraded supervisor is required; restart a stale supervisor before restarting/recycling sessions. This is config.toml-only for TUI, web, and macOS launches; Settings controls are the named follow-up `agent-git-policy-settings-controls`.
+
+To sign agent commits with an agent key (`agent-key`):
+
+1. In 1Password, create an SSH Key item in the `claude` vault (New Item → SSH Key → Generate, Ed25519), e.g. "Argus agent signing key". The `[secrets.op]` service account must be able to read it.
+2. On GitHub, add its public key as a **Signing Key** (Settings → SSH and GPG keys → New SSH key → Key type: Signing Key).
+3. Upgrade argus, then restart the session-supervisor FIRST (`argus session-supervisor stop`; the daemon restarts it) and restart the daemon too. A stale supervisor rejects the new value and then ignores all of config.toml; a stale daemon rejects `agent-key` and has no `/api/git/sign`. (Stopping the session-supervisor ends every running agent session — do it at a quiet moment.)
+4. Set `api.enabled = true` (Settings → API, or config.toml). The signing helper reaches the daemon only over its REST API.
+5. Set `agent_commit_signing = "agent-key"` and `agent_signing_key = "op://claude/<item>"` under `[git]`.
+6. Run `argus doctor` and expect `Git agent signing key: OK`. `BROKEN: <cause>` names what failed, including `BROKEN: api.enabled is false` and `BROKEN: config.toml rejected: <error>`.
+7. Restart or recycle agent sessions.
+
+Signing runs in the daemon: Git calls `argus -Y sign`, which asks the daemon over its REST API (loopback and master token only) and retries for 30 seconds across a daemon restart before failing the commit. The helper checks every signature against the session's public key before writing it, so after rotating the key, restart the daemon (it keeps the parsed key in memory), then restart or recycle the session; until then its commits fail loudly. An up-to-date session-supervisor needs no restart for a rotation: new sessions read the public key fresh. Roll back by setting the policy to `unsigned` or `inherit` and restarting or recycling sessions.
+
+> **Warning: enabling or rotating the agent key may require a session-supervisor restart, which ends every running agent session.** `agent-key` changes the supervisor's spawn surface (how new sessions are launched), so a supervisor started before the upgrade must be restarted before you enable the policy. The same applies to a rotation if `argus doctor` reports the supervisor's spawn surface as out of date: until it is restarted, new sessions launch with its older spawn behavior. A daemon restart alone does not end sessions; a supervisor restart does, so do it at a quiet moment.
 
 #### `[backends.<name>]`
 
@@ -1264,8 +1354,10 @@ Argus adds `--auto` when launching OpenCode, including resumed sessions and stor
 |-----|------|---------|-------------|
 | `command` | string | — | Executable plus base flags for the agent CLI (e.g. `claude`, `codex --dangerously-bypass-approvals-and-sandbox`). Permission flags come from `defaults.permission_mode` and are **not** baked in here. |
 | `prompt_flag` | string | `""` | Flag used to pass the initial prompt to the backend (empty = positional/piped). |
-| `model` | string | `""` | Default model for this backend. Claude, Codex, Pi, Antigravity, and Cursor receive it as `--model <value>`; OpenCode receives it through the child-only `OPENCODE_CONFIG_CONTENT` `model` key because its v2 full TUI rejects the top-level flag. Empty = the CLI's own default. A per-task model overrides it. |
+| `model` | string | `""` | Default model for this backend. Claude, Codex, Pi, Antigravity, and Cursor receive it as `--model <value>`; OpenCode receives it through the child-only `OPENCODE_CONFIG_CONTENT` `model` key because its v2 full TUI rejects the top-level flag. Empty = the CLI's own default, except for fresh Pi launches (see below). A per-task model overrides it. |
 | `models` | array | `[]` | Option list for the new-task model selector for this backend. Empty = built-in list (claude → `opus`/`sonnet`/`haiku`/`fable`, codex → its current model lineup — churns per Codex release, see `agent.KnownModels`, others including opencode, antigravity, and cursor → none, so `custom…` only). A `custom…` entry always lets you type a model not in the list. |
+
+**Pi model selection:** Fresh Pi tasks with no explicit model or provider use `anthropic/claude-sonnet-5` (authenticate Anthropic in Pi). A resumed conversation without a configured model override keeps Pi’s saved model. For local inference, configure the `ollama` provider in Pi and use a qualified model such as `ollama/qwen3:8b` in the task or backend `model`. Only explicit Ollama selections trigger Argus’s local warmup; a fresh command using `pi --provider ollama` with no model defaults to `qwen3:32b`. For other explicit providers, supply a model or use a `provider/model` identifier.
 
 #### `[agents]`
 
@@ -1395,6 +1487,10 @@ Registered repos, keyed by name. The DB projects table is the primary source; en
 | `spinner_style` | string | `"progress"` | Spinner animation: `progress`, `dots`, `braille`, or `classic`. |
 | `default_agent_zoom` | bool | `true` | Resting agent-view layout: `true` opens single-pane/zoomed (side panels collapsed); `false` opens the 1:3:1 three-pane layout. `Ctrl+Z` toggles at runtime. |
 | `tasks_rail` | bool | `false` | Keep a 34-column Tasks rail beside the selected agent; Appearance → Persistent task rail applies live. |
+| `task_board` | bool | `true` | Enable the Tasks board panel. Toggle live under Appearance → Task board. |
+| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board display. |
+| `agent_checklist` | bool | `false` | Show the active Claude Code or Codex plan in the local TUI. Toggle it under Appearance → Agent checklist. |
+| `board_palette_context` | bool | `false` | Show the task board's palette context label when space allows. Toggle it under Appearance → Board palette context. |
 | `cross_tab_arrows` | bool | `false` | Opt-in. One continuous `Cmd+Left`/`Cmd+Right` chain: Resident rail ⇄ resident conversation ⇄ worker pane (when shown) ⇄ Tasks list / agent view (unzoomed or zoomed) ⇄ Projects rail ⇄ coordinator pane ⇄ agent pane ⇄ Settings left pane ⇄ Settings right pane. Entering from the left lands on the leftmost pane, from the right on the rightmost. Never fires while a modal, filter / inline edit has focus, or while a Projects or resident pane is fullscreen. |
 | `theme` | string | `"default"` | ⚠️ Color theme name. Only `default` exists today and nothing reads this yet — reserved for a future theming layer. |
 | `show_elapsed` | bool | `true` | ⚠️ Reserved — show elapsed time on task rows. Not yet consumed. |

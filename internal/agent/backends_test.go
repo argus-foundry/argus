@@ -312,24 +312,23 @@ func TestProfileBackendNameAndModels_Antigravity(t *testing.T) {
 	testutil.Equal(t, KnownModels("claude")[0], "opus")
 }
 
-func TestEnsurePrelaunch_FamilyHook(t *testing.T) {
+func TestRunPrelaunch_FamilyHook(t *testing.T) {
 	cfg := config.DefaultConfig()
-	task := &model.Task{Backend: "antigravity"}
-	testutil.NoError(t, EnsurePrelaunch(context.Background(), task, cfg))
-
 	called := false
 	pi := FamilyForKind(backendkind.Pi)
 	old := pi.Prelaunch
-	pi.Prelaunch = func(ctx context.Context, _ *model.Task, _ config.Backend) error {
+	pi.Prelaunch = func(ctx context.Context, _ *model.Task, selected string) error {
 		called = true
-		if _, ok := ctx.Deadline(); !ok {
-			t.Error("prelaunch ctx should carry the prelaunch timeout")
-		}
+		_, bounded := ctx.Deadline()
+		testutil.True(t, bounded)
+		testutil.Equal(t, selected, "qwen3:8b")
 		return nil
 	}
-	defer func() { pi.Prelaunch = old }()
-	testutil.NoError(t, EnsurePrelaunch(context.Background(), &model.Task{Backend: "pi"}, cfg))
-	testutil.Equal(t, called, true)
+	t.Cleanup(func() { pi.Prelaunch = old })
+	task := &model.Task{Backend: "pi", Model: "ollama/qwen3:8b"}
+	preflight := testLaunchPreflight(t, task, cfg, false)
+	testutil.NoError(t, runPrelaunch(context.Background(), task, cfg, preflight))
+	testutil.True(t, called)
 	testutil.Equal(t, pi.StartTimeout, 20*time.Second)
 }
 

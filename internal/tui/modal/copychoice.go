@@ -20,6 +20,8 @@ const (
 	CopyPrompt
 	// CopyID copies the task ID.
 	CopyID
+	// CopyDirectory copies the task's recorded worktree path.
+	CopyDirectory
 )
 
 // copyChoice is one selectable row in the modal.
@@ -28,9 +30,7 @@ type copyChoice struct {
 	target CopyTarget
 }
 
-// CopyChoiceModal is a small selection dialog that asks which field of a task
-// to copy to the clipboard: the name or the prompt. The prompt choice is only
-// offered when the task has a non-empty prompt (the name is always available).
+// CopyChoiceModal is a small selection dialog for copying task metadata to the clipboard.
 // Up/Down (or j/k) move the cursor; Enter confirms; Esc / Ctrl+Q cancels. It
 // carries no text input (so no PasteHandler is needed).
 type CopyChoiceModal struct {
@@ -42,14 +42,16 @@ type CopyChoiceModal struct {
 	canceled bool
 }
 
-// NewCopyChoiceModal builds a copy-choice dialog. The Prompt choice is included
-// only when promptAvailable is true.
-func NewCopyChoiceModal(title string, promptAvailable bool) *CopyChoiceModal {
+// NewCopyChoiceModal builds a copy-choice dialog with optional Prompt and Directory rows.
+func NewCopyChoiceModal(title string, promptAvailable, directoryAvailable bool) *CopyChoiceModal {
 	choices := []copyChoice{{label: "Name", target: CopyName}}
 	if promptAvailable {
 		choices = append(choices, copyChoice{label: "Prompt", target: CopyPrompt})
 	}
 	choices = append(choices, copyChoice{label: "ID", target: CopyID})
+	if directoryAvailable {
+		choices = append(choices, copyChoice{label: "Directory", target: CopyDirectory})
+	}
 	return &CopyChoiceModal{Box: tview.NewBox(), title: title, choices: choices}
 }
 
@@ -110,10 +112,9 @@ func (m *CopyChoiceModal) Draw(screen tcell.Screen) {
 	// chrome, clamp the choice rows (floor at 0) so the footer never bleeds onto
 	// a choice row — mirrors ConfirmModal's body clamp.
 	maxChoices := max(height-6, 0)
-	shown := m.choices
-	if len(shown) > maxChoices {
-		shown = shown[:maxChoices]
-	}
+	// Keep the highlighted row visible when the dialog cannot fit every choice.
+	start := max(m.cursor-maxChoices+1, 0)
+	shown := m.choices[start:min(start+maxChoices, len(m.choices))]
 	formH := min(6+len(shown), height)
 	formX := x + (width-formW)/2
 	formY := max(y+(height-formH)/2, y)
@@ -130,7 +131,7 @@ func (m *CopyChoiceModal) Draw(screen tcell.Screen) {
 	for i, c := range shown {
 		style := theme.StyleNormal
 		prefix := "  "
-		if i == m.cursor {
+		if start+i == m.cursor {
 			style = theme.StyleSelected
 			prefix = "❯ "
 		}

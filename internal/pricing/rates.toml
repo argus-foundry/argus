@@ -18,13 +18,15 @@
 # installed override copy) accrues no cost — never a guess, never zero.
 #
 # Codex models are keyed by the model id Codex itself records in each rollout
-# turn (e.g. "gpt-6.1-sol"), not by an Argus alias — the daemon's Codex
+# turn (e.g. "gpt-6.2-sol"), not by an Argus alias — the daemon's Codex
 # rollout sweeper (internal/codexcost) prices every call individually, so the
 # optional long-context tier below applies per call:
 #   long_context_threshold    - a call whose total input tokens (cached
 #                               included) EXCEED this is priced entirely at...
 #   [models.<id>.long_context] - ...these five rates instead of the base ones.
-# Codex has a single cache-write class; it is priced at cache_write_5m.
+# OpenAI publishes two cache-write prices for Codex models: a 30-minute
+# write, stored in cache_write_5m (the one the Codex sweeper charges), and a
+# 12-hour write, stored in cache_write_1h (recorded for accuracy; not charged).
 #
 # Installed to ~/.argus/rates.toml on first daemon start if absent (never
 # overwrites an existing file); an in-repo rates.toml takes precedence over
@@ -66,14 +68,31 @@ cache_write_5m = 3.75
 cache_read     = 0.30
 output         = 15.00
 
+# Codex model prices below are OpenAI's official pricing page (Standard speed,
+# USD per 1M tokens), checked 2026-11-29. The page does not state where the
+# long-context tier starts; long_context_threshold = 272000 is the one assumed
+# value.
+
+[models."gpt-6-astra"]
+# OpenAI official pricing page, Standard speed, checked 2026-11-29.
+input                  = 10.00
+cache_write_1h         = 25.00
+cache_write_5m         = 12.50
+cache_read             = 1.00
+output                 = 50.00
+long_context_threshold = 272000
+
+[models."gpt-6-astra".long_context]
+input          = 20.00
+cache_write_1h = 50.00
+cache_write_5m = 25.00
+cache_read     = 2.00
+output         = 75.00
+
 [models."gpt-6.1-sol"]
-# OpenAI published standard pricing (openai.com/index/introducing-gpt-6-1-sol,
-# Oct 2026): $2 input / $0.10 cached input / $10 output. The cache-write rate
-# and the whole long-context tier (calls over 272K input tokens) are taken
-# from aggregator listings citing OpenAI's model page — verify before relying
-# on them.
+# OpenAI official pricing page, Standard speed, checked 2026-11-29.
 input                  = 2.00
-cache_write_1h         = 2.50
+cache_write_1h         = 5.00
 cache_write_5m         = 2.50
 cache_read             = 0.10
 output                 = 10.00
@@ -81,7 +100,39 @@ long_context_threshold = 272000
 
 [models."gpt-6.1-sol".long_context]
 input          = 4.00
-cache_write_1h = 5.00
+cache_write_1h = 10.00
 cache_write_5m = 5.00
 cache_read     = 0.20
 output         = 15.00
+
+[models."gpt-6.2-sol"]
+# OpenAI official pricing page, Standard speed, checked 2026-11-29.
+input                  = 2.00
+cache_write_1h         = 5.00
+cache_write_5m         = 2.50
+cache_read             = 0.10
+output                 = 10.00
+long_context_threshold = 272000
+
+[models."gpt-6.2-sol".long_context]
+input          = 4.00
+cache_write_1h = 10.00
+cache_write_5m = 5.00
+cache_read     = 0.20
+output         = 15.00
+
+[models."gpt-6.2-astra"]
+# OpenAI official pricing page, Standard speed, checked 2026-11-29.
+input                  = 8.00
+cache_write_1h         = 20.00
+cache_write_5m         = 10.00
+cache_read             = 0.40
+output                 = 40.00
+long_context_threshold = 272000
+
+[models."gpt-6.2-astra".long_context]
+input          = 16.00
+cache_write_1h = 40.00
+cache_write_5m = 20.00
+cache_read     = 0.80
+output         = 60.00

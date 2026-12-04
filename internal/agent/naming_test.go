@@ -14,7 +14,7 @@ import (
 
 func TestNamingBackend(t *testing.T) {
 	for _, tc := range []struct{ command, binary string }{
-		{"claude --model opus", "claude"}, {"codex --model gpt-6-astra", "codex"},
+		{"claude --model opus", "claude"}, {"codex --model gpt-6.2-astra", "codex"},
 		{"pi", ""}, {"opencode", ""}, {"agy", ""}, {"cursor-agent", ""}, {"omp", ""}, {"custom-agent", ""},
 	} {
 		t.Run(tc.command, func(t *testing.T) {

@@ -2,15 +2,21 @@ package hera
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/tui/theme"
+	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/gdamore/tcell/v2"
 )
 
-var boardTabKinds = [5]string{"decision", "fyi", "action", "todo", "all"}
-var boardTabLabels = [5]string{"Decisions", "FYIs", "Actions", "Todos", "All"}
+var boardTabKinds = [...]string{"decision", "fyi", "action", "todo", db.HeraBoardKindTask}
+var boardTabLabels = [...]string{"Decisions", "FYIs", "Actions", "Todos", "Tasks"}
+
+const boardTasksTab = len(boardTabKinds) - 1
+
+func (b *boardView) isTasksTab() bool { return b.tab == boardTasksTab }
 
 func (b *boardView) sourceItems() []*db.HeraBoardItem {
 	if b.allItems != nil {
@@ -25,127 +31,176 @@ func (b *boardView) counts() [5]int {
 		if item.Resolved || (!b.showDeferred && item.DeferredAt != nil) {
 			continue
 		}
-		for n, kind := range boardTabKinds[:4] {
-			if item.Kind == kind {
-				counts[n]++
-				counts[4]++
-				break
-			}
+		if tab := slices.Index(boardTabKinds[:], item.Kind); tab >= 0 {
+			counts[tab]++
 		}
 	}
 	return counts
 }
 
+func (b *boardView) firstOpenTab() (int, bool) {
+	for tab, count := range b.counts() {
+		if count > 0 {
+			return tab, true
+		}
+	}
+	return 0, false
+}
+
+func (b *boardView) toggleFinished() {
+	var selected int64
+	if item := b.selected(); item != nil {
+		selected = item.ID
+	}
+	b.showFinished = !b.showFinished
+	b.filter(selected)
+	b.followCursor = true
+}
+
+func (b *boardView) toggleDeferred() {
+	if b.allItems == nil {
+		b.allItems = b.items
+	}
+	var selected int64
+	if item := b.selected(); item != nil {
+		selected = item.ID
+	}
+	b.showDeferred = !b.showDeferred
+	b.filter(selected)
+	b.offset = 0
+	b.followCursor = true
+}
+
 func (b *boardView) filter(selected int64) {
 	b.items = nil
 	b.cursor = 0
-	expanded := false
+	tasks := b.isTasksTab()
 	for _, item := range b.allItems {
-		if item.Resolved || (!b.showDeferred && item.DeferredAt != nil) {
+		if item.Kind != boardTabKinds[b.tab] || (!b.showDeferred && item.DeferredAt != nil) {
 			continue
 		}
-		if b.tab != 4 && item.Kind != boardTabKinds[b.tab] {
+		if item.Resolved && (!tasks || !b.showFinished) {
 			continue
 		}
+		b.items = append(b.items, item)
+	}
+	if tasks {
+		slices.SortFunc(b.items, db.CompareHeraBoardTasks)
+	}
+	expanded := false
+	for n, item := range b.items {
 		if item.ID == selected {
-			b.cursor = len(b.items)
+			b.cursor = n
 		}
 		if item.ID == b.expandedID {
 			expanded = true
 		}
-		b.items = append(b.items, item)
 	}
 	if !expanded {
 		b.expandedID = 0
 	}
 }
 
-func (p *HeraPage) changeBoardTab(tab int) {
-	tab = max(0, min(4, tab))
-	if tab == p.board.tab {
-		return
+func (b *boardView) changeTab(tab int) bool {
+	tab = max(0, min(len(boardTabKinds)-1, tab))
+	if tab == b.tab {
+		return false
 	}
 	var selected int64
-	if item := p.board.selected(); item != nil {
+	if item := b.selected(); item != nil {
 		selected = item.ID
 	}
-	if p.board.allItems == nil {
-		p.board.allItems = p.board.items
+	if b.allItems == nil {
+		b.allItems = b.items
 	}
-	p.board.tab = tab
+	b.tab = tab
+	b.filter(selected)
+	b.offset = 0
+	b.followCursor = true
+	return true
+}
+
+func (p *HeraPage) changeBoardTab(tab int) {
+	if !p.board.changeTab(tab) {
+		return
+	}
 	if p.boardTabs == nil {
 		p.boardTabs = make(map[int64]int)
 	}
-	p.boardTabs[p.boardOrchID] = tab
-	p.board.filter(selected)
-	p.board.offset = 0
-	p.board.followCursor = true
-	uxlog.Log("[board] tab orch=%d kind=%s count=%d", p.boardOrchID, boardTabKinds[tab], len(p.board.items))
+	p.boardTabs[p.boardOrchID] = p.board.tab
+	uxlog.Log("[board] tab orch=%d kind=%s count=%d", p.boardOrchID, boardTabKinds[p.board.tab], len(p.board.items))
 }
 
-// Tab labels and separators occupy one cell per rune, even at width 1.
+func (p *HeraPage) selectBoardItem(item *db.HeraBoardItem) {
+	if tab := slices.Index(boardTabKinds[:], item.Kind); tab >= 0 {
+		p.changeBoardTab(tab)
+	}
+	for n, candidate := range p.board.items {
+		if candidate.ID == item.ID {
+			p.board.cursor = n
+			p.board.followCursor = true
+			return
+		}
+	}
+}
+
+// Draw a window of whole tabs around the selection. A very narrow viewport
+// gets the selected label alone, with no clipped pill or orphaned cap.
 func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 	counts := b.counts()
 	labels := boardTabLabels
-	length := func() int {
-		n := 3 * (len(labels) - 1)
-		for i, label := range labels {
-			n += len(label) + len(fmt.Sprintf(" %d", counts[i]))
-			if i == b.tab || counts[i] > 0 {
-				n += 2 // selected outer padding or count-box padding
-			}
-		}
-		return n
+	selected := widget.Pill{Icons: b.icons, Padded: true, Ink: theme.ColorBoardWhite, Under: theme.ColorBoardBG, Fill: theme.ColorBoardTab}
+	badge := widget.Pill{Icons: b.icons, Ink: theme.ColorBoardBadgeInk, Under: theme.ColorBoardBG, Ramp: widget.Aurora}
+	var numbers [5]string
+	for i, count := range counts {
+		numbers[i] = fmt.Sprint(count)
 	}
-	if length() > width {
-		labels = [5]string{"D", "F", "A", "T", "All"}
-	}
-	colors := [5]tcell.Color{theme.ColorBoardDecision, theme.ColorBoardFYI, theme.ColorBoardAction, theme.ColorBoardTodo, theme.ColorBoardDecision}
-	type cell struct {
-		r     rune
-		style tcell.Style
-	}
-	var cells []cell
-	var starts, ends [5]int
-	appendText := func(text string, style tcell.Style) {
-		for _, r := range text {
-			cells = append(cells, cell{r, style})
-		}
-	}
-	for i, label := range labels {
-		if i > 0 {
-			appendText(" · ", theme.StyleDimmed)
-		}
-		starts[i] = len(cells)
-		badge := theme.StyleNormal.Foreground(theme.ColorBoardBadgeInk).Background(colors[i]).Bold(true)
+	tabWidth := func(i int) int {
+		labelWidth := len(labels[i]) + 1
 		if i == b.tab {
-			appendText(fmt.Sprintf(" %s %d ", label, counts[i]), badge)
-		} else {
-			appendText(label+" ", theme.StyleNormal)
-			if counts[i] == 0 {
-				appendText("0", theme.StyleDimmed)
-			} else {
-				appendText(fmt.Sprintf(" %d ", counts[i]), badge)
-			}
+			labelWidth = selected.Width(labels[i])
 		}
-		ends[i] = len(cells)
+		if counts[i] > 0 {
+			return labelWidth + badge.Width(numbers[i])
+		}
+		return labelWidth + 1
 	}
-	// Keep whole neighboring tabs so the window has no orphan separators.
+	total := 4
+	for i := range labels {
+		total += tabWidth(i)
+	}
+	if width <= 44 || total > width {
+		labels = [5]string{"Dec", "FYI", "Act", "Todo", "Tk"}
+	}
+	used := tabWidth(b.tab)
+	if used > width {
+		widget.DrawText(screen, x, y, width, labels[b.tab], boardStyle.Foreground(theme.ColorBoardWhite).Bold(true))
+		return
+	}
 	first, last := b.tab, b.tab
-	for first > 0 && ends[last]-starts[first-1] <= width {
+	for first > 0 && used+1+tabWidth(first-1) <= width {
 		first--
+		used += 1 + tabWidth(first)
 	}
-	for last < len(labels)-1 && ends[last+1]-starts[first] <= width {
+	for last < len(labels)-1 && used+1+tabWidth(last+1) <= width {
 		last++
+		used += 1 + tabWidth(last)
 	}
-	start, end := starts[first], ends[last]
-	// When even the abbreviated selection cannot fit, show its label first
-	// rather than spending the only visible cell on the leading padding.
-	if end-start > width {
-		start++
-	}
-	for n := start; n < end && n-start < width; n++ {
-		screen.SetContent(x+n-start, y, cells[n].r, nil, cells[n].style)
+	for i := first; i <= last; i++ {
+		col := x
+		if i == b.tab {
+			selected.Draw(screen, col, y, labels[i])
+			col += selected.Width(labels[i])
+		} else {
+			widget.DrawText(screen, col, y, len(labels[i]), labels[i], boardStyle.Foreground(theme.ColorBoardMuted))
+			col += len(labels[i]) + 1
+		}
+		if counts[i] > 0 {
+			badge.Draw(screen, col, y, numbers[i])
+		} else {
+			widget.DrawText(screen, col, y, 1, "0", boardStyle.Foreground(theme.ColorBoardFaint))
+		}
+		x += tabWidth(i) + 1
 	}
 }
 

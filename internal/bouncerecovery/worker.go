@@ -9,6 +9,8 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/notify"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -36,7 +38,9 @@ var retryBackoff = []time.Duration{10 * time.Second, 30 * time.Second}
 // TaskStore is the DB surface the worker needs (satisfied by *db.DB).
 type TaskStore interface {
 	Store
+	hera.BoardReader
 	Get(taskID string) (*model.Task, error)
+	HeraLiveBindingByTaskAndOrchestrator(taskID string, orchID int64) (*db.HeraBinding, error)
 }
 
 // Runner is the session seam: liveness, start, and settle detection.
@@ -356,7 +360,17 @@ func (w *Worker) deliverNotes(entries map[string]*Entry, now time.Time) {
 				}
 			}
 		}
-		w.notify.ReliableNotify(e.TaskID, BuildNote(e, team), did, notify.NotifyOpts{DeadlineMS: noteDeadlineMS})
+		note := BuildNote(e, team)
+		if e.Role == RoleCoordinator {
+			binding, err := w.store.HeraLiveBindingByTaskAndOrchestrator(e.TaskID, e.OrchID)
+			if err != nil {
+				uxlog.Log("[board] bounce recovery binding unavailable task=%s orchestrator=%d: %v", e.TaskID, e.OrchID, err)
+				note += "\n" + hera.BoardTasksUnavailable
+			} else {
+				note += "\n" + hera.BoardTasksSummary(w.store, binding.RoleID)
+			}
+		}
+		w.notify.ReliableNotify(e.TaskID, note, did, notify.NotifyOpts{DeadlineMS: noteDeadlineMS})
 		w.queued[did] = queuedNote{at: now, count: q.count + 1}
 		slog.Info("[bounce-recovery] note queued", "task", e.TaskID, "queue", q.count+1, "team", len(team))
 	}

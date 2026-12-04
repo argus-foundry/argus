@@ -22,7 +22,7 @@ struct DiffTab: View {
             Divider()
             content
         }
-        .task(id: task.id) {
+        .task(id: "\(task.id)#\(app.gitRevision)") {
             await model.load(app: app, taskID: task.id)
         }
     }
@@ -62,6 +62,14 @@ struct DiffTab: View {
                                     if expand { collapsed.remove(file.id) }
                                     else { collapsed.insert(file.id) }
                                 }))
+                        .contextMenu {
+                            if let path = file.newPath ?? file.oldPath {
+                                Button("Copy Path") { AppState.copyToPasteboard(path) }
+                                Button("Discard Changes\u{2026}", role: .destructive) {
+                                    app.pendingConfirmation = .discard(task, path: path)
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(12)
@@ -151,6 +159,7 @@ private struct DiffSummaryBadge: View {
 private struct FileDiffSection: View {
     let file: DiffFile
     @Binding var isExpanded: Bool
+    @State private var viewportWidth: CGFloat = 0
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
@@ -169,7 +178,7 @@ private struct FileDiffSection: View {
                     .padding(.leading, 4)
             } else {
                 ScrollView(.horizontal, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(file.hunks) { hunk in
                             HunkHeaderRow(header: hunk.header)
                             ForEach(hunk.lines) { line in
@@ -178,7 +187,12 @@ private struct FileDiffSection: View {
                         }
                     }
                     .padding(.vertical, 2)
+                    // Short lines stretch to the pane so their tint spans it; long lines still scroll.
+                    .frame(minWidth: viewportWidth, alignment: .leading)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+                // A horizontal ScrollView is greedy vertically; without this a short diff fills the pane.
+                .fixedSize(horizontal: false, vertical: true)
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))

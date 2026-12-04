@@ -168,3 +168,64 @@ func TestLoadInstalled(t *testing.T) {
 		testutil.True(t, err != nil)
 	})
 }
+
+// TestSeed_PricesCodexModels pins every Codex rate to OpenAI's official
+// pricing page (Standard speed, USD per 1M tokens, checked 2026-11-29):
+// input / output / cached input / 30m cache write (cache_write_5m) / 12h
+// cache write (cache_write_1h), short and long context.
+func TestSeed_PricesCodexModels(t *testing.T) {
+	raw, err := seedFS.ReadFile(seedFileName)
+	testutil.NoError(t, err)
+	var table Table
+	_, err = toml.Decode(string(raw), &table)
+	testutil.NoError(t, err)
+
+	// rate builds a Rate from the pricing page's column order.
+	rate := func(in, out, cached, write30m, write12h float64) Rate {
+		return Rate{Input: in, Output: out, CacheRead: cached, CacheWrite5m: write30m, CacheWrite1h: write12h}
+	}
+	tiered := func(short, long Rate) Rate {
+		short.LongContextThreshold = 272000
+		short.LongContext = &long
+		return short
+	}
+	want := map[string]Rate{
+		"gpt-6.2-astra": tiered(rate(8.00, 40.00, 0.40, 10.00, 20.00), rate(16.00, 60.00, 0.80, 20.00, 40.00)),
+		"gpt-6.2-sol":   tiered(rate(2.00, 10.00, 0.10, 2.50, 5.00), rate(4.00, 15.00, 0.20, 5.00, 10.00)),
+		"gpt-6-astra":   tiered(rate(10.00, 50.00, 1.00, 12.50, 25.00), rate(20.00, 75.00, 2.00, 25.00, 50.00)),
+		"gpt-6.1-sol":   tiered(rate(2.00, 10.00, 0.10, 2.50, 5.00), rate(4.00, 15.00, 0.20, 5.00, 10.00)),
+	}
+	for model, w := range want {
+		t.Run(model, func(t *testing.T) {
+			got, ok := table.Models[model]
+			testutil.True(t, ok)
+			testutil.DeepEqual(t, got, w)
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		model string
+		input int64
+		want  float64
+	}{
+		{"Sol at threshold", "gpt-6.2-sol", 272000, 10.0},
+		{"Sol above threshold", "gpt-6.2-sol", 272001, 15.0},
+		{"Astra at threshold", "gpt-6.2-astra", 272000, 40.0},
+		{"Astra above threshold", "gpt-6.2-astra", 272001, 60.0},
+		{"6 Astra at threshold", "gpt-6-astra", 272000, 50.0},
+		{"6 Astra above threshold", "gpt-6-astra", 272001, 75.0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usd, priced := table.PriceCall(tc.model, TokenDeltas{Output: 1_000_000}, tc.input)
+			testutil.True(t, priced)
+			testutil.Equal(t, usd, tc.want)
+		})
+	}
+
+	t.Run("sweeper charges the 30m cache-write price", func(t *testing.T) {
+		usd, priced := table.PriceCall("gpt-6.2-sol", TokenDeltas{CacheWrite5m: 1_000_000}, 1000)
+		testutil.True(t, priced)
+		testutil.Equal(t, usd, 2.50)
+	})
+}

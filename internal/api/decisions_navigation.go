@@ -3,19 +3,36 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
 func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
+	// Read solo owners first. A role promoted between the reads then appears
+	// on both sides of the snapshot, where it can be deduplicated by ID.
+	tasks, err := s.db.ListHeraTaskBoardOwners()
+	if err != nil {
+		return nil, err
+	}
 	m, err := heramodel.BuildModel(s.db, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	rows := m.BoardNavigation()
+	teams := make(map[int64]bool, len(rows))
+	for _, row := range rows {
+		teams[row.RoleID] = true
+	}
+	for _, task := range tasks {
+		if !teams[task.RoleID] {
+			rows = append(rows, heramodel.BoardCoordinator{RoleID: task.RoleID, OwnerKind: "task", TaskName: task.Name})
+		}
+	}
 	counts, err := s.db.HeraBoardOpenCounts()
 	if err != nil {
 		return nil, err
@@ -26,6 +43,7 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 		rows[n].FYIs = counts[rows[n].RoleID].FYIs
 		rows[n].Actions = counts[rows[n].RoleID].Actions
 		rows[n].Todos = counts[rows[n].RoleID].Todos
+		rows[n].Tasks = counts[rows[n].RoleID].Tasks
 		rows[n].ReadyActions = counts[rows[n].RoleID].ReadyActions
 	}
 	return rows, nil
@@ -76,24 +94,25 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "boards unavailable", nil)
 		return
 	}
-	decisions, fyis, actions, todos := 0, 0, 0, 0
+	decisions, fyis, actions, todos, tasks := 0, 0, 0, 0, 0
 	readyActions := 0
 	for _, row := range rows {
 		decisions += row.Decisions
 		fyis += row.FYIs
 		actions += row.Actions
 		todos += row.Todos
+		tasks += row.Tasks
 		readyActions += row.ReadyActions
 	}
 	uxlog.Log("[decide] counts roles=%d decisions=%d fyis=%d", len(rows), decisions, fyis)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
+	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
 }
 
 // decisionSessionRoute is deliberately an exact method/path allowlist. Internal
 // tags are overwritten after credential verification, never trusted from HTTP.
 func decisionSessionRoute(method, path string) bool {
-	if method == http.MethodGet && path == "/api/hera/board/decision-navigation" {
+	if method == http.MethodGet && (path == "/api/hera/board/decision-navigation" || path == "/api/hera/board/decision-events") {
 		return true
 	}
 	parts := strings.Split(path, "/")
@@ -113,13 +132,17 @@ func decisionSessionRoute(method, path string) bool {
 }
 
 func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
+	includeFinished := r.URL.Query().Get("include_finished_tasks") == "true"
 	role, ok := s.decisionRole(w, r)
 	if !ok {
+		if includeFinished {
+			uxlog.Log("[board] Decide finished task read skipped: scope denied")
+		}
 		return
 	}
-	items, err := s.db.ListHeraBoardItems(role, false)
+	items, err := s.db.ListHeraBoardDecideItems(role, includeFinished)
 	if err != nil {
-		uxlog.Log("[decide] mixed read failed role=%d", role)
+		uxlog.Log("[board] Decide read failed role=%d include_finished=%t", role, includeFinished)
 		writeErr(w, 500, "board unavailable", nil)
 		return
 	}
@@ -133,11 +156,11 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "board unavailable", nil)
 		return
 	}
-	decisions, fyis, actions, todos := 0, 0, 0, 0
-	deferred := 0
+	decisions, fyis, actions, todos, tasks := 0, 0, 0, 0, 0
+	deferred, finished, stale, unavailable := 0, 0, 0, 0
 	visible := items[:0]
 	for _, item := range items {
-		if item.DeferredAt != nil {
+		if !item.Resolved && item.DeferredAt != nil {
 			deferred++
 			if r.URL.Query().Get("include_deferred") != "true" {
 				continue
@@ -147,6 +170,10 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 	}
 	items = visible
 	for _, item := range items {
+		if item.Resolved {
+			finished++
+			continue
+		}
 		switch item.Kind {
 		case "decision":
 			decisions++
@@ -156,9 +183,42 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 			actions++
 		case "todo":
 			todos++
+		case db.HeraBoardKindTask:
+			tasks++
+			evidence := item.Task.Evidence
+			if evidence.PRURL != "" {
+				if !evidence.PRAvailable {
+					unavailable++
+				} else if !evidence.Fresh && evidence.PRState != "merged" {
+					stale++
+				}
+			}
 		}
 	}
-	uxlog.Log("[decide] mixed read role=%d decisions=%d fyis=%d", role, decisions, fyis)
+	// Preserve the existing response item order and use the shared task order.
+	slices.SortStableFunc(items, func(a, b *db.HeraBoardItem) int {
+		switch {
+		case a.Kind == db.HeraBoardKindTask && b.Kind == db.HeraBoardKindTask:
+			return db.CompareHeraBoardTasks(a, b)
+		case a.Kind == db.HeraBoardKindTask:
+			return 1
+		case b.Kind == db.HeraBoardKindTask:
+			return -1
+		default:
+			return 0
+		}
+	})
+	uxlog.Log("[board] Decide read role=%d decisions=%d fyis=%d tasks=%d rows=%d include_finished=%t finished=%d stale_pr=%d unavailable_pr=%d", role, decisions, fyis, tasks, len(items), includeFinished, finished, stale, unavailable)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "deferred_count": deferred, "items": items})
+	out := map[string]any{"role_id": role, "orchestrator": orch.Name, "coordinator": coord.Name, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "deferred_count": deferred, "items": items}
+	if orch.SoloTaskID != "" {
+		task, err := s.db.Get(orch.SoloTaskID)
+		if err != nil || task.Archived {
+			writeCodedErr(w, 403, "board_not_visible", "Task board is unavailable")
+			return
+		}
+		out["owner_kind"], out["task_name"] = "task", task.Name
+		out["orchestrator"], out["coordinator"] = "", ""
+	}
+	writeJSON(w, 200, out)
 }

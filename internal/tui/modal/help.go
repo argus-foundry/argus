@@ -71,11 +71,14 @@ var helpLayout = []helpGroup{
 		{"ctrl+q (resident)", "return to previous screen"},
 	}},
 	{title: "Agent View", ctx: keymap.CtxAgent, extra: []HelpBinding{
+		{"Command palette", "toggle task board or open its board in Decide"},
+		{"Hera board Start it binding", "start the selected open todo on a focused task board"},
+		{"Enter (checklist)", "show or hide completed checklist steps"},
 		{"Cmd+→ (rightmost pane)", "hop to Projects rail; Cmd+← there returns (Appearance option)"},
-		{"ctrl+q / Esc", "back (diff → files → list)"},
+		{"ctrl+q / Esc", "back (diff → workspace → list)"},
 	}},
-	{title: "File Panel", ctx: keymap.CtxFilePnl, extra: []HelpBinding{
-		{"Enter", "open diff"},
+	{title: "Workspace", ctx: keymap.CtxFilePnl, extra: []HelpBinding{
+		{"Enter", "open diff, toggle folder, or open artifact"},
 	}},
 	{title: "Diff View", ctx: keymap.CtxDiff, extra: []HelpBinding{
 		{"q", "exit diff"},
@@ -85,10 +88,11 @@ var helpLayout = []helpGroup{
 	{title: "Settings", ctx: keymap.CtxSettings, extra: []HelpBinding{
 		{"h / l", "focus rail / pane"},
 		{"Enter / ◀ / ▶", "toggle / cycle settings"},
+		{"← / → (model edit)", "move model caret"},
 		{"Cmd+← / Cmd+→", "left ⇄ right pane; from left → Projects"},
 	}},
 	{title: "Coordinator board", ctx: keymap.CtxHeraBoard, extra: []HelpBinding{
-		{"Enter", "expand / collapse item (expanding marks read)"},
+		{"Enter", "expand / collapse (human-facing items marked read)"},
 		{"↑ / ↓", "previous / next board item"},
 		{"PgUp / PgDn", "scroll expanded board text"},
 	}},
