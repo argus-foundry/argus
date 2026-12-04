@@ -226,5 +226,11 @@ func TestUnattendedOutwardDeny_RealShellArgv(t *testing.T) {
 	second := slices.Index(argv[slices.Index(argv, "--disallowedTools")+1:], "--disallowedTools")
 	testutil.True(t, second >= 0)
 	got := argv[slices.Index(argv, "--disallowedTools")+1+second+1:]
+	for i, arg := range got {
+		if strings.HasPrefix(arg, "--") {
+			got = got[:i]
+			break
+		}
+	}
 	testutil.DeepEqual(t, got, ResidentWorkerDenyRules(cfg))
 }

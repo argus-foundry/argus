@@ -116,6 +116,9 @@ jobs:
       - name: Workspace Unit Tests
         run: npm test --prefix web-workspace
 
+      - name: Managed Browser Runtime Tests
+        run: make browser-runtime-test
+
       - name: Upload Coverage Artifact
         uses: actions/upload-artifact@v7
         with:

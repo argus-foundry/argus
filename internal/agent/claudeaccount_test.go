@@ -323,7 +323,7 @@ func TestBuildCmd_SandboxGrantsOnlyTaskAccount(t *testing.T) {
 	}
 
 	t.Run("claude task on work", func(t *testing.T) {
-		p := profileOf(t, &model.Task{Name: "t", Prompt: "go", Worktree: t.TempDir(), Account: "work"})
+		p := profileOf(t, &model.Task{ID: "grant-fixture", Name: "t", Prompt: "go", Worktree: t.TempDir(), Account: "work"})
 		testutil.Contains(t, p, evalSymlinksOrKeep(work))
 		testutil.False(t, strings.Contains(p, evalSymlinksOrKeep(other)))
 	})

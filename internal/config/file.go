@@ -141,6 +141,9 @@ func (l *FileLoader) Apply(base Config) Config {
 	if derr == nil {
 		derr = merged.Git.Validate()
 	}
+	if derr == nil && (meta.IsDefined("browser", "idle_timeout_seconds") || merged.Browser.IdleTimeoutSeconds != 0) {
+		derr = merged.Browser.Validate()
+	}
 	if derr != nil {
 		l.err = fmt.Errorf("parsing %s: %w", l.path, derr)
 		l.backendRoutingTierDefined = false

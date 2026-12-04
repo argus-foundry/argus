@@ -39,6 +39,9 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "browser":
+			runBrowserCommand(os.Args[2:])
+			return
 		case "daemon":
 			sub := "start"
 			if len(os.Args) > 2 {
