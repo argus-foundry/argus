@@ -55,11 +55,31 @@ async function main() {
     (closing ??= (async () => {
       abort.abort();
       clearInterval(stopWatcher);
-      await jobs.shutdown(reason);
-      await server?.close();
-      await backend?.close();
-      await innerServer?.close();
-      process.exitCode = 0;
+      let failed = false;
+      try {
+        await jobs.shutdown(reason);
+        // Cancellation releases callers promptly, but a launch already in
+        // progress still owns cleanup when it eventually returns. Allow the
+        // bounded launch/context/close sequence to settle before process exit.
+        await jobs.waitForOpening();
+      } catch {
+        failed = true;
+        event("close_failed", { reason, errorClass: "close" });
+      }
+      await Promise.allSettled([
+        server?.close(),
+        backend?.close(),
+        innerServer?.close(),
+      ]);
+      process.exitCode = failed || reason === "script_failed" ? 1 : 0;
+      // Imported scripts and upstream modules may retain timers after their
+      // owned browser closes. A terminal shutdown must not keep the adapter
+      // alive indefinitely. Unref permits ordinary clean exit without delay.
+      const deadline = setTimeout(
+        () => process.exit(process.exitCode ?? 0),
+        1000,
+      );
+      deadline.unref();
     })());
   const stopWatcher = setInterval(() => {
     closeRequested()
@@ -109,6 +129,8 @@ async function main() {
       innerServer = await createConnection(
         {
           browser: { isolated: false },
+          outputDir: path.join(path.dirname(policy.ownershipDir), "artifacts"),
+          saveSession: false,
           timeouts: { action: 30000, navigation: 60000 },
         },
         async () => {

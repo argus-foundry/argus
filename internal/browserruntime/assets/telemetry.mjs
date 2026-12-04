@@ -1,4 +1,6 @@
 import { PIN } from "./policy.mjs";
+import { launchOptions } from "./policy.mjs";
+import path from "node:path";
 const events = new Set([
   "launch",
   "launched",
@@ -21,6 +23,7 @@ const reasons = new Set([
   "script_complete",
   "script_failed",
   "launch_failed",
+  "deadline",
 ]);
 export function telemetry(
   policy,
@@ -48,11 +51,30 @@ export function telemetry(
     for (const key of ["browserPID", "durationMs", "inFlight", "exitCode"])
       if (Number.isSafeInteger(fields[key])) entry[key] = fields[key];
     if (["headless", "headed"].includes(fields.mode)) entry.mode = fields.mode;
+    if (
+      typeof fields.processStart === "string" &&
+      /^\d{1,20}$/.test(fields.processStart)
+    )
+      entry.processStart = fields.processStart;
+    if (fields.mode && policy.browsersPath) {
+      const options = launchOptions(policy, fields.mode === "headed");
+      entry.executable = path.relative(
+        policy.browsersPath,
+        options.executablePath,
+      );
+    }
     if (reasons.has(fields.reason)) entry.reason = fields.reason;
     if (
-      ["launch", "operation", "close", "identity", "bundle"].includes(
-        fields.errorClass,
-      )
+      [
+        "launch",
+        "operation",
+        "close",
+        "identity",
+        "identity_record",
+        "context",
+        "preflight",
+        "bundle",
+      ].includes(fields.errorClass)
     )
       entry.errorClass = fields.errorClass;
     if (["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"].includes(fields.signal))

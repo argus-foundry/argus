@@ -5,6 +5,7 @@ it.each(["success", "failure"])(
   "direct scripts close owned work on %s",
   async (outcome) => {
     const shutdown = vi.fn(async () => {});
+    const controller = new AbortController();
     const owner = { context: {}, browser: {} };
     const jobs = {
       start: vi.fn(async () => {}),
@@ -13,16 +14,20 @@ it.each(["success", "failure"])(
     };
     const operation = runScript(
       jobs,
-      async ({ context }) => {
+      async ({ context, signal }) => {
         expect(context).toBe(owner.context);
+        expect(signal).toBe(controller.signal);
         if (outcome === "failure") throw new Error("script failure");
       },
       true,
+      controller.signal,
     );
     if (outcome === "failure")
       await expect(operation).rejects.toThrow("script failure");
     else await operation;
-    expect(jobs.start).toHaveBeenCalledWith(true);
+    expect(jobs.start).toHaveBeenCalledWith(true, {
+      signal: controller.signal,
+    });
     expect(shutdown).toHaveBeenCalledTimes(1);
   },
 );

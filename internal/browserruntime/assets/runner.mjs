@@ -1,6 +1,6 @@
 export async function runScript(jobs, script, headed = false, signal) {
   try {
-    await jobs.start(headed);
+    await jobs.start(headed, { signal });
     return await jobs.run(
       (owner) =>
         script({ context: owner.context, browser: owner.browser, signal }),

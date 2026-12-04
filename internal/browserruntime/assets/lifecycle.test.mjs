@@ -28,6 +28,139 @@ function fixture(options = {}) {
 }
 afterEach(() => vi.useRealTimers());
 describe("browser job lifecycle", () => {
+  it("reports failed late-owner cleanup to terminal shutdown", async () => {
+    const opening = deferred();
+    const began = deferred();
+    const { jobs } = fixture({
+      open: () => {
+        began.resolve();
+        return opening.promise;
+      },
+    });
+    const start = jobs.start();
+    const rejected = expect(start).rejects.toThrow();
+    await began.promise;
+    await jobs.shutdown();
+    await rejected;
+    const cleanup = expect(jobs.waitForOpening()).rejects.toThrow(
+      "cleanup failed",
+    );
+    opening.resolve({
+      close: async () => {
+        throw new Error("fixture close failed");
+      },
+    });
+    await cleanup;
+    await expect(jobs.start()).rejects.toThrow();
+  });
+  it("bounds terminal cleanup waiting independently of caller cancellation", async () => {
+    vi.useFakeTimers();
+    const opening = deferred();
+    const closed = deferred();
+    const owner = { close: vi.fn(() => closed.promise) };
+    const { jobs } = fixture({ open: () => opening.promise });
+    const start = jobs.start();
+    const rejected = expect(start).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1);
+    await jobs.shutdown();
+    await rejected;
+    const deadline = expect(jobs.waitForOpening(50)).rejects.toThrow(
+      "cleanup deadline",
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    await deadline;
+    opening.resolve(owner);
+    let settled = false;
+    const pending = jobs.waitForOpening(50).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.close).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+    closed.resolve();
+    await pending;
+    expect(settled).toBe(true);
+  });
+  it.each([
+    "start cancellation",
+    "operation cancellation",
+    "shutdown",
+    "deadline",
+  ])(
+    "bounds an unresolved opening on %s and closes an owner that arrives late",
+    async (cause) => {
+      vi.useFakeTimers();
+      const opening = deferred();
+      const owner = { close: vi.fn(async () => {}) };
+      const { jobs } = fixture({
+        openTimeoutMs: 50,
+        open: () => opening.promise,
+      });
+      const controller = new AbortController();
+      const operation =
+        cause === "operation cancellation"
+          ? jobs.run(
+              () => {
+                throw new Error("Late owner must never be used");
+              },
+              { signal: controller.signal },
+            )
+          : jobs.start(false, { signal: controller.signal });
+      const rejected = expect(operation).rejects.toThrow(
+        /cancelled|shutting down|deadline/,
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      let shutdown;
+      if (cause === "shutdown") shutdown = jobs.shutdown();
+      else if (cause !== "deadline") controller.abort();
+      await vi.advanceTimersByTimeAsync(100);
+      await rejected;
+      if (shutdown) await shutdown;
+      expect(owner.close).not.toHaveBeenCalled();
+      expect(jobs.job).toBe(null);
+      await expect(jobs.start()).rejects.toThrow();
+      // Resolve only AFTER the caller and shutdown have completed. This
+      // catches abandoning the opening promise without retaining cleanup.
+      opening.resolve(owner);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(owner.close).toHaveBeenCalledTimes(1);
+      expect(jobs.job).toBe(null);
+      await jobs.shutdown();
+    },
+  );
+  it("closes a job cancelled while its explicit start is opening", async () => {
+    const opening = deferred();
+    const began = deferred();
+    const closed = deferred();
+    const owner = { close: vi.fn(async () => closed.resolve()) };
+    const { jobs } = fixture({
+      open: async () => {
+        began.resolve();
+        await opening.promise;
+        return owner;
+      },
+    });
+    const controller = new AbortController();
+    const start = jobs.start(true, { signal: controller.signal });
+    const rejected = expect(start).rejects.toThrow("cancelled");
+    await began.promise;
+    controller.abort();
+    opening.resolve();
+    await rejected;
+    await closed.promise;
+    expect(owner.close).toHaveBeenCalledWith("cancelled");
+    expect(jobs.job).toBe(null);
+    await jobs.shutdown();
+  });
+  it("does not claim successful closure or reopen after cleanup fails", async () => {
+    const events = [];
+    const { jobs, owners } = fixture({ event: (...args) => events.push(args) });
+    await jobs.run(async () => {});
+    owners[0].close.mockRejectedValue(new Error("cleanup unavailable"));
+    await expect(jobs.finish()).rejects.toThrow();
+    expect(events.some(([event]) => event === "closed")).toBe(false);
+    await expect(jobs.run(async () => {})).rejects.toThrow();
+  });
   it("closes sequential jobs and creates a distinct context", async () => {
     const { jobs, owners } = fixture();
     const first = await jobs.run(async (owner) => owner.context);

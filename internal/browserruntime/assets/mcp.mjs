@@ -68,7 +68,7 @@ export async function createManagedServer({ jobs, backend, event = () => {} }) {
             isError: true,
           };
         if (name === "browser_job_start") {
-          await jobs.start(args.headed ?? false);
+          await jobs.start(args.headed ?? false, { signal: extra.signal });
           return textResult("Browser job started");
         }
         if (name === "browser_job_renew") {
@@ -78,23 +78,24 @@ export async function createManagedServer({ jobs, backend, event = () => {} }) {
         await jobs.finish();
         return textResult("Owned browser job closed");
       }
-      const expired = jobs.consumeExpired();
       // Do not pass the cancellation signal into the inner SDK client: it
       // rejects immediately even while the server operation is still running.
       // Closing our owned context aborts that operation; run tracks its unwind.
-      const result = await jobs.run(
-        async () => backend.callTool(request.params),
+      return await jobs.run(
+        async (_owner, { expired }) => {
+          const result = await backend.callTool(request.params);
+          if (expired)
+            result.content = [
+              {
+                type: "text",
+                text: "The previous browser job expired after inactivity; this job has a fresh context.",
+              },
+              ...(result.content ?? []),
+            ];
+          return result;
+        },
         { signal: extra.signal },
       );
-      if (expired)
-        result.content = [
-          {
-            type: "text",
-            text: "The previous browser job expired after inactivity; this job has a fresh context.",
-          },
-          ...(result.content ?? []),
-        ];
-      return result;
     } catch {
       event("skip", { errorClass: "operation" });
       return {

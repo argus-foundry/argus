@@ -1,5 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { parsePolicy, launchOptions, PIN } from "./policy.mjs";
+import { parsePolicy, launchOptions, verifyPackages, PIN } from "./policy.mjs";
+import { verifyBundle } from "./policy.mjs";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  chmod,
+  symlink,
+  rm,
+  realpath,
+} from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
 
 const policy = {
   version: 1,
@@ -61,4 +73,82 @@ describe("managed launch policy", () => {
     ])
       expect(() => parsePolicy({ ...policy, ...extra })).toThrow();
   });
+});
+
+it("rejects a missing bundle and an executable symlink outside the pinned bundle", async () => {
+  const temporary = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "argus-bundle-test-")),
+  );
+  try {
+    const resolved = parsePolicy({
+      ...policy,
+      browsersPath: path.join(temporary, "browsers"),
+    });
+    const options = launchOptions(resolved);
+    await expect(verifyBundle(resolved, options)).rejects.toThrow(
+      "revision 1255",
+    );
+    await mkdir(path.dirname(options.executablePath), { recursive: true });
+    const other = path.join(temporary, "personal-browser");
+    await writeFile(other, "fixture");
+    await chmod(other, 0o700);
+    await symlink(other, options.executablePath);
+    await expect(verifyBundle(resolved, options)).rejects.toThrow(
+      "revision 1255",
+    );
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
+it("rejects any package or browser manifest mismatch before loading upstream code", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "argus-package-test-"),
+  );
+  const packages = [
+    ["@playwright/mcp", "0.0.86"],
+    ["playwright", "1.66.0-alpha-2026-11-18"],
+    ["playwright-core", "1.66.0-alpha-2026-11-18"],
+    ["@modelcontextprotocol/sdk", "1.25.2"],
+  ];
+  const manifest = {
+    browsers: [
+      { name: "chromium", revision: "1255" },
+      { name: "chromium-headless-shell", revision: "1255" },
+    ],
+  };
+  const manifestPath = path.join(
+    directory,
+    "node_modules/playwright-core/browsers.json",
+  );
+  try {
+    for (const [name, version] of packages) {
+      const target = path.join(directory, "node_modules", name);
+      await mkdir(target, { recursive: true });
+      await writeFile(
+        path.join(target, "package.json"),
+        JSON.stringify({ version }),
+      );
+    }
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await expect(verifyPackages(directory)).resolves.toBeUndefined();
+    for (const [name, version] of packages) {
+      const target = path.join(directory, "node_modules", name, "package.json");
+      await writeFile(target, JSON.stringify({ version: "0.0.0" }));
+      await expect(verifyPackages(directory), name).rejects.toThrow(
+        "package mismatch",
+      );
+      await writeFile(target, JSON.stringify({ version }));
+    }
+    for (const browser of manifest.browsers) {
+      browser.revision = "1217";
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      await expect(verifyPackages(directory), browser.name).rejects.toThrow(
+        "revision mismatch",
+      );
+      browser.revision = "1255";
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

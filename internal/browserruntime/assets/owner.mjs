@@ -9,6 +9,7 @@ export async function identifyOwnedProcess({
   jobId,
   headed,
   checkEmpty = false,
+  close = false,
 }) {
   const helper = process.env.ARGUS_BROWSER_HELPER;
   if (!helper || !path.isAbsolute(helper))
@@ -16,9 +17,15 @@ export async function identifyOwnedProcess({
   const args = ["browser", "inspect-owned", "--job-id", jobId];
   if (headed) args.push("--headed");
   if (checkEmpty) args.push("--check-empty");
-  const result = await exec(helper, args, { maxBuffer: 65536, timeout: 5000 });
-  return checkEmpty ? undefined : JSON.parse(result.stdout);
+  if (close) args.push("--close");
+  const result = await exec(helper, args, {
+    maxBuffer: 65536,
+    timeout: close ? 10000 : 5000,
+  });
+  return checkEmpty || close ? undefined : JSON.parse(result.stdout);
 }
+export const closeOwnedProcess = (options) =>
+  identifyOwnedProcess({ ...options, close: true });
 export function validateIdentity(record, policy, jobId, headed, executable) {
   if (
     !record ||
@@ -42,17 +49,35 @@ export function validateIdentity(record, policy, jobId, headed, executable) {
   return record;
 }
 
-function bounded(promise, ms) {
-  let timer;
+function bounded(promise, ms, { signal, late } = {}) {
+  let timer,
+    abort,
+    abandoned = false;
+  const pending = Promise.resolve(promise).then((value) => {
+    if (abandoned && late)
+      Promise.resolve()
+        .then(() => late(value))
+        .catch(() => {});
+    return value;
+  });
   return Promise.race([
-    promise,
+    pending,
     new Promise((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("Browser close deadline exceeded")),
-        ms,
-      );
+      abort = () => {
+        abandoned = true;
+        reject(new Error("Browser operation cancelled"));
+      };
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+      timer = setTimeout(() => {
+        abandoned = true;
+        reject(new Error("Browser operation deadline exceeded"));
+      }, ms);
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  });
 }
 
 export async function openOwnedBrowser({
@@ -62,6 +87,9 @@ export async function openOwnedBrowser({
   chromium,
   event = () => {},
   identify = identifyOwnedProcess,
+  closeOwned = closeOwnedProcess,
+  signal,
+  contextTimeoutMs = 10000,
 }) {
   const mode = headed ? "headed" : "headless";
   const started = Date.now();
@@ -70,8 +98,35 @@ export async function openOwnedBrowser({
   let browser;
   let recordPath;
   let record;
+  let context;
+  let recorded = false;
+  let closing;
+  const closeResources = (reason) =>
+    (closing ??= (async () => {
+      if (context) {
+        try {
+          await bounded(context.close(), 2000);
+        } catch {
+          /* Close the browser next. */
+        }
+      }
+      if (browser) {
+        try {
+          await bounded(browser.close(), 5000);
+        } catch {
+          event("close_failed", { jobId, reason, errorClass: "close" });
+          // Only the helper's verified persisted identity may authorize signals.
+          if (!recorded)
+            throw new Error("Owned browser identity unavailable for cleanup");
+          await bounded(closeOwned({ jobId, headed }), 10000);
+        }
+      }
+      if (recorded) await rm(recordPath, { force: true });
+    })());
+  let errorClass = "bundle";
   try {
     options.executablePath = await verifyBundle(policy, options);
+    errorClass = "preflight";
     await identify({ policy, jobId, headed, checkEmpty: true });
     // Browser launch must not inherit upstream launcher/debug overrides.
     options.env = Object.fromEntries(
@@ -81,9 +136,14 @@ export async function openOwnedBrowser({
           !["DEBUG", "PWDEBUG", "NODE_OPTIONS"].includes(name),
       ),
     );
+    if (signal?.aborted) throw new Error("Browser operation cancelled");
+    errorClass = "launch";
     browser = await chromium.launch(options);
+    errorClass = "identity";
+    const identified = await identify({ policy, jobId, headed });
+    errorClass = "identity_record";
     record = validateIdentity(
-      await identify({ policy, jobId, headed }),
+      identified,
       policy,
       jobId,
       headed,
@@ -95,53 +155,43 @@ export async function openOwnedBrowser({
       mode: 0o600,
     });
     await rename(`${recordPath}.tmp`, recordPath);
-    const context = await browser.newContext();
+    recorded = true;
+    errorClass = "context";
+    context = await bounded(browser.newContext(), contextTimeoutMs, {
+      signal,
+      late: (lateContext) => bounded(lateContext.close(), 2000),
+    });
+    if (signal?.aborted) throw new Error("Browser operation cancelled");
     event("launched", {
       jobId,
       mode,
       browserPID: record.browserPID,
+      processStart: record.processStart,
       durationMs: Date.now() - started,
     });
     browser.on("disconnected", () =>
-      event("exit", { jobId, mode, browserPID: record.browserPID }),
+      event("exit", {
+        jobId,
+        mode,
+        browserPID: record.browserPID,
+        processStart: record.processStart,
+      }),
     );
-    let closing;
     return {
       context,
       browser,
       record,
       close(reason = "finished") {
-        if (closing) return closing;
-        closing = (async () => {
-          try {
-            await bounded(context.close(), 2000);
-          } catch {
-            /* Browser closure owns the fallback. */
-          }
-          let closed = false;
-          try {
-            await bounded(browser.close(), 5000);
-            closed = true;
-          } catch {
-            event("close_failed", { jobId, reason, errorClass: "close" });
-          }
-          // A failed graceful close leaves its record for supervisor identity-
-          // checked escalation. Never remove ownership evidence on failure.
-          if (closed) await rm(recordPath, { force: true });
-          else throw new Error("Owned browser closure failed");
-        })();
-        return closing;
+        return closeResources(reason);
       },
     };
   } catch (error) {
-    event("launch_failed", { jobId, mode, errorClass: "launch" });
-    let closed = !browser;
-    if (browser)
-      try {
-        await bounded(browser.close(), 5000);
-        closed = true;
-      } catch {}
-    if (closed && recordPath) await rm(recordPath, { force: true });
+    event("launch_failed", { jobId, mode, errorClass });
+    // Initialization owns resources too. Preserve evidence if both graceful
+    // closure and identity-checked fallback fail, for supervisor escalation.
+    try {
+      await closeResources("launch_failed");
+    } catch {}
     throw new Error(
       "Managed browser launch failed; verify the pinned runtime with argus browser install",
       { cause: error },

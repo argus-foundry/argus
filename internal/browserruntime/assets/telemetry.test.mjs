@@ -14,6 +14,7 @@ it("emits attributable events without raw upstream fields or arbitrary reasons",
     reason: "private browser data",
     argv: ["private browser data"],
     browserPID: 123,
+    errorClass: "context",
   });
   const event = JSON.parse(lines[0]);
   expect(event.taskId).toBe("123");
@@ -21,4 +22,7 @@ it("emits attributable events without raw upstream fields or arbitrary reasons",
   expect(lines[0]).not.toContain("private");
   expect(event.reason).toBeUndefined();
   expect(event.event).toBe("launch_failed");
+  expect(event.errorClass).toBe("context");
+  emit("launch_failed", { errorClass: "private browser data" });
+  expect(JSON.parse(lines[1]).errorClass).toBeUndefined();
 });
