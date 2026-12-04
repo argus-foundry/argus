@@ -1141,6 +1141,49 @@ test.describe('compose bar', () => {
     expect(sendPosts).toEqual([paste('hello'), '\r']);
   });
 
+  test('Pi skill autocomplete inserts the command and waits for a second Enter to send', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'iphone', 'compose bar is touch-gated');
+
+    // Keep the fake task's live Bash PTY, but advertise a custom Pi backend
+    // to the browser. No Pi login or model call is needed to check the wire.
+    await page.route('**/api/tasks', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const task of data.tasks) task.backend = 'my-pi';
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/api/backends', route => route.fulfill({ json: {
+      backends: [{ name: 'my-pi', kind: 'pi', command: 'pi', skill_prefix: '/skill:' }],
+    }}));
+    await page.route('**/api/skills**', route => route.fulfill({ json: {
+      skills: [{ name: 'review' }, { name: 'commit' }],
+    }}));
+    await login(page);
+
+    const ci = page.locator('#compose-input');
+    const dd = page.locator('#compose-ac-dropdown');
+    await ci.fill('/');
+    // The catalog is pre-fetched asynchronously when the compose bar mounts.
+    await expect(async () => {
+      await ci.dispatchEvent('input');
+      await expect(dd).toHaveClass(/open/, { timeout: 250 });
+    }).toPass({ timeout: 5000 });
+    await expect(dd.locator('.ac-item')).toHaveCount(2);
+    await ci.fill('/skill:rev');
+    await expect(dd.locator('.ac-item')).toHaveText(['review']);
+
+    const posts = collectInputPosts(page);
+    await ci.press('Enter');
+    await expect(ci).toHaveValue('/skill:review ');
+    await expect(dd).not.toHaveClass(/open/);
+    expect(posts).toEqual([]);
+
+    const cr = waitForCR(page);
+    await ci.press('Enter');
+    await cr;
+    expect(posts).toEqual([paste('/skill:review '), '\r']);
+  });
+
   test('skill autocomplete: tapping a dropdown item inserts and closes', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'iphone', 'compose bar is touch-gated');
 

@@ -756,9 +756,7 @@ func (f *NewTaskForm) selectedProjectPath() string {
 	return ""
 }
 
-// acTrigger returns the autocomplete trigger character for the selected
-// backend: its family's SkillPrefix ("$" for codex, "/" for everything else,
-// including Pi's slash-prefixed prompt templates).
+// acTrigger returns the selected backend family's skill invocation prefix.
 func (f *NewTaskForm) acTrigger() string {
 	if len(f.backendNames) > 0 && f.backendIdx < len(f.backendNames) {
 		if b, ok := f.backends[f.backendNames[f.backendIdx]]; ok {
@@ -976,9 +974,8 @@ func (f *NewTaskForm) promptTokenBounds() (int, int) {
 
 // updateAutocomplete recomputes the autocomplete matches based on the token
 // at the cursor position. Autocomplete is active when the current
-// space-delimited token starts with the trigger character ("/" for claude,
-// "$" for codex). Triggering works anywhere in the prompt, not just at the
-// start.
+// space-delimited token starts with the backend's skill prefix. Triggering
+// works anywhere in the prompt, not just at the start.
 func (f *NewTaskForm) updateAutocomplete() {
 	trigger := f.acTrigger()
 	start, end := f.promptTokenBounds()

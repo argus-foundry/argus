@@ -7660,15 +7660,15 @@ function loadSkillsForProject(project) {
   loadSkills({ project, account: createAccountValue() });
 }
 
-// Each backend's skill prefix comes from /api/backends ("$" for codex, "/"
-// otherwise). An empty backend name means the server resolves the default.
+// Each backend's skill invocation prefix comes from /api/backends. An empty
+// backend name means the server resolves the default.
 function skillTriggerFor(backendName, backends) {
   const b = (backends || []).find(x => x.name === (backendName || createDefaultBackend));
   return (b && b.skill_prefix) || '/';
 }
 
 // Factory: wires skill autocomplete to an input + dropdown pair. `getContext`
-// ({project, account?, task?}) and `getTrigger` ("/" or "$") are thunks so context can be dynamic — the
+// ({project, account?, task?}) and `getTrigger` are thunks so context can be dynamic — the
 // compose bar follows whichever task is currently open. Returns a small handle so callers can
 // imperatively close the dropdown (e.g. on detail-view teardown).
 function createSkillAutocomplete({ input, dropdown, getContext, getTrigger = () => '/' }) {
@@ -7697,8 +7697,13 @@ function createSkillAutocomplete({ input, dropdown, getContext, getTrigger = () 
   function update() {
     const { start, end, token } = tokenAtCursor();
     const trigger = getTrigger();
-    if (!token.startsWith(trigger)) { close(); return; }
-    const filter = token.slice(trigger.length).toLowerCase();
+    // Pi expands /skill: commands only at the start of its trimmed input.
+    // A bare slash still opens the list, but never becomes the insertion prefix.
+    const namespaced = trigger === '/skill:';
+    const bareSlash = namespaced && token === '/';
+    if ((namespaced && input.value.slice(0, start).trim()) ||
+        (!bareSlash && !token.startsWith(trigger))) { close(); return; }
+    const filter = bareSlash ? '' : token.slice(trigger.length).toLowerCase();
     const allSkills = cachedSkills[skillsKey(getContext() || {})] || [];
     // Case-insensitive substring match — mirrors Claude Code's slash-command
     // filter so "/rev" matches "cortex:review" not just names starting with "rev".
