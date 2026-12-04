@@ -24,8 +24,9 @@ Argus's coordinator board (decisions, FYIs, actions, todos, Tasks, the Decide pa
 
 - `board-decision-page` uses the proxied Takk shell and Takk's browser session.
 - `rest-api` retires Argus's browser session exchange and Decide event stream. It retains master/device board endpoints and returns the proxied Takk launch URL.
+- `coordinator-board` keeps privileged receipt recovery behind Argus master/device authentication.
 
-The board behavior in `coordinator-board`, `resident-approvals`, `hera-auto-archive`, `mcp-server`, `hera-view` and `macos-app` keeps its existing requirements with storage specified by `board-service`.
+The board behavior in `resident-approvals`, `hera-auto-archive`, `mcp-server`, `hera-view` and `macos-app` keeps its existing requirements with storage specified by `board-service`.
 
 ## Non-goals
 

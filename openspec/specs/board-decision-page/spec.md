@@ -236,8 +236,8 @@ Server-side visibility restrictions SHALL apply on every board read and write. D
 
 #### Scenario: Native relaunch renews live updates
 
-- **WHEN** a native relaunch reuses the current tab with a fresh decision session
-- **THEN** the page renews the stream using the fresh session and keeps the existing editor and drafts for work that remains in view
+- **WHEN** a native relaunch opens a fresh Takk launch ticket in the current tab
+- **THEN** the page exchanges the ticket for a new scoped Takk session, reconnects to the proxied Takk event stream and keeps the existing editor and drafts for work that remains in view
 
 #### Scenario: Connection interruption
 

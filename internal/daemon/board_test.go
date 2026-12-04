@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -249,6 +250,17 @@ func TestServeWithBoard(t *testing.T) {
 				host.stop()
 			}
 			testutil.NoError(t, os.WriteFile(filepath.Join(db.DataDir(), config.FileName), []byte("[board]\n"+tc.settings+"\n"), 0o600))
+			var daemonLog *os.File
+			if tc.name == "occupied" {
+				daemonLog, err = os.CreateTemp(t.TempDir(), "daemon.log")
+				testutil.NoError(t, err)
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(daemonLog, nil)))
+				t.Cleanup(func() {
+					slog.SetDefault(previous)
+					testutil.NoError(t, daemonLog.Close())
+				})
+			}
 			d := New(database)
 			d.usageBudgetProbe = nil
 			d.codexProbe = nil
@@ -313,6 +325,9 @@ func TestServeWithBoard(t *testing.T) {
 				testutil.ErrorIs(t, err, board.ErrBoardUnavailable)
 				if tc.name == "occupied" {
 					testutil.Contains(t, err.Error(), "already contains item")
+					logs, err := os.ReadFile(daemonLog.Name())
+					testutil.NoError(t, err)
+					testutil.Contains(t, string(logs), `level=ERROR msg="[board] board unavailable after migration failure"`)
 				} else {
 					testutil.Contains(t, err.Error(), fmt.Sprintf("import item %d:", item.ID))
 				}

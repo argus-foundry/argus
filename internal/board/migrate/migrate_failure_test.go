@@ -1,10 +1,12 @@
 package migrate
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -46,8 +48,13 @@ func TestMigrationRecordsUnavailableTakkStages(t *testing.T) {
 					next.ServeHTTP(w, r)
 				})
 			})
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
 			_, err = Run(ctx, database, conn, testTarget, "")
 			testutil.Contains(t, err.Error(), tc.want)
+			testutil.Contains(t, logs.String(), `level=ERROR msg="[board] migration failed"`)
 			marker, err := database.BoardMigrationStatus(ctx, testTarget)
 			testutil.NoError(t, err)
 			testutil.Equal(t, marker.Done, false)
