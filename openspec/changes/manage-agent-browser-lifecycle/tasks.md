@@ -10,6 +10,8 @@
 
   Execution note (2026-11-21): installed CLI source/help confirms selective suppression in Claude 2.1.330 and Codex 0.169.0; fixture verification remains pending. Playwright MCP is absent from the approved-server registry, so installing/materializing the managed runtime is blocked pending verifiable approval through #ai-help-desk. Aaron was asked for existing approval evidence. No runtime was installed and no browser experiments were run.
 
+  Source approval (2026-12-03): Aaron explicitly approved Microsoft's Playwright distribution for this task, including obtaining the matching bundle. This supersedes the source-approval blocker above. Installation and smoke tests use isolated task-owned paths; sandbox write failures require an Argus path-grant request, and production deployment still requires separate confirmation. Implementation resumes with runtime and backend-delivery slices in parallel, followed by generation-scoped process integration, reviews, full validation and archival.
+
 - [ ] 2.2 Write failing policy tests for headless shell selection, explicit headed bundle, missing/mismatched revision, hostile inherited options, and nested sandbox preservation; assert default execution never targets installed Google Chrome.
 - [ ] 2.3 Write failing Claude/Codex launch matrix tests for account/user/project/plugin precedence, duplicates, unrelated tools, attachment exceptions, disabled/malformed sources, fresh/resume/recycle, and supervisor/in-process paths.
 - [ ] 2.4 Implement shared policy/config validation and task-scoped Family delivery; add pinned adapter installation/materialization and actionable conflict/missing-runtime errors.
