@@ -1,6 +1,6 @@
 ## 0. Takk release (separate project)
 
-- [ ] 0.1 Takk worker implements `takk-embed-settings.md` and cuts the release (v0.8.0 or whatever its RELEASE.md says). **Argus tasks below start only after it is out.**
+- [ ] 0.1 Takk worker 10c ships the embed Settings option and host fields and cuts the release. **Argus tasks below start only after it is out.**
 
 ## 1. Pin
 
