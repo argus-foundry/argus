@@ -42,20 +42,25 @@ func (v *TailView) SignInNotice() bool {
 	return false
 }
 
-// signInNoticeLine matches the notice by its shape, not its wording: a short
-// status line in which a "·" separator is followed by "run /login". Claude
-// Code paints it with cursor moves instead of spaces, so whitespace is
-// ignored. Prose ("run /login in that config dir") and paths ("/run/login")
-// have no separator before it and do not match.
+// signInNoticeLine matches the notice by its shape, not its full wording: a
+// short status row in which a "·" separator is followed directly by
+// "run /login" or "Please run /login". Claude Code paints it with cursor moves
+// instead of spaces, so whitespace is ignored. Prose that mentions /login, or
+// describes the separator and the command with other words between them, does
+// not match.
 func signInNoticeLine(line string) bool {
 	s := strings.Join(strings.Fields(strings.ToLower(line)), "")
 	if len(s) > signInNoticeMaxLen {
 		return false
 	}
-	at := strings.Index(s, "run/login")
-	if at < 0 {
-		return false
+	for rest := s; ; {
+		dot := strings.Index(rest, "·")
+		if dot < 0 {
+			return false
+		}
+		rest = rest[dot+len("·"):]
+		if strings.HasPrefix(rest, "run/login") || strings.HasPrefix(rest, "pleaserun/login") {
+			return true
+		}
 	}
-	dot := strings.Index(s, "·")
-	return dot >= 0 && dot < at
 }

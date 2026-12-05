@@ -319,12 +319,7 @@ func (m *residentManager) holdForRecheck(taskID, cur string, cfg config.Config) 
 	// with the daemon (bgCtx).
 	go func() {
 		recheck(ctx, cfg, cur)
-		m.mu.Lock()
-		if m.recheckRunning == key {
-			m.recheckRunning = ""
-		}
-		m.recheckDone = key
-		m.mu.Unlock()
+		m.finishRecheck(key)
 		state := string(usagebudget.AccountHealth(storedResidentAccount(cur)).State)
 		if state == "" {
 			state = "ok"
@@ -332,6 +327,17 @@ func (m *residentManager) holdForRecheck(taskID, cur string, cfg config.Config) 
 		residentLog("[resident] re-check of %s finished: health %s", cur, state)
 	}()
 	return true
+}
+
+// finishRecheck records that the re-check for key finished. Only the current
+// move's re-check records its result: a stale one finishing late must not
+// clobber a newer move's state.
+func (m *residentManager) finishRecheck(key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.recheckRunning == key {
+		m.recheckRunning, m.recheckDone = "", key
+	}
 }
 
 // clearManualPending drops the persisted own-restart flag.

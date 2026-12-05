@@ -84,7 +84,7 @@ A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. A
 
 ### Requirement: A live session's sign-in notice marks its account signed out
 
-For each running Claude-family session, the daemon's REST idle watcher SHALL check the session tail it already read that tick for Claude Code's sign-in notice, matched by its shape rather than exact wording: a short status line (at most 120 characters, whitespace ignored) in which a `·` separator is followed by `run /login`, as in "Not logged in · run /login", "Login expired · Please run /login" or "Invalid API key · Please run /login". Prose that merely mentions `run /login` SHALL NOT match. A tail mentioning `run /login` SHALL be confirmed on the rendered screen: a notice-shaped row must be among its last 8 non-blank rows (the footer, the composer and the last assistant line), so conversation history that quotes it does not count. When the notice is confirmed on 2 consecutive ticks, the daemon SHALL mark the session's account (the task's account, normalized) `signed_out`. The check SHALL NOT add any extra session-log reads.
+For each running Claude-family session, the daemon's REST idle watcher SHALL check the session tail it already read that tick for Claude Code's sign-in notice, matched by its shape rather than exact wording: a short status line (at most 120 characters, whitespace ignored) in which a `·` separator is followed directly by `run /login` or `Please run /login`, with only whitespace between, as in "Not logged in · run /login", "Login expired · Please run /login" or "Invalid API key · Please run /login". Prose that merely mentions `run /login` SHALL NOT match. A tail mentioning `run /login` SHALL be confirmed on the rendered screen: a notice-shaped row must be among its last 8 non-blank rows (the footer, the composer and the last assistant line), so conversation history that quotes it does not count. When the notice is confirmed on 2 consecutive ticks, the daemon SHALL mark the session's account (the task's account, normalized) `signed_out`. The check SHALL NOT add any extra session-log reads.
 
 The check runs only when the REST API is enabled (`api.enabled`); without it, sign-out is learned from the probe alone.
 
@@ -99,6 +99,11 @@ A live session that hits a usage limit SHALL continue to be learned through its 
 
 - **WHEN** a session's earlier output quotes "Not logged in · run /login" and more than 8 non-blank rows of later output follow it
 - **THEN** the account's health is unchanged
+
+#### Scenario: Prose describing the notice's shape does not match
+
+- **WHEN** a session's last row is prose naming the separator and the login command with other words between them
+- **THEN** the account is not marked signed out
 
 #### Scenario: One-tick match is ignored
 

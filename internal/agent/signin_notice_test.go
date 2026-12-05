@@ -18,6 +18,9 @@ func TestSignInNoticeLine(t *testing.T) {
 		{"If it says signed out, run /login in that config dir.", false},
 		{"ls /run/login", false},
 		{"run /login · then come back", false},
+		{"row with a `·` before `run /login` among the last 8 rows", false},
+		{"`·` then `run /login`", false},
+		{"Not logged in · run /login · esc to cancel", true},
 		{"· " + strings.Repeat("prose that keeps going well past any status line ", 4) + "run /login", false},
 	} {
 		t.Run(tc.line, func(t *testing.T) { testutil.Equal(t, signInNoticeLine(tc.line), tc.want) })

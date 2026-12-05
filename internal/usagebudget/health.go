@@ -87,21 +87,17 @@ func AccountHealth(account string) Health {
 	}
 	key := healthKey(account)
 	healthStore.mu.Lock()
-	h, had := healthStore.m[key]
+	_, had := healthStore.m[key]
 	healthStore.mu.Unlock()
 	if !had {
 		return Health{}
 	}
-	if r, ok := bridgeReading(account); ok && bridgeProvesHealthy(account, r) {
-		if recordHealthyReadingIf(account, h) {
-			return Health{}
-		}
-		// The state changed under us (a fresh sign-out landed): report it.
-		healthStore.mu.Lock()
-		defer healthStore.mu.Unlock()
-		return healthStore.m[key]
+	if r, ok := bridgeReading(account); ok && clearIfMeasuredAfter(account, r.LastProbedAt) {
+		return Health{}
 	}
-	return h
+	healthStore.mu.Lock()
+	defer healthStore.mu.Unlock()
+	return healthStore.m[key]
 }
 
 // bridgeProvesHealthy reports whether bridge reading r was measured after
@@ -111,14 +107,16 @@ func bridgeProvesHealthy(account string, r Reading) bool {
 	healthStore.mu.Lock()
 	defer healthStore.mu.Unlock()
 	h, had := healthStore.m[key]
-	if !had {
-		return true
-	}
-	since := h.Since
+	return !had || r.LastProbedAt.After(sinceLocked(key, h))
+}
+
+// sinceLocked is when h's current non-ok state, or for an ok account its
+// failure streak, began. Caller holds healthStore.mu.
+func sinceLocked(key string, h Health) time.Time {
 	if h.State == HealthOK {
-		since = healthStore.firstFail[key]
+		return healthStore.firstFail[key]
 	}
-	return r.LastProbedAt.After(since)
+	return h.Since
 }
 
 // MarkSignedOut records that account is signed out. source names what saw it
@@ -171,17 +169,19 @@ func recordHealthyReading(account string) {
 	clearHealth(account, nil)
 }
 
-// recordHealthyReadingIf clears account's health only if it is still exactly
-// expect, so a sign-out recorded after expect was read is never wiped.
-func recordHealthyReadingIf(account string, expect Health) bool {
-	return clearHealth(account, &expect)
+// clearIfMeasuredAfter restores account to ok when a reading measured at
+// at is newer than its current non-ok state or failure streak. The check and
+// the clear share one critical section, so a state recorded in between is
+// never wiped.
+func clearIfMeasuredAfter(account string, at time.Time) bool {
+	return clearHealth(account, &at)
 }
 
-func clearHealth(account string, expect *Health) bool {
+func clearHealth(account string, measuredAt *time.Time) bool {
 	key := healthKey(account)
 	healthStore.mu.Lock()
 	prev, had := healthStore.m[key]
-	if expect != nil && (!had || prev.State != expect.State || !prev.Since.Equal(expect.Since) || prev.Failures != expect.Failures) {
+	if measuredAt != nil && had && !measuredAt.After(sinceLocked(key, prev)) {
 		healthStore.mu.Unlock()
 		return false
 	}

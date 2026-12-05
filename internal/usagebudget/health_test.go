@@ -319,15 +319,16 @@ func TestAccountHealth_BridgeResetsFailureStreak(t *testing.T) {
 	testutil.Equal(t, AccountHealth("personal").Failures, 1)
 }
 
-// A health snapshot that no longer matches the store is not cleared.
-func TestRecordHealthyReadingIfRespectsNewerState(t *testing.T) {
+// A streak that began after the bridge measurement is not wiped by it.
+func TestClearIfMeasuredAfterKeepsNewerStreak(t *testing.T) {
 	resetState(t)
 	t0 := time.Date(2026, 12, 4, 7, 0, 0, 0, time.UTC)
-	nowFunc = func() time.Time { return t0 }
+	nowFunc = func() time.Time { return t0.Add(time.Minute) }
 	recordProbeFailure("personal")
-	stale := Health{Failures: 1}
-	nowFunc = func() time.Time { return t0.Add(time.Second) }
+	testutil.False(t, clearIfMeasuredAfter("personal", t0))
+	testutil.Equal(t, AccountHealth("personal").Failures, 1)
 	MarkSignedOut("personal", "session t1")
-	testutil.False(t, recordHealthyReadingIf("personal", stale))
-	testutil.Equal(t, AccountHealth("personal").State, HealthSignedOut)
+	testutil.False(t, clearIfMeasuredAfter("personal", t0.Add(30*time.Second)))
+	testutil.True(t, clearIfMeasuredAfter("personal", t0.Add(2*time.Minute)))
+	testutil.Equal(t, AccountHealth("personal"), Health{})
 }

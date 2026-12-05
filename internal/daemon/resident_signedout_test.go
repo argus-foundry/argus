@@ -92,3 +92,17 @@ func TestAutoSwitch_ManualMoveStillSignedOutMoves(t *testing.T) {
 	row, _ := se.db.Get(se.task.ID)
 	testutil.Equal(t, row.Account, "")
 }
+
+// A stale re-check finishing after a newer move's one never overwrites it.
+func TestFinishRecheckIgnoresStaleKey(t *testing.T) {
+	m := &residentManager{}
+	m.recheckRunning = "move2|work"
+	m.finishRecheck("move1|work")
+	testutil.Equal(t, m.recheckRunning, "move2|work")
+	testutil.Equal(t, m.recheckDone, "")
+	m.finishRecheck("move2|work")
+	testutil.Equal(t, m.recheckRunning, "")
+	testutil.Equal(t, m.recheckDone, "move2|work")
+	m.finishRecheck("move1|work")
+	testutil.Equal(t, m.recheckDone, "move2|work")
+}
