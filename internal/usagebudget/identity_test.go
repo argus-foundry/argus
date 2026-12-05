@@ -130,8 +130,39 @@ func TestIdentity_OrderAndStableSince(t *testing.T) {
 }
 
 func TestOrderAccounts(t *testing.T) {
-	testutil.DeepEqual(t, orderAccounts([]string{"z", "", "a", "default", "a"}), []string{"default", "a", "z"})
-	testutil.DeepEqual(t, orderAccounts([]string{"b", "a"}), []string{"a", "b"})
+	testutil.DeepEqual(t, orderAccounts([]string{"z", "", "a", "default", "a"}, "default"), []string{"default", "a", "z"})
+	testutil.DeepEqual(t, orderAccounts([]string{"b", "a"}, "default"), []string{"a", "b"})
+	testutil.DeepEqual(t, orderAccounts([]string{"default", "a", "work"}, "work"), []string{"work", "default", "a"})
 	testutil.Equal(t, short("1234567890"), "12345678")
 	testutil.Equal(t, short("12"), "12")
+}
+
+// When the owner's .claude.json is unreadable for one round, its last known
+// login still owns the identity: the duplicate stays flagged.
+func TestIdentity_UnreadableOwnerKeepsDuplicate(t *testing.T) {
+	cfg, home, personalDir := identityFixture(t)
+	writeLogin(t, home, "w", "o")
+	writeLogin(t, personalDir, "w", "o")
+	checkIdentities(cfg, []string{"default", "personal"})
+	testutil.Equal(t, AccountHealth("personal").State, HealthDuplicate)
+
+	testutil.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAc`), 0o600))
+	checkIdentities(cfg, []string{"default", "personal"})
+
+	testutil.Equal(t, AccountHealth("personal").State, HealthDuplicate)
+	testutil.Equal(t, AccountHealth("personal").DuplicateOf, "default")
+}
+
+// The configured default account keeps a shared login, so the account spawns
+// actually use is never the one flagged duplicate.
+func TestIdentity_ConfiguredDefaultOwnsSharedLogin(t *testing.T) {
+	cfg, home, personalDir := identityFixture(t)
+	cfg.DefaultAccount = "personal"
+	writeLogin(t, home, "w", "o")
+	writeLogin(t, personalDir, "w", "o")
+
+	checkIdentities(cfg, []string{"default", "personal"})
+
+	testutil.Equal(t, AccountHealth("personal").State, HealthOK)
+	testutil.Equal(t, AccountHealth("").DuplicateOf, "personal")
 }

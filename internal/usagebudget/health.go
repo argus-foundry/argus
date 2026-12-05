@@ -48,6 +48,25 @@ var healthStore struct {
 	mu        sync.Mutex
 	m         map[string]Health
 	firstFail map[string]time.Time
+	// dumped marks accounts whose current failure streak already logged a
+	// timeout screen; cleared whenever the streak ends.
+	dumped map[string]bool
+}
+
+// claimTimeoutDump reports whether this timeout is the first of account's
+// current failure streak, and so should log the probe's last screen.
+func claimTimeoutDump(account string) bool {
+	key := healthKey(account)
+	healthStore.mu.Lock()
+	defer healthStore.mu.Unlock()
+	if healthStore.dumped[key] {
+		return false
+	}
+	if healthStore.dumped == nil {
+		healthStore.dumped = map[string]bool{}
+	}
+	healthStore.dumped[key] = true
+	return true
 }
 
 func healthKey(account string) string {
@@ -58,19 +77,24 @@ func healthKey(account string) string {
 }
 
 // AccountHealth returns account's health. A duplicate login outranks every
-// other state. Otherwise a fresh bridge measurement for the account is a
-// successful reading, so it restores ok.
+// other state. Otherwise a bridge measurement taken after the current non-ok
+// state began is a successful reading, so it restores ok; an older one (a
+// session measured before the credential broke) does not.
 func AccountHealth(account string) Health {
 	if h, ok := duplicateHealth(account); ok {
 		return h
 	}
-	if _, ok := bridgeReading(account); ok {
+	healthStore.mu.Lock()
+	h := healthStore.m[healthKey(account)]
+	healthStore.mu.Unlock()
+	if h.State == HealthOK {
+		return h
+	}
+	if reading, ok := bridgeReading(account); ok && reading.LastProbedAt.After(h.Since) {
 		recordHealthyReading(account)
 		return Health{}
 	}
-	healthStore.mu.Lock()
-	defer healthStore.mu.Unlock()
-	return healthStore.m[healthKey(account)]
+	return h
 }
 
 // MarkSignedOut records that account is signed out. source names what saw it
@@ -85,6 +109,7 @@ func MarkSignedOut(account, source string) {
 		return
 	}
 	setHealthLocked(key, Health{State: HealthSignedOut, Since: nowFunc()})
+	delete(healthStore.dumped, key)
 	healthStore.mu.Unlock()
 	healthWarn("[usagebudget] account %q is signed out (seen by %s); routing will not pick it until a reading succeeds", key, source)
 }
@@ -121,6 +146,7 @@ func recordProbeFailure(account string) int {
 func recordHealthyReading(account string) {
 	key := healthKey(account)
 	healthStore.mu.Lock()
+	delete(healthStore.dumped, key)
 	prev, had := healthStore.m[key]
 	if !had {
 		healthStore.mu.Unlock()
@@ -151,7 +177,7 @@ func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"
 func ResetHealthForTest() {
 	healthStore.mu.Lock()
 	defer healthStore.mu.Unlock()
-	healthStore.m, healthStore.firstFail = nil, nil
+	healthStore.m, healthStore.firstFail, healthStore.dumped = nil, nil, nil
 }
 
 // SetHealthForTest installs a health state for account. Test-only seam used

@@ -51,6 +51,10 @@ var terminateGrace = 500 * time.Millisecond
 // out. A healthy account paints its plan windows right after the cost block.
 var planlessSettle = 3 * time.Second
 
+// planlessResettle re-checks a plan-less screen that was mid-frame when
+// planlessSettle elapsed.
+var planlessResettle = 250 * time.Millisecond
+
 const (
 	// The /usage panel is tall: at 24 rows the weekly section is below the
 	// fold, so the PTY must be big enough to render every section at once.
@@ -239,7 +243,8 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 		case <-probeCtx.Done():
 			_ = sess.Terminate()
 			if parent.Err() == nil {
-				if recordProbeFailure(account) == 1 {
+				recordProbeFailure(account)
+				if claimTimeoutDump(account) {
 					logWarn("[usagebudget] probe timed out after %s account=%q; last screen:\n%s", probeTimeout, healthKey(account), timeoutScreen(screen))
 				} else {
 					logWarn("[usagebudget] probe timed out after %s account=%q", probeTimeout, healthKey(account))
@@ -249,7 +254,13 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 
 		case <-planlessC:
 			planlessC = nil
-			if planlessUsageTab(screen) {
+			if inSync {
+				// Mid-frame: judge the settled screen, not a half-drawn one.
+				planlessTimer.Reset(planlessResettle)
+				planlessC = planlessTimer.C
+				continue
+			}
+			if planlessUsageTab(screen) && !usageRefreshing(screen) {
 				_ = sess.Terminate()
 				MarkSignedOut(account, "probe")
 				return
@@ -297,11 +308,14 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 				MarkSignedOut(account, "probe")
 				return
 			}
+			// A screen still fetching ("Refreshing…") is not final, so it
+			// neither starts nor keeps the plan-less wait.
+			planless := planlessUsageTab(screen) && !usageRefreshing(screen)
 			switch {
-			case planlessUsageTab(screen) && planlessC == nil:
+			case planless && planlessC == nil:
 				planlessTimer.Reset(planlessSettle)
 				planlessC = planlessTimer.C
-			case !planlessUsageTab(screen) && planlessC != nil:
+			case !planless && planlessC != nil:
 				planlessTimer.Stop()
 				planlessC = nil
 			}

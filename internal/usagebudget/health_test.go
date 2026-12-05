@@ -135,9 +135,10 @@ func TestProbe_ReadingRestoresHealth(t *testing.T) {
 
 func TestAccountHealth_BridgeReadingRestoresHealth(t *testing.T) {
 	resetState(t)
-	SetHealthForTest("personal", Health{State: HealthUnreadable, Failures: 4})
+	since := time.Date(2026, 12, 4, 7, 12, 0, 0, time.UTC)
+	SetHealthForTest("personal", Health{State: HealthUnreadable, Since: since, Failures: 4})
 	restore := SetBridgeReader(func(account string) (Reading, bool) {
-		return Reading{Percentage: 100}, account == "personal"
+		return Reading{Percentage: 100, LastProbedAt: since.Add(time.Minute)}, account == "personal"
 	})
 	defer restore()
 
@@ -225,4 +226,52 @@ func TestPlanlessUsageTab(t *testing.T) {
 func sampleNow() {
 	base := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
 	nowFunc = func() time.Time { return base }
+}
+
+// A live-session measurement taken before the account was seen signed out
+// (still fresh for the bridge) must not undo the mark.
+func TestAccountHealth_OlderBridgeReadingKeepsSignedOut(t *testing.T) {
+	resetState(t)
+	marked := time.Date(2026, 12, 4, 7, 12, 47, 0, time.UTC)
+	nowFunc = func() time.Time { return marked }
+	MarkSignedOut("personal", "session t1")
+	restore := SetBridgeReader(func(account string) (Reading, bool) {
+		return Reading{Percentage: 40, LastProbedAt: marked.Add(-10 * time.Minute)}, account == "personal"
+	})
+	defer restore()
+
+	testutil.Equal(t, AccountHealth("personal").State, HealthSignedOut)
+	testutil.Equal(t, AccountHealth("personal").State, HealthSignedOut)
+}
+
+// A streak that starts with a non-timeout failure still logs the screen on its
+// first timeout; a reading ends the streak so the next one logs again.
+func TestProbe_TimeoutScreenOncePerStreak(t *testing.T) {
+	resetState(t)
+	shortTimeout(t)
+	sampleNow()
+	readSlog := captureSlog(t)
+	recordProbeFailure("personal") // e.g. a start error
+	stuck := func() *fakeUsageSession { return newFakeSession([]byte("\x1b[2J\x1b[HStuck screen\r\n")) }
+
+	accountProbe(t, stuck())
+	accountProbe(t, stuck())
+	testutil.Equal(t, strings.Count(readSlog(), "Stuck screen"), 1)
+
+	accountProbe(t, newFakeSession(sampleUsageFrame()))
+	accountProbe(t, stuck())
+	testutil.Equal(t, strings.Count(readSlog(), "Stuck screen"), 2)
+}
+
+// A plan-less screen still marked "Refreshing…" is not final: no sign-out.
+func TestProbe_RefreshingPlanlessScreenIsNotSignedOut(t *testing.T) {
+	resetState(t)
+	shortTimeout(t)
+	f := newFakeSession([]byte(strings.Replace(planlessUsageScreen, "Plugin skill-listing footprint", "Refreshing…\r\nPlugin skill-listing footprint", 1)))
+
+	accountProbe(t, f)
+
+	h := AccountHealth("personal")
+	testutil.Equal(t, h.State, HealthOK)
+	testutil.Equal(t, h.Failures, 1)
 }

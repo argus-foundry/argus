@@ -150,12 +150,16 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 	}
 	if over.Backend != "" {
 		over.Reason += " (all tiers over threshold; least-used)"
-		uxlog.Log("[backendtier] all tiers over threshold; least-used backend=%q account=%q usage=%.2f", over.Backend, over.Account, overPct)
+		msg := fmt.Sprintf("[backendtier] all tiers over threshold; least-used backend=%q account=%q usage=%.2f", over.Backend, over.Account, overPct)
+		uxlog.Log("%s", msg)
+		slog.Warn(msg)
 		return over
 	}
 	if unhealthy.Backend != "" {
 		unhealthy.Reason += " (only unreadable tiers left)"
-		uxlog.Log("[backendtier] only unreadable tiers left; chose backend=%q account=%q", unhealthy.Backend, unhealthy.Account)
+		msg := fmt.Sprintf("[backendtier] only unreadable tiers left; chose backend=%q account=%q", unhealthy.Backend, unhealthy.Account)
+		uxlog.Log("%s", msg)
+		slog.Warn(msg)
 		return unhealthy
 	}
 	return Choice{}

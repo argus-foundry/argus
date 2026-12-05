@@ -65,13 +65,24 @@ func claudeJSONPath(cfg config.Config, account string) (string, bool) {
 }
 
 // checkIdentities flags every account signed in to the same Claude login as
-// an earlier one (the default account first, then names sorted) as
+// an earlier one (the configured default account first, then the literal
+// default account, then names sorted) as
 // duplicate, clears accounts whose login is unique again, and logs each
 // account whose login changed since the last check. accounts are normalized
 // names ("default" for the default account). An account whose login cannot be
 // read keeps its current state.
 func checkIdentities(cfg config.Config, accounts []string) {
-	ordered := orderAccounts(accounts)
+	ordered := orderAccounts(accounts, healthKey(cfg.ResolveAccount("", "")))
+	// Read every file before taking the lock: ~/.claude.json can be large and
+	// AccountHealth callers wait on this lock.
+	read := map[string]string{}
+	for _, name := range ordered {
+		if path, ok := claudeJSONPath(cfg, name); ok {
+			if id, ok := readIdentity(path); ok {
+				read[name] = id
+			}
+		}
+	}
 	owner := map[string]string{}
 	now := nowFunc()
 	identityStore.mu.Lock()
@@ -84,12 +95,16 @@ func checkIdentities(cfg config.Config, accounts []string) {
 	var changed, flagged, cleared []string
 	var flaggedOf []string
 	for _, name := range ordered {
-		path, ok := claudeJSONPath(cfg, name)
+		id, ok := read[name]
 		if !ok {
-			continue
-		}
-		id, ok := readIdentity(path)
-		if !ok {
+			// Unreadable this round: keep its state, but let its last known
+			// login still claim ownership so a later account sharing it is
+			// not briefly cleared.
+			if prev, seen := identityStore.last[name]; seen {
+				if _, taken := owner[prev]; !taken {
+					owner[prev] = name
+				}
+			}
 			continue
 		}
 		if prev, seen := identityStore.last[name]; seen && prev != id {
@@ -129,7 +144,10 @@ func duplicateHealth(account string) (Health, bool) {
 	return h, ok
 }
 
-func orderAccounts(accounts []string) []string {
+// orderAccounts puts preferred (the account spawns use by default) first, then
+// "default", then the rest sorted, so the account Argus actually uses keeps a
+// shared login.
+func orderAccounts(accounts []string, preferred string) []string {
 	seen := map[string]bool{}
 	var named []string
 	hasDefault := false
@@ -147,7 +165,13 @@ func orderAccounts(accounts []string) []string {
 	}
 	sort.Strings(named)
 	if hasDefault {
-		return append([]string{"default"}, named...)
+		named = append([]string{"default"}, named...)
+	}
+	for i, a := range named {
+		if a == preferred && i > 0 {
+			named = append(append([]string{a}, named[:i]...), named[i+1:]...)
+			break
+		}
 	}
 	return named
 }
