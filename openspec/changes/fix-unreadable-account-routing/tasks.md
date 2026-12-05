@@ -42,3 +42,13 @@
 - [x] 7.2 Tests: both-on-work duplicate, re-login clears, missing file/oauthAccount unchanged, bridge does not clear duplicate, duplicate not probed
 - [x] 7.3 Routing, resident and Settings treat `duplicate` like `signed_out`, with `duplicate_of` in the snapshot and the TUI/web line; tests
 - [x] 7.4 Gotcha update (the "undetected" bullet becomes the detection rule)
+
+## 8. Review fixes
+
+- [x] 8.1 A bridge measurement older than the current non-ok state no longer restores `ok`; test
+- [x] 8.2 Timeout screen logged on the first timeout of every failure streak; test
+- [x] 8.3 A "Refreshing…" or mid-frame Usage screen neither starts nor decides the plan-less wait; test
+- [x] 8.4 Identity check reads files outside its lock, keeps an unreadable owner's last known login, and gives the configured default first claim; tests
+- [x] 8.5 Live-session detection requires the exact notice phrases and confirms them in the rendered screen's last 8 rows; quoted-history test
+- [x] 8.6 `auto` account moves skip signed-out and duplicate-login Claude accounts (`account-move` delta); test
+- [x] 8.7 Resident notices: duplicate fallback wording, "cannot run on any listed account" board subject; test

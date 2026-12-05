@@ -199,10 +199,10 @@ func (m *residentManager) maybeAutoSwitch(task *model.Task, cfg config.Config, s
 	if dec.NoneUsable {
 		if !m.noneUsableEpisode(task.ID) {
 			m.setNoneUsableEpisode(task.ID, true)
-			residentLog("[resident] auto switch from %s refused: every account in resident.accounts is depleted or signed out (%s)", cur, usageSummary(usage[cur], now))
+			residentLog("[resident] auto switch from %s refused: every account in resident.accounts is depleted, signed out, or sharing another account's login (%s)", cur, usageSummary(usage[cur], now))
 			m.postBoard(task, "fyi",
-				fmt.Sprintf("%s is out of usage budget on every listed account", cfg.Resident.Name),
-				fmt.Sprintf("Account %s cannot run turns (%s) and every other account in resident.accounts is depleted or signed out too. It will move automatically as soon as one recovers.", cur, usageSummary(usage[cur], now)))
+				fmt.Sprintf("%s cannot run on any listed account", cfg.Resident.Name),
+				fmt.Sprintf("Account %s cannot run turns (%s) and every other account in resident.accounts is depleted, signed out, or sharing another account's login too. It will move automatically as soon as one recovers.", cur, usageSummary(usage[cur], now)))
 		}
 		return
 	}
@@ -251,7 +251,12 @@ func residentMoveNotice(cfg config.Config, reason, from, to string, rd usagebudg
 	case agent.ResidentMoveDuplicate:
 		text = fmt.Sprintf("You were switched from account %s to %s because %s is signed in to the same Claude login as another account. %s Continue whatever you were doing.", from, to, from, conv)
 		subject = fmt.Sprintf("%s switched accounts: %s to %s", name, from, to)
-		body = fmt.Sprintf("%s is signed in to the same Claude login as %s, so %s was moved to %s at %s. Run /login for %s with its own account to use it again. %s", from, agent.AccountDuplicateOf(from), name, to, when, from, conv)
+		other := agent.AccountDuplicateOf(from)
+		if other == "" {
+			// The identity check changed between the decision and this notice.
+			other = "another account"
+		}
+		body = fmt.Sprintf("%s is signed in to the same Claude login as %s, so %s was moved to %s at %s. Run /login for %s with its own account to use it again. %s", from, other, name, to, when, from, conv)
 	case agent.ResidentMoveBackUp:
 		text = fmt.Sprintf("On restart you were moved from account %s back to %s, your preferred account, because it has usage available again. %s Continue whatever you were doing.", from, to, conv)
 		subject = fmt.Sprintf("%s moved back to %s", name, to)

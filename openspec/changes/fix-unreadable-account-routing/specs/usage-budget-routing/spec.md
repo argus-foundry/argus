@@ -28,6 +28,8 @@ The Claude usage probe SHALL classify an account as signed out, without waiting 
 - Claude Code shows its sign-in notice (text containing `run /login`, case-insensitive).
 - The Usage tab has rendered its session cost block, but no plan usage window header (current session or current week) appears within 3 seconds after it.
 
+A screen still marked "Refreshing…", or caught mid-frame, is not final: it SHALL neither start the 3-second wait nor decide it.
+
 A signed-out result SHALL end the probe, leave the usage cache unchanged, and mark the account `signed_out`.
 
 #### Scenario: Usage tab without plan windows
@@ -39,6 +41,11 @@ A signed-out result SHALL end the probe, leave the usage cache unchanged, and ma
 
 - **WHEN** the probe's screen shows "Not logged in · run /login"
 - **THEN** the account is marked signed out
+
+#### Scenario: Refreshing screen is not judged
+
+- **WHEN** the Usage tab shows the cost block without plan windows but still shows "Refreshing…"
+- **THEN** the account is not marked signed out
 
 #### Scenario: Healthy account is not misread
 
@@ -53,7 +60,7 @@ The system SHALL keep an in-memory health state per Claude account beside its us
 - `signed_out`, with the time it was first observed;
 - `unreadable`, entered after 3 consecutive probe failures with no successful reading, with the time of the first failure in the streak.
 
-A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. Any successful reading for the account, whether from the probe or a live bridge measurement, SHALL reset its health to `ok` and its failure count to 0. Each health transition SHALL be logged once, via slog at WARN for entering a non-ok state and INFO for returning to ok, naming the account. An unchanged state SHALL NOT be logged again. Health SHALL NOT be persisted: after a daemon restart every account starts `ok`.
+A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. Any successful probe reading SHALL reset the account's health to `ok` and its failure count to 0. A live bridge measurement SHALL do the same only when it was measured after the current non-ok state began; an older one (a session measured before the credential broke) SHALL leave the state as it is. Bridge recovery is applied, and logged, the next time the account's health is read. Each health transition SHALL be logged once, via slog at WARN for entering a non-ok state and INFO for returning to ok, naming the account. An unchanged state SHALL NOT be logged again. Health SHALL NOT be persisted: after a daemon restart every account starts `ok`.
 
 #### Scenario: Three failures make an account unreadable
 
@@ -62,8 +69,13 @@ A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. A
 
 #### Scenario: A reading restores health
 
-- **WHEN** a `signed_out` or `unreadable` account gets a successful probe reading or a fresh bridge rate-limit measurement
+- **WHEN** a `signed_out` or `unreadable` account gets a successful probe reading, or a bridge rate-limit measurement taken after it became non-ok
 - **THEN** its health returns to `ok` and the recovery is logged once
+
+#### Scenario: An older bridge measurement does not clear a sign-out
+
+- **WHEN** an account is marked signed out and its newest bridge measurement was taken before that
+- **THEN** its health stays `signed_out`
 
 #### Scenario: Abandoned pre-spawn read is not a failure
 
@@ -72,7 +84,9 @@ A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. A
 
 ### Requirement: A live session's sign-in notice marks its account signed out
 
-For each running Claude-family session, the daemon SHALL check the already-rendered screen tail it scans each tick for Claude Code's sign-in notice (text containing `run /login`, case-insensitive). When the notice is present on 2 consecutive ticks, the daemon SHALL mark the session's account (the task's account, normalized) `signed_out`. The check SHALL NOT add any extra session-log reads.
+For each running Claude-family session, the daemon's REST idle watcher SHALL check the session tail it already read that tick for Claude Code's sign-in notice: "Not logged in · run /login" or "Login expired · Please run /login", ignoring case and whitespace. Prose that merely mentions `run /login` SHALL NOT match. A tail containing a notice SHALL be confirmed on the rendered screen: the notice must be in its last 8 non-blank rows (the footer, the composer and the last assistant line), so conversation history that quotes it does not count. When the notice is confirmed on 2 consecutive ticks, the daemon SHALL mark the session's account (the task's account, normalized) `signed_out`. The check SHALL NOT add any extra session-log reads.
+
+The check runs only when the REST API is enabled (`api.enabled`); without it, sign-out is learned from the probe alone.
 
 A live session that hits a usage limit SHALL continue to be learned through its bridge rate-limit measurement, stored as that account's reading.
 
@@ -80,6 +94,11 @@ A live session that hits a usage limit SHALL continue to be learned through its 
 
 - **WHEN** a running session on account `personal` shows "Login expired · Please run /login" on two consecutive ticks
 - **THEN** `personal` is marked signed out before its next scheduled probe
+
+#### Scenario: Quoted notice in history is ignored
+
+- **WHEN** a session's earlier output quotes "Not logged in · run /login" and more than 8 non-blank rows of later output follow it
+- **THEN** the account's health is unchanged
 
 #### Scenario: One-tick match is ignored
 
@@ -97,12 +116,12 @@ Before each probe round, the daemon SHALL read each probed Claude account's sign
 
 When two or more Argus accounts resolve to the same identity:
 
-- the first in account order (the default account, then names sorted) SHALL keep it;
+- the first in account order (the configured default account, then the `default` account, then names sorted) SHALL keep it;
 - each later one SHALL have health `duplicate`, naming the account it duplicates;
 - a `duplicate` account SHALL NOT be probed, so another login's usage is never recorded under its name;
 - a live bridge reading SHALL NOT clear `duplicate`.
 
-An account whose identity cannot be read (no file, no `oauthAccount`) SHALL be left as it is.
+An account whose identity cannot be read (no file, no `oauthAccount`, a partly written file) SHALL be left as it is. If it held an identity before, that last known identity SHALL still claim ownership for the round, so an account sharing it stays `duplicate`.
 
 The state SHALL clear on the first round in which the identities differ again. An account whose identity differs from the one last seen SHALL be logged once at WARN level, naming the account. The log line SHALL include only truncated IDs.
 
@@ -115,6 +134,11 @@ The state SHALL clear on the first round in which the identities differ again. A
 
 - **WHEN** `personal` is `duplicate` and the next round reads a different identity for it
 - **THEN** its health returns to `ok`, it is probed, and the identity change is logged once
+
+#### Scenario: Unreadable owner keeps the duplicate flagged
+
+- **WHEN** `personal` is `duplicate` of `default` and `default`'s `.claude.json` cannot be parsed on the next round
+- **THEN** `personal` stays `duplicate` of `default`
 
 #### Scenario: Unknown identity is not a duplicate
 

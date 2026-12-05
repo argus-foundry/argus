@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/backendkind"
 	"github.com/argus-foundry/argus/internal/claudesession"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -352,7 +353,7 @@ func resolveMoveTarget(cfg config.Config, backendCommand, from, requested string
 		return "", fmt.Errorf("%w: account is required", ErrAccount)
 	}
 	if target == AutoMoveTarget {
-		picked, scores, ok := pickMoveTargetWhere(cfg, AccountUsage(cfg), backendCommand, from, eligible)
+		picked, scores, ok := pickMoveTargetWhere(cfg, AccountUsage(cfg), backendCommand, from, signedInOnly(backendCommand, eligible))
 		if !ok {
 			if eligible != nil && noneMsg != "" {
 				uxlog.Log("[account] auto move refused: %s", noneMsg)
@@ -374,6 +375,23 @@ func resolveMoveTarget(cfg config.Config, backendCommand, from, requested string
 		return "", fmt.Errorf("%w: account %q does not support this task's backend", ErrAccount, target)
 	}
 	return NormalizeAccount(target), nil
+}
+
+// signedInOnly narrows an auto move's candidates, for a Claude task, to
+// accounts not known to be signed out or sharing another account's login
+// (fix-unreadable-account-routing): their unknown reading would otherwise
+// score as 0% and make them the preferred target.
+func signedInOnly(backendCommand string, eligible func(string) bool) func(string) bool {
+	if backendkind.Of(backendCommand) != backendkind.Claude {
+		return eligible
+	}
+	return func(name string) bool {
+		if AccountSignedOut(name) || AccountDuplicateOf(name) != "" {
+			uxlog.Log("[account] auto move skips %s: signed out or sharing another account's login", name)
+			return false
+		}
+		return eligible == nil || eligible(name)
+	}
 }
 
 func logAccountMove(taskID string, res AccountMoveResult, stage string) {

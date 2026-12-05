@@ -23,8 +23,8 @@ type usageLimitWindow struct {
 	label string
 	pct   *float64
 	reset string
-	// health replaces the reading line when the account is signed out or
-	// unreadable (fix-unreadable-account-routing).
+	// health replaces the reading line when the account is signed out,
+	// duplicate or unreadable (fix-unreadable-account-routing).
 	health model.ClaudeUsageAccount
 }
 

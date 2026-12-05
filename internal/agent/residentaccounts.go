@@ -78,7 +78,7 @@ func residentRank(cfg config.Config, entries []string, name string) int {
 }
 
 // residentUsable reports whether name can host the resident: it exists,
-// supports Claude, and is not depleted at now.
+// supports Claude, and is not depleted, signed out or a duplicate login at now.
 func residentUsable(cfg config.Config, usage map[string]usagebudget.Reading, name string, now time.Time) bool {
 	return cfg.ValidateAccount(name) == nil && cfg.AccountSupports(name, residentClaudeCommand) && !AccountUnusable(name, usage[name], now)
 }
@@ -235,7 +235,8 @@ func DecideResidentRestartAccount(cfg config.Config, cur string, allowMoveUp boo
 }
 
 // unusableReason names why the resident cannot run turns on account name:
-// ResidentMoveDepleted, ResidentMoveSignedOut, or "" when it can.
+// ResidentMoveDepleted, ResidentMoveSignedOut, ResidentMoveDuplicate, or ""
+// when it can.
 func unusableReason(name string, r usagebudget.Reading, now time.Time) string {
 	switch {
 	case AccountDepleted(r, now):

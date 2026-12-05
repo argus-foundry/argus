@@ -5,7 +5,8 @@
 `GET /api/usage` SHALL include, for each Claude account whose health is not `ok`:
 
 - `health`: `signed_out` or `unreadable`;
-- `health_since`: an RFC 3339 timestamp.
+- `health_since`: an RFC 3339 timestamp;
+- `config_dir`: the account's Claude config directory (`~/.claude` for the default account), for `signed_out` only.
 
 Both fields SHALL be omitted for a healthy account. TUI Usage Limits and web Settings SHALL show, under that account:
 

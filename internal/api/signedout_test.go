@@ -31,6 +31,8 @@ func TestHasSignInNotice(t *testing.T) {
 		{"login expired", loginExpiredTail, true},
 		{"footer", []byte("⏵⏵ bypass permissions on · Not logged in · run /login"), true},
 		{"ordinary output", []byte("Running tests…\nok"), false},
+		{"prose mentioning /login", []byte("If it says signed out, run /login in that config dir."), false},
+		{"path", []byte("ls /run/login"), false},
 		{"empty", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) { testutil.Equal(t, hasSignInNotice(tc.tail), tc.want) })
@@ -111,4 +113,24 @@ func TestTickTailsMemoizes(t *testing.T) {
 	testutil.True(t, ok)
 	testutil.Equal(t, string(got), "x")
 	testutil.Equal(t, calls, 1)
+}
+
+// A healthy session whose conversation quotes the notice (an agent reading
+// this very change, or explaining a sign-in fix) is not flagged once the
+// quote has scrolled above the screen's last rows.
+func TestSignedOutIgnoresQuotedNoticeInHistory(t *testing.T) {
+	resetHealth(t)
+	s, r, _ := bridgeAuthorityServer(t)
+	tail := []byte("The footer reads: Not logged in · run /login\r\n")
+	for i := range 12 {
+		tail = append(tail, []byte("⏺ step "+string(rune('a'+i))+" done\r\n")...)
+	}
+	r.session.tail = append(tail, []byte("❯ ")...)
+	state := newIdleWatcherState()
+
+	for range 3 {
+		s.idleWatcherTick(state)
+	}
+
+	testutil.Equal(t, usagebudget.AccountHealth("").State, usagebudget.HealthOK)
 }

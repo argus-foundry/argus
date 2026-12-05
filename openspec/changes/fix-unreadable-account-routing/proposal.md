@@ -46,6 +46,7 @@ None.
   - last-known recall is ignored for a signed-out account.
 - `resident-agent`: automatic account choice treats a signed-out account as unusable.
 - `settings-view`: the TUI and web usage readouts show account health.
+- `account-move`: an `auto` move of a Claude task skips signed-out and duplicate-login accounts.
 
 ## Impact
 

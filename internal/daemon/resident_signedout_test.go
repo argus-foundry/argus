@@ -26,4 +26,6 @@ func TestResidentMoveNoticeDuplicate(t *testing.T) {
 	text, _, body := residentMoveNotice(cfg, agent.ResidentMoveDuplicate, "personal", "default", usagebudget.Reading{}, time.Now(), "")
 	testutil.Contains(t, text, "same Claude login as another account")
 	testutil.Contains(t, body, "Run /login for personal with its own account")
+	// The identity state can clear between the decision and the notice.
+	testutil.Contains(t, body, "same Claude login as another account, so Solo was moved to default")
 }

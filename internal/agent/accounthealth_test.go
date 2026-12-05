@@ -80,3 +80,38 @@ func TestResidentSkipsDuplicateLogin(t *testing.T) {
 	testutil.Equal(t, d.Reason, ResidentMoveDuplicate)
 	testutil.True(t, d.Urgent)
 }
+
+// A user-chosen "auto" move never lands a Claude task on a signed-out or
+// duplicate-login account, whose unknown reading would score as 0%.
+func TestAutoMoveSkipsSignedOutAndDuplicate(t *testing.T) {
+	orig := accountHealth
+	accountHealth = func(stored string) usagebudget.Health {
+		switch stored {
+		case "work":
+			return usagebudget.Health{State: usagebudget.HealthSignedOut}
+		case "":
+			return usagebudget.Health{State: usagebudget.HealthDuplicate, DuplicateOf: "personal"}
+		}
+		return usagebudget.Health{}
+	}
+	t.Cleanup(func() { accountHealth = orig })
+	cfg := planCfg()
+
+	_, err := resolveMoveTarget(cfg, "claude", "personal", AutoMoveTarget, nil, "")
+	testutil.ErrorIs(t, err, ErrAccount)
+
+	accountHealth = func(stored string) usagebudget.Health {
+		if stored == "work" {
+			return usagebudget.Health{State: usagebudget.HealthSignedOut}
+		}
+		return usagebudget.Health{}
+	}
+	got, err := resolveMoveTarget(cfg, "claude", "personal", AutoMoveTarget, nil, "")
+	testutil.NoError(t, err)
+	testutil.Equal(t, got, "default")
+
+	// An explicitly named account is the user's call: still allowed.
+	got, err = resolveMoveTarget(cfg, "claude", "personal", "work", nil, "")
+	testutil.NoError(t, err)
+	testutil.Equal(t, got, "work")
+}

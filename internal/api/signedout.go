@@ -1,8 +1,6 @@
 package api
 
 import (
-	"strings"
-
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/backendkind"
 	"github.com/argus-foundry/argus/internal/sanitize"
@@ -40,23 +38,32 @@ func (t *tickTails) peek(id string) ([]byte, bool) {
 	return b, ok
 }
 
-// hasSignInNotice reports whether a session tail shows Claude Code's sign-in
-// notice ("Not logged in · run /login", "Login expired · Please run /login").
-// Claude Code paints the footer with cursor moves instead of spaces, so the
-// match ignores whitespace after stripping escapes.
+// hasSignInNotice is the cheap pre-filter: whether a session tail contains
+// one of Claude Code's sign-in notice phrases anywhere. Escapes are stripped
+// and whitespace ignored, since the notice is painted with cursor moves.
 func hasSignInNotice(tail []byte) bool {
 	if len(tail) == 0 {
 		return false
 	}
-	text := strings.ToLower(sanitize.StripANSI(string(tail)))
-	text = strings.Join(strings.Fields(text), "")
-	return strings.Contains(text, "run/login")
+	return agent.HasSignInNoticeText(sanitize.StripANSI(string(tail)))
+}
+
+// sessionShowsSignInNotice confirms a pre-filter match on the rendered
+// screen: the notice must be in its last rows (the footer or the last
+// assistant line), not in conversation history that merely quotes it.
+func sessionShowsSignInNotice(state *idleWatcherState, id string, tail []byte) bool {
+	if !hasSignInNotice(tail) {
+		return false
+	}
+	cols, rows := sessionScreenSize(id)
+	return agent.NewTailView(state.screen, tail, cols, rows).SignInNotice()
 }
 
 // detectSignedOutSessions marks a running Claude session's account signed out
-// once its already-read tail has shown the sign-in notice on signedOutTicks
-// consecutive ticks (fix-unreadable-account-routing). Only tails this tick
-// already read are inspected.
+// once its rendered screen's last rows have shown the sign-in notice on
+// signedOutTicks consecutive ticks (fix-unreadable-account-routing). Only
+// tails this tick already read are inspected, and only those containing a
+// notice phrase are rendered.
 func (s *Server) detectSignedOutSessions(state *idleWatcherState, running []string, tails *tickTails) {
 	next := make(map[string]int, len(state.signedOut))
 	for _, id := range running {
@@ -67,7 +74,7 @@ func (s *Server) detectSignedOutSessions(state *idleWatcherState, running []stri
 			}
 			continue
 		}
-		if !hasSignInNotice(tail) {
+		if !sessionShowsSignInNotice(state, id, tail) {
 			continue
 		}
 		n := state.signedOut[id] + 1
