@@ -1090,6 +1090,22 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	// after the model resolution so the account's own model is only carried
 	// over when nothing else chose one. Families without the flag cannot be a
 	// resident backend (checked above), so nothing is silently dropped.
+	// Standalone Takk plugin suppression: Argus's embedded board is the only one
+	// an Argus agent may use. The resident merges the disable into its own
+	// inline settings below; every other Claude-family launch gets its own flag
+	// right after, unless the backend command already carries a --settings
+	// (the last one wins, so a second would drop the first).
+	var disablePlugins []string
+	if cfg.Board.SuppressStandalonePluginEnabled() && fam.DisablePluginsFlag != nil {
+		disablePlugins = []string{config.StandaloneTakkPluginID}
+	}
+	if len(disablePlugins) > 0 && (!task.IsResident() || fam.PermissionRulesFlag == nil) {
+		if strings.Contains(backend.Command, "--settings") {
+			uxlog.Log("[board] standalone Takk plugin flag skipped for task %q: backend command already has --settings (env switch still set)", task.ID)
+		} else {
+			cmdStr += fam.DisablePluginsFlag(disablePlugins)
+		}
+	}
 	if task.IsResident() && fam.PermissionRulesFlag != nil {
 		// Claude's Bash sandbox cannot nest inside Argus's sandbox-exec, so the
 		// user's `enabled` is not carried when the resident is itself sandboxed.
@@ -1108,6 +1124,8 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 			HookCommand: residentStopHookCommand(),
 			Effort:      us.Effort,
 			Sandbox:     us.Sandbox,
+
+			DisablePlugins: disablePlugins,
 		}
 		if resolvedModel == "" && !hasModelFlag(backend.Command) {
 			policy.Model = us.Model
@@ -1504,6 +1522,14 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 		// "am I the resident?" for the resident alone; every other task pays
 		// zero extra RPCs per turn. Appended in the final env pass below so
 		// an inherited or backend-configured marker can never leak or forge it.
+	}
+
+	// Standalone Takk plugin off switch, every backend. The plugin (v0.10.2+)
+	// makes its band, hooks and MCP server inert when this is set; it is
+	// harmless to any other tool. Belt and braces with enabledPlugins above, and
+	// it covers non-Claude backends if the plugin ever ships there.
+	if cfg.Board.SuppressStandalonePluginEnabled() {
+		cmd.Env = append(cmd.Env, config.StandaloneTakkDisabledEnv+"=1")
 	}
 
 	// Artifact home account export (add-artifact-home-account). Recomputed on

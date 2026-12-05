@@ -14,16 +14,38 @@ const DefaultBoardPort = 7746
 // means "on". Use BoardEnabled, never the field. `enabled = false` wins over
 // URL: no board of any kind runs.
 type BoardConfig struct {
-	Enabled   *bool  `toml:"enabled"`
-	Port      int    `toml:"port"`
-	Theme     string `toml:"theme"`
-	URL       string `toml:"url"`
-	TokenFile string `toml:"token_file"`
-	HumanName string `toml:"human_name"`
+	Enabled *bool `toml:"enabled"`
+	// SuppressStandalonePlugin keeps the standalone Takk Claude Code plugin out
+	// of every session Argus spawns. Pointer: absent means on. Use
+	// SuppressStandalonePluginEnabled, never the field.
+	SuppressStandalonePlugin *bool  `toml:"suppress_standalone_plugin"`
+	Port                     int    `toml:"port"`
+	Theme                    string `toml:"theme"`
+	URL                      string `toml:"url"`
+	TokenFile                string `toml:"token_file"`
+	HumanName                string `toml:"human_name"`
 }
 
 // BoardEnabled reports whether Argus runs a board at all. Default true.
 func (c BoardConfig) BoardEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// StandaloneTakkPluginID is the `<plugin>@<marketplace>` id of the standalone
+// Takk Claude Code plugin (Takk's .claude-plugin/marketplace.json names both
+// "takk"). Argus's built-in board is the only board an Argus agent may use, so
+// spawned Claude sessions disable this plugin through enabledPlugins. A rename
+// is this one edit.
+const StandaloneTakkPluginID = "takk@takk"
+
+// StandaloneTakkDisabledEnv is the environment variable the standalone Takk
+// plugin (v0.10.2+) honors to make its band, hooks and MCP server inert. It is
+// exported into every spawned session regardless of backend.
+const StandaloneTakkDisabledEnv = "TAKK_PLUGIN_DISABLED"
+
+// SuppressStandalonePluginEnabled reports whether spawned sessions keep the
+// standalone Takk plugin out. Default true.
+func (c BoardConfig) SuppressStandalonePluginEnabled() bool {
+	return c.SuppressStandalonePlugin == nil || *c.SuppressStandalonePlugin
+}
 
 // Board port bounds for the Settings page: unprivileged ports only.
 const (

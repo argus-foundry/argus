@@ -56,6 +56,18 @@ All keys live in `~/.argus/config.toml` and are read when the daemon starts.
 | `url` | string | `""` | Use an **external** Takk server instead of the embedded one. The embedded listener is not started. Decide requires a loopback URL. |
 | `token_file` | string | `""` | Credential file, required when `url` is set. A leading `~/` expands. |
 | `human_name` | string | `"Aaron"` | Initial display name for the human principal. |
+| `suppress_standalone_plugin` | bool | `true` | Keep the standalone Takk Claude Code plugin out of every session Argus spawns (see below). `false` turns that off. |
+
+## The standalone Takk plugin inside Argus
+
+If you installed the standalone Takk Claude Code plugin globally (`takk@takk`), Claude Code loads it in every session, including the ones Argus spawns. There it would show an "offline" status band (the Argus sandbox blocks the standalone board's port), add its own board MCP tools and skills, and compete with Argus's embedded board. Argus agents must use the `hera_board_*` tools instead.
+
+So Argus keeps the plugin out of every session it starts:
+
+- **Claude sessions** get an inline `--settings '{"enabledPlugins":{"takk@takk":false}}'`, which removes the plugin's hooks, band, MCP server and skills for that session only. If the plugin is not installed it does nothing. The resident's own inline settings carry the same entry in one merged JSON, and a backend command that already has its own `--settings` keeps it (only the variable below applies).
+- **Every session, on every backend,** gets `TAKK_PLUGIN_DISABLED=1`. Takk v0.10.2 and later make the plugin's band, hooks and MCP server inert when it is set.
+
+Your normal Claude sessions outside Argus are untouched. To turn this off, set `[board] suppress_standalone_plugin = false` and restart the daemon. The change reaches new sessions only, and because it changes the supervisor's spawn behavior, a running session supervisor must be restarted too (`argus session-supervisor stop`; the daemon starts a fresh one) or sessions it starts keep the old launch.
 
 ## Running without the board
 

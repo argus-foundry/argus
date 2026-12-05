@@ -330,7 +330,8 @@ const (
 	// 70: signing lookups omit competing 1Password authentication settings.
 	// 71: materialized argus-handoff instructions no longer prescribe skills.
 	// 72: argus-handoff uses the current global default unless explicitly overridden.
-	SupervisorSpawnSurface = 72
+	// 73: spawned sessions export TAKK_PLUGIN_DISABLED=1 and Claude launches disable the standalone Takk plugin through inline enabledPlugins settings.
+	SupervisorSpawnSurface = 73
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -689,7 +690,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "ee0d70063c884b3c4cdcc24719ef66846116cd90cacc1978910a374544d74146"
+	SpawnSurfaceDigest  = "c183fe389e2082c1a301e64eb05e1e81d894ec38c5b449804b37ccf44b051f61"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 
