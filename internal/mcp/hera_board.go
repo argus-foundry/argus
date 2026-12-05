@@ -56,7 +56,7 @@ func (s *Server) resolveBoardInbox(cwd, orchestrator, scope string) (*callerRole
 	return s.resolveBoardCaller(cwd, orchestrator, scope, true, false)
 }
 
-const boardKindGuidance = " Use decision for a choice Aaron needs to make now, fyi for information, action for a step only Aaron can perform (blocking true when stuck now, false for later), todo for an Aaron-owned follow-up or choice to revisit, and task for work owned by the team or the standalone task at any stage. Tasks stay quiet even when blocked on Aaron. Post a separate action or decision when he needs to act. Board todos are separate from Things 3 todo_* tools. Actions and todos accept trigger text and trigger_pending. A supplied trigger defaults pending on post; coordinators verify the condition and explicitly set trigger_pending=false. Aaron can defer or restore a decision, FYI, action or todo. Resolve actions as done and todos or tasks as done or dropped. Aaron can select Start it for an open todo. When he does, check the todo and existing work, then carry out the approved work. A dropped Task requires a nonblank note. Omitted outcome defaults to done."
+const boardKindGuidance = " Aaron manages the kinds in Takk Settings (guidance, on/off, custom kinds): call hera_board_kinds before choosing a kind and do not treat decision, fyi, action, todo and task as the full list. For the built-in kinds: use decision for a choice Aaron needs to make now, fyi for information, action for a step only Aaron can perform (blocking true when stuck now, false for later), todo for an Aaron-owned follow-up or choice to revisit, and task for work owned by the team or the standalone task at any stage. Tasks stay quiet even when blocked on Aaron. Post a separate action or decision when he needs to act. Board todos are separate from Things 3 todo_* tools. Actions and todos accept trigger text and trigger_pending. A supplied trigger defaults pending on post; coordinators verify the condition and explicitly set trigger_pending=false. Aaron can defer or restore a decision, FYI, action or todo. Resolve actions as done and todos or tasks as done or dropped. Aaron can select Start it for an open todo. When he does, check the todo and existing work, then carry out the approved work. A dropped Task requires a nonblank note. Omitted outcome defaults to done."
 
 // boardBodyGuidance tells coordinators how to author a board body; the TUI
 // renders newlines, bullets, nested bullets, numbered items and **bold**.
@@ -83,7 +83,7 @@ func boardToolDefs() []Tool {
 				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "scope": boardScopeSchema(), "id": map[string]string{"type": "integer"},
 				"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},
 				"recommended": map[string]string{"type": "string"}, "reason": map[string]string{"type": "string"},
-				"kind": map[string]interface{}{"type": "string", "enum": []string{"decision", "fyi", "action", "todo", "task"}}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
+				"kind": map[string]interface{}{"type": "string", "description": "A kind that is on for the board: decision, fyi, action, todo, task, or a custom namespace/name kind Aaron created in Takk Settings. Call hera_board_kinds for the live list. Takk rejects unknown, turned-off and deleted kinds and the error says why."}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
 				"blocking":        map[string]any{"type": "boolean", "description": "Action only; required on action posts. True blocks work now; false is for later."},
 				"trigger":         map[string]any{"type": "string", "maxLength": 1024, "description": "Action/todo condition; optional, empty clears. Limit 1024 UTF-8 bytes."},
 				"trigger_pending": map[string]any{"type": "boolean", "description": "Action/todo explicit readiness gate; true requires trigger and cannot be blocking."},
@@ -94,6 +94,55 @@ func boardToolDefs() []Tool {
 		}})
 	}
 	return out
+}
+
+func boardKindsToolDef() Tool {
+	return Tool{Name: "hera_board_kinds", Description: "List the board kinds that are on right now, read live from Takk: key (pass it as kind to hera_board_post), label, Aaron's guidance on when and how to use each kind, and its authored fields. Aaron manages kinds in Takk Settings, so call this before choosing a kind; the Board kinds section in your orientation is fixed at spawn. Coordinators get their own board's list, a standalone task gets its task board's. Turned-off and deleted kinds are absent.", InputSchema: map[string]interface{}{
+		"type": "object", "required": []string{"cwd"}, "properties": map[string]interface{}{
+			"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "scope": boardScopeSchema(),
+		}}}
+}
+
+// toolHeraBoardKinds returns the enabled kinds live from Takk. Any hera-bound
+// caller may read them (workers relay through their coordinator but should
+// know what exists); a caller without a board of its own reads the
+// installation-wide list.
+func (s *Server) toolHeraBoardKinds(id interface{}, args json.RawMessage) *Response {
+	if !s.heraEnabled() {
+		return toolError(id, "hera not configured")
+	}
+	var p boardToolParams
+	if err := json.Unmarshal(args, &p); err != nil {
+		return toolError(id, "invalid board arguments")
+	}
+	if p.Cwd == "" {
+		return toolError(id, "cwd is required")
+	}
+	store := s.board
+	if store == nil {
+		return toolError(id, "board store unavailable")
+	}
+	if board.IsDisabled(store) {
+		return toolError(id, board.ErrBoardDisabled.Error())
+	}
+	caller, err := s.resolveBoardCaller(p.Cwd, p.Orchestrator, p.Scope, false, true)
+	if err != nil {
+		return toolError(id, err.Error())
+	}
+	var roleID int64
+	if caller.role != nil && caller.role.Kind == db.HeraKindCoordinator {
+		roleID = caller.role.ID
+	}
+	kinds, err := store.HeraBoardKinds(roleID)
+	if err != nil {
+		uxlog.Log("[board] MCP kinds failed role=%d: %v", roleID, err)
+		return toolError(id, err.Error())
+	}
+	raw, err := json.Marshal(kinds)
+	if err != nil {
+		return toolError(id, err.Error())
+	}
+	return toolResult(id, string(raw))
 }
 
 func boardTaskSchema() map[string]any {
@@ -154,7 +203,7 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	if store == nil {
 		return toolError(id, "board store unavailable")
 	}
-	if verb == "list" && p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" && p.Kind != db.HeraBoardKindTask {
+	if verb == "list" && p.Kind != "" && p.Kind != "decision" && p.Kind != "fyi" && p.Kind != "action" && p.Kind != "todo" && p.Kind != db.HeraBoardKindTask && !board.ValidCustomKindKey(p.Kind) {
 		return toolError(id, "invalid board kind")
 	}
 	if caller.role == nil && verb != "post" {

@@ -47,7 +47,7 @@ func (s *takkStore) postWithMetadata(ctx context.Context, roleID int64, kind, su
 
 func (s *takkStore) authoredFields(role int64, kind, subject, body string, before *db.HeraBoardItem, p db.HeraBoardMetadataPatch, structures []*db.HeraBoardStructure) (fields, error) {
 	if kind != db.HeraBoardKindTask {
-		if !db.ValidBoardContent(kind, subject, body) || (before != nil && before.Task != nil) {
+		if !validContent(kind, subject, body) || (before != nil && before.Task != nil) {
 			return nil, db.ErrHeraBoardInvalid
 		}
 		return presetFields(kind, before, p, structures)
@@ -67,7 +67,7 @@ func (s *takkStore) authoredFields(role int64, kind, subject, body string, befor
 }
 
 func (s *takkStore) PostOrRefreshHeraBoardItem(roleID int64, kind, subject, body string) (*db.HeraBoardItem, error) {
-	if !db.ValidBoardContent(kind, subject, body) {
+	if !validContent(kind, subject, body) {
 		return nil, db.ErrHeraBoardInvalid
 	}
 	s.refreshMu.Lock()
@@ -165,7 +165,7 @@ func (s *takkStore) PostHeraTaskBoardItem(taskID, kind, subject, body string, p 
 			return nil, db.ErrHeraBoardInvalid
 		}
 	} else {
-		if !db.ValidBoardContent(kind, subject, body) {
+		if !validContent(kind, subject, body) {
 			return nil, db.ErrHeraBoardInvalid
 		}
 		if _, err := presetFields(kind, nil, p, structures); err != nil {

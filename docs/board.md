@@ -69,6 +69,23 @@ So Argus keeps the plugin out of every session it starts:
 
 Your normal Claude sessions outside Argus are untouched. To turn this off, set `[board] suppress_standalone_plugin = false` and restart the daemon. The change reaches new sessions only, and because it changes the supervisor's spawn behavior, a running session supervisor must be restarted too (`argus session-supervisor stop`; the daemon starts a fresh one) or sessions it starts keep the old launch.
 
+## Kinds
+
+Aaron manages the board's kinds on Takk's Settings page: guidance text per kind, an on/off switch, and custom
+`namespace/name` kinds. Argus delivers them to agents two ways:
+
+- **Orientation.** A "Board kinds" section (enabled kinds with their guidance) is added to coordinator, sub-coordinator
+  and worker spawn prompts. It is read from Takk at spawn, so it does not change afterwards. It is left out when the
+  board is disabled or unavailable.
+- **`hera_board_kinds`.** An MCP tool that returns the kinds that are on right now. Agents call it before choosing a
+  kind. `hera_board_post` accepts any kind that is on; if Takk rejects one as unknown, turned off or deleted, the agent
+  gets Takk's reason.
+
+Boards follow the installation's default kind list, so a kind you add in Takk Settings appears on every board. Boards
+that an older Argus pinned to an explicit list (Takk's four built-ins plus the task kind) are reset to follow the default
+once, at the first daemon start on this version (`[board] kind lists: reset=N ...` in the log). A board whose list you
+pinned to something else through Takk's API is left alone.
+
 ## Running without the board
 
 ```toml

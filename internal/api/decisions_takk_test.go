@@ -81,6 +81,13 @@ func TestTakkDecideProxy(t *testing.T) {
 		{"PUT", "/api/v1/settings", 404},
 		{"POST", "/api/v1/settings", 404},
 		{"DELETE", "/api/v1/settings", 404},
+		{"GET", "/api/v1/settings/kinds", 204},
+		{"POST", "/api/v1/settings/kinds", 204},
+		{"DELETE", "/api/v1/settings/kinds", 404},
+		{"PATCH", "/api/v1/settings/kinds/fyi", 204},
+		{"DELETE", "/api/v1/settings/kinds/local/review", 204},
+		{"GET", "/api/v1/settings/kinds/fyi", 404},
+		{"DELETE", "/api/v1/settings/kinds/../themes/x", 404},
 		{"DELETE", "/api/v1/settings/themes/custom", 404},
 		{"GET", "/api/v1/settings/themes/custom", 404},
 		{"DELETE", "/api/v1/items/2", 404},
@@ -96,7 +103,7 @@ func TestTakkDecideProxy(t *testing.T) {
 		"/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
 		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
 		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css",
-		"/settings/settings.js", "/settings/settings.css",
+		"/settings/settings.js", "/settings/settings.css", "/settings/settings-kinds.js",
 	} {
 		cases = append(cases, routeCase{"GET", path, 204}, routeCase{"HEAD", path, 204}, routeCase{"POST", path, 404})
 	}

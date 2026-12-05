@@ -469,7 +469,7 @@ func DefaultResidentConfig(budget int) ResidentConfig {
 			"mcp__claude-artifacts__read_comments",
 			"mcp__claude-artifacts__read_declaration",
 			"mcp__claude-artifacts__read_file",
-			"mcp__argus__hera_send", "mcp__argus__hera_inbox", "mcp__argus__hera_get_messages", "mcp__argus__hera_mark_read", "mcp__argus__hera_status", "mcp__argus__hera_tree_updates", "mcp__argus__hera_accept", "mcp__argus__hera_revive", "mcp__argus__hera_unblock", "mcp__argus__hera_board_list", "mcp__argus__hera_board_post", "mcp__argus__hera_board_update", "mcp__argus__hera_board_resolve", "mcp__argus__hera_spawn_worker", "mcp__argus__hera_delete_worker",
+			"mcp__argus__hera_send", "mcp__argus__hera_inbox", "mcp__argus__hera_get_messages", "mcp__argus__hera_mark_read", "mcp__argus__hera_status", "mcp__argus__hera_tree_updates", "mcp__argus__hera_accept", "mcp__argus__hera_revive", "mcp__argus__hera_unblock", "mcp__argus__hera_board_kinds", "mcp__argus__hera_board_list", "mcp__argus__hera_board_post", "mcp__argus__hera_board_update", "mcp__argus__hera_board_resolve", "mcp__argus__hera_spawn_worker", "mcp__argus__hera_delete_worker",
 			"mcp__argus__kb_search", "mcp__argus__kb_read", "mcp__argus__kb_list", "mcp__argus__kb_ingest",
 			// Safe unprompted: the resident's MCP connection is bound to its own task
 			// at spawn and task_recycle then refuses any other target.

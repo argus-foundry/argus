@@ -462,6 +462,7 @@ var heraToolDefs = []Tool{
 
 func init() {
 	heraToolDefs = append(heraToolDefs, boardToolDefs()...)
+	heraToolDefs = append(heraToolDefs, boardKindsToolDef())
 }
 
 // callerRoleResult holds the resolved context for the calling agent's hera
