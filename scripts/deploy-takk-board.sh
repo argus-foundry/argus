@@ -5,6 +5,8 @@
 #   scripts/deploy-takk-board.sh deploy   [--dry-run] [--yes]
 #   scripts/deploy-takk-board.sh rollback [--from DIR] [--restore-db|--keep-db] [--dry-run] [--yes]
 #   scripts/deploy-takk-board.sh status
+#   scripts/deploy-takk-board.sh backup   [--dry-run]            (iris [deploy] pre hook)
+#   scripts/deploy-takk-board.sh verify   [--from DIR] [--dry-run]  (iris [deploy] post hook)
 #
 # Typical run (from a normal terminal, not inside an Argus session):
 #   1. scripts/deploy-takk-board.sh status            # look before you leap
@@ -46,9 +48,19 @@
 # throughout: they live in the session-supervisor, which this script never
 # restarts.
 #
+# iris hooks: `backup`, `verify` and `rollback --yes` work standalone and
+# non-interactively so `iris` can run them around its own build + restart (see
+# .iris.toml [deploy]). When IRIS_DEPLOY_DIR is set they use it as the backup
+# directory (backup writes it, verify and rollback read it); otherwise backup
+# creates ~/.argus/backups/takk-deploy-<timestamp>/ and verify/rollback take
+# --from DIR or the newest backup. `--yes` also makes rollback keep today's
+# database unless --restore-db is given. Iris owns build + restart, so these
+# never build; rollback always restarts the daemon so the restored binary runs.
+#
 # Env overrides (mostly for testing): ARGUS_DIR (~/.argus), ARGUS_REPO
 # (~/Development/Personal/argus), ARGUS_LAUNCHD_LABEL (com.drn.argus.daemon),
-# ARGUS_TAKK_PORT ([board] port in config.toml, else 7746), ARGUS_VERIFY_TIMEOUT (seconds, 180).
+# ARGUS_TAKK_PORT ([board] port in config.toml, else 7746), ARGUS_VERIFY_TIMEOUT (seconds, 180),
+# IRIS_DEPLOY_DIR / IRIS_DEPLOY_SHA (set by iris hooks).
 
 set -u
 set -o pipefail
@@ -287,26 +299,7 @@ cmd_deploy() {
 	confirm "Back up, build origin/master and restart the Argus daemon?" || die "aborted by user"
 
 	step "2/5 Backup"
-	run cp -p "$real_dest" "$dir/argus.bin" || die "binary backup failed"
-	db_snapshot "$DB" "$dir/data.sql" || die "database backup failed"
-	local takk_existed=0
-	if [ -e "$TAKK_DIR" ]; then
-		takk_existed=1
-		run tar -C "$ARGUS_DIR" -czf "$dir/takk.tgz" takk || die "takk backup failed"
-	fi
-	if [ "$DRY_RUN" -eq 0 ]; then
-		cat >"$dir/manifest.env" <<-EOF
-			# written by deploy-takk-board.sh at $(ts)
-			BACKUP_DEST='$dest'
-			BACKUP_BIN_SHA='$old_sha'
-			BACKUP_DB_TAKEN='$(ts)'
-			BACKUP_TAKK_EXISTED='$takk_existed'
-			DEPLOYED_SHA='$sha_master'
-			CONFIG_CHANGED='$config_changed'
-			BOARD_PORT='$TAKK_PORT'
-		EOF
-		log "manifest written: $dir/manifest.env"
-	fi
+	do_backup "$dir" "$config_changed" "$sha_master" "$update_deploy" || die "backup failed"
 
 	step "3/5 Build and install origin/master"
 	wt="${TMPDIR:-/tmp}/argus-takk-deploy-$stamp"
@@ -363,6 +356,96 @@ cmd_deploy() {
 		offer_rollback "$dir"
 		exit 1
 	fi
+}
+
+# do_backup DIR CONFIG_CHANGED DEPLOYED_SHA UPDATE_DEPLOY — snapshot the
+# installed binary, data.sql and ~/.argus/takk into DIR and write manifest.env
+# (rollback and verify read it). Shared by `deploy` and the `backup` hook.
+do_backup() {
+	local dir=$1 config_changed=$2 deployed=$3 update=$4 dest bin_sha takk_existed=0 offset=0 pid
+	dest=$(install_dest)
+	[ -e "$dest" ] || { log "installed binary not found at $dest"; return 1; }
+	bin_sha=$(sha "$dest")
+	pid=$(daemon_pid || true)
+	[ -f "$DAEMON_LOG" ] && offset=$(wc -c <"$DAEMON_LOG" | tr -d ' ')
+	run cp -p "$dest" "$dir/argus.bin" || { log "binary backup failed"; return 1; }
+	db_snapshot "$DB" "$dir/data.sql" || { log "database backup failed"; return 1; }
+	if [ -e "$TAKK_DIR" ]; then
+		takk_existed=1
+		run tar -C "$ARGUS_DIR" -czf "$dir/takk.tgz" takk || { log "takk backup failed"; return 1; }
+	fi
+	if [ "$DRY_RUN" -eq 0 ]; then
+		cat >"$dir/manifest.env" <<-EOF
+			# written by deploy-takk-board.sh at $(ts)
+			BACKUP_DEST='$dest'
+			BACKUP_BIN_SHA='$bin_sha'
+			BACKUP_DB_TAKEN='$(ts)'
+			BACKUP_TAKK_EXISTED='$takk_existed'
+			DEPLOYED_SHA='$deployed'
+			CONFIG_CHANGED='$config_changed'
+			BOARD_PORT='$TAKK_PORT'
+			UPDATE_DEPLOY='$update'
+			DAEMON_LOG_OFFSET='$offset'
+			DAEMON_PID_BEFORE='${pid:-}'
+		EOF
+		log "manifest written: $dir/manifest.env"
+	fi
+}
+
+# ---------- backup (iris pre hook) ----------
+
+cmd_backup() {
+	need sqlite3; need shasum; need go; need tar
+	local dir stamp update=0
+	stamp=$(date '+%Y%m%d-%H%M%S')
+	if [ -n "${IRIS_DEPLOY_DIR:-}" ]; then
+		dir=$IRIS_DEPLOY_DIR
+	elif [ "$DRY_RUN" -eq 1 ]; then
+		dir="${TMPDIR:-/tmp}/takk-deploy-dryrun-$stamp"
+	else
+		dir="$BACKUP_ROOT/takk-deploy-$stamp"
+	fi
+	# The backup holds data.sql and the board's token: owner-only.
+	umask 077
+	mkdir -p "$dir" || die "cannot create $dir"
+	chmod 700 "$dir" || die "cannot restrict permissions on $dir"
+	LOG="$dir/deploy.log"
+	log "Takk board backup started (dry run: $DRY_RUN). Backup dir: $dir"
+	[ -f "$DB" ] || die "database not found: $DB"
+	TAKK_PORT=${TAKK_PORT:-$(configured_board_port)}
+	migration_done && update=1
+	do_backup "$dir" 0 "${IRIS_DEPLOY_SHA:-unknown}" "$update" || die "backup failed; nothing was changed"
+	log "BACKUP OK: $dir"
+}
+
+# ---------- verify (iris post hook) ----------
+
+cmd_verify() {
+	need sqlite3; need nc
+	local dir=${FROM_DIR:-${IRIS_DEPLOY_DIR:-}} offset=0 update=1 size stamp
+	if [ -z "$dir" ]; then
+		dir=$(ls -1d "$BACKUP_ROOT"/takk-deploy-* 2>/dev/null | sort | tail -1)
+	fi
+	stamp=$(date '+%Y%m%d-%H%M%S')
+	if [ -n "$dir" ] && [ -d "$dir" ]; then LOG="$dir/verify-$stamp.log"; fi
+	if [ -n "$dir" ] && [ -f "$dir/manifest.env" ]; then
+		# shellcheck disable=SC1091
+		. "$dir/manifest.env"
+		offset=${DAEMON_LOG_OFFSET:-0}
+		update=${UPDATE_DEPLOY:-1}
+		TAKK_PORT=${TAKK_PORT:-${BOARD_PORT:-}}
+	else
+		log "no manifest.env in '${dir:-}': checking the whole daemon.log"
+	fi
+	TAKK_PORT=${TAKK_PORT:-$(configured_board_port)}
+	size=$(wc -c <"$DAEMON_LOG" 2>/dev/null | tr -d ' ')
+	[ "${size:-0}" -ge "$offset" ] || offset=0 # log was truncated or rotated
+	log "Takk board verify (dry run: $DRY_RUN), board port $TAKK_PORT"
+	if [ "$DRY_RUN" -eq 1 ]; then
+		log "(dry run: would wait for the board listener line in daemon.log, check board_migration, port $TAKK_PORT, argus doctor)"
+		return 0
+	fi
+	if verify "$offset" "$update"; then log "VERIFY OK."; else die "verification FAILED"; fi
 }
 
 # verify LOG_OFFSET — returns 0 when the migration + service checks pass.
@@ -425,7 +508,7 @@ offer_rollback() {
 
 cmd_rollback() {
 	need sqlite3; need shasum; need launchctl
-	local dir=$FROM_DIR
+	local dir=${FROM_DIR:-${IRIS_DEPLOY_DIR:-}}
 	if [ -z "$dir" ]; then
 		dir=$(ls -1d "$BACKUP_ROOT"/takk-deploy-* 2>/dev/null | sort | tail -1)
 		[ -n "$dir" ] || die "no backups found under $BACKUP_ROOT (use --from DIR)"
@@ -442,6 +525,11 @@ cmd_rollback() {
 	[ -f "$dir/argus.bin" ] || die "backup binary missing: $dir/argus.bin"
 	[ "$(sha "$dir/argus.bin")" = "$BACKUP_BIN_SHA" ] || die "backup binary checksum mismatch"
 
+	if [ -z "$DB_MODE" ] && [ "$ASSUME_YES" -eq 1 ]; then
+		# Non-interactive: never auto-answer "restore the database" (it loses
+		# every change since the backup); keeping today's data is the safe default.
+		DB_MODE=keep
+	fi
 	if [ -z "$DB_MODE" ]; then
 		log ""
 		log "Database choice:"
@@ -544,7 +632,7 @@ cmd_status() {
 
 # ---------- main ----------
 
-usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 cmd="${1:-}"
 [ -n "$cmd" ] || usage 1
@@ -566,6 +654,8 @@ case "$cmd" in
 deploy) cmd_deploy ;;
 rollback) cmd_rollback ;;
 status) cmd_status ;;
+backup) cmd_backup ;;
+verify) cmd_verify ;;
 -h | --help | help) usage 0 ;;
 *) echo "unknown command: $cmd" >&2; usage 1 ;;
 esac

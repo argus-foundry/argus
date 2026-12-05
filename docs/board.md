@@ -154,11 +154,36 @@ scripts/deploy-takk-board.sh rollback           # 4. ONLY if step 3 went wrong
 | `rollback --from DIR` | Roll back from a specific `~/.argus/backups/takk-deploy-<timestamp>/`. |
 | `rollback --keep-db` / `--restore-db` | Choose the database behavior up front (otherwise it asks). |
 | `rollback --dry-run`, `--yes` | As above. |
+| `backup` | Just the backup step (below), no build or restart. Writes into `$IRIS_DEPLOY_DIR` when set, else a new `~/.argus/backups/takk-deploy-<timestamp>/`. Never prompts. |
+| `verify` | Just the verify step (below), judged against the daemon log written after the backup. Exits non-zero on failure. Uses `$IRIS_DEPLOY_DIR`, `--from DIR` or the newest backup. |
 | `-h`, `--help` | Usage. |
 
 Environment overrides (mostly for testing): `ARGUS_DIR` (`~/.argus`), `ARGUS_REPO` (checkout to build from),
 `ARGUS_LAUNCHD_LABEL` (`com.drn.argus.daemon`), `ARGUS_TAKK_PORT` (board port to check; default is `[board] port` in
 `config.toml`, else 7746) and `ARGUS_VERIFY_TIMEOUT` (seconds to wait for the board, default 180).
+
+### Deploying through iris
+
+On a machine managed by iris (the `iris_set_dogfood` / deploy flow), iris owns the build and the restart
+(`[build]` and `[restart]` in `.iris.toml`) and runs this script as three hooks from the `[deploy]` table:
+
+| Hook | Command | When |
+|---|---|---|
+| `pre` | `scripts/deploy-takk-board.sh backup --yes` | before the build; non-zero aborts and nothing has changed |
+| `post` | `scripts/deploy-takk-board.sh verify` | after the restart; non-zero means the deploy failed |
+| `rollback` | `scripts/deploy-takk-board.sh rollback --yes` | only when the build, the restart or `post` fails |
+
+Iris runs them without a shell, from the checkout at the SHA being deployed, and sets `IRIS_DEPLOY_DIR` (absolute,
+writable, kept), `IRIS_DEPLOY_ID` and `IRIS_DEPLOY_SHA`. `backup` writes its files there, and `verify` and `rollback`
+read them from there, so no `--from` is needed. The hooks never build or restart for the happy path, but the rollback
+hook **does restart the daemon**, so the restored binary is the one running. With `--yes` and no `--restore-db`,
+rollback keeps today's database. The `[deploy]` table needs an iris build with deploy hooks; on an older iris use the
+manual flow below.
+
+`verify` treats `argus doctor` as advisory (it prints the output but does not fail the deploy on it), because a stale
+session-supervisor is expected after an update.
+
+The manual flow below is still the fallback and works unchanged.
 
 ### What `deploy` does
 
