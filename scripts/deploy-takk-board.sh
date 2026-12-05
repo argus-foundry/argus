@@ -175,6 +175,12 @@ db_snapshot() { # SRC DEST — consistent copy of a live WAL database
 	run sqlite3 "$1" ".backup '$2'" || return 1
 	[ "$DRY_RUN" -eq 1 ] && return 0
 	local ok
+	# .backup copies the source's WAL flag; a WAL file can't be opened
+	# read-only without its -shm, so make the copy a self-contained
+	# rollback-journal database first (also simpler to restore).
+	ok=$(sqlite3 "$2" 'PRAGMA journal_mode=DELETE;' 2>&1 | head -1)
+	[ "$ok" = "delete" ] || { log "journal_mode on $2: $ok"; return 1; }
+	rm -f "$2-shm" "$2-wal"
 	ok=$(sqlite3 -readonly "$2" 'PRAGMA integrity_check;' 2>&1 | head -1)
 	[ "$ok" = "ok" ] || { log "integrity_check on $2: $ok"; return 1; }
 	log "  snapshot ok: $2 ($(du -h "$2" | awk '{print $1}'))"
