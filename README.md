@@ -585,10 +585,12 @@ Because the supervisor — not the daemon — is the agent's parent process, **b
 **Cycling the daemon (the safe, common case — agents survive):**
 
 ```bash
-argus daemon restart   # stop + wait for socket cleanup + start a fresh daemon
+launchctl kickstart -k gui/$(id -u)/com.drn.argus.daemon   # restart under launchd (macOS install)
 argus daemon stop      # graceful shutdown
 argus daemon start     # start (auto-starts a supervisor too if none is answering)
 ```
+
+On a launchd-managed install, restart with the `launchctl kickstart` command above. `argus daemon restart` stops the launchd daemon and then runs the new one in the foreground of your terminal; launchd will not respawn it (its `KeepAlive` is `SuccessfulExit = false` and a graceful stop exits 0). Use it only when you run the daemon by hand.
 
 A daemon restart is the path you want for an upgrade or config change: the supervisor keeps the PTYs alive and the new daemon re-attaches to the still-running sessions. You can also trigger it from **Settings → System → Restart Daemon** (Enter).
 
@@ -623,7 +625,7 @@ argus doctor   # read-only: enumerate every argus binary + running process, prin
 `doctor` resolves the `argus` on your `PATH`, the `~/.argus/argusd` symlink target, the `go install` target, and the identity each live process (daemon, supervisor, this binary) is running, then prints a table and one of three verdicts with the exact fix:
 
 - **HEALTHY** — every resolvable actor agrees (exit 0).
-- **RESTART NEEDED** — same file, older bytes in a running process (a rebuild landed); the fix is `argus daemon restart`.
+- **RESTART NEEDED** — same file, older bytes in a running process (a rebuild landed); the fix is to restart the daemon (`launchctl kickstart -k gui/$(id -u)/com.drn.argus.daemon` on a launchd install).
 - **PATH DIVERGENCE** — the daemon symlink target and your `PATH` `argus` resolve to **different files** (the real footgun — a plain restart just relaunches the divergent binary and loops); the fix re-points/reinstalls so both point at one build.
 
 **The supervisor is judged on its executed surface, not its binary hash.** Restarting the supervisor SIGHUPs every running agent, and roughly 9 in 10 builds change nothing it actually executes while still changing the whole-binary hash — so a hash-based verdict pointed at a fleet-killing remedy on a signal that was right about one time in ten. Instead, each build declares a two-part **surface version** naming the observable behavior of supervisor-resident code: a **spawn** component (`BuildCmd`, sandbox profile, skills/routing injection, secrets, cache dirs — read only when a session *starts*) and a **stream** component (PTY read loop, ring buffer, session log, R/S handlers, exit-info caching — serving *live* sessions). A supervisor whose surface matches is **HEALTHY even when its binary hash differs**; a mismatch is reported with what it costs — spawn-only says already-running agents are unaffected and only new sessions use the old spawn config, stream says live sessions are affected and a restart is warranted. Both hashes and both surface versions stay in the printed table. A supervisor too old to report a surface version falls back to the hash, exactly as before. The constants are hand-bumped like `ProtocolVersion`, and a test fails CI if a declared supervisor-resident source file changes without the author explicitly deciding whether the behavior did.
@@ -642,7 +644,7 @@ It is strictly **read-only** (never touches a symlink, binary, `PATH`, or proces
 
 `doctor` also lists orphaned Argus Playwright Chrome/Chromium browsers (parent PID 1), with their PIDs and worktrees. The daemon cleans up verified task browsers after full session stops or worktree removal, and sweeps browsers of finished or missing tasks after roughly a minute without a live session. Personal Chrome and shared crashpad processes are excluded; an unavailable process inspection is reported as **UNKNOWN**. Doctor never stops browsers.
 
-`doctor` reports whether the configured Takk endpoint is reachable and its reported version. This advisory check uses the public health endpoint and leaves the binary-coherence exit code independent.
+`doctor` reports whether the configured Takk endpoint is reachable and its reported version, or `DISABLED` when `[board] enabled = false`. This advisory check uses the public health endpoint and leaves the binary-coherence exit code independent.
 
 ### Typing latency diagnostics
 
@@ -1132,6 +1134,8 @@ Every authenticated token has the same permissions **except** a small master-onl
 
 Hera board tools and REST routes use the same Takk-backed store. Argus relays human responses through the Hera inbox.
 
+With `[board] enabled = false` every board, `/decide`, `/settings` and `/api/v1/*` route answers `503` with code `board_disabled` (a short page for `/decide` and `/settings`); `GET /api/settings` reports `board.enabled`.
+
 | Method | Endpoint    | Description                                                                                                                                                                                                                            |
 | ------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/api/hera` | Read-only orchestration roster. Returns `{orchestrators:[{id,name,pinned,archived,kanban_status,subtree_cost_usd,bridge_parent_orch_id,bridge_parent_role_id,subtree_needs_input,roles:[…]}], freelance:[…]}`. Each role carries `kind` (coordinator/worker/freelance), `status`, bound `task_id`/`task_name`/`task_status`, `live`, `ready_to_close`, `needs_input`, per-rate-class token totals (`tokens_input`/`tokens_cache_write_1h`/`tokens_cache_write_5m`/`tokens_cache_read`/`tokens_output`), and `cost_usd` — all omitted (not `0`) when never measured. Each role also carries `archetype`, `model_resolution` (`requested_model`, `effective_model` — null when the CLI picks its default —, `effort`, `source`, `basis` `current_config`/`planned_intent`, `profile`, `warning`; resolved from current config, not observed launch telemetry) and `context` (null when unmeasured, else `tokens`, `denominator_tokens`, `denominator_kind`, `percent`, `observed_at` always null today). Claude roles accrue via `argus coord-hook` and the bridge; Codex roles accrue from a daemon sweeper that prices each call in the worker's Codex rollout files (sub-agent threads included) at the `rates.toml` entry for the model Codex recorded. `subtree_cost_usd` sums the orchestrator's own roles only, not a recursive walk into nested sub-coordinators (see `internal/pricing`). `bridge_parent_orch_id`/`bridge_parent_role_id` are `null` for a top-level orchestrator, else the parent orchestrator/role it nests beneath via a worker→coordinator bridge; `subtree_needs_input` is true when any role in the orchestrator's subtree (including nested sub-orchestrators) needs input. Feeds the webapp's **Hera** tab. |
@@ -1571,19 +1575,20 @@ Full enable/verify walkthrough: **[docs/knowledge-base.md](docs/knowledge-base.m
 
 #### `[board]`
 
-The daemon reads these settings at startup and stores boards in Takk. The embedded server listens on IPv4 loopback at port 7746 by default.
+The daemon reads these settings at startup and stores boards in Takk. The embedded server listens on IPv4 loopback at port 7746 by default. The full board guide (what Takk owns, running without it, the deploy script, troubleshooting) is [docs/board.md](docs/board.md).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| `enabled` | bool | `true` | `false` turns the board off: no embedded listener, no migration, nothing created under `~/.argus/takk`, and it wins over `url`. Hera board tools, Decide and the board's Settings page report "Board disabled" instead of an outage; everything else keeps working. A change applies after the daemon restarts. |
 | `port` | int | `7746` | Embedded Takk listener on `127.0.0.1`. Use `0` for an OS-assigned port reported in `~/.argus/takk/endpoint.json`. Also editable on the board's Settings page (gear in Decide); a value here wins and shows read-only there. A change applies after the daemon restarts. |
-| `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener. Decide requires a loopback URL and uses `trusted_origins` and `trust_forwarded_headers` from standalone Takk's TOML. |
+| `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener (`enabled = false` still wins). Decide requires a loopback URL and uses `trusted_origins` and `trust_forwarded_headers` from standalone Takk's TOML. |
 | `token_file` | string | `""` | Required credential file when `url` is set. A leading `~/` expands to your home directory. |
 | `human_name` | string | `"Aaron"` | Initial display name of the human principal on the embedded server. Once you save a Display name on the board's Settings page, Takk keeps that name and this value only seeds a board that has none. |
 | `theme` | string | `""` | Initial Decide web theme for the embedded server (Takk built-ins such as `prism` or `ink`, or `system`). A theme Takk has saved in `~/.argus/takk/config.toml` (the Theme picker on the board's Settings page writes it) wins; empty or unknown uses Takk's default. |
 
 The embedded board serves Takk's own Settings page at `/settings` through the same Argus origin as Decide (open Decide and click the gear; the TUI Settings Board category and the web Settings Board section point there). Takk stores theme, display name and its board defaults itself; Argus adds only the listener port.
 
-Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to print per-board counts from an offline `data.sql` copy. Omit `--dry-run` to import and verify that copy. The daemon performs the live migration at startup.
+Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to print per-board counts from an offline `data.sql` copy. Omit `--dry-run` to import and verify that copy. The daemon performs the live migration at startup. To move an existing machine onto the Takk build with a backup and a rollback, use `scripts/deploy-takk-board.sh` (see [docs/board.md](docs/board.md)).
 
 To serve Decide through Argus with an external `[board] url`, point the URL at loopback and configure the browser-facing Argus origins in Takk's `trusted_origins`. Set `trust_forwarded_headers = true` in standalone Takk when Tailscale Serve terminates HTTPS.
 

@@ -2027,3 +2027,15 @@ func TestStampDisconnected(t *testing.T) {
 	testutil.Equal(t, r[3].Disconnected, false)
 	testutil.Equal(t, m.Freelance[0].Disconnected, true)
 }
+
+func TestBoardViewDisabledDraws(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	testutil.NoError(t, sim.Init())
+	defer sim.Fini()
+	sim.SetSize(60, 6)
+	b := newBoardView()
+	b.disabled = true
+	b.draw(sim, 0, 0, 60, 6, "Board", true, nil)
+	sim.Show()
+	testutil.Contains(t, rowText(sim, 1, 60), BoardDisabledText)
+}

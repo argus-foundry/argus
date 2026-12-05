@@ -44,6 +44,10 @@ func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
 
 func (b *TaskBoard) SetUnavailable(unavailable bool) { b.view.unavailable = unavailable }
 
+// SetDisabled marks the board as switched off in config; the panel says so
+// instead of reporting an outage.
+func (b *TaskBoard) SetDisabled(disabled bool) { b.view.disabled = disabled }
+
 func (b *TaskBoard) Reset() {
 	b.view = newBoardView()
 	b.view.titleCountPill = true

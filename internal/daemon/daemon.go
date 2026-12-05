@@ -1331,7 +1331,9 @@ func (d *Daemon) runPRPoller() {
 			d.pollCycle++
 			d.pollPRStatesOnce(ctx)
 			d.pollManualPRsOnce(ctx)
-			d.pollBoardTaskEvidence(ctx)
+			if !board.IsDisabled(d.board) {
+				d.pollBoardTaskEvidence(ctx)
+			}
 		}
 	}
 }
@@ -1639,7 +1641,13 @@ func (d *Daemon) Serve(sockPath string) error {
 		return fmt.Errorf("pid file: %w", err)
 	}
 	var boardErr error
-	if d.boardDataDir != "" {
+	if !cfg.Board.BoardEnabled() {
+		// Off switch: no listener, no migration, nothing under ~/.argus/takk.
+		// ForServer below returns the disabled store.
+		boardErr = board.ErrBoardDisabled
+		slog.Info("[board] disabled in config")
+		uxlog.Log("[board] disabled in config")
+	} else if d.boardDataDir != "" {
 		var trustedOrigins []string
 		if cfg.Board.URL == "" && cfg.API.Enabled {
 			trustedOrigins = api.TakkDecideOrigins(cfg.API.HTTPPort)
@@ -2015,6 +2023,10 @@ func (d *Daemon) Serve(sockPath string) error {
 			endpoint := cfg.Board.URL
 			if d.boardHost != nil {
 				endpoint = d.boardHost.endpoint.URL
+			}
+			apiSrv.SetBoardDisabled(!cfg.Board.BoardEnabled())
+			if !cfg.Board.BoardEnabled() {
+				endpoint = "" // enabled = false beats [board] url
 			}
 			if err := apiSrv.SetTakkDecide(endpoint); err != nil {
 				slog.Error("[decide] configure Takk proxy", "err", err)

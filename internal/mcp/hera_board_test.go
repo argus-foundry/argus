@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -220,5 +221,19 @@ func TestBoardToolSchemaMatchesDecode(t *testing.T) {
 				testutil.Equal(t, fields[name], true)
 			}
 		})
+	}
+}
+
+func TestBoardMCPDisabled(t *testing.T) {
+	s, d := testHeraServer(t)
+	s.SetBoardStore(board.Disabled(d))
+	addHeraTestTask(t, d, "/wt/solo")
+	for _, tc := range []struct{ name, args string }{
+		{"hera_board_list", `{"cwd":"/wt/solo"}`},
+		{"hera_board_post", `{"cwd":"/wt/solo","scope":"task","kind":"task","subject":"Ship","body":"Context","task":{"state":"pending"}}`},
+	} {
+		res := callResult(t, doRequest(t, s, "tools/call", ToolCallParams{Name: tc.name, Arguments: json.RawMessage(tc.args)}))
+		testutil.True(t, res.IsError)
+		testutil.Contains(t, res.Content[0].Text, "disabled in config ([board] enabled = false)")
 	}
 }

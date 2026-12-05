@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -186,6 +187,9 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		}
 		items, e := store.ListHeraBoardItems(caller.role.ID, false)
 		if e != nil {
+			if errors.Is(e, board.ErrBoardDisabled) {
+				return toolError(id, e.Error())
+			}
 			return toolError(id, "board unavailable")
 		}
 		var v *db.HeraBoardStructure

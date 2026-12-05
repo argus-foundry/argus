@@ -60,6 +60,9 @@ type Store interface {
 // ForServer preserves the startup failure on the board surface while other
 // daemon features continue to use local state.
 func ForServer(ctx context.Context, database *db.DB, cfg config.BoardConfig, startupErr error) Store {
+	if !cfg.BoardEnabled() {
+		return Disabled(database)
+	}
 	if startupErr == nil {
 		var store Store
 		store, startupErr = Open(ctx, database, cfg)
@@ -81,6 +84,27 @@ func Unavailable(database *db.DB, err error) Store {
 	return s
 }
 
+// ErrBoardDisabled is the deliberate "[board] enabled = false" state. It is
+// distinct from an outage: nothing is broken and nothing retries. It also
+// satisfies errors.Is(err, ErrBoardUnavailable), so every consumer that already
+// degrades on an unavailable board degrades the same way; consumers that can
+// say more check for it first.
+var ErrBoardDisabled = fmt.Errorf("%w: disabled in config ([board] enabled = false)", ErrBoardUnavailable)
+
+// Disabled is the board store when the board is switched off. Board reads and
+// writes fail with ErrBoardDisabled; local lifecycle operations still work.
+func Disabled(database *db.DB) Store {
+	s := Unavailable(database, ErrBoardDisabled).(*takkStore)
+	s.disabled = true
+	return s
+}
+
+// IsDisabled reports whether store is the disabled-board store.
+func IsDisabled(store Store) bool {
+	s, ok := store.(*takkStore)
+	return ok && s.disabled
+}
+
 type failedTransport struct{ err error }
 
 func (t failedTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, t.err }
@@ -90,11 +114,17 @@ var _ Store = (*takkStore)(nil)
 var ErrBoardUnavailable = errors.New("board unavailable")
 
 func unavailable(operation string, err error) error {
+	if errors.Is(err, ErrBoardDisabled) {
+		return err // deliberate, so neither wrapped nor logged per call
+	}
 	uxlog.Log("[board] Takk %s failed: %v", operation, err)
 	return boardUnavailable(operation, err)
 }
 
 func boardUnavailable(operation string, err error) error {
+	if errors.Is(err, ErrBoardDisabled) {
+		return err
+	}
 	return fmt.Errorf("%w: %s: %w", ErrBoardUnavailable, operation, err)
 }
 

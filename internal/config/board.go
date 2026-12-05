@@ -9,13 +9,21 @@ const DefaultBoardPort = 7746
 // BoardConfig selects the Takk endpoint. URL overrides the embedded listener.
 // Theme is the embedded Takk's initial web theme; a theme Takk has saved in its
 // own data directory wins over it.
+//
+// Enabled is a pointer so an absent key (and any BoardConfig built in code)
+// means "on". Use BoardEnabled, never the field. `enabled = false` wins over
+// URL: no board of any kind runs.
 type BoardConfig struct {
+	Enabled   *bool  `toml:"enabled"`
 	Port      int    `toml:"port"`
 	Theme     string `toml:"theme"`
 	URL       string `toml:"url"`
 	TokenFile string `toml:"token_file"`
 	HumanName string `toml:"human_name"`
 }
+
+// BoardEnabled reports whether Argus runs a board at all. Default true.
+func (c BoardConfig) BoardEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // Board port bounds for the Settings page: unprivileged ports only.
 const (

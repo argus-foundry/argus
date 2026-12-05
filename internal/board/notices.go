@@ -26,8 +26,8 @@ const noticeBatchLimit = 100
 // WatchNotices keeps external calls off the pane delivery tick.
 func WatchNotices(ctx context.Context, store Store, interval time.Duration) {
 	drainer, ok := store.(interface{ DrainNotices(context.Context) error })
-	if !ok {
-		return
+	if !ok || IsDisabled(store) {
+		return // a disabled board has nothing to drain; idle without a ticker
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

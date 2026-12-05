@@ -382,6 +382,7 @@ type App struct {
 	checklist      taskChecklist
 	boardAnimation boardAnimation
 	takkBoard      *takkBoardFeed
+	boardDisabled  bool // [board] enabled = false (set once by initBoardStore)
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
 	// Cmd+Left from the Hera rail can restore it. Main goroutine only; cleared

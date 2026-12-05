@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/hera"
@@ -32,6 +33,7 @@ type taskBoardSnapshot struct {
 	items       []*db.HeraBoardItem
 	eligible    bool
 	unavailable bool
+	disabled    bool
 }
 
 func taskBoardDisplayIndex(value string) int {
@@ -106,6 +108,11 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 	}
 	result.roleID, result.eligible = binding.RoleID, true
 	result.items, err = a.readBoardItems(binding.RoleID)
+	if errors.Is(err, board.ErrBoardDisabled) {
+		// Deliberately off: the panel says so; this is not an outage.
+		result.disabled = true
+		return result, nil
+	}
 	result.unavailable = err != nil
 	return result, err
 }
@@ -138,6 +145,7 @@ func (a *App) applyTaskBoard(board taskBoardSnapshot) {
 	b.owner = board
 	b.panel.SetItems(board.items)
 	b.panel.SetUnavailable(board.unavailable)
+	b.panel.SetDisabled(board.disabled)
 }
 
 // applyTaskBoardLayout runs before Flex arranges its children. Terminal size

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
@@ -221,7 +222,9 @@ func (d *Daemon) watchBoardNotices() {
 		case <-d.done:
 			return
 		case now := <-ticker.C:
-			hera.DeliverBoardNotices(d.board, service)
+			if !board.IsDisabled(d.board) {
+				hera.DeliverBoardNotices(d.board, service)
+			}
 			d.notifier.Reconcile(now)
 		}
 	}

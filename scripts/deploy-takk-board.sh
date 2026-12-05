@@ -345,7 +345,11 @@ cmd_deploy() {
 
 	step "5/5 Verify"
 	if [ "$DRY_RUN" -eq 1 ]; then
-		log "(dry run: would wait for '[board] migration verified', check board_migration, port $TAKK_PORT, argus doctor)"
+		if [ "$update_deploy" -eq 1 ]; then
+			log "(dry run: would wait for '[board] embedded Takk listening', check board_migration, port $TAKK_PORT, argus doctor)"
+		else
+			log "(dry run: would wait for '[board] migration verified', check board_migration, port $TAKK_PORT, argus doctor)"
+		fi
 		log "Dry run finished. Nothing was changed. Log: $LOG"
 		return 0
 	fi
