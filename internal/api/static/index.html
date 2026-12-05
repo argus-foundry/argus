@@ -7697,6 +7697,8 @@ function createSkillAutocomplete({ input, dropdown, getContext, getTrigger = () 
   function update() {
     const { start, end, token } = tokenAtCursor();
     const trigger = getTrigger();
+    // Without the backend roster, "/" could insert an invalid Pi command.
+    if (!trigger) { close(); return; }
     // Pi expands /skill: commands only at the start of its trimmed input.
     // A bare slash still opens the list, but never becomes the insertion prefix.
     const namespaced = trigger === '/skill:';
@@ -7805,7 +7807,8 @@ const createAC = createSkillAutocomplete({
   input: document.getElementById('create-prompt'),
   dropdown: document.getElementById('ac-dropdown'),
   getContext: createSkillsCtx,
-  getTrigger: () => skillTriggerFor(document.getElementById('create-backend').value, createBackendsCache),
+  getTrigger: () => backendsLoaded
+    ? skillTriggerFor(document.getElementById('create-backend').value, createBackendsCache) : '',
 });
 document.getElementById('create-backend').addEventListener('change', () => createAC.close());
 
@@ -7813,7 +7816,8 @@ const composeAC = createSkillAutocomplete({
   input: document.getElementById('compose-input'),
   dropdown: document.getElementById('compose-ac-dropdown'),
   getContext: composeSkillsCtx,
-  getTrigger: () => skillTriggerFor(currentTask && currentTask.backend, createBackendsCache),
+  getTrigger: () => backendsLoaded
+    ? skillTriggerFor(currentTask && currentTask.backend, createBackendsCache) : '',
 });
 
 // --- Compose bar ---

@@ -1152,9 +1152,14 @@ test.describe('compose bar', () => {
       for (const task of data.tasks) task.backend = 'my-pi';
       await route.fulfill({ response, json: data });
     });
-    await page.route('**/api/backends', route => route.fulfill({ json: {
-      backends: [{ name: 'my-pi', kind: 'pi', command: 'pi', skill_prefix: '/skill:' }],
-    }}));
+    let releaseBackends!: () => void;
+    const backendDelay = new Promise<void>(resolve => { releaseBackends = resolve; });
+    await page.route('**/api/backends', async route => {
+      await backendDelay;
+      await route.fulfill({ json: {
+        backends: [{ name: 'my-pi', kind: 'pi', command: 'pi', skill_prefix: '/skill:' }],
+      }});
+    });
     await page.route('**/api/skills**', route => route.fulfill({ json: {
       skills: [{ name: 'review' }, { name: 'commit' }],
     }}));
@@ -1162,8 +1167,14 @@ test.describe('compose bar', () => {
 
     const ci = page.locator('#compose-input');
     const dd = page.locator('#compose-ac-dropdown');
-    await ci.fill('/');
-    // The catalog is pre-fetched asynchronously when the compose bar mounts.
+    try {
+      // Ensure skills are cached while the backend roster is still pending.
+      await page.waitForFunction("Object.values(cachedSkills).some(skills => skills.some(skill => skill.name === 'review'))");
+      await ci.fill('/');
+      await expect(dd).not.toHaveClass(/open/);
+    } finally {
+      releaseBackends();
+    }
     await expect(async () => {
       await ci.dispatchEvent('input');
       await expect(dd).toHaveClass(/open/, { timeout: 250 });

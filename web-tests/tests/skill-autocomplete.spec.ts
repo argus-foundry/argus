@@ -182,6 +182,12 @@ test.describe('New Task — backend-conditional skill trigger', () => {
   test('Pi opens on a leading slash and inserts the qualified skill command', async ({ page }) => {
     await setup(page);
     await page.selectOption('#create-backend', 'my-pi');
+    const createPosts: string[] = [];
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/tasks' && req.method() === 'POST') {
+        createPosts.push(req.postData() ?? '');
+      }
+    });
     const prompt = page.locator('#create-prompt');
     const drop = page.locator('#ac-dropdown');
 
@@ -201,6 +207,7 @@ test.describe('New Task — backend-conditional skill trigger', () => {
     await expect(drop).toHaveClass(/open/);
     await drop.locator('.ac-item').click();
     await expect(prompt).toHaveValue('/skill:commit ');
+    expect(createPosts).toEqual([]);
   });
 
   test('Claude backend ignores "$" and switching backend closes dropdown', async ({ page }) => {
