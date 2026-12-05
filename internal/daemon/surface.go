@@ -329,7 +329,9 @@ const (
 	// and carry the safe cause of a lookup failure into the helper.
 	// 70: signing lookups omit competing 1Password authentication settings.
 	// 71: materialized argus-handoff instructions no longer prescribe skills.
-	SupervisorSpawnSurface = 71
+	// 72: spawn-time routing skips signed-out and duplicate-login Claude
+	// accounts and ranks unreadable ones last (fix-unreadable-account-routing).
+	SupervisorSpawnSurface = 72
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -688,7 +690,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "5e4cdf9ab19e442eed66790957727691a3684795439b101a20b7e59e465cdfc9"
+	SpawnSurfaceDigest  = "7e7685e7ad68a997512eaab2eb85ef6e90dd83af7510a1e608f6f89645d3f324"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 
