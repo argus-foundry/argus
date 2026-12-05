@@ -20,6 +20,9 @@ type Usage struct {
 	// ok). Additive over the daemon RPC: an older daemon sends none, which
 	// reads as every account ok.
 	ClaudeHealth map[string]usagebudget.HealthState `json:",omitempty"`
+	// ClaudeDuplicateOf names, for each duplicate account, the account whose
+	// Claude login it shares.
+	ClaudeDuplicateOf map[string]string `json:",omitempty"`
 }
 
 var usageSource struct {
@@ -56,6 +59,18 @@ type readings struct {
 	codexAt  func() readingTimes
 	// health reports a Claude account's health (ok when nil).
 	health func(account string) usagebudget.HealthState
+	// duplicateOf names the account a duplicate shares its login with.
+	duplicateOf func(account string) string
+}
+
+func (r readings) claudeDuplicateOf(account string) string {
+	if r.duplicateOf == nil {
+		return ""
+	}
+	if account == "" {
+		account = config.DefaultAccountName
+	}
+	return r.duplicateOf(account)
 }
 
 func (r readings) claudeHealth(account string) usagebudget.HealthState {
@@ -131,7 +146,8 @@ func currentReadings() readings {
 					}
 					return timesOf(*u.Codex)
 				},
-				health: func(account string) usagebudget.HealthState { return u.ClaudeHealth[account] },
+				health:      func(account string) usagebudget.HealthState { return u.ClaudeHealth[account] },
+				duplicateOf: func(account string) string { return u.ClaudeDuplicateOf[account] },
 			}
 		}
 		// ErrNoUsageSnapshot is the cached source's routine "not warm yet"; it
@@ -155,7 +171,8 @@ func currentReadings() readings {
 			r, _ := CachedReading()
 			return timesOf(usagebudget.Reading{LastProbedAt: r.LastProbedAt, ResetAt: r.ResetAt})
 		},
-		health: func(account string) usagebudget.HealthState { return usagebudget.AccountHealth(account).State },
+		health:      func(account string) usagebudget.HealthState { return usagebudget.AccountHealth(account).State },
+		duplicateOf: func(account string) string { return usagebudget.AccountHealth(account).DuplicateOf },
 	}
 }
 
@@ -167,11 +184,17 @@ func LocalUsage(cfg config.Config) Usage {
 		if r, ok := usagebudget.CachedReadingForAccount(name); ok {
 			u.Claude[name] = r
 		}
-		if h := usagebudget.AccountHealth(name).State; h != usagebudget.HealthOK {
+		if h := usagebudget.AccountHealth(name); h.State != usagebudget.HealthOK {
 			if u.ClaudeHealth == nil {
 				u.ClaudeHealth = map[string]usagebudget.HealthState{}
 			}
-			u.ClaudeHealth[name] = h
+			u.ClaudeHealth[name] = h.State
+			if h.DuplicateOf != "" {
+				if u.ClaudeDuplicateOf == nil {
+					u.ClaudeDuplicateOf = map[string]string{}
+				}
+				u.ClaudeDuplicateOf[name] = h.DuplicateOf
+			}
 		}
 	}
 	if r, ok := CachedReading(); ok {

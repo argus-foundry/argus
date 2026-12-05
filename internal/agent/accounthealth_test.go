@@ -60,3 +60,23 @@ func TestAccountSignedOutDefaultKey(t *testing.T) {
 	testutil.True(t, AccountSignedOut("default"))
 	testutil.False(t, AccountSignedOut("personal"))
 }
+
+func TestResidentSkipsDuplicateLogin(t *testing.T) {
+	now := time.Now()
+	orig := accountHealth
+	accountHealth = func(stored string) usagebudget.Health {
+		if stored == "personal" {
+			return usagebudget.Health{State: usagebudget.HealthDuplicate, DuplicateOf: "default"}
+		}
+		return usagebudget.Health{}
+	}
+	t.Cleanup(func() { accountHealth = orig })
+	testutil.Equal(t, AccountDuplicateOf("personal"), "default")
+	testutil.Equal(t, AccountDuplicateOf("default"), "")
+	got, _ := ResidentStartAccount(planCfg("personal", "default"), "", nil, now)
+	testutil.Equal(t, got, "default")
+	d := DecideResidentAccount(planCfg("personal", "default"), "personal", false, nil, now)
+	testutil.Equal(t, d.Target, "default")
+	testutil.Equal(t, d.Reason, ResidentMoveDuplicate)
+	testutil.True(t, d.Urgent)
+}

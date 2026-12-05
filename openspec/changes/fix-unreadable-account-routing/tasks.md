@@ -38,7 +38,7 @@
 
 ## 7. Identity check (A)
 
-- [ ] 7.1 `usagebudget`: read each probed account's `oauthAccount` account/organization IDs from its `.claude.json` (never credentials); mark later duplicates `duplicate` (duplicate_of), skip their probes, clear when identities differ, WARN once on identity change with truncated IDs
-- [ ] 7.2 Tests: both-on-work duplicate, re-login clears, missing file/oauthAccount unchanged, bridge does not clear duplicate, duplicate not probed
-- [ ] 7.3 Routing, resident and Settings treat `duplicate` like `signed_out`, with `duplicate_of` in the snapshot and the TUI/web line; tests
-- [ ] 7.4 Gotcha update (the "undetected" bullet becomes the detection rule)
+- [x] 7.1 `usagebudget`: read each probed account's `oauthAccount` account/organization IDs from its `.claude.json` (never credentials); mark later duplicates `duplicate` (duplicate_of), skip their probes, clear when identities differ, WARN once on identity change with truncated IDs
+- [x] 7.2 Tests: both-on-work duplicate, re-login clears, missing file/oauthAccount unchanged, bridge does not clear duplicate, duplicate not probed
+- [x] 7.3 Routing, resident and Settings treat `duplicate` like `signed_out`, with `duplicate_of` in the snapshot and the TUI/web line; tests
+- [x] 7.4 Gotcha update (the "undetected" bullet becomes the detection rule)

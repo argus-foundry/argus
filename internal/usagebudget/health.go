@@ -39,6 +39,9 @@ type Health struct {
 	Since time.Time
 	// Failures counts consecutive probe failures with no reading between.
 	Failures int
+	// DuplicateOf names the account whose Claude login this one shares
+	// (State == HealthDuplicate only).
+	DuplicateOf string
 }
 
 var healthStore struct {
@@ -54,9 +57,13 @@ func healthKey(account string) string {
 	return account
 }
 
-// AccountHealth returns account's health. A fresh bridge measurement for the
-// account is a successful reading, so it restores ok.
+// AccountHealth returns account's health. A duplicate login outranks every
+// other state. Otherwise a fresh bridge measurement for the account is a
+// successful reading, so it restores ok.
 func AccountHealth(account string) Health {
+	if h, ok := duplicateHealth(account); ok {
+		return h
+	}
 	if _, ok := bridgeReading(account); ok {
 		recordHealthyReading(account)
 		return Health{}

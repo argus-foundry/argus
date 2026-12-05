@@ -121,7 +121,7 @@ func TestDecideResidentAccount(t *testing.T) {
 			testutil.Equal(t, d.Target, tt.wantTarget)
 			testutil.Equal(t, d.Reason, tt.wantReason)
 			testutil.Equal(t, d.NoneUsable, tt.wantNone)
-			testutil.Equal(t, d.Urgent, tt.wantReason == ResidentMoveDepleted || tt.wantReason == ResidentMoveSignedOut)
+			testutil.Equal(t, d.Urgent, tt.wantReason != "" && tt.wantReason != ResidentMoveNotAllowed && tt.wantReason != ResidentMoveBackUp)
 		})
 	}
 }

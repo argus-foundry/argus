@@ -62,11 +62,17 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 			}
 			if tier.Probe == config.ProbeClaudeUsage {
 				health = rd.claudeHealth(selected)
-				if health == usagebudget.HealthSignedOut {
-					// Sessions on a signed-out account fail at once: never
-					// pick it, under any strategy, and never recall its old
-					// reading (fix-unreadable-account-routing).
-					msg := fmt.Sprintf("[routing] skipping backend=%q account=%q: signed out (run /login for that account)", tier.Backend, selected)
+				if health == usagebudget.HealthSignedOut || health == usagebudget.HealthDuplicate {
+					// Sessions on a signed-out account fail at once, and a
+					// duplicate login would spend another account's budget
+					// under this name: never pick either, under any strategy,
+					// and never recall its old reading
+					// (fix-unreadable-account-routing).
+					why := "signed out (run /login for that account)"
+					if health == usagebudget.HealthDuplicate {
+						why = fmt.Sprintf("same Claude login as %q (run /login with the right account)", rd.claudeDuplicateOf(selected))
+					}
+					msg := fmt.Sprintf("[routing] skipping backend=%q account=%q: %s", tier.Backend, selected, why)
 					uxlog.Log("%s", msg)
 					slog.Warn(msg)
 					continue

@@ -88,6 +88,7 @@ test('signed-out and unreadable Claude accounts show their health', async ({ pag
       { name: 'personal', label: 'personal', health: 'signed_out', health_since: new Date().toISOString(), config_dir: '/Users/x/.claude-personal' },
       { name: 'work', label: 'work', health: 'unreadable', health_since: new Date().toISOString() },
       { name: 'default', label: 'default', usage: { weekly_pct: 12 } },
+      { name: 'alt', label: 'alt', health: 'duplicate', duplicate_of: 'default', config_dir: '/Users/x/.claude-alt' },
     ],
     codex: null,
   } }));
@@ -97,4 +98,5 @@ test('signed-out and unreadable Claude accounts show their health', async ({ pag
   await expect(usage).toContainText('Signed out — run /login (CLAUDE_CONFIG_DIR=/Users/x/.claude-personal claude)');
   await expect(usage).toContainText('Usage unreadable since');
   await expect(usage).toContainText('12% used');
+  await expect(usage).toContainText('Same Claude login as default — run /login (CLAUDE_CONFIG_DIR=/Users/x/.claude-alt claude) with the right account');
 });

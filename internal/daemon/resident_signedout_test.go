@@ -19,3 +19,11 @@ func TestResidentMoveNoticeSignedOut(t *testing.T) {
 	testutil.Contains(t, subject, "personal to default")
 	testutil.Contains(t, body, "Run /login for personal")
 }
+
+func TestResidentMoveNoticeDuplicate(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Resident.Name = "Solo"
+	text, _, body := residentMoveNotice(cfg, agent.ResidentMoveDuplicate, "personal", "default", usagebudget.Reading{}, time.Now(), "")
+	testutil.Contains(t, text, "same Claude login as another account")
+	testutil.Contains(t, body, "Run /login for personal with its own account")
+}

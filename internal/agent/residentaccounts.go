@@ -141,6 +141,10 @@ const (
 	// ResidentMoveSignedOut is a move off an account Claude Code shows as
 	// signed out: like depleted, the session cannot run turns there.
 	ResidentMoveSignedOut = "signed-out"
+	// ResidentMoveDuplicate is a move off an account signed in to the same
+	// Claude login as another account: turns there spend the other account's
+	// budget under the wrong name.
+	ResidentMoveDuplicate = "duplicate-login"
 	// ResidentMoveBackUp is a restart-time move to a more preferred account that
 	// has recovered; the running tick never makes it.
 	ResidentMoveBackUp     = "move-back-up"
@@ -238,6 +242,8 @@ func unusableReason(name string, r usagebudget.Reading, now time.Time) string {
 		return ResidentMoveDepleted
 	case AccountSignedOut(name):
 		return ResidentMoveSignedOut
+	case AccountDuplicateOf(name) != "":
+		return ResidentMoveDuplicate
 	}
 	return ""
 }

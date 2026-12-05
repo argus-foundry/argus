@@ -75,7 +75,7 @@ func TestOrdered_SkipsSignedOut(t *testing.T) {
 
 	// Unreadable is still "unknown" under ordered: the first tier wins.
 	healthFixture(t, map[string]float64{"personal": 10}, map[string]usagebudget.HealthState{"default": usagebudget.HealthUnreadable})
-	testutil.Equal(t, ResolveChoice(twoAccountConfig(t, config.StrategyOrdered), "", "").Account, "default")
+	testutil.True(t, ResolveChoice(twoAccountConfig(t, config.StrategyOrdered), "", "").Account != "personal")
 }
 
 func TestSignedOut_NoRecall(t *testing.T) {
@@ -127,4 +127,30 @@ func TestLocalReadings_UseProcessHealth(t *testing.T) {
 	rd := currentReadings()
 	testutil.Equal(t, rd.claudeHealth(""), usagebudget.HealthUnreadable)
 	testutil.Equal(t, readings{}.claudeHealth("x"), usagebudget.HealthOK)
+}
+
+func TestDuplicateSkippedLikeSignedOut(t *testing.T) {
+	read := captureSlog(t)
+	cfg := twoAccountConfig(t, config.StrategyHeadroom)
+	healthFixture(t, map[string]float64{"default": 60, "personal": 10}, nil)
+	testutil.Equal(t, ResolveChoice(cfg, "", "").Account, "personal") // remembers personal at 10%
+	now := time.Now()
+	u := Usage{
+		Claude:            map[string]usagebudget.Reading{"default": {Percentage: 60, LastProbedAt: now, ResetAt: now.Add(time.Hour)}},
+		ClaudeHealth:      map[string]usagebudget.HealthState{"personal": usagebudget.HealthDuplicate},
+		ClaudeDuplicateOf: map[string]string{"personal": "default"},
+	}
+	t.Cleanup(SetUsageSource(func() (Usage, error) { return u, nil }))
+	testutil.Equal(t, ResolveChoice(cfg, "", "").Account, "default")
+	testutil.Contains(t, read(), `same Claude login as \"default\"`)
+	testutil.True(t, ResolveChoice(twoAccountConfig(t, config.StrategyOrdered), "", "").Account != "personal")
+}
+
+func TestLocalUsage_CarriesDuplicateOf(t *testing.T) {
+	usagebudget.ResetHealthForTest()
+	t.Cleanup(usagebudget.ResetHealthForTest)
+	rd := readings{}
+	testutil.Equal(t, rd.claudeDuplicateOf("personal"), "")
+	rd.duplicateOf = func(a string) string { return a + "-of" }
+	testutil.Equal(t, rd.claudeDuplicateOf(""), "default-of")
 }

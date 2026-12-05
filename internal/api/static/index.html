@@ -6423,6 +6423,10 @@ function accountHealthText(account) {
   if (account.health === 'signed_out') {
     return 'Signed out — run /login (CLAUDE_CONFIG_DIR=' + (account.config_dir || '') + ' claude)';
   }
+  if (account.health === 'duplicate') {
+    return 'Same Claude login as ' + (account.duplicate_of || 'another account') +
+      ' — run /login (CLAUDE_CONFIG_DIR=' + (account.config_dir || '') + ' claude) with the right account';
+  }
   if (account.health === 'unreadable') {
     const since = account.health_since ? new Date(account.health_since) : null;
     if (since && !Number.isNaN(since.getTime())) {

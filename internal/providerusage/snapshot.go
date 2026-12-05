@@ -40,7 +40,8 @@ func Cached(cfg config.Config) model.ProviderUsage {
 		}
 		if h := accountHealth(storedName(name)); h.State != usagebudget.HealthOK {
 			account.Health, account.HealthSince = string(h.State), timestamp(h.Since)
-			if h.State == usagebudget.HealthSignedOut {
+			account.DuplicateOf = h.DuplicateOf
+			if h.State == usagebudget.HealthSignedOut || h.State == usagebudget.HealthDuplicate {
 				account.ConfigDir = cfg.Accounts[name].ClaudeConfigDir
 				if account.ConfigDir == "" {
 					account.ConfigDir = "~/.claude"

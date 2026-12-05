@@ -124,5 +124,14 @@ func AccountSignedOut(name string) bool {
 // unreadable account is not unusable: its reading is unknown, and unknown
 // fails open.
 func AccountUnusable(name string, r usagebudget.Reading, now time.Time) bool {
-	return AccountDepleted(r, now) || AccountSignedOut(name)
+	return AccountDepleted(r, now) || AccountSignedOut(name) || AccountDuplicateOf(name) != ""
+}
+
+// AccountDuplicateOf names the account whose Claude login the named account
+// shares, or "" when it has its own (daemon-held, like AccountSignedOut).
+func AccountDuplicateOf(name string) string {
+	if h := accountHealth(storedAccount(name)); h.State == usagebudget.HealthDuplicate {
+		return h.DuplicateOf
+	}
+	return ""
 }

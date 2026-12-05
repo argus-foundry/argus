@@ -21,6 +21,7 @@ func TestUsageLimitLineHealth(t *testing.T) {
 	}{
 		{"signed out", model.ClaudeUsageAccount{Health: "signed_out", ConfigDir: "/Users/x/.claude-personal"}, "Signed out — run /login (CLAUDE_CONFIG_DIR=/Users/x/.claude-personal claude)"},
 		{"unreadable", model.ClaudeUsageAccount{Health: "unreadable", HealthSince: since.Format(time.RFC3339)}, "Usage unreadable since " + since.In(now.Location()).Format("Jan 02 15:04 MST")},
+		{"duplicate", model.ClaudeUsageAccount{Health: "duplicate", DuplicateOf: "default", ConfigDir: "/p"}, "Same Claude login as default — run /login (CLAUDE_CONFIG_DIR=/p claude) with the right account"},
 		{"unreadable no time", model.ClaudeUsageAccount{Health: "unreadable"}, "Usage unreadable"},
 		{"healthy shows reading", model.ClaudeUsageAccount{}, usageLimitReading(&pct, reset, now)},
 	} {

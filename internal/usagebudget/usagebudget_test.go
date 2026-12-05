@@ -34,9 +34,16 @@ func resetState(t *testing.T) {
 	nowFunc = time.Now
 	cacheSnapshotHook = nil
 	ResetHealthForTest()
-	origPlanless := planlessSettle
+	ResetIdentityForTest()
+	origPlanless, origHome := planlessSettle, homeDir
 	planlessSettle = 50 * time.Millisecond
-	t.Cleanup(func() { planlessSettle = origPlanless; ResetHealthForTest() })
+	fakeHome := t.TempDir() // never read the real ~/.claude.json
+	homeDir = func() (string, error) { return fakeHome, nil }
+	t.Cleanup(func() {
+		planlessSettle, homeDir = origPlanless, origHome
+		ResetHealthForTest()
+		ResetIdentityForTest()
+	})
 
 	t.Cleanup(func() {
 		usageCache.mu.Lock()

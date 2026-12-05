@@ -210,6 +210,8 @@ func accountHealthLine(a model.ClaudeUsageAccount, now time.Time) string {
 	switch a.Health {
 	case "signed_out":
 		return fmt.Sprintf("Signed out — run /login (CLAUDE_CONFIG_DIR=%s claude)", a.ConfigDir)
+	case "duplicate":
+		return fmt.Sprintf("Same Claude login as %s — run /login (CLAUDE_CONFIG_DIR=%s claude) with the right account", a.DuplicateOf, a.ConfigDir)
 	case "unreadable":
 		if at, err := time.Parse(time.RFC3339, a.HealthSince); err == nil {
 			return "Usage unreadable since " + at.In(now.Location()).Format("Jan 02 15:04 MST")

@@ -248,6 +248,10 @@ func residentMoveNotice(cfg config.Config, reason, from, to string, rd usagebudg
 		text = fmt.Sprintf("You were switched from account %s to %s because %s is signed out. %s Continue whatever you were doing.", from, to, from, conv)
 		subject = fmt.Sprintf("%s switched accounts: %s to %s", name, from, to)
 		body = fmt.Sprintf("%s is signed out of Claude Code, so %s was moved to %s at %s. Run /login for %s to use it again. %s", from, name, to, when, from, conv)
+	case agent.ResidentMoveDuplicate:
+		text = fmt.Sprintf("You were switched from account %s to %s because %s is signed in to the same Claude login as another account. %s Continue whatever you were doing.", from, to, from, conv)
+		subject = fmt.Sprintf("%s switched accounts: %s to %s", name, from, to)
+		body = fmt.Sprintf("%s is signed in to the same Claude login as %s, so %s was moved to %s at %s. Run /login for %s with its own account to use it again. %s", from, agent.AccountDuplicateOf(from), name, to, when, from, conv)
 	case agent.ResidentMoveBackUp:
 		text = fmt.Sprintf("On restart you were moved from account %s back to %s, your preferred account, because it has usage available again. %s Continue whatever you were doing.", from, to, conv)
 		subject = fmt.Sprintf("%s moved back to %s", name, to)

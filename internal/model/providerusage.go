@@ -17,6 +17,9 @@ type ClaudeUsageAccount struct {
 	Health      string `json:"health,omitempty"`
 	HealthSince string `json:"health_since,omitempty"`
 	ConfigDir   string `json:"config_dir,omitempty"`
+	// DuplicateOf names the account whose Claude login this one shares
+	// (Health == "duplicate" only).
+	DuplicateOf string `json:"duplicate_of,omitempty"`
 }
 
 // A nil percentage denotes an unavailable window, distinct from 0% used.

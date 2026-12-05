@@ -111,11 +111,19 @@ func ProbeConfiguredAccounts(ctx context.Context, cfg config.Config) error {
 		}
 		accounts = append(accounts, account)
 	}
+	// Which Claude login is each account really signed in to? A later account
+	// on the same login as an earlier one is not probed: its reading would be
+	// the other account's usage under the wrong name.
+	checkIdentities(cfg, append([]string{config.DefaultAccountName}, accounts...))
 	for _, account := range accounts {
 		if seen[account] {
 			continue
 		}
 		seen[account] = true
+		if h, dup := duplicateHealth(account); dup {
+			logInfo("[usagebudget] account=%q skipped: same Claude login as %q", account, h.DuplicateOf)
+			continue
+		}
 		dir, _, err := cfg.ClaudeConfigDir(account)
 		if err != nil {
 			logWarn("[usagebudget] account=%q skipped: %v", account, err)

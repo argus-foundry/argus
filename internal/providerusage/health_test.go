@@ -23,6 +23,8 @@ func TestCachedHealth(t *testing.T) {
 			return usagebudget.Health{State: usagebudget.HealthSignedOut, Since: since}
 		case "":
 			return usagebudget.Health{State: usagebudget.HealthUnreadable, Since: since}
+		case "work":
+			return usagebudget.Health{State: usagebudget.HealthDuplicate, Since: since, DuplicateOf: "personal"}
 		}
 		return usagebudget.Health{}
 	}
@@ -43,6 +45,8 @@ func TestCachedHealth(t *testing.T) {
 	testutil.Equal(t, def.ConfigDir, "")
 	testutil.Equal(t, personal.Health, "signed_out")
 	testutil.Equal(t, personal.ConfigDir, "/Users/x/.claude-personal")
-	testutil.Equal(t, work.Health, "")
-	testutil.Equal(t, work.HealthSince, "")
+	testutil.Equal(t, work.Health, "duplicate")
+	testutil.Equal(t, work.DuplicateOf, "personal")
+	testutil.Equal(t, work.ConfigDir, "/Users/x/.claude-work")
+	testutil.Equal(t, personal.DuplicateOf, "")
 }
