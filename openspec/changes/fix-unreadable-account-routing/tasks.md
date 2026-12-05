@@ -8,9 +8,9 @@
 
 ## 2. Live session detection (usage-budget-routing)
 
-- [ ] 2.1 In the daemon's per-tick running-session tail scan, check Claude-family sessions for the sign-in notice; 2-tick debounce per task; mark the task's normalized account signed_out
-- [ ] 2.2 Tests: two-tick match marks the account, one-tick match does not, non-Claude backends are ignored, no extra log reads
-- [ ] 2.3 Regression test: a bridge measurement with a 100% window is stored as that account's reading and resets health to ok
+- [x] 2.1 In the daemon's per-tick running-session tail scan, check Claude-family sessions for the sign-in notice; 2-tick debounce per task; mark the task's normalized account signed_out
+- [x] 2.2 Tests: two-tick match marks the account, one-tick match does not, non-Claude backends are ignored, no extra log reads
+- [x] 2.3 Regression test: a bridge measurement with a 100% window is stored as that account's reading and resets health to ok
 
 ## 3. Routing (backend-tier-routing)
 

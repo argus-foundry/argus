@@ -142,6 +142,11 @@ func TestAccountHealth_BridgeReadingRestoresHealth(t *testing.T) {
 	defer restore()
 
 	testutil.Equal(t, AccountHealth("personal"), Health{})
+	// Limit hit learned from a live session: the bridge's 100% window is the
+	// account's reading, so routing scores it as over threshold.
+	pct, ok := CachedClaudePctForAccount("personal")
+	testutil.True(t, ok)
+	testutil.Equal(t, pct, 100.0)
 	restore()
 	testutil.Equal(t, AccountHealth("personal"), Health{})
 }

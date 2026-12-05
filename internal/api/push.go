@@ -178,6 +178,9 @@ type idleWatcherState struct {
 	// live hera binding with status=="blocked", not every running session.
 	// Mirrors the TUI's App.heraBlockedResume.
 	heraBlockedResume map[string]int
+	// signedOut counts consecutive ticks each running session's tail showed
+	// Claude Code's sign-in notice (detectSignedOutSessions).
+	signedOut map[string]int
 	// screen reconstructs the visible terminal screen from a session's raw tail
 	// so detection matches the EMULATED screen, catching fullscreen (alt-screen)
 	// prompts whose cursor-addressed glyphs aren't linearly present in the bytes
@@ -596,8 +599,10 @@ func (s *Server) idleWatcherTick(state *idleWatcherState) {
 	// entirely consumed by Claude's blinking cursor/status-glyph redraw, which
 	// never stops even at a genuinely parked prompt — SubstantiveTail expands the
 	// ring read backward (bounded by the ring's own defaultBufSize ceiling) until
-	// real content surfaces.
-	tailOf := s.needsInputTail
+	// real content surfaces. Memoized per tick: every pass below sees the same
+	// tail, and the signed-out check reads only tails another pass already read.
+	tails := newTickTails(s.needsInputTail)
+	tailOf := tails.tail
 
 	// Content-aware idle (BUG-036): a fullscreen (alt-screen) agent parked at its
 	// prompt repaints continuously, so it never reaches the raw-byte idle set and
@@ -707,6 +712,7 @@ func (s *Server) idleWatcherTick(state *idleWatcherState) {
 		return time.Time{}
 	}
 	s.autoClearBlockedHeraRoles(state, running, tailOf, lastUserInputOf)
+	s.detectSignedOutSessions(state, running, tails)
 
 	// Drop entries for sessions that exited.
 	for id := range state.idleNow {
