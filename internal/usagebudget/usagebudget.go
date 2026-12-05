@@ -46,6 +46,15 @@ var trustSettle = 1500 * time.Millisecond
 // terminateGrace is how long Terminate waits after SIGTERM before SIGKILL.
 var terminateGrace = 500 * time.Millisecond
 
+// planlessSettle is how long a Usage tab showing only the session cost block
+// must stay without a plan window before the probe calls the account signed
+// out. A healthy account paints its plan windows right after the cost block.
+var planlessSettle = 3 * time.Second
+
+// planlessResettle re-checks a plan-less screen that was mid-frame when
+// planlessSettle elapsed.
+var planlessResettle = 250 * time.Millisecond
+
 const (
 	// The /usage panel is tall: at 24 rows the weekly section is below the
 	// fold, so the PTY must be big enough to render every section at once.
@@ -152,7 +161,10 @@ func logWarn(format string, args ...any) {
 func Probe(ctx context.Context) error { return probeAccount(ctx, "", "") }
 
 func probeAccount(ctx context.Context, account, configDir string) error {
-	if _, ok := bridgeReading(account); ok {
+	// A fresh bridge measurement stands in for the probe only when it would
+	// itself prove the account healthy: one taken before a sign-out or failure
+	// streak must not stop the probe from re-checking it.
+	if r, ok := bridgeReading(account); ok && bridgeProvesHealthy(account, r) {
 		logInfo("[usagebudget] fresh bridge measurement account=%q; hidden probe skipped", account)
 		return nil
 	}
@@ -168,6 +180,7 @@ func probeAccount(ctx context.Context, account, configDir string) error {
 	dir, err := probeDirFunc()
 	if err != nil {
 		logWarn("[usagebudget] probe failed: %v", err)
+		recordProbeFailure(account)
 		return nil
 	}
 	var sess usageSession
@@ -179,6 +192,7 @@ func probeAccount(ctx context.Context, account, configDir string) error {
 	if err != nil {
 		if ctx.Err() == nil {
 			logWarn("[usagebudget] probe failed account=%q: %v", account, err)
+			recordProbeFailure(account)
 		}
 		return nil
 	}
@@ -187,6 +201,13 @@ func probeAccount(ctx context.Context, account, configDir string) error {
 	logInfo("[usagebudget] probing account=%q", account)
 	runProbeSession(ctx, probeCtx, sess, dir, account)
 	return nil
+}
+
+func firstAccount(accounts []string) string {
+	if len(accounts) > 0 {
+		return accounts[0]
+	}
+	return ""
 }
 
 // runProbeSession drives one started session to an outcome (stored reading,
@@ -211,14 +232,42 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 	defer trustTimer.Stop()
 	var trustTimerC <-chan time.Time
 
+	// A Usage tab with only the session cost block is a signed-out account
+	// once it has stayed that way for planlessSettle.
+	planlessTimer := time.NewTimer(time.Hour)
+	planlessTimer.Stop()
+	defer planlessTimer.Stop()
+	var planlessC <-chan time.Time
+	account := firstAccount(accounts)
+	screen := ""
+
 	for {
 		select {
 		case <-probeCtx.Done():
 			_ = sess.Terminate()
 			if parent.Err() == nil {
-				logWarn("[usagebudget] probe timed out after %s", probeTimeout)
+				recordProbeFailure(account)
+				if claimTimeoutDump(account) {
+					logWarn("[usagebudget] probe timed out after %s account=%q; last screen:\n%s", probeTimeout, healthKey(account), timeoutScreen(screen))
+				} else {
+					logWarn("[usagebudget] probe timed out after %s account=%q", probeTimeout, healthKey(account))
+				}
 			}
 			return
+
+		case <-planlessC:
+			planlessC = nil
+			if inSync {
+				// Mid-frame: judge the settled screen, not a half-drawn one.
+				planlessTimer.Reset(planlessResettle)
+				planlessC = planlessTimer.C
+				continue
+			}
+			if planlessUsageTab(screen) && !usageRefreshing(screen) {
+				_ = sess.Terminate()
+				MarkSignedOut(account, "probe")
+				return
+			}
 
 		case <-trustTimerC:
 			trustTimerC = nil
@@ -227,6 +276,7 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 				_ = sess.Terminate()
 				if parent.Err() == nil {
 					logWarn("[usagebudget] probe failed: answer trust dialog: %v", err)
+					recordProbeFailure(account)
 				}
 				return
 			}
@@ -239,7 +289,7 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 				return
 			}
 			raw = append(raw, chunk...)
-			screen := feedEmulator(chunk)
+			screen = feedEmulator(chunk)
 			inSync = syncUpdateOpen(raw, len(chunk), inSync)
 			if trustTimerC != nil {
 				// New output while waiting to answer: restart the settle wait.
@@ -255,6 +305,22 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 			if !usageRefreshing(screen) && storeIfParsed(screen, accounts...) {
 				_ = sess.Terminate()
 				return
+			}
+			if signInNotice(screen) {
+				_ = sess.Terminate()
+				MarkSignedOut(account, "probe")
+				return
+			}
+			// A screen still fetching ("Refreshing…") is not final, so it
+			// neither starts nor keeps the plan-less wait.
+			planless := planlessUsageTab(screen) && !usageRefreshing(screen)
+			switch {
+			case planless && planlessC == nil:
+				planlessTimer.Reset(planlessSettle)
+				planlessC = planlessTimer.C
+			case !planless && planlessC != nil:
+				planlessTimer.Stop()
+				planlessC = nil
 			}
 			d := detectDialog(screen)
 			switch {
@@ -274,6 +340,7 @@ func runProbeSession(parent, probeCtx context.Context, sess usageSession, dir st
 			default:
 				_ = sess.Terminate()
 				logWarn("[usagebudget] probe blocked by dialog: %s", d.title)
+				recordProbeFailure(account)
 				return
 			}
 		}
@@ -334,6 +401,7 @@ func finishWithoutSession(raw []byte, accounts ...string) {
 	}
 	_, err := parseUsageOutput(renderUsageOutput(raw), nowFunc())
 	logWarn("[usagebudget] parse failed: session ended before the weekly reading rendered: %v", err)
+	recordProbeFailure(firstAccount(accounts))
 }
 
 // storeIfParsed stores the reading and logs success when screen parses.
@@ -359,6 +427,7 @@ func storeParsedUsage(screen string, final bool, accounts ...string) bool {
 	}
 	reading.LastProbedAt = probedAt
 	storeReading(reading, accounts...)
+	recordHealthyReading(firstAccount(accounts))
 	account := "default"
 	if len(accounts) > 0 && accounts[0] != "" {
 		account = accounts[0]

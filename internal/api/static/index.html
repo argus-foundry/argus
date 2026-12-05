@@ -6428,6 +6428,26 @@ function usageMetric(label, percentage, resetAt) {
     esc(formatUsageReset(resetAt)) + '</div></div>';
 }
 
+// accountHealthText words a signed-out or unreadable Claude account
+// (fix-unreadable-account-routing); '' when the account is healthy.
+function accountHealthText(account) {
+  if (account.health === 'signed_out') {
+    return 'Signed out — run /login (CLAUDE_CONFIG_DIR=' + (account.config_dir || '') + ' claude)';
+  }
+  if (account.health === 'duplicate') {
+    return 'Same Claude login as ' + (account.duplicate_of || 'another account') +
+      ' — run /login (CLAUDE_CONFIG_DIR=' + (account.config_dir || '') + ' claude) with the right account';
+  }
+  if (account.health === 'unreadable') {
+    const since = account.health_since ? new Date(account.health_since) : null;
+    if (since && !Number.isNaN(since.getTime())) {
+      return 'Usage unreadable since ' + since.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    }
+    return 'Usage unreadable';
+  }
+  return '';
+}
+
 function renderProviderUsage(claudeAccounts, codex, unavailable = false) {
   const el = document.getElementById('provider-usage-content');
   if (!el) return;
@@ -6440,6 +6460,10 @@ function renderProviderUsage(claudeAccounts, codex, unavailable = false) {
     claudeAccounts.forEach((account, index) => {
       const name = account.label || account.name || 'Claude';
       html += '<div class="settings-row"><div class="label">Claude — ' + esc(name) + '</div></div>';
+      const health = accountHealthText(account);
+      if (health) {
+        html += '<div class="settings-row"><div class="grow"><div class="meta">' + esc(health) + '</div></div></div>';
+      }
       const usage = account.usage || {};
       html += usageMetric('5-hour session', usage.five_hour_pct, usage.five_hour_resets_at);
       html += usageMetric('Weekly', usage.weekly_pct, usage.weekly_resets_at);

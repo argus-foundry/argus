@@ -78,9 +78,9 @@ func residentRank(cfg config.Config, entries []string, name string) int {
 }
 
 // residentUsable reports whether name can host the resident: it exists,
-// supports Claude, and is not depleted at now.
+// supports Claude, and is not depleted, signed out or a duplicate login at now.
 func residentUsable(cfg config.Config, usage map[string]usagebudget.Reading, name string, now time.Time) bool {
-	return cfg.ValidateAccount(name) == nil && cfg.AccountSupports(name, residentClaudeCommand) && !AccountDepleted(usage[name], now)
+	return cfg.ValidateAccount(name) == nil && cfg.AccountSupports(name, residentClaudeCommand) && !AccountUnusable(name, usage[name], now)
 }
 
 // AccountReadingFresh reports whether r has at least one live (valid, fresh)
@@ -98,7 +98,7 @@ func AccountReadingFresh(r usagebudget.Reading, now time.Time) bool {
 func residentWanted(cfg config.Config, entries []string, usage map[string]usagebudget.Reading, now time.Time) (string, bool) {
 	for _, e := range entries {
 		if e == config.AutoAccountEntry {
-			picked, _, ok := pickMoveTargetWhere(cfg, usage, residentClaudeCommand, "", func(n string) bool { return !AccountDepleted(usage[n], now) })
+			picked, _, ok := pickMoveTargetWhere(cfg, usage, residentClaudeCommand, "", func(n string) bool { return !AccountUnusable(n, usage[n], now) })
 			if ok {
 				return picked, true
 			}
@@ -138,6 +138,13 @@ func ResidentStartAccount(cfg config.Config, cur string, usage map[string]usageb
 // ResidentMove reasons.
 const (
 	ResidentMoveDepleted = "depleted"
+	// ResidentMoveSignedOut is a move off an account Claude Code shows as
+	// signed out: like depleted, the session cannot run turns there.
+	ResidentMoveSignedOut = "signed-out"
+	// ResidentMoveDuplicate is a move off an account signed in to the same
+	// Claude login as another account: turns there spend the other account's
+	// budget under the wrong name.
+	ResidentMoveDuplicate = "duplicate-login"
 	// ResidentMoveBackUp is a restart-time move to a more preferred account that
 	// has recovered; the running tick never makes it.
 	ResidentMoveBackUp     = "move-back-up"
@@ -169,11 +176,11 @@ type ResidentDecision struct {
 func DecideResidentAccount(cfg config.Config, cur string, manual bool, usage map[string]usagebudget.Reading, now time.Time) ResidentDecision {
 	entries, _ := ResidentAccountEntries(cfg)
 	want, ok := residentWanted(cfg, entries, usage, now)
-	if AccountDepleted(usage[cur], now) {
+	if reason := unusableReason(cur, usage[cur], now); reason != "" {
 		if !ok {
 			return ResidentDecision{NoneUsable: true}
 		}
-		return ResidentDecision{Target: want, Reason: ResidentMoveDepleted, Urgent: true}
+		return ResidentDecision{Target: want, Reason: reason, Urgent: true}
 	}
 	if manual {
 		return ResidentDecision{}
@@ -220,9 +227,24 @@ func DecideResidentRestartAccount(cfg config.Config, cur string, allowMoveUp boo
 	if !ok || want == cur {
 		return ResidentDecision{}
 	}
-	reason := ResidentMoveNotAllowed
-	if AccountDepleted(usage[cur], now) {
-		reason = ResidentMoveDepleted
+	reason := unusableReason(cur, usage[cur], now)
+	if reason == "" {
+		reason = ResidentMoveNotAllowed
 	}
-	return ResidentDecision{Target: want, Reason: reason, Urgent: reason == ResidentMoveDepleted}
+	return ResidentDecision{Target: want, Reason: reason, Urgent: reason != ResidentMoveNotAllowed}
+}
+
+// unusableReason names why the resident cannot run turns on account name:
+// ResidentMoveDepleted, ResidentMoveSignedOut, ResidentMoveDuplicate, or ""
+// when it can.
+func unusableReason(name string, r usagebudget.Reading, now time.Time) string {
+	switch {
+	case AccountDepleted(r, now):
+		return ResidentMoveDepleted
+	case AccountSignedOut(name):
+		return ResidentMoveSignedOut
+	case AccountDuplicateOf(name) != "":
+		return ResidentMoveDuplicate
+	}
+	return ""
 }

@@ -308,6 +308,9 @@ func runTUI() {
 		routingUsage := backendtier.NewCachedUsage(client.RoutingUsageResilient, time.Minute, 5*time.Minute)
 		routingUsage.Prime()
 		defer backendtier.SetUsageSource(routingUsage.Read)()
+		// Account health also lives only in the daemon: the TUI's own moves
+		// (auto target, resident choice) read it from the same cached readings.
+		defer agent.SetAccountHealthSource(backendtier.HealthSource(routingUsage.Read))()
 		// Fresh read before every spawn: ask the daemon to probe now (debounced)
 		// and publish the result so the resolution right after sees it. Runs on
 		// the spawn goroutine, never the UI one; an older daemon without the RPC

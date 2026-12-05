@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -185,6 +186,10 @@ func (m *residentManager) maybeAutoSwitch(task *model.Task, cfg config.Config, s
 		m.setNoneUsableEpisode(task.ID, false)
 		return
 	}
+	if manual && (dec.Reason == agent.ResidentMoveSignedOut || dec.Reason == agent.ResidentMoveDuplicate) && m.holdForRecheck(task.ID, cur, cfg) {
+		m.setSwitchTicks(0)
+		return
+	}
 	quiet := dec.Urgent || dec.NoneUsable || (!m.waiting(task.ID) && !m.hasDraft(sess))
 	if !quiet || !m.sessionIdle(task.ID, sess, now) || m.runner.HasPendingRestart(task.ID) || m.recycling(task.ID) || agent.AccountMoveInFlight(task.ID) {
 		m.setSwitchTicks(0)
@@ -199,10 +204,10 @@ func (m *residentManager) maybeAutoSwitch(task *model.Task, cfg config.Config, s
 	if dec.NoneUsable {
 		if !m.noneUsableEpisode(task.ID) {
 			m.setNoneUsableEpisode(task.ID, true)
-			residentLog("[resident] auto switch from %s refused: every account in resident.accounts is depleted (%s)", cur, usageSummary(usage[cur], now))
+			residentLog("[resident] auto switch from %s refused: every account in resident.accounts is depleted, signed out, or sharing another account's login (%s)", cur, usageSummary(usage[cur], now))
 			m.postBoard(task, "fyi",
-				fmt.Sprintf("%s is out of usage budget on every listed account", cfg.Resident.Name),
-				fmt.Sprintf("Account %s is depleted (%s) and every other account in resident.accounts is depleted too. It will move automatically as soon as one recovers.", cur, usageSummary(usage[cur], now)))
+				fmt.Sprintf("%s cannot run on any listed account", cfg.Resident.Name),
+				fmt.Sprintf("Account %s cannot run turns (%s) and every other account in resident.accounts is depleted, signed out, or sharing another account's login too. It will move automatically as soon as one recovers.", cur, usageSummary(usage[cur], now)))
 		}
 		return
 	}
@@ -244,6 +249,19 @@ func residentMoveNotice(cfg config.Config, reason, from, to string, rd usagebudg
 		text = fmt.Sprintf("You were switched from account %s to %s because %s hit its usage limit. %s Continue whatever you were doing.", from, to, from, conv)
 		subject = fmt.Sprintf("%s switched accounts: %s to %s", name, from, to)
 		body = fmt.Sprintf("%s hit its usage limit (%s), so %s was moved to %s at %s. %s", from, usageSummary(rd, now), name, to, when, conv)
+	case agent.ResidentMoveSignedOut:
+		text = fmt.Sprintf("You were switched from account %s to %s because %s is signed out. %s Continue whatever you were doing.", from, to, from, conv)
+		subject = fmt.Sprintf("%s switched accounts: %s to %s", name, from, to)
+		body = fmt.Sprintf("%s is signed out of Claude Code, so %s was moved to %s at %s. Run /login for %s to use it again. %s", from, name, to, when, from, conv)
+	case agent.ResidentMoveDuplicate:
+		text = fmt.Sprintf("You were switched from account %s to %s because %s is signed in to the same Claude login as another account. %s Continue whatever you were doing.", from, to, from, conv)
+		subject = fmt.Sprintf("%s switched accounts: %s to %s", name, from, to)
+		other := agent.AccountDuplicateOf(from)
+		if other == "" {
+			// The identity check changed between the decision and this notice.
+			other = "another account"
+		}
+		body = fmt.Sprintf("%s is signed in to the same Claude login as %s, so %s was moved to %s at %s. Run /login for %s with its own account to use it again. %s", from, other, name, to, when, from, conv)
 	case agent.ResidentMoveBackUp:
 		text = fmt.Sprintf("On restart you were moved from account %s back to %s, your preferred account, because it has usage available again. %s Continue whatever you were doing.", from, to, conv)
 		subject = fmt.Sprintf("%s moved back to %s", name, to)
@@ -263,6 +281,63 @@ func residentMoveNotice(cfg config.Config, reason, from, to string, rd usagebudg
 func (m *residentManager) manualHold(taskID, cur string) bool {
 	ov, ok, err := m.db.ResidentAccountOverride(taskID)
 	return err == nil && ok && ov.By == db.OverrideByManual && ov.Account == cur
+}
+
+// holdForRecheck reports whether the automatic switch must wait because the
+// account the human just moved the resident onto is flagged signed out or
+// duplicate, and that flag has not been re-checked since the move. The first
+// call starts the re-check in the background; once it finishes, the next
+// decision uses the fresh health (fix-unreadable-account-routing).
+func (m *residentManager) holdForRecheck(taskID, cur string, cfg config.Config) bool {
+	ov, ok, err := m.db.ResidentAccountOverride(taskID)
+	if err != nil || !ok {
+		return false
+	}
+	key := ov.At + "|" + cur
+	m.mu.Lock()
+	switch key {
+	case m.recheckDone:
+		m.mu.Unlock()
+		return false
+	case m.recheckRunning:
+		m.mu.Unlock()
+		return true
+	}
+	m.recheckRunning = key
+	recheck := m.recheck
+	ctx := m.bgCtx
+	m.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if recheck == nil {
+		recheck = usagebudget.RecheckAccount
+	}
+	residentLog("[resident] %s was picked by hand but is flagged unusable; re-checking it before any automatic switch", cur)
+	// No outer deadline: the probe caps itself at 45s, and waiting behind a
+	// scheduled round's probes must not burn the re-check's budget. It stops
+	// with the daemon (bgCtx).
+	go func() {
+		recheck(ctx, cfg, cur)
+		m.finishRecheck(key)
+		state := string(usagebudget.AccountHealth(storedResidentAccount(cur)).State)
+		if state == "" {
+			state = "ok"
+		}
+		residentLog("[resident] re-check of %s finished: health %s", cur, state)
+	}()
+	return true
+}
+
+// finishRecheck records that the re-check for key finished. Only the current
+// move's re-check records its result: a stale one finishing late must not
+// clobber a newer move's state.
+func (m *residentManager) finishRecheck(key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.recheckRunning == key {
+		m.recheckRunning, m.recheckDone = "", key
+	}
 }
 
 // clearManualPending drops the persisted own-restart flag.

@@ -13,7 +13,17 @@ import (
 var (
 	cachedCodex  = backendtier.CachedReading
 	cachedClaude = usagebudget.CachedDisplayReadingForAccount
+	// accountHealth is a test seam; it reads daemon-held health only.
+	accountHealth = usagebudget.AccountHealth
 )
+
+// storedName maps the default account's name to the "" key health uses.
+func storedName(name string) string {
+	if name == config.DefaultAccountName {
+		return ""
+	}
+	return name
+}
 
 // Cached reads currently valid windows without triggering probes or sign-in checks.
 func Cached(cfg config.Config) model.ProviderUsage {
@@ -27,6 +37,16 @@ func Cached(cfg config.Config) model.ProviderUsage {
 		account := model.ClaudeUsageAccount{Name: name, Label: label}
 		if reading, ok := cachedClaude(name, now); ok {
 			account.Usage = ClaudeWindows(reading, now)
+		}
+		if h := accountHealth(storedName(name)); h.State != usagebudget.HealthOK {
+			account.Health, account.HealthSince = string(h.State), timestamp(h.Since)
+			account.DuplicateOf = h.DuplicateOf
+			if h.State == usagebudget.HealthSignedOut || h.State == usagebudget.HealthDuplicate {
+				account.ConfigDir = cfg.Accounts[name].ClaudeConfigDir
+				if account.ConfigDir == "" {
+					account.ConfigDir = "~/.claude"
+				}
+			}
 		}
 		out.Claude = append(out.Claude, account)
 	}

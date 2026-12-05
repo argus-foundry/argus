@@ -16,6 +16,13 @@ import (
 type Usage struct {
 	Claude map[string]usagebudget.Reading
 	Codex  *usagebudget.Reading
+	// ClaudeHealth lists Claude accounts whose health is not ok (absent =
+	// ok). Additive over the daemon RPC: an older daemon sends none, which
+	// reads as every account ok.
+	ClaudeHealth map[string]usagebudget.HealthState `json:",omitempty"`
+	// ClaudeDuplicateOf names, for each duplicate account, the account whose
+	// Claude login it shares.
+	ClaudeDuplicateOf map[string]string `json:",omitempty"`
 }
 
 var usageSource struct {
@@ -50,6 +57,30 @@ type readings struct {
 	// not recalled past its reset.
 	claudeAt func(account string) readingTimes
 	codexAt  func() readingTimes
+	// health reports a Claude account's health (ok when nil).
+	health func(account string) usagebudget.HealthState
+	// duplicateOf names the account a duplicate shares its login with.
+	duplicateOf func(account string) string
+}
+
+func (r readings) claudeDuplicateOf(account string) string {
+	if r.duplicateOf == nil {
+		return ""
+	}
+	if account == "" {
+		account = config.DefaultAccountName
+	}
+	return r.duplicateOf(account)
+}
+
+func (r readings) claudeHealth(account string) usagebudget.HealthState {
+	if r.health == nil {
+		return usagebudget.HealthOK
+	}
+	if account == "" {
+		account = config.DefaultAccountName
+	}
+	return r.health(account)
 }
 
 // readingTimes is when a reading was measured and, per quota window, its
@@ -115,6 +146,8 @@ func currentReadings() readings {
 					}
 					return timesOf(*u.Codex)
 				},
+				health:      func(account string) usagebudget.HealthState { return u.ClaudeHealth[account] },
+				duplicateOf: func(account string) string { return u.ClaudeDuplicateOf[account] },
 			}
 		}
 		// ErrNoUsageSnapshot is the cached source's routine "not warm yet"; it
@@ -138,6 +171,8 @@ func currentReadings() readings {
 			r, _ := CachedReading()
 			return timesOf(usagebudget.Reading{LastProbedAt: r.LastProbedAt, ResetAt: r.ResetAt})
 		},
+		health:      func(account string) usagebudget.HealthState { return usagebudget.AccountHealth(account).State },
+		duplicateOf: func(account string) string { return usagebudget.AccountHealth(account).DuplicateOf },
 	}
 }
 
@@ -149,10 +184,40 @@ func LocalUsage(cfg config.Config) Usage {
 		if r, ok := usagebudget.CachedReadingForAccount(name); ok {
 			u.Claude[name] = r
 		}
+		if h := usagebudget.AccountHealth(name); h.State != usagebudget.HealthOK {
+			if u.ClaudeHealth == nil {
+				u.ClaudeHealth = map[string]usagebudget.HealthState{}
+			}
+			u.ClaudeHealth[name] = h.State
+			if h.DuplicateOf != "" {
+				if u.ClaudeDuplicateOf == nil {
+					u.ClaudeDuplicateOf = map[string]string{}
+				}
+				u.ClaudeDuplicateOf[name] = h.DuplicateOf
+			}
+		}
 	}
 	if r, ok := CachedReading(); ok {
 		rr := usagebudget.Reading{Percentage: r.Percentage, ResetAt: r.ResetAt, LastProbedAt: r.LastProbedAt}
 		u.Codex = &rr
 	}
 	return u
+}
+
+// HealthSource adapts a Usage reader (the TUI's cached daemon routing
+// readings) into per-account health for agent.SetAccountHealthSource. stored
+// is the stored account name ("" = default). A failed read reports ok, the
+// same fail-open the usage readings use.
+func HealthSource(read func() (Usage, error)) func(stored string) usagebudget.Health {
+	return func(stored string) usagebudget.Health {
+		u, err := read()
+		if err != nil {
+			return usagebudget.Health{}
+		}
+		name := stored
+		if name == "" {
+			name = config.DefaultAccountName
+		}
+		return usagebudget.Health{State: u.ClaudeHealth[name], DuplicateOf: u.ClaudeDuplicateOf[name]}
+	}
 }

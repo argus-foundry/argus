@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -96,6 +97,15 @@ type residentManager struct {
 	// mover restarts the resident in place for an account move (nil = moves
 	// and the automatic switch are unavailable: tests, no runner).
 	mover residentMover
+	// recheck probes one account now (nil = usagebudget.RecheckAccount). It
+	// runs once per manual move onto a signed-out or duplicate account, before
+	// the automatic switch may undo that move. recheckRunning/recheckDone key
+	// the manual move (override time + account); both guarded by mu.
+	recheck                     func(context.Context, config.Config, string)
+	recheckRunning, recheckDone string
+	// bgCtx is cancelled when run returns (daemon shutdown); background work
+	// such as the re-check derives from it. nil before run: Background.
+	bgCtx context.Context
 	// idleTracker adds content-aware idleness to the raw signal for the
 	// automatic switch (see sessionIdle).
 	idleTracker agent.ContentIdleTracker
@@ -427,6 +437,18 @@ func (m *residentManager) stopIfRunning(why string) {
 
 // run drives tick until done closes.
 func (m *residentManager) run(done <-chan struct{}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	m.mu.Lock()
+	m.bgCtx = ctx
+	m.mu.Unlock()
 	t := time.NewTicker(residentTickInterval)
 	defer t.Stop()
 	m.tick()

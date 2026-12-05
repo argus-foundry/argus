@@ -331,7 +331,9 @@ const (
 	// 71: materialized argus-handoff instructions no longer prescribe skills.
 	// 72: argus-handoff uses the current global default unless explicitly overridden.
 	// 73: spawned sessions export TAKK_PLUGIN_DISABLED=1 and Claude launches disable the standalone Takk plugin through inline enabledPlugins settings.
-	SupervisorSpawnSurface = 73
+	// 74: spawn-time routing skips signed-out and duplicate-login Claude
+	// accounts and ranks unreadable ones last (fix-unreadable-account-routing).
+	SupervisorSpawnSurface = 74
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -690,7 +692,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "62d672fc5b590c3a11f4fd79b0958e5ab9af44f77991f79e88f2e3de869ede18"
+	SpawnSurfaceDigest  = "2fc4199a42eff0459c6577521a4275dc572b73728fb443b5b23daaa3eea2c4dd"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 
