@@ -55,6 +55,7 @@ func unattendedOutwardCfg(t *testing.T) config.Config {
 	t.Setenv("HOME", t.TempDir())
 	cfg := config.DefaultConfig()
 	cfg.Sandbox.Enabled = true
+	cfg.Board.SuppressStandalonePlugin = &suppressOff
 	return cfg
 }
 
