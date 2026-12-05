@@ -33,6 +33,10 @@ func resetState(t *testing.T) {
 	probeDirFunc = func() (string, error) { return probeDir, nil }
 	nowFunc = time.Now
 	cacheSnapshotHook = nil
+	ResetHealthForTest()
+	origPlanless := planlessSettle
+	planlessSettle = 50 * time.Millisecond
+	t.Cleanup(func() { planlessSettle = origPlanless; ResetHealthForTest() })
 
 	t.Cleanup(func() {
 		usageCache.mu.Lock()

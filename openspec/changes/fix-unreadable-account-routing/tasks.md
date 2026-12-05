@@ -1,10 +1,10 @@
 ## 1. Probe classification and health (usage-budget-routing)
 
-- [ ] 1.1 Add `Health` state (ok / signed_out / unreadable, Since, Failures) per account in `internal/usagebudget`, with accessors and transition logging (WARN entering, INFO recovering, once per transition)
-- [ ] 1.2 Tests: three failures → unreadable; reading (probe and bridge) → ok; abandoned pre-spawn freshen does not count; restart starts ok
-- [ ] 1.3 Probe: detect the signed-out shape (Usage tab cost block without a plan window header within 3s) and the `run /login` notice; end the probe early and mark signed_out
-- [ ] 1.4 Tests from recorded screens: plan-less Usage tab (incident screen), "Not logged in" footer, healthy screen with delayed plan windows is not misread
-- [ ] 1.5 Timeout: log the last rendered screen (≤25 non-blank lines, ≤160 cols) once per failure streak; test bounds and once-per-streak
+- [x] 1.1 Add `Health` state (ok / signed_out / unreadable, Since, Failures) per account in `internal/usagebudget`, with accessors and transition logging (WARN entering, INFO recovering, once per transition)
+- [x] 1.2 Tests: three failures → unreadable; reading (probe and bridge) → ok; abandoned pre-spawn freshen does not count; restart starts ok
+- [x] 1.3 Probe: detect the signed-out shape (Usage tab cost block without a plan window header within 3s) and the `run /login` notice; end the probe early and mark signed_out
+- [x] 1.4 Tests from recorded screens: plan-less Usage tab (incident screen), "Not logged in" footer, healthy screen with delayed plan windows is not misread
+- [x] 1.5 Timeout: log the last rendered screen (≤25 non-blank lines, ≤160 cols) once per failure streak; test bounds and once-per-streak
 
 ## 2. Live session detection (usage-budget-routing)
 
