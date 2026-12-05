@@ -49,6 +49,7 @@ type Store interface {
 	ListOpenHeraBoardTasks() ([]*db.HeraBoardItem, error)
 	ReadHeraBoardTaskWork(int64, db.HeraBoardTaskWorkLink) (db.HeraBoardTaskObservation, error)
 	UpdateHeraBoardTaskEvidence(*db.HeraBoardItem, db.HeraBoardTaskObservation) (bool, error)
+	HeraBoardKinds(int64) ([]Kind, error)
 	HeraTaskBoard(string) (*db.HeraBinding, error)
 	HeraTaskBoardInbox(string) (*db.HeraBinding, error)
 	ListHeraTaskBoardOwners() ([]db.HeraTaskBoardOwner, error)

@@ -1675,6 +1675,10 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 
 	d.board = board.ForServer(context.Background(), d.db, cfg.Board, boardErr)
+	// Hera orientation prompts carry the board's enabled kinds, read live at spawn.
+	// A disabled or unavailable board yields no section.
+	agent.SetBoardKindsProvider(func() string { return board.OrientationKinds(d.board, 0) })
+	defer agent.SetBoardKindsProvider(nil)
 	d.boardDrainDone = make(chan struct{})
 	go func() {
 		defer close(d.boardDrainDone)

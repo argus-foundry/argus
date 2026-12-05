@@ -1341,6 +1341,8 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		return s.toolHeraGraduateWorker(req.ID, params.Arguments, req.caller)
 	case "hera_join":
 		return s.toolHeraJoin(req.ID, params.Arguments)
+	case "hera_board_kinds":
+		return s.toolHeraBoardKinds(req.ID, params.Arguments)
 	case "hera_board_post", "hera_board_update", "hera_board_resolve", "hera_board_list":
 		return s.toolHeraBoard(req.ID, params.Arguments, strings.TrimPrefix(params.Name, "hera_board_"))
 	case "hera_move":

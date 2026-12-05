@@ -46,11 +46,15 @@ func (n *takkDecideNavigation) lock(ctx context.Context) (func(), error) {
 }
 
 var (
-	nativeBoardRoute   = regexp.MustCompile(`^/api/hera/(roles/[^/]+/)?board(/|$)`)
-	takkItemRoute      = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
-	takkAttentionRoute = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
-	takkItemsRoute     = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
-	takkResponsesRoute = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
+	nativeBoardRoute = regexp.MustCompile(`^/api/hera/(roles/[^/]+/)?board(/|$)`)
+	// Takk's Settings Kinds section (v0.10.0): list, add, then change or delete one
+	// kind by key. Keys are lowercase letters, digits, "-" and "_" and may be
+	// namespaced ("local/review"). Takk still requires the owner's browser session.
+	takkKindSettingRoute = regexp.MustCompile(`^/api/v1/settings/kinds/[a-z][a-z0-9_-]{0,39}(/[a-z][a-z0-9_-]{0,39})?$`)
+	takkItemRoute        = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
+	takkAttentionRoute   = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
+	takkItemsRoute       = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
+	takkResponsesRoute   = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
 )
 
 // SetTakkDecide selects the Takk page before serving HTTP. An empty endpoint
@@ -136,14 +140,19 @@ func takkDecideRoute(method, path string) bool {
 		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
 		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css":
 		return method == http.MethodGet || method == http.MethodHead
-	case "/settings", "/settings/settings.js", "/settings/settings.css":
+	case "/settings", "/settings/settings.js", "/settings/settings.css", "/settings/settings-kinds.js":
 		return method == http.MethodGet || method == http.MethodHead
+	case "/api/v1/settings/kinds":
+		return method == http.MethodGet || method == http.MethodPost
 	case "/api/v1/settings":
 		return method == http.MethodGet || method == http.MethodPatch
 	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current":
 		return method == http.MethodGet
 	case "/api/v1/human-sessions":
 		return method == http.MethodPost
+	}
+	if takkKindSettingRoute.MatchString(path) {
+		return method == http.MethodPatch || method == http.MethodDelete
 	}
 	switch method {
 	case http.MethodGet:

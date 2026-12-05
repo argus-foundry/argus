@@ -296,3 +296,39 @@ Argus SHALL keep the standalone Takk Claude Code plugin out of every session it 
 
 - **WHEN** `[board] suppress_standalone_plugin = false`
 - **THEN** no plugin-disable settings and no `TAKK_PLUGIN_DISABLED` variable are added
+### Requirement: Decide keeps the Tasks tab
+
+Argus SHALL pass `embed.Options.TaskBoards` with its task kind key and task-board external-key prefix wherever it builds the embedded Takk, so Decide shows the Tasks tab and the flat Tasks board group.
+
+#### Scenario: Tasks group present
+
+- **WHEN** the embedded board starts
+- **THEN** its options name `argus/task` as the task kind and `argus:task:` as the board key prefix
+
+### Requirement: Task kind publishing conflict is explicit
+
+When Takk refuses to publish Argus's task kind because the key is managed in Takk Settings, Argus SHALL log an error that names Settings > Kinds and leave the board unavailable. It SHALL NOT retry in a loop or stop the daemon. A conflict meaning "version already published" SHALL remain harmless.
+
+#### Scenario: Key created in Settings
+
+- **WHEN** the human created a kind with key `argus/task` in Takk Settings and the daemon starts
+- **THEN** the board reports unavailable with a message naming Settings > Kinds and the daemon keeps running
+
+### Requirement: New boards follow the default kind list
+
+The embedded board's default kind list SHALL include the task kind, so a board created by Argus follows kinds the human adds in Takk Settings. Argus SHALL still grant the human board membership on every board it ensures.
+
+#### Scenario: Human adds a kind
+
+- **WHEN** the human adds a kind in Takk Settings and a board created after this change is read
+- **THEN** the kind is on that board without Argus writing a list
+
+
+### Requirement: Takk Settings Kinds work through the Argus proxy
+
+The Argus Decide proxy SHALL forward Takk's Settings Kinds section: the asset `/settings/settings-kinds.js` (GET, HEAD), `GET` and `POST /api/v1/settings/kinds`, and `PATCH` and `DELETE /api/v1/settings/kinds/{key}` with the key unescaped, so the human can manage kinds from the board's Settings page. Takk keeps requiring the owner's browser session.
+
+#### Scenario: Kind routes
+
+- **WHEN** the browser requests those routes through Argus
+- **THEN** they reach Takk, and other methods or paths under `/api/v1/settings/kinds` return 404

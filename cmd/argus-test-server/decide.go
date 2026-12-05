@@ -27,6 +27,7 @@ func newTakkDecideFixture(database *db.DB, srv *api.Server, home string, port in
 		DataDir:               filepath.Join(home, "takk"),
 		TrustedOrigins:        []string{fmt.Sprintf("http://127.0.0.1:%d", port)},
 		TrustForwardedHeaders: true,
+		TaskBoards:            &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},
 	})
 	if err != nil {
 		return nil, err

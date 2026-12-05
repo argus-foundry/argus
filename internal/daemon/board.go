@@ -93,9 +93,13 @@ func startBoardWith(ctx context.Context, cfg config.BoardConfig, dir string, sto
 	}
 	// Argus's administrator creates boards for coordinator roles explicitly.
 	takk, err := embed.New(ctx, embed.Options{
-		DataDir: dir, Settings: embed.Settings{AllowOverride: true}, Theme: cfg.Theme,
+		DataDir: dir, Theme: cfg.Theme,
+		// argus/task is in the default kind list so a board follows the list: kinds the
+		// human adds in Takk Settings reach agents without Argus writing per-board lists.
+		Settings:       embed.Settings{AllowOverride: true, EnabledKinds: []string{"decision", "fyi", "action", "todo", board.TaskKind}},
 		TrustedOrigins: trustedOrigins, TrustForwardedHeaders: len(trustedOrigins) != 0,
 		SettingsPage: page,
+		TaskBoards:   &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},
 	})
 	if err != nil {
 		_ = ln.Close()
