@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/backendtier"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -19,7 +20,11 @@ func TestCreateAndStart_UseDefaultBackend(t *testing.T) {
 	testutil.NoError(t, d.SetBackend("tier-pick", config.Backend{Command: "echo tier"}))
 	testutil.NoError(t, d.SetBackend("next-default", config.Backend{Command: "echo next"}))
 	testutil.NoError(t, d.SetProject("proj", config.Project{Path: repo, Branch: "HEAD", Backend: "project-pin"}))
+	backendtier.ResetSpawnLedger()
+	t.Cleanup(backendtier.ResetSpawnLedger)
+	t.Cleanup(backendtier.SetUsageSource(claudeUsage(95, 0)))
 	testutil.NoError(t, d.SetBackendTiers([]config.BackendTier{
+		{Backend: "claude", Probe: config.ProbeClaudeUsage, ThresholdPct: 80},
 		{Backend: "tier-pick", Probe: config.ProbeNone},
 		{Backend: "project-pin", Probe: config.ProbeNone},
 	}))
@@ -33,6 +38,7 @@ func TestCreateAndStart_UseDefaultBackend(t *testing.T) {
 		{"dynamic", config.DynamicBackend, "", "tier-pick", true},
 		{"ordinary", "test", "", "project-pin", false},
 		{"explicit", "test", "next-default", "next-default", true},
+		{"explicit dynamic", "test", config.DynamicBackend, "tier-pick", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testutil.NoError(t, d.SetConfigValue(db.ConfigKeyDefaultBackend, tc.currentDefault))

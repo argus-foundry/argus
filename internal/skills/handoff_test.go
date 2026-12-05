@@ -15,4 +15,5 @@ func TestBuiltinHandoffRequestsDefaultBackend(t *testing.T) {
 	args, _, found := strings.Cut(call, "**Prompt contents, in order:**")
 	testutil.True(t, found)
 	testutil.Contains(t, args, "Otherwise omit `backend` and pass `use_default_backend`: `true`")
+	testutil.Contains(t, args, "in both modes and keep the same selection on retries")
 }

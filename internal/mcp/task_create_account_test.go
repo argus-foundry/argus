@@ -92,7 +92,9 @@ func TestTaskCreate_SchemaDocumentsAccount(t *testing.T) {
 			_, ok := props[k]
 			testutil.True(t, ok)
 		}
-		testutil.DeepEqual(t, props["use_default_backend"].(map[string]interface{})["type"], "boolean")
+		option, ok := props["use_default_backend"].(map[string]interface{})
+		testutil.True(t, ok)
+		testutil.Equal[any](t, option["type"], "boolean")
 		testutil.Contains(t, def.Description, "inherits the calling task's account")
 		return
 	}
