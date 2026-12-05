@@ -192,3 +192,29 @@ func TestRecheckAccount(t *testing.T) {
 	testutil.Equal(t, probed, 1)
 	testutil.Equal(t, AccountHealth("personal").State, HealthDuplicate)
 }
+
+// When the configured default owns the login, the literal default account is
+// the duplicate, and it is not probed either.
+func TestIdentity_DuplicateDefaultIsNotProbed(t *testing.T) {
+	cfg, home, personalDir := identityFixture(t)
+	cfg.DefaultAccount = "personal"
+	writeLogin(t, home, "w", "o")
+	writeLogin(t, personalDir, "w", "o")
+	orig := startAccountUsageSession
+	origDefault := startUsageSession
+	t.Cleanup(func() { startAccountUsageSession, startUsageSession = orig, origDefault })
+	var probed []string
+	startAccountUsageSession = func(_ context.Context, _ string, dir string) (usageSession, error) {
+		probed = append(probed, dir)
+		return newFakeSession(sampleUsageFrame()), nil
+	}
+	startUsageSession = func(context.Context, string) (usageSession, error) {
+		probed = append(probed, "default")
+		return newFakeSession(sampleUsageFrame()), nil
+	}
+
+	testutil.NoError(t, ProbeConfiguredAccounts(context.Background(), cfg))
+
+	testutil.Equal(t, AccountHealth("").DuplicateOf, "personal")
+	testutil.DeepEqual(t, probed, []string{personalDir})
+}

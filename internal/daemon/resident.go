@@ -103,6 +103,9 @@ type residentManager struct {
 	// the manual move (override time + account); both guarded by mu.
 	recheck                     func(context.Context, config.Config, string)
 	recheckRunning, recheckDone string
+	// bgCtx is cancelled when run returns (daemon shutdown); background work
+	// such as the re-check derives from it. nil before run: Background.
+	bgCtx context.Context
 	// idleTracker adds content-aware idleness to the raw signal for the
 	// automatic switch (see sessionIdle).
 	idleTracker agent.ContentIdleTracker
@@ -434,6 +437,18 @@ func (m *residentManager) stopIfRunning(why string) {
 
 // run drives tick until done closes.
 func (m *residentManager) run(done <-chan struct{}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	m.mu.Lock()
+	m.bgCtx = ctx
+	m.mu.Unlock()
 	t := time.NewTicker(residentTickInterval)
 	defer t.Stop()
 	m.tick()

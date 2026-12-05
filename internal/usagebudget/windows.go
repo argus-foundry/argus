@@ -89,13 +89,13 @@ var startAccountUsageSession = func(ctx context.Context, dir, configDir string) 
 // ProbeConfiguredAccounts runs on the daemon's existing startup/ticker path.
 // A failed account probe never borrows a different identity's measurement.
 func ProbeConfiguredAccounts(ctx context.Context, cfg config.Config) error {
-	_ = Probe(ctx)
 	seen := map[string]bool{"": true, "default": true}
 	accounts := probedAccounts(cfg)
 	// Which Claude login is each account really signed in to? A later account
 	// on the same login as an earlier one is not probed: its reading would be
 	// the other account's usage under the wrong name.
 	checkIdentities(cfg, append([]string{config.DefaultAccountName}, accounts...))
+	probeDefault(ctx)
 	for _, account := range accounts {
 		if seen[account] {
 			continue
@@ -116,10 +116,20 @@ func ProbeConfiguredAccounts(ctx context.Context, cfg config.Config) error {
 func RecheckAccount(ctx context.Context, cfg config.Config, account string) {
 	checkIdentities(cfg, append(append([]string{config.DefaultAccountName}, probedAccounts(cfg)...), account))
 	if healthKey(account) == "default" {
-		_ = Probe(ctx)
+		probeDefault(ctx)
 		return
 	}
 	probeOne(ctx, cfg, account)
+}
+
+// probeDefault probes the default account unless it is a duplicate login (the
+// configured default account may own its login).
+func probeDefault(ctx context.Context) {
+	if h, dup := duplicateHealth(""); dup {
+		logInfo("[usagebudget] account=\"default\" skipped: same Claude login as %q", h.DuplicateOf)
+		return
+	}
+	_ = Probe(ctx)
 }
 
 // probeOne probes a named account unless it is a duplicate login.

@@ -115,3 +115,22 @@ func TestAutoMoveSkipsSignedOutAndDuplicate(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, got, "work")
 }
+
+// The TUI's "auto (now X)" preview applies the same signed-in filter, and an
+// installed health source (the TUI's daemon-backed one) is what it reads.
+func TestPreviewAndHealthSource(t *testing.T) {
+	restore := SetAccountHealthSource(func(stored string) usagebudget.Health {
+		if stored == "work" {
+			return usagebudget.Health{State: usagebudget.HealthSignedOut}
+		}
+		return usagebudget.Health{}
+	})
+	defer restore()
+	cfg := planCfg()
+	got, ok := PreviewMoveTarget(nil, nil, cfg, map[string]usagebudget.Reading{}, "claude", "personal")
+	testutil.True(t, ok)
+	testutil.Equal(t, got, "default")
+	testutil.True(t, AccountSignedOut("work"))
+	restore()
+	testutil.False(t, AccountSignedOut("work"))
+}

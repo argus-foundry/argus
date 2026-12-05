@@ -283,10 +283,6 @@ func (m *residentManager) manualHold(taskID, cur string) bool {
 	return err == nil && ok && ov.By == db.OverrideByManual && ov.Account == cur
 }
 
-// residentRecheckTimeout bounds the one-time re-check of a manually picked
-// account; the usage probe itself gives up after 45s.
-const residentRecheckTimeout = time.Minute
-
 // holdForRecheck reports whether the automatic switch must wait because the
 // account the human just moved the resident onto is flagged signed out or
 // duplicate, and that flag has not been re-checked since the move. The first
@@ -309,19 +305,31 @@ func (m *residentManager) holdForRecheck(taskID, cur string, cfg config.Config) 
 	}
 	m.recheckRunning = key
 	recheck := m.recheck
+	ctx := m.bgCtx
 	m.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if recheck == nil {
 		recheck = usagebudget.RecheckAccount
 	}
 	residentLog("[resident] %s was picked by hand but is flagged unusable; re-checking it before any automatic switch", cur)
+	// No outer deadline: the probe caps itself at 45s, and waiting behind a
+	// scheduled round's probes must not burn the re-check's budget. It stops
+	// with the daemon (bgCtx).
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), residentRecheckTimeout)
-		defer cancel()
 		recheck(ctx, cfg, cur)
 		m.mu.Lock()
-		m.recheckRunning, m.recheckDone = "", key
+		if m.recheckRunning == key {
+			m.recheckRunning = ""
+		}
+		m.recheckDone = key
 		m.mu.Unlock()
-		residentLog("[resident] re-check of %s finished", cur)
+		state := string(usagebudget.AccountHealth(storedResidentAccount(cur)).State)
+		if state == "" {
+			state = "ok"
+		}
+		residentLog("[resident] re-check of %s finished: health %s", cur, state)
 	}()
 	return true
 }

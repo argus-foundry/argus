@@ -515,7 +515,7 @@ func PreviewMoveTarget(database *db.DB, task *model.Task, cfg config.Config, usa
 			keep = func(name string) bool { return residentWorkerMoveCause(task, cfg, task.Backend, name) == nil }
 		}
 	}
-	picked, _, ok := pickMoveTargetWhere(cfg, usage, backendCommand, exclude, keep)
+	picked, _, ok := pickMoveTargetWhere(cfg, usage, backendCommand, exclude, signedInOnly(backendCommand, keep))
 	return picked, ok
 }
 

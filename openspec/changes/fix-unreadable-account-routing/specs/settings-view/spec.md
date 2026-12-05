@@ -8,7 +8,7 @@
 - `health_since`: an RFC 3339 timestamp;
 - `config_dir`: the account's Claude config directory (`~/.claude` for the default account), for `signed_out` only.
 
-Both fields SHALL be omitted for a healthy account. TUI Usage Limits and web Settings SHALL show, under that account:
+`health`, `health_since` and `config_dir` SHALL be omitted for a healthy account. TUI Usage Limits and web Settings SHALL show, under that account:
 
 - for `signed_out`: "Signed out — run /login", with the account's Claude config directory;
 - for `unreadable`: "Usage unreadable since <local time>".

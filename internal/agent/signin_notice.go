@@ -8,17 +8,18 @@ import "strings"
 // notice has scrolled above them.
 const signInNoticeRows = 8
 
-// signInNoticePhrases are Claude Code's sign-in notices with whitespace
-// removed (it paints them with cursor moves, not spaces): the footer's
-// "Not logged in · run /login" and the failed request's "Login expired ·
-// Please run /login". Prose that merely mentions "run /login" does not match.
-var signInNoticePhrases = []string{"notloggedin·run/login", "loginexpired·pleaserun/login"}
+// signInNoticeMaxLen bounds a notice row (whitespace removed). Claude Code's
+// notices are short status lines ("Not logged in · run /login", "Login
+// expired · Please run /login", "Invalid API key · Please run /login"); a
+// longer row is prose that happens to mention /login.
+const signInNoticeMaxLen = 120
 
 // HasSignInNoticeText is a cheap pre-filter over raw output: whether it
-// contains a sign-in notice phrase anywhere. A match still needs SignInNotice
-// to confirm it is on the current screen.
+// mentions "run /login" at all (whitespace ignored). Raw output positions text
+// with cursor moves, not newlines, so it has no reliable rows to apply the
+// notice's shape to; SignInNotice confirms the shape on the rendered screen.
 func HasSignInNoticeText(text string) bool {
-	return containsSignInNotice(text)
+	return strings.Contains(strings.Join(strings.Fields(strings.ToLower(text)), ""), "run/login")
 }
 
 // SignInNotice reports whether the rendered screen's last rows show Claude
@@ -28,21 +29,33 @@ func (v *TailView) SignInNotice() bool {
 		return false
 	}
 	lines := strings.Split(v.rendered(), "\n")
-	var bottom []string
-	for i := len(lines) - 1; i >= 0 && len(bottom) < signInNoticeRows; i-- {
-		if strings.TrimSpace(lines[i]) != "" {
-			bottom = append(bottom, lines[i])
+	seen := 0
+	for i := len(lines) - 1; i >= 0 && seen < signInNoticeRows; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
 		}
-	}
-	return containsSignInNotice(strings.Join(bottom, "\n"))
-}
-
-func containsSignInNotice(text string) bool {
-	text = strings.Join(strings.Fields(strings.ToLower(text)), "")
-	for _, p := range signInNoticePhrases {
-		if strings.Contains(text, p) {
+		seen++
+		if signInNoticeLine(lines[i]) {
 			return true
 		}
 	}
 	return false
+}
+
+// signInNoticeLine matches the notice by its shape, not its wording: a short
+// status line in which a "·" separator is followed by "run /login". Claude
+// Code paints it with cursor moves instead of spaces, so whitespace is
+// ignored. Prose ("run /login in that config dir") and paths ("/run/login")
+// have no separator before it and do not match.
+func signInNoticeLine(line string) bool {
+	s := strings.Join(strings.Fields(strings.ToLower(line)), "")
+	if len(s) > signInNoticeMaxLen {
+		return false
+	}
+	at := strings.Index(s, "run/login")
+	if at < 0 {
+		return false
+	}
+	dot := strings.Index(s, "·")
+	return dot >= 0 && dot < at
 }

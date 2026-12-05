@@ -60,7 +60,7 @@ The system SHALL keep an in-memory health state per Claude account beside its us
 - `signed_out`, with the time it was first observed;
 - `unreadable`, entered after 3 consecutive probe failures with no successful reading, with the time of the first failure in the streak.
 
-A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. Any successful probe reading SHALL reset the account's health to `ok` and its failure count to 0. A live bridge measurement SHALL do the same only when it was measured after the current non-ok state began; an older one (a session measured before the credential broke) SHALL leave the state as it is. Bridge recovery is applied, and logged, the next time the account's health is read. Each health transition SHALL be logged once, via slog at WARN for entering a non-ok state and INFO for returning to ok, naming the account. An unchanged state SHALL NOT be logged again. Health SHALL NOT be persisted: after a daemon restart every account starts `ok`.
+A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. Any successful probe reading SHALL reset the account's health to `ok` and its failure count to 0. A live bridge measurement SHALL do the same only when it was measured after the current non-ok state, or the current failure streak, began; an older one (a session measured before the credential broke) SHALL leave the state as it is. Likewise, a fresh bridge measurement SHALL stand in for (skip) a scheduled or re-check probe only when it would itself restore the account by that rule; an older one SHALL NOT stop the probe from re-checking a non-ok account. Bridge recovery is applied, and logged, the next time the account's health is read. Each health transition SHALL be logged once, via slog at WARN for entering a non-ok state and INFO for returning to ok, naming the account. An unchanged state SHALL NOT be logged again. Health SHALL NOT be persisted: after a daemon restart every account starts `ok`.
 
 #### Scenario: Three failures make an account unreadable
 
@@ -75,7 +75,7 @@ A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. A
 #### Scenario: An older bridge measurement does not clear a sign-out
 
 - **WHEN** an account is marked signed out and its newest bridge measurement was taken before that
-- **THEN** its health stays `signed_out`
+- **THEN** its health stays `signed_out`, and the next probe of the account runs instead of being skipped
 
 #### Scenario: Abandoned pre-spawn read is not a failure
 
@@ -84,7 +84,7 @@ A pre-spawn fresh read abandoned at its wait cap SHALL NOT count as a failure. A
 
 ### Requirement: A live session's sign-in notice marks its account signed out
 
-For each running Claude-family session, the daemon's REST idle watcher SHALL check the session tail it already read that tick for Claude Code's sign-in notice: "Not logged in · run /login" or "Login expired · Please run /login", ignoring case and whitespace. Prose that merely mentions `run /login` SHALL NOT match. A tail containing a notice SHALL be confirmed on the rendered screen: the notice must be in its last 8 non-blank rows (the footer, the composer and the last assistant line), so conversation history that quotes it does not count. When the notice is confirmed on 2 consecutive ticks, the daemon SHALL mark the session's account (the task's account, normalized) `signed_out`. The check SHALL NOT add any extra session-log reads.
+For each running Claude-family session, the daemon's REST idle watcher SHALL check the session tail it already read that tick for Claude Code's sign-in notice, matched by its shape rather than exact wording: a short status line (at most 120 characters, whitespace ignored) in which a `·` separator is followed by `run /login`, as in "Not logged in · run /login", "Login expired · Please run /login" or "Invalid API key · Please run /login". Prose that merely mentions `run /login` SHALL NOT match. A tail mentioning `run /login` SHALL be confirmed on the rendered screen: a notice-shaped row must be among its last 8 non-blank rows (the footer, the composer and the last assistant line), so conversation history that quotes it does not count. When the notice is confirmed on 2 consecutive ticks, the daemon SHALL mark the session's account (the task's account, normalized) `signed_out`. The check SHALL NOT add any extra session-log reads.
 
 The check runs only when the REST API is enabled (`api.enabled`); without it, sign-out is learned from the probe alone.
 

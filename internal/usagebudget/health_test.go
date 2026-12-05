@@ -275,3 +275,59 @@ func TestProbe_RefreshingPlanlessScreenIsNotSignedOut(t *testing.T) {
 	testutil.Equal(t, h.State, HealthOK)
 	testutil.Equal(t, h.Failures, 1)
 }
+
+// A bridge reading taken before a sign-out must not make the probe skip the
+// account: the re-check would otherwise never see that it was fixed.
+func TestProbe_OlderBridgeReadingDoesNotSkipProbe(t *testing.T) {
+	resetState(t)
+	sampleNow()
+	marked := nowFunc()
+	MarkSignedOut("personal", "session t1")
+	restore := SetBridgeReader(func(account string) (Reading, bool) {
+		return Reading{Percentage: 40, LastProbedAt: marked.Add(-5 * time.Minute)}, account == "personal"
+	})
+	defer restore()
+	started := 0
+	orig := startAccountUsageSession
+	t.Cleanup(func() { startAccountUsageSession = orig })
+	startAccountUsageSession = func(context.Context, string, string) (usageSession, error) {
+		started++
+		return newFakeSession(sampleUsageFrame()), nil
+	}
+
+	testutil.NoError(t, probeAccount(context.Background(), "personal", t.TempDir()))
+
+	testutil.Equal(t, started, 1)
+	testutil.Equal(t, AccountHealth("personal"), Health{})
+}
+
+// A bridge reading after a failure streak began resets the count, so a later
+// failure does not tip the account into unreadable.
+func TestAccountHealth_BridgeResetsFailureStreak(t *testing.T) {
+	resetState(t)
+	t0 := time.Date(2026, 12, 4, 7, 0, 0, 0, time.UTC)
+	nowFunc = func() time.Time { return t0 }
+	recordProbeFailure("personal")
+	recordProbeFailure("personal")
+	restore := SetBridgeReader(func(account string) (Reading, bool) {
+		return Reading{Percentage: 10, LastProbedAt: t0.Add(time.Minute)}, account == "personal"
+	})
+	testutil.Equal(t, AccountHealth("personal"), Health{})
+	restore()
+	recordProbeFailure("personal")
+	testutil.Equal(t, AccountHealth("personal").State, HealthOK)
+	testutil.Equal(t, AccountHealth("personal").Failures, 1)
+}
+
+// A health snapshot that no longer matches the store is not cleared.
+func TestRecordHealthyReadingIfRespectsNewerState(t *testing.T) {
+	resetState(t)
+	t0 := time.Date(2026, 12, 4, 7, 0, 0, 0, time.UTC)
+	nowFunc = func() time.Time { return t0 }
+	recordProbeFailure("personal")
+	stale := Health{Failures: 1}
+	nowFunc = func() time.Time { return t0.Add(time.Second) }
+	MarkSignedOut("personal", "session t1")
+	testutil.False(t, recordHealthyReadingIf("personal", stale))
+	testutil.Equal(t, AccountHealth("personal").State, HealthSignedOut)
+}

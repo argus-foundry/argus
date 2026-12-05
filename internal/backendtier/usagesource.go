@@ -203,3 +203,21 @@ func LocalUsage(cfg config.Config) Usage {
 	}
 	return u
 }
+
+// HealthSource adapts a Usage reader (the TUI's cached daemon routing
+// readings) into per-account health for agent.SetAccountHealthSource. stored
+// is the stored account name ("" = default). A failed read reports ok, the
+// same fail-open the usage readings use.
+func HealthSource(read func() (Usage, error)) func(stored string) usagebudget.Health {
+	return func(stored string) usagebudget.Health {
+		u, err := read()
+		if err != nil {
+			return usagebudget.Health{}
+		}
+		name := stored
+		if name == "" {
+			name = config.DefaultAccountName
+		}
+		return usagebudget.Health{State: u.ClaudeHealth[name], DuplicateOf: u.ClaudeDuplicateOf[name]}
+	}
+}

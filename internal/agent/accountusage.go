@@ -109,14 +109,47 @@ func AccountDepleted(r usagebudget.Reading, now time.Time) bool {
 	return (five != nil && five.Percentage >= 100) || (week != nil && week.Percentage >= 100)
 }
 
-// accountHealth reads an account's health. Test seam.
+// accountHealth reads an account's health in this process. Test seam.
 var accountHealth = usagebudget.AccountHealth
+
+var accountHealthSource struct {
+	sync.RWMutex
+	read func(stored string) usagebudget.Health
+}
+
+// SetAccountHealthSource replaces where account health is read from. The
+// daemon keeps the default (its own usagebudget health); the local TUI
+// installs one backed by the daemon's routing readings, since health lives
+// only in the daemon. nil restores the default. Returns a restore func.
+func SetAccountHealthSource(read func(stored string) usagebudget.Health) func() {
+	accountHealthSource.Lock()
+	previous := accountHealthSource.read
+	accountHealthSource.read = read
+	accountHealthSource.Unlock()
+	return func() {
+		accountHealthSource.Lock()
+		accountHealthSource.read = previous
+		accountHealthSource.Unlock()
+	}
+}
+
+// readAccountHealth reads stored account health from the installed source,
+// else this process's.
+func readAccountHealth(stored string) usagebudget.Health {
+	accountHealthSource.RLock()
+	read := accountHealthSource.read
+	accountHealthSource.RUnlock()
+	if read != nil {
+		return read(stored)
+	}
+	return accountHealth(stored)
+}
 
 // AccountSignedOut reports whether Claude Code shows the named account
 // (normalized, "default" for the default account) as signed out. Health lives
 // in the daemon; other processes always see ok.
 func AccountSignedOut(name string) bool {
-	return accountHealth(storedAccount(name)).State == usagebudget.HealthSignedOut
+	return readAccountHealth(storedAccount(name)).State == usagebudget.HealthSignedOut
 }
 
 // AccountUnusable reports whether the resident cannot run turns on the named
@@ -130,7 +163,7 @@ func AccountUnusable(name string, r usagebudget.Reading, now time.Time) bool {
 // AccountDuplicateOf names the account whose Claude login the named account
 // shares, or "" when it has its own (daemon-held, like AccountSignedOut).
 func AccountDuplicateOf(name string) string {
-	if h := accountHealth(storedAccount(name)); h.State == usagebudget.HealthDuplicate {
+	if h := readAccountHealth(storedAccount(name)); h.State == usagebudget.HealthDuplicate {
 		return h.DuplicateOf
 	}
 	return ""

@@ -31,8 +31,6 @@ func TestHasSignInNotice(t *testing.T) {
 		{"login expired", loginExpiredTail, true},
 		{"footer", []byte("⏵⏵ bypass permissions on · Not logged in · run /login"), true},
 		{"ordinary output", []byte("Running tests…\nok"), false},
-		{"prose mentioning /login", []byte("If it says signed out, run /login in that config dir."), false},
-		{"path", []byte("ls /run/login"), false},
 		{"empty", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) { testutil.Equal(t, hasSignInNotice(tc.tail), tc.want) })
@@ -133,4 +131,29 @@ func TestSignedOutIgnoresQuotedNoticeInHistory(t *testing.T) {
 	}
 
 	testutil.Equal(t, usagebudget.AccountHealth("").State, usagebudget.HealthOK)
+}
+
+// Prose that mentions "run /login" on the screen's last rows has no "·"
+// separator before it, so it is not a notice.
+func TestSignedOutIgnoresProseOnLastRow(t *testing.T) {
+	resetHealth(t)
+	s, r, _ := bridgeAuthorityServer(t)
+	r.session.tail = []byte("⏺ If Settings says signed out, run /login with CLAUDE_CONFIG_DIR set.\r\n❯ ")
+	state := newIdleWatcherState()
+	for range 3 {
+		s.idleWatcherTick(state)
+	}
+	testutil.Equal(t, usagebudget.AccountHealth("").State, usagebudget.HealthOK)
+}
+
+// A notice worded differently from the two known ones is still caught by its
+// shape.
+func TestSignedOutMatchesNoticeShape(t *testing.T) {
+	resetHealth(t)
+	s, r, _ := bridgeAuthorityServer(t)
+	r.session.tail = []byte("\x1b[2C⏺\x1b[1CInvalid\x1b[1CAPI\x1b[1Ckey\x1b[1C·\x1b[1CPlease\x1b[1Crun\x1b[1C/login\r\n❯ ")
+	state := newIdleWatcherState()
+	s.idleWatcherTick(state)
+	s.idleWatcherTick(state)
+	testutil.Equal(t, usagebudget.AccountHealth("").State, usagebudget.HealthSignedOut)
 }

@@ -77,24 +77,48 @@ func healthKey(account string) string {
 }
 
 // AccountHealth returns account's health. A duplicate login outranks every
-// other state. Otherwise a bridge measurement taken after the current non-ok
-// state began is a successful reading, so it restores ok; an older one (a
-// session measured before the credential broke) does not.
+// other state. Otherwise a bridge measurement that proves the account healthy
+// (bridgeProvesHealthy) is a successful reading: it restores ok and resets a
+// failure streak. An older one (a session measured before the credential
+// broke) changes nothing.
 func AccountHealth(account string) Health {
 	if h, ok := duplicateHealth(account); ok {
 		return h
 	}
+	key := healthKey(account)
 	healthStore.mu.Lock()
-	h := healthStore.m[healthKey(account)]
+	h, had := healthStore.m[key]
 	healthStore.mu.Unlock()
-	if h.State == HealthOK {
-		return h
-	}
-	if reading, ok := bridgeReading(account); ok && reading.LastProbedAt.After(h.Since) {
-		recordHealthyReading(account)
+	if !had {
 		return Health{}
 	}
+	if r, ok := bridgeReading(account); ok && bridgeProvesHealthy(account, r) {
+		if recordHealthyReadingIf(account, h) {
+			return Health{}
+		}
+		// The state changed under us (a fresh sign-out landed): report it.
+		healthStore.mu.Lock()
+		defer healthStore.mu.Unlock()
+		return healthStore.m[key]
+	}
 	return h
+}
+
+// bridgeProvesHealthy reports whether bridge reading r was measured after
+// account's current non-ok state, or its current failure streak, began.
+func bridgeProvesHealthy(account string, r Reading) bool {
+	key := healthKey(account)
+	healthStore.mu.Lock()
+	defer healthStore.mu.Unlock()
+	h, had := healthStore.m[key]
+	if !had {
+		return true
+	}
+	since := h.Since
+	if h.State == HealthOK {
+		since = healthStore.firstFail[key]
+	}
+	return r.LastProbedAt.After(since)
 }
 
 // MarkSignedOut records that account is signed out. source names what saw it
@@ -144,13 +168,27 @@ func recordProbeFailure(account string) int {
 
 // recordHealthyReading returns account to ok after any successful reading.
 func recordHealthyReading(account string) {
+	clearHealth(account, nil)
+}
+
+// recordHealthyReadingIf clears account's health only if it is still exactly
+// expect, so a sign-out recorded after expect was read is never wiped.
+func recordHealthyReadingIf(account string, expect Health) bool {
+	return clearHealth(account, &expect)
+}
+
+func clearHealth(account string, expect *Health) bool {
 	key := healthKey(account)
 	healthStore.mu.Lock()
-	delete(healthStore.dumped, key)
 	prev, had := healthStore.m[key]
+	if expect != nil && (!had || prev.State != expect.State || !prev.Since.Equal(expect.Since) || prev.Failures != expect.Failures) {
+		healthStore.mu.Unlock()
+		return false
+	}
+	delete(healthStore.dumped, key)
 	if !had {
 		healthStore.mu.Unlock()
-		return
+		return true
 	}
 	delete(healthStore.m, key)
 	delete(healthStore.firstFail, key)
@@ -160,6 +198,7 @@ func recordHealthyReading(account string) {
 		uxlog.Log("%s", msg)
 		slog.Info(msg)
 	}
+	return true
 }
 
 func setHealthLocked(key string, h Health) {

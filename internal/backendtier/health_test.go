@@ -1,6 +1,7 @@
 package backendtier
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -153,4 +154,18 @@ func TestLocalUsage_CarriesDuplicateOf(t *testing.T) {
 	testutil.Equal(t, rd.claudeDuplicateOf("personal"), "")
 	rd.duplicateOf = func(a string) string { return a + "-of" }
 	testutil.Equal(t, rd.claudeDuplicateOf(""), "default-of")
+}
+
+func TestHealthSource(t *testing.T) {
+	src := HealthSource(func() (Usage, error) {
+		return Usage{
+			ClaudeHealth:      map[string]usagebudget.HealthState{"default": usagebudget.HealthDuplicate, "work": usagebudget.HealthSignedOut},
+			ClaudeDuplicateOf: map[string]string{"default": "work"},
+		}, nil
+	})
+	testutil.Equal(t, src(""), usagebudget.Health{State: usagebudget.HealthDuplicate, DuplicateOf: "work"})
+	testutil.Equal(t, src("work").State, usagebudget.HealthSignedOut)
+	testutil.Equal(t, src("personal"), usagebudget.Health{})
+	failing := HealthSource(func() (Usage, error) { return Usage{}, errors.New("down") })
+	testutil.Equal(t, failing("work"), usagebudget.Health{})
 }

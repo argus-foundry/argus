@@ -53,3 +53,4 @@
 - [x] 8.6 `auto` account moves skip signed-out and duplicate-login Claude accounts (`account-move` delta); test
 - [x] 8.7 Resident notices: duplicate fallback wording, "cannot run on any listed account" board subject; test
 - [x] 8.8 A manual resident move onto a signed-out or duplicate account triggers a one-time background re-check (`usagebudget.RecheckAccount`) before the automatic switch may undo it; tests for both outcomes
+- [x] 8.9 Review loop 2: an older bridge reading no longer skips the probe of a non-ok account; a bridge reading after a failure streak began resets it; a health clear only applies to the state it read; the duplicate default account is not probed; the re-check stops with the daemon and has no outer deadline; TUI moves and the auto preview read daemon health (`agent.SetAccountHealthSource`); the live notice is matched by shape; tests

@@ -161,7 +161,10 @@ func logWarn(format string, args ...any) {
 func Probe(ctx context.Context) error { return probeAccount(ctx, "", "") }
 
 func probeAccount(ctx context.Context, account, configDir string) error {
-	if _, ok := bridgeReading(account); ok {
+	// A fresh bridge measurement stands in for the probe only when it would
+	// itself prove the account healthy: one taken before a sign-out or failure
+	// streak must not stop the probe from re-checking it.
+	if r, ok := bridgeReading(account); ok && bridgeProvesHealthy(account, r) {
 		logInfo("[usagebudget] fresh bridge measurement account=%q; hidden probe skipped", account)
 		return nil
 	}
