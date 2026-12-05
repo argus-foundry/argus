@@ -593,16 +593,18 @@ func TestHeadlessCreateTask(t *testing.T) {
 	d, _ := testDaemon(t)
 	testutil.NoError(t, d.db.SetBackend("test", config.Backend{Command: "echo hello"}))
 	testutil.NoError(t, d.db.SetConfigValue("defaults.backend", "test"))
-	testutil.NoError(t, d.db.SetProject("proj", config.Project{Path: repo, Branch: "HEAD"}))
+	testutil.NoError(t, d.db.SetBackend("project-pin", config.Backend{Command: "echo project"}))
+	testutil.NoError(t, d.db.SetProject("proj", config.Project{Path: repo, Branch: "HEAD", Backend: "project-pin"}))
 
 	task, err := HeadlessCreateTask(d.db, d.runner, HeadlessInput{
-		Name:    "my-task",
-		Prompt:  "my prompt",
-		Project: "proj",
-		Backend: "test",
+		Name:              "my-task",
+		Prompt:            "my prompt",
+		Project:           "proj",
+		UseDefaultBackend: true,
 	})
 	testutil.NoError(t, err)
 	testutil.NotNil(t, task)
+	testutil.Equal(t, task.Backend, "test")
 	testutil.Equal(t, task.Project, "proj")
 	testutil.Equal(t, task.Status, model.StatusInProgress)
 

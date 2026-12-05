@@ -18,6 +18,8 @@ Generalizes usage-aware routing to task-backend resolution via an ordered, user-
 
 - **The reserved `dynamic` backend is resolved once at task creation; task rows contain the selected concrete backend.** Use it for the global default, project backend, or explicit new-task choice to consider all configured tiers. Existing tasks do not switch backends as usage changes, and a concrete backend choice remains pinned.
 
+- **A handoff must opt in to the global default; an omitted backend can still route elsewhere.** MCP `use_default_backend` reads the same live config snapshot as creation and treats the global setting as an explicit backend choice (including `dynamic`); an inherited account pin still applies and is never silently dropped.
+
 - **Resolve backend and account together before creation side effects.** Explicit/project backend names restrict backend choice but still permit account routing; account precedence is explicit nonblank/inherited pin → project_accounts → routed tier account → default_account → default, and stored tasks never change account on resume.
 
 - **Coordinators filter tiers to Claude-capable backends, including their accounts.** Ordinary workers omit backend; reserve an explicit Claude backend for actual worker self-promotion, Claude-only connectors/MCP, or in-session Claude review panels. If no eligible Claude tier resolves, retain the literal Claude fallback; self-promotion on a non-Claude task is rejected.
