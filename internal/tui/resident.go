@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/daemon"
 	"github.com/argus-foundry/argus/internal/db"
@@ -306,6 +308,9 @@ func (a *App) readResidentBoardUnread() (int, error) {
 				continue
 			}
 			items, err := a.readBoardItems(r.ID)
+			if errors.Is(err, board.ErrBoardDisabled) {
+				return 0, nil // deliberately off: no unread, and no outage marker
+			}
 			if err != nil {
 				return 0, err
 			}

@@ -1383,7 +1383,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <div class="settings-row">
         <div class="grow">
           <div class="label">Board settings</div>
-          <div class="meta">Theme, the board's defaults and the board port are edited on the board's own Settings page. Open Decide and tap the gear.</div>
+          <div class="meta" id="board-settings-meta">Theme, the board's defaults and the board port are edited on the board's own Settings page. Open Decide and tap the gear.</div>
         </div>
         <button class="btn" id="board-settings-button" type="button" onclick="openDecide()">Open board</button>
       </div>
@@ -6786,6 +6786,14 @@ function renderSettings() {
   // Defaults
   fillSelectOptions('default-backend', backendsCache.map(b => b.name), s.defaults.backend, true);
   fillSelectOptions('default-share-project', projectsCache.map(p => p.name), s.defaults.share_project, true);
+  // Board: [board] enabled = false disables the button and says why.
+  const boardOff = !!(s.board && s.board.enabled === false);
+  const boardButton = document.getElementById('board-settings-button');
+  if (boardButton) boardButton.disabled = boardOff;
+  const boardMeta = document.getElementById('board-settings-meta');
+  if (boardMeta) boardMeta.textContent = boardOff
+    ? 'Board disabled ([board] enabled = false in ~/.argus/config.toml). Remove that line and restart the daemon to turn it back on.'
+    : "Theme, the board's defaults and the board port are edited on the board's own Settings page. Open Decide and tap the gear.";
   // API
   document.getElementById('api-enabled').checked = !!s.api.enabled;
   const apiFlag = document.getElementById('api-restart-flag');
@@ -8352,7 +8360,9 @@ async function refreshDecideCounts(){
   if(document.hidden||decideCountLoading)return;
   decideCountLoading=true;
   const badge=document.getElementById('decide-count');
-  try{const response=await api('/api/hera/board/decision-counts',{cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();if(!Number.isInteger(data.total)||data.total<0)throw Error();badge.textContent=String(data.total);badge.title=data.total+' open items needing a response';}
+  try{const response=await api('/api/hera/board/decision-counts',{cache:'no-store'});
+    if(response.status===503){const off=await response.clone().json().catch(()=>null);if(off&&off.code==='board_disabled'){badge.textContent='off';badge.title='Board disabled ([board] enabled = false)';return;}}
+    if(!response.ok)throw Error();const data=await response.json();if(!Number.isInteger(data.total)||data.total<0)throw Error();badge.textContent=String(data.total);badge.title=data.total+' open items needing a response';}
   catch{badge.textContent='?';badge.title='Board counts unavailable';}
   finally{decideCountLoading=false;}
 }
@@ -8363,7 +8373,7 @@ async function openDecide(){
     const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});
     const data=await response.json();
     if(!response.ok){
-      if(['board_unavailable','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
+      if(['board_unavailable','board_disabled','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
       throw Error();
     }
     if(data.url?.startsWith('/decide#ticket=')){

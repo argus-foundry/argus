@@ -67,3 +67,15 @@ func TestSettingsBoardRemoteHidesPort(t *testing.T) {
 }
 
 func containsText(haystack, needle string) bool { return strings.Contains(haystack, needle) }
+
+func TestSettingsBoardDisabled(t *testing.T) {
+	sv := testSettingsViewWithConfigToml(t, "[board]\nenabled = false\n")
+	sv.setCategory(catBoard)
+	testutil.Contains(t, sv.rows[0].label, "Board disabled ([board] enabled = false)")
+	text := drawBoardCategory(t, sv)
+	testutil.Contains(t, text, "switched off")
+	testutil.Contains(t, text, "launchctl kickstart -k")
+	if containsText(text, "Configured board port") {
+		t.Fatal("a disabled board must not show a port")
+	}
+}

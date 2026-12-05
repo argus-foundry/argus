@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/bridge"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -110,7 +111,9 @@ func (s *Server) handleBridgeUI(w http.ResponseWriter, r *http.Request) {
 		if role.Kind == db.HeraKindCoordinator {
 			item.Budget = cfg.Hera.CoordinatorContextBudget
 			count, subject, err := s.board.HeraBoardRailUnread(role.ID)
-			if err != nil {
+			if errors.Is(err, board.ErrBoardDisabled) {
+				// Deliberately off: no outage flag.
+			} else if err != nil {
 				item.BoardUnavailable = true
 				uxlog.Log("[bridge-ui] board unavailable role=%d: %v", role.ID, err)
 			} else {

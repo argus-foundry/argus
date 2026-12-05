@@ -30,6 +30,13 @@ type settingsResponse struct {
 	API      apiSettings    `json:"api"`
 	Defaults defaultsJSON   `json:"defaults"`
 	Display  displayJSON    `json:"display"`
+	Board    boardSettings  `json:"board"`
+}
+
+// boardSettings reports whether the daemon is running a board. False means
+// [board] enabled = false: the web app disables its Board settings button.
+type boardSettings struct {
+	Enabled bool `json:"enabled"`
 }
 
 type displayJSON struct {
@@ -100,6 +107,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			PermissionMode: cfg.Defaults.PermissionMode,
 		},
 		Display: displayJSON{SpinnerStyle: string(spinner.Get(spinner.Style(cfg.UI.SpinnerStyle)).Style)},
+		Board:   boardSettings{Enabled: !s.boardDisabled},
 	})
 }
 

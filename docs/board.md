@@ -1,0 +1,206 @@
+# The Argus board (Takk)
+
+The board is where Hera coordinators post decisions, FYIs, actions and todos for you, and where you answer them. It is
+**Takk**, a separate project that Argus builds **into its own binary**. There is nothing to install: if you have
+Argus, you have the board. This page covers what it is, how to reach it, its settings, how to turn it off, how to move
+an existing install onto the Takk build (`scripts/deploy-takk-board.sh`), and what to do when it misbehaves.
+
+## What it is
+
+- **Built in, pinned.** The daemon embeds Takk as a Go module at a pinned version (see `go.mod`,
+  `github.com/argus-foundry/takk`). Upgrading Takk means a new Argus build. There is no separate service to run.
+- **Where the data lives.** `~/.argus/takk/` holds Takk's own data: its database, its saved settings
+  (`config.toml`), the access token and `endpoint.json` (the URL of the running listener). Argus's own SQLite
+  (`~/.argus/data.sql`) keeps Hera identity (orchestrators, roles, bindings), lifecycle jobs and the migration record.
+- **Loopback port 7746.** The daemon starts Takk on `127.0.0.1:7746`. 7745 is deliberately avoided because Plannotator's
+  daemon commonly holds it. Nothing outside the machine can reach that port directly.
+- **Decide and Settings through Argus.** You never visit port 7746 yourself. Argus proxies Takk's browser pages through
+  its REST listener (port 7743), so they inherit Argus's access rules and work over Tailscale:
+  - **Decide** (`/decide`) is where you answer items. Open it from the TUI (the board pane's Decide key), the web app's
+    **Decide** tab, or `POST /api/hera/board/decision-link`. Each launch mints a single-use ticket, so a bare
+    `/decide` URL does nothing.
+  - **Settings** (`/settings`) is Takk's own settings page. Open Decide and click the **gear**, or use the TUI
+    **Settings → Board** row or the web **Settings → Board settings** button.
+  - Both need the Argus REST API to be on (Settings → API). Over Tailscale, use the same Argus origin you use for the
+    web app.
+
+## What Takk owns and what Argus owns
+
+| Setting | Owner | Where it is stored |
+|---|---|---|
+| Theme, display name, board mode and name, board defaults, kinds, event retention | **Takk** | `~/.argus/takk/` (edited on Takk's Settings page) |
+| Listener port (`host.port` on that page) | **Argus** | `config.toml [board] port` wins and is shown read-only; otherwise the Settings value in Argus's SQLite |
+
+- A port change is **saved but not applied live**. It takes effect after the daemon restarts:
+
+  ```bash
+  launchctl kickstart -k gui/$(id -u)/com.drn.argus.daemon
+  ```
+
+  Do not use `argus daemon restart` for this. It stops the launchd-managed daemon and then runs a new one in the
+  **foreground of your terminal**; launchd will not respawn it because the job's `KeepAlive` is
+  `SuccessfulExit = false` and a graceful stop exits 0. Closing that terminal kills the daemon. (Running agents are
+  not interrupted either way; they live in the session-supervisor.)
+- `[board] theme` is only the **initial** theme. Once you pick a theme on Takk's Settings page, the saved theme wins.
+- `[board] human_name` only seeds the display name on a board that has none; a name saved on the Settings page wins.
+
+## `[board]` configuration
+
+All keys live in `~/.argus/config.toml` and are read when the daemon starts.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | bool | `true` | `false` turns the board off entirely (see below). Wins over `url`. |
+| `port` | int | `7746` | Embedded listener port on `127.0.0.1`. Valid range 1024-65535 and not the REST or MCP port. `0` asks the OS for a free port (reported in `~/.argus/takk/endpoint.json`). |
+| `theme` | string | `""` | Initial theme for a board that has none saved (`prism`, `ink`, `system`, ...). Empty or unknown uses Takk's default. |
+| `url` | string | `""` | Use an **external** Takk server instead of the embedded one. The embedded listener is not started. Decide requires a loopback URL. |
+| `token_file` | string | `""` | Credential file, required when `url` is set. A leading `~/` expands. |
+| `human_name` | string | `"Aaron"` | Initial display name for the human principal. |
+
+## Running without the board
+
+```toml
+[board]
+enabled = false
+```
+
+Restart the daemon (the `launchctl kickstart` command above). With the board off:
+
+- The daemon starts no Takk listener, runs no migration and creates nothing under `~/.argus/takk`. It logs
+  `[board] disabled in config`. `enabled = false` beats `[board] url`: there is no board at all, embedded or external.
+- **Stops working:** the Hera decisions, FYIs, actions, todos and task boards; Decide; Takk's Settings page; board
+  notices (the doorbell messages that tell a coordinator you answered).
+- **Keeps working:** everything else: tasks, sessions and worktrees, Hera orchestration (spawn, messaging, plan DAG,
+  recycle), the REST API, MCP (except the `hera_board_*` tools), the web app, push.
+- **How each surface says so** (a deliberate state, not an outage): MCP board tools return
+  `board unavailable: disabled in config ([board] enabled = false)`; board, Decide and Settings REST routes answer
+  `503` with code `board_disabled` (`/decide` and `/settings` show a short page); the TUI board pane, Board settings row
+  and Hera rail show "Board disabled ([board] enabled = false)" with no unread or outage markers; the web Board settings
+  button is disabled with the reason and the Decide tab badge reads `off`; `argus doctor` prints
+  `Board service (Takk): DISABLED`.
+- To turn it back on, remove the line (or set `true`) and restart the daemon. The first start after that runs the
+  normal migration.
+
+The native macOS app has no explicit "Board disabled" text yet (a named follow-up, together with its existing
+board-unavailable rendering); it shows no outage marker.
+
+## Fresh install vs existing install
+
+- **Fresh install.** Nothing to do. On first start the daemon creates `~/.argus/takk`, starts the listener and records a
+  trivially verified migration (no legacy data).
+- **Existing install** that predates the board on Takk: on its first start with the Takk build, the daemon **migrates the
+  legacy Argus board tables into Takk** and verifies the import. The daemon log shows `[board] migration verified`, and
+  `board_migration` in `data.sql` gets a `done` row. Until that row is done and error-free, the board reports
+  unavailable. If the migration fails, the error is stored and shown (see Troubleshooting).
+
+Normally you just install the new Argus build and restart. The deploy script below does the same with a safety net.
+
+## The deploy script: `scripts/deploy-takk-board.sh`
+
+A logged, reversible way to move **one machine** onto a Takk build of Argus: it backs up, builds `origin/master`,
+installs, restarts the daemon through launchd, verifies, and can undo all of it. Run it from a normal terminal, **not**
+from inside an Argus session (it restarts the daemon).
+
+Requirements: `git`, `go`, `sqlite3`, `shasum`, `launchctl`, `nc`; a launchd job for the daemon (`argus daemon install`);
+2 GB free on the disk holding `~/.argus`; an Argus checkout (default `~/Development/Personal/argus`).
+
+### Typical run order
+
+```bash
+scripts/deploy-takk-board.sh status             # 1. look before you leap
+scripts/deploy-takk-board.sh deploy --dry-run   # 2. rehearsal, changes nothing
+scripts/deploy-takk-board.sh deploy             # 3. the real deploy
+scripts/deploy-takk-board.sh rollback           # 4. ONLY if step 3 went wrong
+```
+
+### Subcommands and flags
+
+| Command | What it does |
+|---|---|
+| `status` | Prints the installed binary and its checksum, daemon PID, whether the launchd job is loaded, the board port and who holds it, whether `~/.argus/takk` exists, the `board_migration` rows and the list of backups. Read-only. |
+| `deploy` | The 5-step deploy below. |
+| `deploy --dry-run` | Runs preflight and logs every step it would take, but changes nothing: no backup is taken, nothing is built or installed and the daemon is not restarted. (Preflight still runs `git fetch`.) Its scratch directory is under `$TMPDIR` (`takk-deploy-dryrun-<timestamp>`). |
+| `deploy --yes` / `-y` | Auto-answer every confirmation. |
+| `rollback` | Undoes a deploy (below). Uses the newest backup unless `--from` names one. |
+| `rollback --from DIR` | Roll back from a specific `~/.argus/backups/takk-deploy-<timestamp>/`. |
+| `rollback --keep-db` / `--restore-db` | Choose the database behavior up front (otherwise it asks). |
+| `rollback --dry-run`, `--yes` | As above. |
+| `-h`, `--help` | Usage. |
+
+Environment overrides (mostly for testing): `ARGUS_DIR` (`~/.argus`), `ARGUS_REPO` (checkout to build from),
+`ARGUS_LAUNCHD_LABEL` (`com.drn.argus.daemon`), `ARGUS_TAKK_PORT` (board port to check; default is `[board] port` in
+`config.toml`, else 7746) and `ARGUS_VERIFY_TIMEOUT` (seconds to wait for the board, default 180).
+
+### What `deploy` does
+
+1. **Preflight.** Checks the tools, the repo, the launchd job, the installed binary and disk space; fetches
+   `origin/master` and refuses to deploy a tree that lacks the Takk cutover commit. It detects whether the machine is
+   already on the Takk build (a `done` row in `board_migration`): then this is an **update deploy**; otherwise it is a
+   **first deploy**. It checks the board port: if the running Argus daemon holds it, that is fine (handed over on
+   restart); if **another process** holds it (for example Plannotator if someone pointed the board at 7745), it offers to
+   append `[board] port = <free port in 7747-7799>` to `config.toml` (backing the file up first). It refuses to edit a
+   `config.toml` that already has a `[board]` section; set a free `port` there by hand and re-run.
+2. **Backup**, into `~/.argus/backups/takk-deploy-<timestamp>/`:
+   - `argus.bin`, the installed binary exactly as it runs today;
+   - `data.sql`, a consistent copy made with `sqlite3 .backup` (safe while the daemon runs), converted to
+     `journal_mode=DELETE` so it is a single self-contained file, and integrity-checked;
+   - `takk.tgz`, a tarball of `~/.argus/takk` if it exists;
+   - `config.toml` if the script edited it;
+   - `manifest.env`, which rollback reads; and `deploy.log`, every action and its output.
+3. **Build and install** `origin/master` in a throwaway git worktree and install it with `scripts/install-signed.sh`
+   (the old binary stays until the new one is signed). It refuses to continue if the installed binary did not change.
+4. **Restart the daemon** with `launchctl kickstart -k` and wait up to 60 s for a new PID. Agent sessions keep running:
+   they live in the session-supervisor, which the script never restarts.
+5. **Verify**, waiting up to `ARGUS_VERIFY_TIMEOUT`:
+   - first deploy: `[board] migration verified` in `daemon.log`; update deploy: `[board] embedded Takk listening`;
+   - a `done`, error-free row in `board_migration`;
+   - something listening on `127.0.0.1:<board port>`;
+   - the daemon is still alive; then it runs `argus doctor` and prints it.
+
+   If verification fails it **offers to roll back immediately** (keeping today's database). A stale-supervisor note from
+   `argus doctor` is advisory: restarting the supervisor restarts every agent session, so do that when convenient.
+
+After a good deploy, quit and relaunch any open Argus TUI windows so they pick up the new build.
+
+### What `rollback` does
+
+It first **snapshots the current state** into `<backup dir>/pre-rollback-<timestamp>/` (so the rollback itself can be
+undone), reinstalls the backed-up binary (checksum-verified), then restarts the daemon. You choose what happens to the
+database:
+
+- `--keep-db` (the safe default for a failed deploy): keep today's `data.sql`. Only board items created after the cutover
+  are lost, because they live in Takk, which the old build does not read. `~/.argus/takk` is left in place.
+- `--restore-db`: put back the pre-deploy `data.sql`. **Every change since the backup is lost** (tasks, messages, board),
+  so use it only if the new build damaged the database. The script stops the daemon (`argus daemon stop`, which launchd
+  does not respawn), asks you to quit open TUIs, restores `data.sql`, moves `~/.argus/takk` aside to
+  `takk.rolledback-<timestamp>` (restoring `takk.tgz` if one existed) and starts the daemon again.
+
+Its log is `<backup dir>/rollback-<timestamp>.log`. A `[board] port` line the deploy added to `config.toml` is harmless to
+the old build and is left in place (the original is saved in the backup dir).
+
+### Why not `argus daemon restart`?
+
+The script (and this page) restart through launchd because `argus daemon restart` stops the launchd-managed daemon and
+then runs the new daemon **in the foreground of your terminal**. launchd will not respawn it: the job's `KeepAlive` is
+`SuccessfulExit = false` and a graceful stop exits 0. The result is a daemon tied to that terminal.
+`launchctl kickstart -k gui/$(id -u)/com.drn.argus.daemon` replaces the process under launchd's control.
+
+## Troubleshooting
+
+- **Port in use.** Symptom: the board is unavailable and the daemon log has `[board] embedded Takk unavailable` with a
+  `listen ... address already in use` error. Find the holder with `lsof -nP -iTCP:7746 -sTCP:LISTEN`, then either stop it
+  or set another port: `[board] port = 7747` in `config.toml` (or on Takk's Settings page), and restart the daemon.
+  `scripts/deploy-takk-board.sh status` shows who holds the port.
+- **`[board] embedded Takk unavailable` in the daemon log.** The log is `~/.argus/daemon.log` (launchd's own stdout and
+  stderr go to `~/.argus/launchd.log`). The line carries the cause (for example a port in use or an unusable `~/.argus/takk`). The daemon keeps running and boards report unavailable until you fix it and restart. `argus doctor` prints
+  `Board service (Takk): UNAVAILABLE (...)`.
+- **Migration failure.** The daemon logs `[board] board unavailable after migration failure` and stores the error in the
+  `board_migration` table; `scripts/deploy-takk-board.sh status` prints it. The usual causes are a port conflict at
+  startup or a Takk board that already contains items. The failed attempt leaves `~/.argus/takk` unusable by the board,
+  so the board stays unavailable instead of showing empty data. Fix the cause and restart; use
+  `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` against a copy of `data.sql` to preview the
+  per-board counts without touching live data.
+- **Settings page 404.** `/settings` and `/api/v1/settings` only exist on a build with Takk's Settings page. A 404 means
+  the daemon (or the binary it resolves to) is older than that build: update Argus and restart the daemon with the
+  `launchctl kickstart` command. `argus doctor` flags a running daemon older than the installed binary.
+- **"Board disabled" everywhere.** `[board] enabled = false` is set. Remove it (or set `true`) and restart the daemon.

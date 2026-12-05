@@ -45,6 +45,7 @@ type takkStore struct {
 	attentionCursor  string
 	attention        map[int64]boardAttention
 	attentionErr     error
+	disabled         bool // [board] enabled = false: no listener, nothing to retry or log
 	attentionVersion uint64
 	approvalsMu      sync.Mutex
 	jobsMu           sync.Mutex

@@ -50,6 +50,7 @@ type Server struct {
 
 	takkDecideProxy http.Handler
 	takkDecideError string
+	boardDisabled   bool // [board] enabled = false
 	takkNavigation  *takkDecideNavigation
 
 	// Archive guard seams (SetArchiveGuard): the same verdict inputs hera_archive uses.

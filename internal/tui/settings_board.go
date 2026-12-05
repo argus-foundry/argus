@@ -15,10 +15,11 @@ import (
 type boardInfo struct {
 	port     int
 	external bool
+	disabled bool // [board] enabled = false
 }
 
 func (sv *SettingsView) loadBoardInfo(cfg config.Config) {
-	sv.boardInfo = boardInfo{port: cfg.Board.Port, external: cfg.Board.URL != ""}
+	sv.boardInfo = boardInfo{port: cfg.Board.Port, external: cfg.Board.URL != "", disabled: !cfg.Board.BoardEnabled()}
 	if sv.boardInfo.port == 0 {
 		sv.boardInfo.port = config.DefaultBoardPort
 	}
@@ -26,6 +27,9 @@ func (sv *SettingsView) loadBoardInfo(cfg config.Config) {
 
 func (sv *SettingsView) boardRows() []settingsRow {
 	label := "Board settings: open the board and use the ⚙ gear"
+	if sv.boardInfo.disabled {
+		label = "Board disabled ([board] enabled = false)"
+	}
 	if sv.boardInfo.external {
 		label = "Board settings: external board (configured there)"
 	}
@@ -46,7 +50,17 @@ func (sv *SettingsView) renderBoardInfoDetail(screen tcell.Screen, x, y, w, h in
 		"  " + config.BoardRestartCommand,
 		"",
 	}
-	if sv.boardInfo.external {
+	if sv.boardInfo.disabled {
+		lines = []string{
+			"The board is switched off: [board] enabled = false in",
+			"~/.argus/config.toml. Argus runs no board listener and",
+			"Decide and the board's Settings page are unavailable.",
+			"",
+			"Remove that line (or set it to true) and restart the",
+			"daemon to turn the board back on:",
+			"  " + config.BoardRestartCommand,
+		}
+	} else if sv.boardInfo.external {
 		lines = []string{
 			"[board] url selects an external board. Argus hosts no",
 			"board of its own; use that board's Settings page.",

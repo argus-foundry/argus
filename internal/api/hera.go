@@ -1,9 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 
@@ -220,7 +222,9 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 				rj := heraRoleJSONFrom(rv)
 				if rv.Kind == db.HeraKindCoordinator {
 					count, _, err := s.board.HeraBoardRailUnread(rv.RoleID)
-					if err != nil {
+					if errors.Is(err, board.ErrBoardDisabled) {
+						// Deliberately off: no outage tag, no unread marker.
+					} else if err != nil {
 						rj.BoardUnavailable = true
 						uxlog.Log("[board] rail unread unavailable role=%d: %v", rv.RoleID, err)
 					} else {

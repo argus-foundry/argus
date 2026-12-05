@@ -67,3 +67,17 @@ func TestValidateBoardPort(t *testing.T) {
 		})
 	}
 }
+
+func TestBoardEnabledDefaultsTrueAndParses(t *testing.T) {
+	base := DefaultConfig()
+	testutil.True(t, base.Board.BoardEnabled())
+	testutil.True(t, BoardConfig{}.BoardEnabled()) // a bare literal means on
+
+	off := NewFileLoader(writeFile(t, "[board]\nenabled = false\nurl = 'http://127.0.0.1:1'\n")).Apply(base)
+	testutil.Equal(t, off.Board.BoardEnabled(), false)
+	testutil.Equal(t, off.Board.URL, "http://127.0.0.1:1") // enabled=false wins over url elsewhere
+
+	on := NewFileLoader(writeFile(t, "[board]\nenabled = true\n")).Apply(base)
+	testutil.True(t, on.Board.BoardEnabled())
+	testutil.True(t, NewFileLoader(writeFile(t, "[board]\nport = 7745\n")).Apply(base).Board.BoardEnabled())
+}

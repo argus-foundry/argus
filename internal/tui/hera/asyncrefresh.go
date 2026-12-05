@@ -66,6 +66,7 @@ type rebuildSnapshot struct {
 	boardStore       board.Store
 	boardSnapshot    *board.TUISnapshot
 	boardSnapshotted bool
+	boardDisabled    bool
 	// tierResolverFactory is invoked ONCE per build, on whichever goroutine runs
 	// buildFromSnapshot; the closure it returns (and any memo inside it) is
 	// confined to that build, so it needs no synchronization.
@@ -129,6 +130,7 @@ func (p *HeraPage) takeSnapshot() *rebuildSnapshot {
 		boardStore:          p.boardStore,
 		boardSnapshot:       p.boardSnapshot,
 		boardSnapshotted:    p.boardSnapshotted,
+		boardDisabled:       p.boardDisabled,
 		tasksKnown:          p.tasksKnown,
 		tierResolver:        p.tierResolver,
 		tierResolverFactory: p.tierResolverFactory,
@@ -157,6 +159,7 @@ func (p *HeraPage) buildFromSnapshot(s *rebuildSnapshot) rebuildResult {
 		tuiReader := &tuiModelReader{
 			HeraReader: reader, tasks: s.tasks, tasksKnown: s.tasksKnown,
 			boardStore: s.boardStore, boardSnapshot: s.boardSnapshot, boardSnapshotted: s.boardSnapshotted,
+			boardDisabled: s.boardDisabled,
 		}
 		reader = tuiReader
 		// Preserve the existing distinction: the app's task-snapshot path

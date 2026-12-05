@@ -219,6 +219,7 @@ type HeraPage struct {
 	boardStore         board.Store
 	boardSnapshot      *board.TUISnapshot
 	boardSnapshotted   bool
+	boardDisabled      bool // [board] enabled = false: no feed, no markers, panes say so
 	boardRevision      uint64
 	lastBoardRevision  uint64
 	OnBoardDecide      func(roleID, focusItemID int64)
@@ -429,6 +430,14 @@ func (p *HeraPage) SetResidentReader(r heramodel.HeraReader) { p.residentReader 
 func (p *HeraPage) UseBoardSnapshots() {
 	p.boardSnapshotted = true
 	p.rail.model.BoardUnavailable = true
+}
+
+// UseBoardDisabled marks the board as switched off in config. The page reads
+// no board items, raises no unavailable or unread markers, and the board pane
+// reads "Board disabled" instead of an outage message.
+func (p *HeraPage) UseBoardDisabled() {
+	p.boardDisabled = true
+	p.rail.model.BoardUnavailable = false
 }
 
 func (p *HeraPage) SetBoardSnapshot(snapshot *board.TUISnapshot) {
@@ -966,6 +975,7 @@ type tuiModelReader struct {
 	boardStore       board.Store
 	boardSnapshot    *board.TUISnapshot
 	boardSnapshotted bool
+	boardDisabled    bool
 }
 
 func (r *tuiModelReader) Tasks() ([]*model.Task, error) {
@@ -981,6 +991,9 @@ type orchLinkReader interface {
 
 // The TUI snapshot carries finished Tasks so toggling history requires no I/O.
 func (r *tuiModelReader) ListHeraBoardItems(id int64, _ bool) ([]*db.HeraBoardItem, error) {
+	if r.boardDisabled {
+		return nil, nil // deliberately off: no items, and no outage flag either
+	}
 	if r.boardSnapshotted {
 		return r.boardSnapshot.Items(id)
 	}

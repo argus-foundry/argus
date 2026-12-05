@@ -156,9 +156,43 @@ func takkDecideRoute(method, path string) bool {
 	return false
 }
 
+// SetBoardDisabled records the [board] enabled = false off switch before
+// serving. Every board route then answers with a distinct disabled response.
+func (s *Server) SetBoardDisabled(disabled bool) { s.boardDisabled = disabled }
+
+// BoardDisabledMessage is the explanation every disabled-board response carries.
+const BoardDisabledMessage = "Board disabled in config ([board] enabled = false)"
+
+const boardDisabledPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+	`<title>Board disabled</title><body style="font:16px system-ui;max-width:32rem;margin:15vh auto;padding:0 16px">` +
+	`<h1>Board disabled</h1><p>The board is turned off in this Argus install: <code>[board] enabled = false</code> in ` +
+	`<code>~/.argus/config.toml</code>.</p><p>Remove that line (or set it to <code>true</code>) and restart the Argus daemon to turn it back on.</p>`
+
+// writeBoardDisabled answers a board route when the board is switched off:
+// 503 with a JSON body naming the setting, or a short page for browser pages.
+func writeBoardDisabled(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if r.Method == http.MethodGet && (path == "/decide" || path == "/decide/" || path == "/settings" || path == "/settings/") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(boardDisabledPage))
+		return
+	}
+	writeCodedErr(w, http.StatusServiceUnavailable, "board_disabled", BoardDisabledMessage)
+}
+
 func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if s.boardDisabled && (nativeBoardRoute.MatchString(path) ||
+			path == "/decide" || strings.HasPrefix(path, "/decide/") ||
+			path == "/settings" || strings.HasPrefix(path, "/settings/") ||
+			path == "/api/v1" || strings.HasPrefix(path, "/api/v1/")) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeBoardDisabled(w, r)
+			return
+		}
 		if nativeBoardRoute.MatchString(path) {
 			w.Header().Set("Cache-Control", "no-store")
 		}
@@ -194,6 +228,10 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) writeTakkDecideUnavailable(w http.ResponseWriter) {
+	if s.boardDisabled {
+		writeCodedErr(w, http.StatusServiceUnavailable, "board_disabled", BoardDisabledMessage)
+		return
+	}
 	if s.takkDecideError != "" {
 		writeCodedErr(w, http.StatusServiceUnavailable, "decide_loopback_required", s.takkDecideError)
 		return
