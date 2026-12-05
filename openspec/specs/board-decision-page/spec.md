@@ -3,7 +3,6 @@
 ## Purpose
 
 Let a human answer a coordinator’s open board decisions as one round on a daemon-served page, with durable answers and one summarized coordinator message.
-
 ## Requirements
 
 The [board service](../board-service/spec.md) defines the shipping Decide transport. Takk owns the browser session, its event stream, and its allowed routes. The launch response uses the Takk ticket fragment. The requirements below describe the review experience.
@@ -863,4 +862,18 @@ The standalone Decide page SHALL show the Blocking label on blocking action card
 
 - **WHEN** a reader opens a blocking action card on Decide at phone or desktop width
 - **THEN** the orange pill displays the word Blocking with opaque text and at least 4.5:1 contrast against the pill background
+
+### Requirement: Theme assets through the proxy
+
+The Argus Decide route allowlist SHALL include the pinned Takk page's theme assets (`/decide/theme.js`, `/decide/themes.css`, `/decide/custom-themes.css`) as read-only GET/HEAD routes, so the proxied page renders with its theme. No other theme route SHALL be reachable through Argus.
+
+#### Scenario: Themed page loads
+
+- **WHEN** a browser loads `/decide` through the Argus REST listener
+- **THEN** every stylesheet and script the page references, including the theme assets, returns 200 and the page carries a `data-theme` attribute
+
+#### Scenario: Theme assets are read-only
+
+- **WHEN** a client sends POST to a theme asset path
+- **THEN** Argus answers 404
 

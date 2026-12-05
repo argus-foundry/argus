@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +82,7 @@ func TestTakkDecideProxy(t *testing.T) {
 	for _, path := range []string{
 		"/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
 		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
+		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css",
 	} {
 		cases = append(cases, routeCase{"GET", path, 204}, routeCase{"HEAD", path, 204}, routeCase{"POST", path, 404})
 	}
@@ -403,4 +405,47 @@ func TestTakkDecisionLinkRoundTrip(t *testing.T) {
 	w := call("POST", "/api/hera/board/decision-link", "{}", "", "test-token", nil)
 	testutil.Equal(t, w.Code, http.StatusServiceUnavailable)
 	testutil.Equal(t, codeOf(t, w), "board_unavailable")
+}
+
+var decidePageAsset = regexp.MustCompile(`(?:src|href)="(/decide/[^"]+)"`)
+
+// TestTakkDecidePageLoadsThroughProxy loads the real embedded Takk page through
+// the Argus proxy and fetches every asset it references, so a Takk bump that
+// adds a page asset fails here instead of 404ing in the browser.
+func TestTakkDecidePageLoadsThroughProxy(t *testing.T) {
+	s, database := testServer(t)
+	store, upstream := boardtest.Takk(t, database)
+	s.SetBoardStore(decideNavigationFixture{store})
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	handler := s.takkDecideMiddleware(http.NotFoundHandler())
+	get := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, "http://argus.example:7743"+path, nil))
+		return w
+	}
+
+	page := get(http.MethodGet, "/decide")
+	testutil.Equal(t, page.Code, http.StatusOK)
+	testutil.Contains(t, page.Body.String(), `data-theme="prism"`)
+	assets := map[string]bool{}
+	for _, m := range decidePageAsset.FindAllStringSubmatch(page.Body.String(), -1) {
+		assets[m[1]] = true
+	}
+	for _, want := range []string{"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css"} {
+		testutil.Equal(t, assets[want], true)
+	}
+	testutil.Equal(t, len(assets) >= 6, true)
+	for path := range assets {
+		t.Run(path, func(t *testing.T) {
+			w := get(http.MethodGet, path)
+			testutil.Equal(t, w.Code, http.StatusOK)
+			testutil.Equal(t, w.Body.Len() > 0 || path == "/decide/custom-themes.css", true)
+			testutil.Equal(t, get(http.MethodHead, path).Code, http.StatusOK)
+			testutil.Equal(t, get(http.MethodPost, path).Code, http.StatusNotFound)
+		})
+	}
+	// Themes are read-only through Argus: Takk's settings and theme routes stay unreachable.
+	for _, path := range []string{"/settings", "/api/v1/settings", "/api/v1/settings/themes/x", "/decide/themes.json"} {
+		testutil.Equal(t, get(http.MethodGet, path).Code, http.StatusNotFound)
+	}
 }

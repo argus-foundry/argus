@@ -133,7 +133,8 @@ func (s *Server) SetTakkDecide(endpoint string) error {
 func takkDecideRoute(method, path string) bool {
 	switch path {
 	case "/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
-		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css":
+		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
+		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css":
 		return method == http.MethodGet || method == http.MethodHead
 	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current":
 		return method == http.MethodGet

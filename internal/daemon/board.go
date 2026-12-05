@@ -78,7 +78,7 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trusted
 	}
 	// Argus's administrator creates boards for coordinator roles explicitly.
 	takk, err := embed.New(ctx, embed.Options{
-		DataDir: dir, Settings: embed.Settings{AllowOverride: true},
+		DataDir: dir, Settings: embed.Settings{AllowOverride: true}, Theme: cfg.Theme,
 		TrustedOrigins: trustedOrigins, TrustForwardedHeaders: len(trustedOrigins) != 0,
 	})
 	if err != nil {
@@ -106,7 +106,7 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trusted
 			slog.Error("[board] listener stopped unexpectedly", "err", err)
 		}
 	}()
-	slog.Info("[board] embedded Takk listening", "url", endpoint.URL, "version", embed.Version)
+	slog.Info("[board] embedded Takk listening", "url", endpoint.URL, "version", embed.Version, "theme", boardThemeLog(cfg.Theme))
 	return host, nil
 }
 
@@ -210,4 +210,13 @@ func (d *Daemon) watchBoardNotices() {
 			d.notifier.Reconcile(now)
 		}
 	}
+}
+
+// boardThemeLog names the configured initial theme for the startup log. Takk
+// ignores an empty or unknown value and uses its default.
+func boardThemeLog(theme string) string {
+	if theme == "" {
+		return "(default)"
+	}
+	return theme
 }
