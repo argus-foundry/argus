@@ -1,15 +1,17 @@
 ## Why
 
-The embedded Takk board has settings (theme, the human's display name, listener port) but no way to change them short of hand-editing `~/.argus/config.toml`. Takk ships a Settings page, but only the standalone CLI mounts it; the embedded Decide page has no theme picker, no theme route and no gear link. Aaron chose to reuse Takk's own Settings page, reached through Argus, so every board setting lives on one page.
+The embedded Takk board has settings but no way to change them short of hand-editing `~/.argus/config.toml`. Takk ships a Settings page, but only the standalone CLI mounts it, so the embedded Decide page has no theme picker and no gear link. Aaron's rule: Argus decides how Argus shows things, but most of Takk's settings live in Takk. So Takk stores and owns its settings (theme, display name, anything it adds) in its own data directory exactly as standalone does, and Argus only turns the page on, lets it through the Decide proxy, links to it, and contributes the one setting Argus owns: the board listener port.
 
 ## What Changes
 
-- **Takk side (separate project, new release, spec in `takk-embed-settings.md`):** the `embed` package gains an option that mounts Takk's Settings page backed by a host-supplied `SettingsBackend`. This is a Takk PR plus a minor release (v0.8.0).
-- **Argus side (this change, implemented after that release):** bump the Takk pin, implement an Argus `SettingsBackend` for three fields (theme, display name, port), mount it, and let Argus's Decide proxy pass `/settings`, its assets and `GET/PATCH /api/v1/settings` with the same human-session auth as `/decide`, including over Tailscale.
-- Source of truth is Argus. Precedence matches every other Argus setting: built-in default < SQLite kv (`board.theme`, `board.human_name`, `board.port`) < `config.toml [board]`. A key defined in `config.toml` renders disabled on the page with the reason (Takk's per-field `unavailable`).
-- Theme and display name apply **live** inside the PATCH call (`Server.SetTheme`, and the idempotent principal `Bootstrap`). The port is persisted and marked restart-required using Takk's `restart_pending`, `restart_message` and `restart_command`. Argus never restarts the daemon.
-- **BREAKING (semantics of the 10a "Board theme" requirement):** Argus's effective theme now wins over a theme Takk saved in `~/.argus/takk/config.toml`; it is written into Takk's file at daemon start and on every change, so the two cannot disagree.
-- With an external board (`[board] url`), Argus mounts no backend and its proxy passes `/settings` through to that board's own page.
+- **Takk side (separate project, worker 10c, new release):** the `embed` package exports the Settings page behind an option, with a way for the host to add its own fields. Argus does not specify or build this.
+- **Argus side (this change, implemented after that release):**
+  - Bump the Takk pin and enable the embedded Settings option.
+  - Allow `/settings`, its assets and `GET/PATCH /api/v1/settings` through `takkDecideRoute`, with the same human-session auth as `/decide`, including over Tailscale.
+  - Add the board **port** as a restart-required host field (Argus-owned: persisted in Argus config, never applied live, Argus never restarts the daemon). If the Takk release ships no host-field hook, the port stays config.toml-only and this is stated in the Non-Goals.
+  - Link to the page from Argus Settings (TUI and web).
+- Takk owns theme and display name. `[board] theme` stays only the initial default (unchanged 10a rule: a theme Takk saved wins).
+- No theme/name rows in Argus and no precedence flip.
 
 ## Capabilities
 
@@ -19,19 +21,19 @@ _None._
 
 ### Modified Capabilities
 
-- `board-service`: theme precedence flips to Argus-wins; adds the Argus settings backend (fields, sources, live apply, restart-required port) and the Settings routes through the Decide proxy.
-- `settings-view`: a Board category with one pointer row to the board's own Settings page.
+- `board-service`: embedded Settings page mounted, port as a restart-required host field, Settings routes through the Decide proxy.
+- `settings-view`: a Board category with a pointer row.
 
 ## Impact
 
-- **Blocked on** the Takk embed-settings release. Argus code starts only after it is out.
-- Code (Argus, later): `go.mod` pin via `make takk-bump`, `internal/daemon/board.go` (+ a `boardsettings` backend), `internal/config` + `internal/db/config.go` (kv layer), `internal/api/decisions_takk.go` (allowlist), `internal/tui/settings*.go` (pointer row), `internal/api/static` + `sw.js` (`SW_VERSION`, web link), README, gotchas.
+- **Blocked on** the Takk embed-settings release (worker 10c). Argus code starts only after it is out and the Takk tag is known.
+- Code (Argus, later): `go.mod` pin via `make takk-bump`, `internal/daemon/board.go`, `internal/config` + `internal/db/config.go` (port kv layer, if host fields land), `internal/api/decisions_takk.go`, `internal/tui/settings*.go`, `internal/api/static` + `sw.js` (`SW_VERSION`), README, gotchas.
 
 ## Non-Goals (named follow-ups)
 
-- **TUI and web do not duplicate the fields.** Each gets a pointer to the board's Settings page; no theme/name/port rows of their own.
+- Argus does not duplicate Takk's fields: the TUI and web Settings only link to the page.
 - **Native macOS** has no Board settings control (follow-up: open the page from the macOS board surface).
-- **Remote TUI (`--remote`)** gets the same pointer row only if its Settings shows the Board category; no field editing.
-- **Deep link:** landing directly on `/settings` from a Decide ticket (today the user opens Decide, then the gear).
-- Takk custom-theme authoring in Argus; board storage and credential settings.
-- Auto-restarting the daemon for a port change.
+- Remote TUI (`--remote`) gets at most the same pointer row.
+- A deep link that lands on `/settings` straight from a Decide ticket (today: open Decide, then the gear).
+- Applying a port change live or restarting the daemon automatically.
+- Mirroring Takk-owned settings into Argus config.

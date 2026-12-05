@@ -6,29 +6,27 @@
 
 - [ ] 1.1 `make takk-bump VERSION=<release>`; verify the build loads Decide assets and opens the board DB
 
-## 2. Config layer
+## 2. Port (only if the release supports host fields)
 
-- [ ] 2.1 kv constants `board.theme`, `board.human_name`, `board.port`, loaded into `cfg.Board` in `db.Config()` before the config.toml overlay (tests: default < kv < toml)
-- [ ] 2.2 `FileLoader` accessor for which `[board]` keys config.toml defines
-- [ ] 2.3 Validators for name and port (collision with REST and MCP ports); theme validated by Takk
+- [ ] 2.1 kv `board.port` loaded into `cfg.Board.Port` before the config.toml overlay (tests: default < kv < toml); `FileLoader` accessor for whether config.toml defines it
+- [ ] 2.2 Validator (range, collision with REST and MCP ports) and host-field Read/Update: `unavailable` for toml, kv write, `restart_pending` + restart message/command, running-port accessor
+- [ ] 2.3 Tests: precedence, invalid, toml-locked, restart_pending; no real daemon, `t.TempDir()` HOME
 
-## 3. Daemon backend
+## 3. Daemon
 
-- [ ] 3.1 `SettingsBackend` implementation: Read (effective values, `unavailable` for toml keys, restart fields), Update (validate, kv write, live apply, rollback on failure)
-- [ ] 3.2 Late-bound `*embed.Server`; mount via the new embed option with owner = human ID; external board mounts nothing
-- [ ] 3.3 Startup reconcile (the precedence flip) and reconcile on Read; `[board-settings]` uxlog/slog lines
-- [ ] 3.4 Running-port accessor for `restart_pending`
-- [ ] 3.5 Tests with a fake applier: precedence, toml-locked reject, invalid values, rollback, restart_pending, startup flip, external no-mount; no real daemon, `t.TempDir()` HOME
+- [ ] 3.1 Enable the embedded Settings option with owner `argus-human`; external board enables nothing
+- [ ] 3.2 Resolve the display-name overwrite on restart with 10c (design D1 open item); test the chosen behavior
+- [ ] 3.3 Tests: gear link in Decide HTML, `/settings` loads for a session
 
 ## 4. Proxy
 
 - [ ] 4.1 Extend `takkDecideRoute` and the middleware branch for `/settings*` and `/api/v1/settings` (GET/HEAD/PATCH only)
 - [ ] 4.2 Tests: allowed/denied method+path matrix, DELETE themes 404, trailing-slash and encoded-path rejection, Tailscale origin PATCH passes
-- [ ] 4.3 End-to-end test against a real embedded Takk behind the proxy: page loads, theme PATCH changes the Decide page theme, gear link present
+- [ ] 4.3 End-to-end test against a real embedded Takk behind the proxy: page loads, a PATCH changes the Decide page theme
 
 ## 5. TUI and web
 
-- [ ] 5.1 TUI Board category with the pointer row (+ restart notice); settings render test
+- [ ] 5.1 TUI Board category with the pointer row (effective port + restart notice); settings render test
 - [ ] 5.2 Web Settings "Board settings" button reusing the Decide launcher; bump `SW_VERSION` in `internal/api/static/sw.js`
 
 ## 6. Close-out
