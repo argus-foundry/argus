@@ -237,9 +237,10 @@ cmd_deploy() {
 	log "daemon pid:  ${old_pid:-not running}"
 	log "database:    $DB ($(du -h "$DB" | awk '{print $1}'))"
 	log "takk dir:    $([ -e "$TAKK_DIR" ] && echo "$TAKK_DIR (exists)" || echo 'absent (expected before first deploy)')"
+	local update_deploy=0
 	if migration_done; then
-		warn "board_migration already has a done row; this machine may already be on the Takk build."
-		confirm "Continue anyway?" || die "aborted by user"
+		update_deploy=1
+		log "board:       already on the Takk build (migration done); this deploy is an update"
 	fi
 	log "+ git -C $REPO fetch --quiet origin master"
 	git -C "$REPO" fetch --quiet origin master 2>&1 | tee -a "$LOG" || die "git fetch failed"
@@ -250,7 +251,13 @@ cmd_deploy() {
 	fi
 	TAKK_PORT=${TAKK_PORT:-$(configured_board_port)}
 	local config_changed=0 owner
-	if takk_listening; then
+	local port_pid=""
+	port_pid=$(lsof -nP -t -iTCP:"$TAKK_PORT" -sTCP:LISTEN 2>/dev/null | head -1)
+	if [ -n "$port_pid" ] && [ "$port_pid" = "${old_pid:-}" ]; then
+		# The running Argus daemon holds its own board port; the restart
+		# below stops it before the new daemon binds the same port.
+		log "board port:  $TAKK_PORT is held by the running Argus daemon (pid $port_pid); it is handed over on restart"
+	elif takk_listening; then
 		owner=$(port_owner "$TAKK_PORT")
 		warn "port $TAKK_PORT (the embedded Takk board port) is already taken by: ${owner:-unknown process}"
 		warn "the new daemon could not start the board there, and the migration would fail."
@@ -342,7 +349,7 @@ cmd_deploy() {
 		log "Dry run finished. Nothing was changed. Log: $LOG"
 		return 0
 	fi
-	if verify "$log_offset"; then
+	if verify "$log_offset" "$update_deploy"; then
 		log ""
 		log "DEPLOY OK."
 		log "  - Quit and relaunch any open Argus TUI windows so they pick up the new build."
@@ -356,22 +363,27 @@ cmd_deploy() {
 
 # verify LOG_OFFSET — returns 0 when the migration + service checks pass.
 verify() {
-	local offset=$1 deadline seen=0 failed=0
+	local offset=$1 update=${2:-0} deadline seen=0 failed=0 want
 	deadline=$(( $(date +%s) + VERIFY_TIMEOUT ))
-	log "waiting up to ${VERIFY_TIMEOUT}s for the board migration..."
+	# First deploy: wait for the one-time migration. Update deploy (already
+	# migrated): wait for the new daemon's board listener instead.
+	want='\[board\] migration verified'
+	[ "$update" -eq 1 ] && want='\[board\] embedded Takk listening'
+	log "waiting up to ${VERIFY_TIMEOUT}s for the board to come up..."
 	while [ "$(date +%s)" -lt "$deadline" ]; do
-		if tail -c +"$((offset + 1))" "$DAEMON_LOG" 2>/dev/null | grep -q '\[board\] migration verified'; then
+		if tail -c +"$((offset + 1))" "$DAEMON_LOG" 2>/dev/null | grep -q "$want"; then
 			seen=1
 			break
 		fi
-		if migration_done; then break; fi
+		if [ "$update" -eq 0 ] && migration_done; then break; fi
 		sleep 3
 	done
 	log "daemon.log lines about the board since restart:"
 	tail -c +"$((offset + 1))" "$DAEMON_LOG" 2>/dev/null | grep -i '\[board\]' | tail -20 | while IFS= read -r l; do log "  $l"; done
 
-	if [ "$seen" -eq 1 ]; then log "check: '[board] migration verified' in daemon.log ... ok"
-	else warn "check: '[board] migration verified' not seen in daemon.log"; fi
+	if [ "$seen" -eq 1 ]; then log "check: '$want' in daemon.log ... ok"
+	elif [ "$update" -eq 1 ]; then warn "check: '$want' not seen in daemon.log"; failed=1
+	else warn "check: '$want' not seen in daemon.log"; fi
 
 	local rows
 	rows=$(migration_rows || true)
