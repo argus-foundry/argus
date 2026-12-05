@@ -1,0 +1,37 @@
+## 1. Probe classification and health (usage-budget-routing)
+
+- [ ] 1.1 Add `Health` state (ok / signed_out / unreadable, Since, Failures) per account in `internal/usagebudget`, with accessors and transition logging (WARN entering, INFO recovering, once per transition)
+- [ ] 1.2 Tests: three failures → unreadable; reading (probe and bridge) → ok; abandoned pre-spawn freshen does not count; restart starts ok
+- [ ] 1.3 Probe: detect the signed-out shape (Usage tab cost block without a plan window header within 3s) and the `run /login` notice; end the probe early and mark signed_out
+- [ ] 1.4 Tests from recorded screens: plan-less Usage tab (incident screen), "Not logged in" footer, healthy screen with delayed plan windows is not misread
+- [ ] 1.5 Timeout: log the last rendered screen (≤25 non-blank lines, ≤160 cols) once per failure streak; test bounds and once-per-streak
+
+## 2. Live session detection (usage-budget-routing)
+
+- [ ] 2.1 In the daemon's per-tick running-session tail scan, check Claude-family sessions for the sign-in notice; 2-tick debounce per task; mark the task's normalized account signed_out
+- [ ] 2.2 Tests: two-tick match marks the account, one-tick match does not, non-Claude backends are ignored, no extra log reads
+- [ ] 2.3 Regression test: a bridge measurement with a 100% window is stored as that account's reading and resets health to ok
+
+## 3. Routing (backend-tier-routing)
+
+- [ ] 3.1 `choice.go`: add the unreadable bucket below `over`; skip signed_out tiers with a log line; bypass recall for signed_out; return empty when all are skipped
+- [ ] 3.2 Ordered strategy skips signed_out tiers
+- [ ] 3.3 Tests for every scenario in the backend-tier-routing delta, including the incident case (default 54%/50 vs personal unreadable → default)
+
+## 4. Resident (resident-agent)
+
+- [ ] 4.1 Treat signed_out like depleted in the resident account decision (`agent.DecideResidentAccount` / usable-account helper); unreadable is not depleted
+- [ ] 4.2 Tests: start skips a signed_out first entry; the auto switch leaves a signed_out account; every-listed-unusable counts signed_out
+
+## 5. Surfacing (settings-view)
+
+- [ ] 5.1 Add `health` / `health_since` to `model.ClaudeUsageAccount` and fill them in `providerusage.Cached`; test omission when ok
+- [ ] 5.2 TUI Usage Limits: render the health line; test both states and the healthy case
+- [ ] 5.3 Web Settings: render the health line; bump `SW_VERSION`; workspace/static test if one exists for the usage panel
+- [ ] 5.4 README Reference: note the new `GET /api/usage` fields
+
+## 6. Docs and gate
+
+- [ ] 6.1 Add gotchas to `context/knowledge/gotchas/usage-budget-routing.md`: the credential-rewrite incident, shape-over-string detection, abandoned-freshen exclusion, signed_out vs unreadable ranking; update the index row
+- [ ] 6.2 `make pre-pr` clean
+- [ ] 6.3 Archive the change in the PR (`openspec archive fix-unreadable-account-routing --yes`, `openspec validate --all --strict`)
