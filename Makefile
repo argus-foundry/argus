@@ -1,4 +1,4 @@
-.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed mac-build mac-test mac-run mac-app takk-bump
+.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed install-apple-naming mac-build mac-test mac-run mac-app takk-bump
 
 build:
 	go build ./...
@@ -49,6 +49,10 @@ ARGUS_SIGN_IDENTITY ?= Argus Code Signing
 
 install-signed:
 	@scripts/install-signed.sh
+
+# Optional Apple Intelligence helper next to the installed Go binary.
+install-apple-naming:
+	@sh scripts/install-apple-naming.sh
 
 # Full pre-PR gate — mirrors .github/workflows/ci.yml in order. Run this
 # (and get a clean pass) before opening or updating a PR. test-cover-gate

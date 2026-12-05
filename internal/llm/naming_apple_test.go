@@ -1,0 +1,61 @@
+package llm
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/argus-foundry/argus/internal/testutil"
+)
+
+func TestAppleNamingHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a fake shell helper")
+	}
+	t.Setenv("ARGUS_TEST_NAMING_SECRET", "sentinel")
+	for _, tc := range []struct {
+		name, script, prompt, want string
+		wantErr                    error
+		fails                      bool
+	}{
+		{name: "stdin and validated output", script: `IFS= read -r instructions; test "$#" -eq 0 && test -z "${ARGUS_TEST_NAMING_SECRET+x}" && test -n "$instructions" && test "$(cat)" = 'Task description: --sample prompt' && printf '"Valid-Slug"\n'`, prompt: "--sample prompt", want: "valid-slug"},
+		{name: "bounded prompt", script: `IFS= read -r instructions; test "$(cat | wc -c)" -lt 4200 && echo short-prompt`, prompt: strings.Repeat("🧪", 3000), want: "short-prompt"},
+		{name: "empty", prompt: "  ", wantErr: ErrEmptyPrompt},
+		{name: "missing", prompt: "description", wantErr: ErrUnavailable},
+		{name: "model unavailable", script: "exit 69", prompt: "description", wantErr: ErrUnavailable},
+		{name: "invalid", script: "echo 'cannot summarize this'", prompt: "description", fails: true},
+		{name: "failed process", script: "echo valid-name; exit 1", prompt: "description", fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			helper := filepath.Join(t.TempDir(), "helper")
+			if tc.script != "" {
+				testutil.NoError(t, os.WriteFile(helper, []byte("#!/bin/sh\n"+tc.script+"\n"), 0700))
+			}
+			got, err := runAppleNamingHelper(t.Context(), helper, tc.prompt)
+			if tc.wantErr != nil {
+				testutil.ErrorIs(t, err, tc.wantErr)
+			} else if tc.fails {
+				testutil.Equal(t, err != nil, true)
+			} else {
+				testutil.NoError(t, err)
+			}
+			testutil.Equal(t, got, tc.want)
+		})
+	}
+}
+
+func TestAppleNamingHelperDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a fake shell helper")
+	}
+	helper := filepath.Join(t.TempDir(), "helper")
+	testutil.NoError(t, os.WriteFile(helper, []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0700))
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := runAppleNamingHelper(ctx, helper, "a description")
+	testutil.ErrorIs(t, err, context.DeadlineExceeded)
+}
