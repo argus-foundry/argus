@@ -119,7 +119,7 @@ Disabled by default — see **[Knowledge Base setup](docs/knowledge-base.md)** t
 - **Session resume** — `--resume` on Claude Code, `codex resume <id>` on Codex, `--session <id>` on opencode, `--conversation <id>` on Antigravity, `--resume <id>` on Cursor and Oh My Pi. Your conversation survives a daemon restart.
 - **Consistent scrollback across viewers** — switch between the TUI and the PWA at very different widths and the agent re-emits the conversation at the new size. Idle-gated so it never fires mid-tool-call; the SPA reattaches transparently.
 - **Agent forking** — duplicate a running task with full context (source info, recent output, git diff) injected into the new worktree.
-- **Smart auto-naming** — the task’s resolved backend quietly turns a free-form prompt into a kebab-case task name (Claude Haiku or Codex’s `gpt-6.2-sol`, independent of the task model). Unsupported or unavailable naming backends keep the initial regex slug; Argus never falls back to another backend.
+- **Smart auto-naming** — get a short task name from a free-form prompt. Argus can try Apple Intelligence on-device first, then falls back to the task’s own naming backend or keeps the initial slug.
 - **Scheduled tasks** — cron, descriptors, intervals, or one-shot runs. Each fire spawns a fresh task. Manage from TUI, PWA, or MCP.
 - **macOS sandbox-exec** — per-session SBPL profiles. `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.config/gcloud` blocked by default.
 - **Session-supervisor** — agent PTYs live in a long-lived out-of-process supervisor, not the daemon, so bouncing the daemon (for an upgrade or a config change) re-attaches to still-running agents instead of killing them. On by default; one flag rolls back to the legacy in-process runner.
@@ -534,6 +534,12 @@ A task's **archetype** names *what kind of job* it is. It is an optional task pr
 | `verify` | Verification / acceptance checking | `haiku` |
 | `recovery` | Recovering a stuck or failed task | `sonnet` |
 | `docs` | Documentation writing | `haiku` |
+
+#### Apple Intelligence task names
+
+On Apple silicon with macOS 26 or later and Apple Intelligence enabled, run `make install-apple-naming` from a checkout built with a macOS 26+ SDK. This installs the optional `argus-apple-naming` Swift helper next to the normal Go install location; set `ARGUS_INSTALL_BIN=/path/to/argus` for a custom location. Use an Argus build that supports the helper. Remove the helper to return to backend-only naming.
+
+For tasks without an explicit name, Argus tries the on-device model for up to five seconds in the background. If the helper or model is unavailable or cannot produce a valid name, Argus tries the selected task backend (Claude Haiku or Codex `gpt-6.2-sol`) where supported, which may send the prompt to that backend. Otherwise it keeps the initial slug. Local naming does not change where the coding task itself runs.
 
 #### Model-naming convention
 

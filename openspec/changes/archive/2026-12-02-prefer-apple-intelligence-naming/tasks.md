@@ -1,0 +1,4 @@
+- [x] Implement and document an optional standalone, adjacent Swift helper.
+- [x] Prefer its validated output in shared task creation; preserve deadline, backend fallback, and rename race behavior.
+- [x] Exercise successful local naming, timeout/failure fallback, and manual rename with fake utilities plus a synthetic on-device smoke test.
+- [x] Verify on-device inference with a temporary job in the user launchd session and an empty environment. The live Argus daemon was not restarted or changed.
