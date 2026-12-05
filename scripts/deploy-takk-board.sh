@@ -405,7 +405,10 @@ cmd_backup() {
 	else
 		dir="$BACKUP_ROOT/takk-deploy-$stamp"
 	fi
+	# The backup holds data.sql and the board's token: owner-only.
+	umask 077
 	mkdir -p "$dir" || die "cannot create $dir"
+	chmod 700 "$dir" || die "cannot restrict permissions on $dir"
 	LOG="$dir/deploy.log"
 	log "Takk board backup started (dry run: $DRY_RUN). Backup dir: $dir"
 	[ -f "$DB" ] || die "database not found: $DB"

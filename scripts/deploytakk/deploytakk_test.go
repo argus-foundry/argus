@@ -159,6 +159,11 @@ func TestBackup_WritesIntoIrisDeployDir(t *testing.T) {
 			t.Errorf("missing %s in $IRIS_DEPLOY_DIR", name)
 		}
 	}
+	for _, p := range []string{f.deployDir, filepath.Join(f.deployDir, "data.sql")} {
+		st, err := os.Stat(p)
+		testutil.NoError(t, err)
+		testutil.Equal(t, st.Mode().Perm()&0o077, os.FileMode(0))
+	}
 	m, _ := os.ReadFile(filepath.Join(f.deployDir, "manifest.env"))
 	testutil.Contains(t, string(m), "DEPLOYED_SHA='abc123'")
 	testutil.Contains(t, string(m), "UPDATE_DEPLOY='1'")
