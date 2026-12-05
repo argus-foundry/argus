@@ -33,8 +33,8 @@
 ## 6. Docs and gate
 
 - [x] 6.1 Add gotchas to `context/knowledge/gotchas/usage-budget-routing.md`: the credential-rewrite incident, shape-over-string detection, abandoned-freshen exclusion, signed_out vs unreadable ranking; update the index row
-- [ ] 6.2 `make pre-pr` clean
-- [ ] 6.3 Archive the change in the PR (`openspec archive fix-unreadable-account-routing --yes`, `openspec validate --all --strict`)
+- [x] 6.2 `make pre-pr` clean
+- [x] 6.3 Archive the change in the PR (`openspec archive fix-unreadable-account-routing --yes`, `openspec validate --all --strict`)
 
 ## 7. Identity check (A)
 
