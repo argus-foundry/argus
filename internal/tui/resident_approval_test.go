@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -25,30 +27,34 @@ func TestSmoke_ResidentApprovalDecision(t *testing.T) {
 			launch := agent.ResidentApprovalLaunch{Token: "test-private", Generation: agent.HashResidentMCPToken("test-private")}
 			// The grant must match the active private file's public generation.
 			call.Launch = launch.Generation
-			item, _, err := d.RequestResidentApproval(call, time.Now())
+
+			store := boardtest.TakkForTUI(t, d, nil)
+			item, _, err := store.RequestResidentApproval(call, time.Now())
 			testutil.NoError(t, err)
 			raw, _ := json.Marshal(launch)
 			testutil.NoError(t, os.MkdirAll(filepath.Dir(agent.ResidentApprovalLaunchPath()), 0o700))
 			testutil.NoError(t, os.WriteFile(agent.ResidentApprovalLaunchPath(), raw, 0o600))
+			primeTakkBoard(t, a, d)
 			sim, stop := wireApp(t, a)
 			defer stop()
+			defer a.startTakkBoardFeed()()
 			sim.SetSize(180, 45)
 			readUI(t, a.tapp, func() {
 				a.switchTab(widget.TabResident)
 				a.heraPage.Machine().SetRegion(hera.FocusAgent)
-				a.confirmResidentApproval(d, &db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
+				a.confirmResidentApproval(&db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
 			})
 			sim.InjectKey(tcell.KeyEscape, 0, 0)
 			syncUI(t, a.tapp)
-			_, allow, err := d.RequestResidentApproval(call, time.Now())
+			_, allow, err := store.RequestResidentApproval(call, time.Now())
 			testutil.NoError(t, err)
 			testutil.False(t, allow)
 			readUI(t, a.tapp, func() {
-				a.confirmResidentApproval(d, &db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
+				a.confirmResidentApproval(&db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true}, approve)
 			})
 			sim.InjectKey(tcell.KeyRune, 'y', 0)
 			waitForCond(t, a.tapp, "approval notice committed", func() bool { notices, err := d.PendingHeraBoardNotices(); return err == nil && len(notices) == 1 })
-			_, allow, err = d.RequestResidentApproval(call, time.Now())
+			_, allow, err = store.RequestResidentApproval(call, time.Now())
 			testutil.NoError(t, err)
 			testutil.Equal(t, allow, approve)
 		})
@@ -63,18 +69,22 @@ func TestSmoke_ResidentApprovalReclickExplainsState(t *testing.T) {
 	testutil.NoError(t, err)
 	launch := agent.ResidentApprovalLaunch{Token: "test-private", Generation: agent.HashResidentMCPToken("test-private")}
 	call := db.ApprovalCall{TaskID: r.ID, Session: "session", Cwd: r.Worktree, Tool: "Bash", Input: json.RawMessage(`{"command":"echo probe"}`), Launch: launch.Generation}
-	item, _, err := d.RequestResidentApproval(call, time.Now())
+
+	store := boardtest.TakkForTUI(t, d, nil)
+	item, _, err := store.RequestResidentApproval(call, time.Now())
 	testutil.NoError(t, err)
 	raw, _ := json.Marshal(launch)
 	testutil.NoError(t, os.MkdirAll(filepath.Dir(agent.ResidentApprovalLaunchPath()), 0o700))
 	testutil.NoError(t, os.WriteFile(agent.ResidentApprovalLaunchPath(), raw, 0o600))
 	testutil.NoError(t, d.DecideResidentApproval(item.BoardID, item.CreatedAt, launch.Generation, true, time.Now()))
+	primeTakkBoard(t, a, d)
 	sim, stop := wireApp(t, a)
 	defer stop()
+	defer a.startTakkBoardFeed()()
 	sim.SetSize(180, 45)
 	readUI(t, a.tapp, func() {
 		a.switchTab(widget.TabResident)
-		a.confirmResidentApproval(d, &db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true, ApprovalState: db.ApprovalPending}, true)
+		a.confirmResidentApproval(&db.HeraBoardItem{ID: item.BoardID, UpdatedAt: item.CreatedAt, ResidentApproval: true, ApprovalState: db.ApprovalPending}, true)
 	})
 	sim.InjectKey(tcell.KeyRune, 'y', 0)
 	waitForCond(t, a.tapp, "state error shown", func() bool { return a.statusbar.Error() != "" })

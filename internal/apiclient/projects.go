@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+
+	"github.com/argus-foundry/argus/internal/model"
 )
 
 // ProjectJSON mirrors api.projectJSON. Sandbox is left as raw map[string]any
@@ -117,13 +119,8 @@ type AccountJSON struct {
 	Usage           *AccountUsageJSON   `json:"usage,omitempty"`
 }
 
-// AccountUsageJSON mirrors api.accountUsageJSON.
-type AccountUsageJSON struct {
-	FiveHourPct      *float64 `json:"five_hour_pct,omitempty"`
-	FiveHourResetsAt string   `json:"five_hour_resets_at,omitempty"`
-	WeeklyPct        *float64 `json:"weekly_pct,omitempty"`
-	WeeklyResetsAt   string   `json:"weekly_resets_at,omitempty"`
-}
+// AccountUsageJSON is the same Claude window payload served by /api/usage.
+type AccountUsageJSON = model.ClaudeUsageWindows
 
 // ListAccounts returns the daemon's accounts, default first.
 func (c *Client) ListAccounts(ctx context.Context) ([]AccountJSON, error) {

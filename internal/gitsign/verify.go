@@ -17,6 +17,9 @@ import (
 // public key, namespace and data.
 var ErrBadSignature = errors.New("SSH signature does not verify")
 
+// ErrSignatureKey indicates that the signature names a different public key.
+var ErrSignatureKey = errors.New("signed by a different key")
+
 // Verify checks that armored is an SSHSIG over data in namespace made by pub
 // (PROTOCOL.sshsig; the inverse of Sign). Every failure wraps ErrBadSignature
 // with a fixed cause that never echoes key material.
@@ -45,7 +48,7 @@ func Verify(pub ssh.PublicKey, namespace string, data, armored []byte) error {
 		return fail("trailing bytes after SSHSIG blob")
 	}
 	if !bytes.Equal(fields[0], pub.Marshal()) {
-		return fail("signed by a different key")
+		return fmt.Errorf("%w: %w", ErrBadSignature, ErrSignatureKey)
 	}
 	if string(fields[1]) != namespace {
 		return fail("wrong namespace")

@@ -7,7 +7,6 @@ import (
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/hera"
 	"github.com/argus-foundry/argus/internal/tui/keymap"
-	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -28,10 +27,11 @@ type taskBoardState struct {
 }
 
 type taskBoardSnapshot struct {
-	taskID   string
-	roleID   int64
-	items    []*db.HeraBoardItem
-	eligible bool
+	taskID      string
+	roleID      int64
+	items       []*db.HeraBoardItem
+	eligible    bool
+	unavailable bool
 }
 
 func taskBoardDisplayIndex(value string) int {
@@ -82,6 +82,7 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 	if !ok || id == "" {
 		return result, nil
 	}
+	// Board ownership is stored locally by Argus.
 	binding, err := d.HeraTaskBoard(id)
 	if errors.Is(err, db.ErrHeraNotFound) {
 		task, findErr := d.Get(id)
@@ -104,7 +105,8 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 		return result, err
 	}
 	result.roleID, result.eligible = binding.RoleID, true
-	result.items, err = d.ListHeraBoardItemsForTUI(binding.RoleID)
+	result.items, err = a.readBoardItems(binding.RoleID)
+	result.unavailable = err != nil
 	return result, err
 }
 
@@ -135,17 +137,7 @@ func (a *App) applyTaskBoard(board taskBoardSnapshot) {
 	}
 	b.owner = board
 	b.panel.SetItems(board.items)
-}
-
-func taskBoardAttention(items []*db.HeraBoardItem) int {
-	count := 0
-	for _, item := range items {
-		if !item.Resolved && item.DeferredAt == nil &&
-			(item.Kind == "decision" || item.Kind == "fyi" || (item.Kind == "action" && !item.TriggerPending)) {
-			count++
-		}
-	}
-	return count
+	b.panel.SetUnavailable(board.unavailable)
 }
 
 // applyTaskBoardLayout runs before Flex arranges its children. Terminal size
@@ -212,10 +204,6 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 	b.right.ResizeItem(b.panel, 0, board)
 	b.panel.Icons = b.icons
 	a.gitPanel.PRIcons = b.icons
-	b.panel.ContextPercent = 0
-	if context := a.bridgeStates[b.owner.taskID].Context; context != nil && context.Percent != nil {
-		b.panel.ContextPercent = int(*context.Percent)
-	}
 	if open {
 		if state := a.tasklist.PRStateFor(b.owner.taskID); state.IsActionable() || state.IsTerminal() {
 			a.gitPanel.PRLabel = state.String()
@@ -287,16 +275,6 @@ func (a *App) taskBoardPaletteRows(km *keymap.Keymap) []paletteRow {
 		rows = append(rows, paletteRow{Label: km.ActionLabel(decide), Key: bindingLabel(decide), invoke: a.openTaskBoardDecide})
 	}
 	return rows
-}
-
-func (a *App) boardAttentionChip() (int, bool) {
-	if a.header.ActiveTab() == widget.TabHera || a.header.ActiveTab() == widget.TabResident {
-		return a.heraPage.ClosedBoardAttention(), a.taskBoard.icons
-	}
-	if a.mode == modeAgent || (a.header.ActiveTab() == widget.TabTasks && a.tasksRailViewing) {
-		return taskBoardAttention(a.taskBoard.owner.items), a.taskBoard.icons
-	}
-	return 0, false
 }
 
 // Keep this predicate in sync with the ordinary task eligibility check in

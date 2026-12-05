@@ -3,7 +3,9 @@ package daemon
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/api"
 
@@ -154,12 +156,14 @@ func TestCleanup_QuiescesAPIBeforeSupervisorClose(t *testing.T) {
 	testutil.NoError(t, probe.Close())
 	port, err := d.apiServer.ListenAndServe(requested)
 	testutil.NoError(t, err)
-	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	// A TCP handshake can succeed before http.Server.Serve has registered
+	// its listener. Require an HTTP response so Shutdown can close it.
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/tasks", port))
 	testutil.NoError(t, err)
-	if conn != nil {
-		testutil.NoError(t, conn.Close())
+	if resp != nil {
+		testutil.NoError(t, resp.Body.Close())
 	}
-	testutil.NoError(t, err)
 	fake.closeFn = func() {
 		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if conn != nil {

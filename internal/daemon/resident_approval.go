@@ -43,7 +43,7 @@ func (s *RPCService) ResidentPermission(req *ResidentPermissionReq, resp *Reside
 	if srv := s.daemon.apiServer; srv != nil {
 		srv.ResidentPermissionAnswered(req.Call.TaskID, req.Call.Tool, req.Call.Input)
 	}
-	a, allow, err := s.daemon.db.RequestResidentApproval(req.Call, time.Now())
+	a, allow, err := s.daemon.board.RequestResidentApproval(req.Call, time.Now())
 	if err != nil {
 		resp.Error = "resident permission request could not be queued"
 		residentLog("[resident-approval] hook failed: %v", err)

@@ -21,6 +21,7 @@ import (
 )
 
 type boardView struct {
+	unavailable  bool
 	showDeferred bool
 	showFinished bool
 	prFreshUntil time.Time
@@ -32,14 +33,17 @@ type boardView struct {
 	expandedID   int64
 	followCursor bool
 	icons        bool
-	contextPct   int
 	startKey     string // task view's configured Start it binding
 	finishedKey  string // task view's configured Show finished binding
 	deferredKey  string // task view's configured Show deferred binding
 	decideKey    string // task view's configured Decide binding
+	pickHint     string
 	rect         widget.InnerRect
 	edges        []boardEdge
 	phase        int
+
+	showPaletteContext bool
+	titleCountPill     bool
 }
 
 func newBoardView() *boardView { return &boardView{} }
@@ -63,6 +67,10 @@ func (p *HeraPage) BoardActions() []keymap.Action {
 		if p.showBoard {
 			var actions []keymap.Action
 			for _, act := range keymap.ContextOrder(keymap.CtxHeraBoard) {
+				if index := keymap.BoardOptionIndex(act); index >= 0 &&
+					(p.IsRemote() || p.OnBoardAnswer == nil || index >= len(boardDecisionOptions(p.board.selected()))) {
+					continue
+				}
 				if p.board.actionAvailable(act) {
 					actions = append(actions, act)
 				}
@@ -75,13 +83,48 @@ func (p *HeraPage) BoardActions() []keymap.Action {
 	}
 }
 
+func boardDecisionOptions(item *db.HeraBoardItem) []db.HeraBoardOption {
+	if item == nil || item.Kind != "decision" || item.Resolved || item.ResidentApproval || item.Structured == nil {
+		return nil
+	}
+	return item.Structured.Options
+}
+
+func (b *boardView) decisionPickHint(keys *keymap.Keymap, enabled bool) string {
+	count := len(boardDecisionOptions(b.selected()))
+	if !enabled || count == 0 {
+		return ""
+	}
+	bindings := keys.BoardOptionBindings()
+	count = min(count, len(bindings))
+	labels := make([]string, 0, count)
+	isDefault := true
+	for index, binding := range bindings[:count] {
+		label := binding.String()
+		labels = append(labels, label)
+		isDefault = isDefault && label == string(rune('1'+index))
+	}
+	if isDefault {
+		return "1-9 pick"
+	}
+	return strings.Join(labels, "/") + " pick"
+}
+
+func (b *boardView) pickDecisionOption(index int, answer func(*db.HeraBoardItem, db.HeraBoardOption)) {
+	item := b.selected()
+	options := boardDecisionOptions(item)
+	if answer == nil || index >= len(options) {
+		uxlog.Log("[board] action skipped tab=%s option=%d", boardTabKinds[b.tab], index+1)
+		return
+	}
+	answer(item, options[index])
+}
+
 func (b *boardView) actionAvailable(act keymap.Action) bool {
 	tasks := b.isTasksTab()
 	switch act {
 	case keymap.ActBoardDismiss, keymap.ActBoardDefer, keymap.ActBoardShowDeferred, keymap.ActBoardCopy:
 		return !tasks
-	case keymap.ActBoardShowFinished:
-		return tasks
 	default:
 		return true
 	}
@@ -119,13 +162,18 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 		return
 	}
 	c := o.CoordRole()
+	wasUnavailable := p.board.unavailable
 	if p.boardOrchID != o.ID {
 		finished := p.board.showFinished
 		p.board = newBoardView()
 		p.board.showFinished = finished
-		p.showBoard = p.boardAuto && c != nil && c.BoardUnread > 0
+		p.showBoard = p.boardAuto && c != nil && (c.BoardUnread > 0 || c.BoardUnavailable)
 		p.boardOrchID = o.ID
 		uxlog.Log("[board] selection orch=%d board=%v", o.ID, p.showBoard)
+	}
+	p.board.unavailable = c != nil && c.BoardUnavailable
+	if wasUnavailable && c != nil && c.BoardUnread > 0 && p.boardAuto {
+		p.showBoard = true
 	}
 	var selected int64
 	if i := p.board.selected(); i != nil {
@@ -222,37 +270,17 @@ func boardText(s string) string {
 	}, s)
 }
 
-func (p *HeraPage) boardTitle() string {
-	if !p.boardAuto && !p.showBoard {
-		return " Plan "
-	}
-	unread := 0
-	for _, i := range p.board.sourceItems() {
-		if heramodel.BoardAttention(i) {
-			unread++
-		}
-	}
-	if n := p.board.deferredCount(); n > 0 {
-		return fmt.Sprintf(" Plan · Board (%d) · %d deferred ", unread, n)
-	}
-	return fmt.Sprintf(" Plan · Board (%d) ", unread)
-}
-
-func (p *HeraPage) ClosedBoardAttention() int {
-	if !p.detailsMode || p.board.rect.W > 0 {
-		return 0
-	}
+func (b *boardView) openAttentionCount() int {
 	n := 0
-	for _, item := range p.board.sourceItems() {
-		if !item.Resolved && item.DeferredAt == nil &&
-			(item.Kind == "decision" || item.Kind == "fyi" || (item.Kind == "action" && !item.TriggerPending)) {
+	for _, item := range b.sourceItems() {
+		if !item.Resolved && !item.QuietForAttention() {
 			n++
 		}
 	}
 	return n
 }
 
-func (b *boardView) hint(keys *keymap.Keymap, focused bool) string {
+func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 	label := func(act keymap.Action) string {
 		binding, _ := keys.BindingFor(keymap.CtxHeraBoard, act)
 		if binding.String() == "left" {
@@ -264,21 +292,46 @@ func (b *boardView) hint(keys *keymap.Keymap, focused bool) string {
 		return binding.String()
 	}
 	if !focused {
-		return "⌘→ open board · " + label(keymap.ActBoardToggle) + " plan"
+		return []string{"⌘→ open board", label(keymap.ActBoardToggle) + " plan"}
 	}
-	start := fmt.Sprintf("%s/%s tabs · %s/%s move · ⏎ expand · %s reply",
-		label(keymap.ActBoardTabPrev), label(keymap.ActBoardTabNext), label(keymap.ActBoardDown), label(keymap.ActBoardUp), label(keymap.ActBoardReply))
-	end := fmt.Sprintf(" · %s decide · %s plan · ctrl+q back", label(keymap.ActBoardDecide), label(keymap.ActBoardToggle))
-	if b.isTasksTab() {
-		verb := "show finished"
-		if b.showFinished {
-			verb = "hide finished"
+	hints := []string{
+		label(keymap.ActBoardTabPrev) + "/" + label(keymap.ActBoardTabNext) + " tabs",
+		label(keymap.ActBoardDown) + "/" + label(keymap.ActBoardUp) + " move",
+		"⏎ expand",
+		label(keymap.ActBoardReply) + " reply",
+	}
+	if !b.isTasksTab() {
+		hints = append(hints,
+			label(keymap.ActBoardDismiss)+" clear",
+			label(keymap.ActBoardCopy)+" copy",
+			label(keymap.ActBoardDefer)+" defer",
+			label(keymap.ActBoardShowDeferred)+" deferred",
+		)
+	}
+	return append(hints, label(keymap.ActBoardDecide)+" decide", label(keymap.ActBoardToggle)+" plan", "ctrl+q back")
+}
+
+func (b *boardView) finishedHint(binding string) string {
+	if b.showFinished {
+		return binding + " hide finished"
+	}
+	return binding + " show finished"
+}
+
+func drawBoardHints(screen tcell.Screen, x, y, width int, hints []string) {
+	style := boardStyle.Foreground(theme.ColorBoardMuted)
+	for i, hint := range hints {
+		if i > 0 {
+			hint = " · " + hint
 		}
-		return start + " · " + label(keymap.ActBoardShowFinished) + " " + verb + end
+		cells := uniseg.StringWidth(hint)
+		if cells > width {
+			break
+		}
+		screen.PutStrStyled(x, y, hint, style)
+		x += cells
+		width -= cells
 	}
-	return start + fmt.Sprintf(" · %s clear · %s copy · %s defer · %s deferred",
-		label(keymap.ActBoardDismiss), label(keymap.ActBoardCopy),
-		label(keymap.ActBoardDefer), label(keymap.ActBoardShowDeferred)) + end
 }
 
 type boardLine struct {
@@ -473,52 +526,64 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		return
 	}
 	widget.FillArea(screen, x, y, w, h, ' ', boardStyle)
-	border := boardStyle.Foreground(theme.ColorBoardCyan)
-	widget.DrawBorder(screen, x, y, w, h, border)
-	titleStyle := border.Bold(true)
+	border := theme.StyleBorder
 	if focused {
-		titleStyle = titleStyle.Foreground(theme.ColorBoardWhite)
+		border = theme.StyleFocusedBorder
 	}
-	widget.DrawText(screen, x+2, y, w-3, title, titleStyle)
+	widget.DrawBorder(screen, x, y, w, h, border)
+	if b.unavailable {
+		widget.DrawText(screen, x+2, y, w-3, title, border.Bold(true))
+		widget.DrawText(screen, x+2, y+1, w-3, "board unavailable", theme.StyleDimmed)
+		return
+	}
+	b.drawTitle(screen, x+2, y, w-3, title, border.Bold(true))
 	inner := widget.InnerRect{X: x + 1, Y: y + 1, W: w - 2, H: h - 2}
 	if inner.W <= 0 || inner.H <= 0 {
 		b.offset = 0
 		return
 	}
 	// Reserve the footer before layout and scrolling, including empty boards.
-	hintText := "←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide"
+	hints := []string{"←/→ tabs", "↑/↓ move", "Enter expand"}
 	if focused && b.decideKey != "" {
-		hintText = b.decideKey + " decide · ←/→ tabs · ↑/↓ move · ⏎ expand"
+		hints = []string{b.decideKey + " decide", "←/→ tabs", "↑/↓ move", "⏎ expand"}
 	}
 	startKey := b.startKey
+	finishedKey := b.finishedKey
 	if keys != nil {
-		hintText = b.hint(keys, focused)
+		hints = b.hints(keys, focused)
 		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok {
 			startKey = binding.String()
 		}
-	} else if focused && b.finishedKey != "" && b.isTasksTab() {
-		verb := "show finished"
-		if b.showFinished {
-			verb = "hide finished"
+		if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowFinished); ok {
+			finishedKey = binding.String()
 		}
-		hintText = b.finishedKey + " " + verb + " · " + hintText
 	} else if focused && b.deferredKey != "" && !b.isTasksTab() {
-		hintText = b.deferredKey + " deferred · " + hintText
+		hints = append([]string{b.deferredKey + " deferred"}, hints...)
 	}
 	if focused && startKey != "" && todoCanStart(b.selected()) {
-		hintText = startKey + " Start it · " + hintText
+		hints = append([]string{startKey + " Start it"}, hints...)
 	}
 	if item := b.selected(); keys != nil && focused && item != nil && item.ResidentApproval {
 		if item.ApprovalState != "" && item.ApprovalState != db.ApprovalPending {
-			hintText = approvalStatusLine(item) + " · ⏎ expand · PgUp/PgDn scroll"
+			hints = []string{approvalStatusLine(item), "⏎ expand", "PgUp/PgDn scroll"}
 		} else {
 			reply, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardReply)
 			dismiss, _ := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDismiss)
-			hintText = fmt.Sprintf("%s approve once · %s deny · ⏎ expand · PgUp/PgDn scroll", reply.String(), dismiss.String())
+			hints = []string{reply.String() + " approve once", dismiss.String() + " deny", "⏎ expand", "PgUp/PgDn scroll"}
 		}
 	}
-	hint := runewidth.Truncate(hintText, inner.W, "")
-	widget.DrawText(screen, inner.X, inner.Y+inner.H-1, inner.W, hint, boardStyle.Foreground(theme.ColorBoardMuted))
+	if b.showPaletteContext {
+		hints = append(hints, "Palette: Decide")
+	}
+	if focused && finishedKey != "" {
+		if hint := b.finishedHint(finishedKey); uniseg.StringWidth(hint) <= inner.W {
+			hints = append([]string{hint}, hints...)
+		}
+	}
+	if focused && b.pickHint != "" && uniseg.StringWidth(b.pickHint) <= inner.W {
+		hints = append([]string{b.pickHint}, hints...)
+	}
+	drawBoardHints(screen, inner.X, inner.Y+inner.H-1, inner.W, hints)
 	inner.H--
 	if inner.H == 0 {
 		b.offset = 0
@@ -531,11 +596,6 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 	b.drawTabs(screen, inner.X, inner.Y, inner.W)
 	inner.Y++
 	inner.H--
-	if b.contextPct > 0 && inner.W >= 24 && inner.H >= 5 {
-		drawBoardContext(screen, inner.X, inner.Y, inner.W, b.contextPct)
-		inner.Y++
-		inner.H--
-	}
 	if inner.H <= 0 {
 		b.offset = 0
 		return
@@ -590,12 +650,17 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		}
 		lines = append(lines, boardLine{card: cardBottom, active: selected})
 	}
-	if cards {
+	if b.showFinished && !b.isTasksTab() {
 		for _, item := range b.sourceItems() {
-			if item.Resolved && !b.isTasksTab() && boardTabKinds[b.tab] == item.Kind {
+			if !item.Resolved || boardTabKinds[b.tab] != item.Kind {
+				continue
+			}
+			if cards {
 				line := b.resolvedLine(item, inner.W-4)
 				line.card = cardBody
 				lines = append(lines, boardLine{}, boardLine{card: cardTop}, line, boardLine{card: cardBottom})
+			} else {
+				lines = append(lines, b.resolvedLine(item, inner.W))
 			}
 		}
 	}
@@ -696,6 +761,14 @@ func (b *boardView) handleMouse(action tview.MouseAction, event *tcell.EventMous
 
 func (p *HeraPage) handleBoardKey(event *tcell.EventKey, setFocus func(tview.Primitive)) {
 	act, _ := p.keys().Resolve(keymap.CtxHeraBoard, event)
+	if index := keymap.BoardOptionIndex(act); index >= 0 {
+		answer := p.OnBoardAnswer
+		if p.IsRemote() {
+			answer = nil
+		}
+		p.board.pickDecisionOption(index, answer)
+		return
+	}
 	if !p.board.actionAvailable(act) {
 		uxlog.Log("[board] action skipped orch=%d tab=%s action=%s", p.boardOrchID, boardTabKinds[p.board.tab], act)
 		return

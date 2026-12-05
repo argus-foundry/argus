@@ -113,17 +113,17 @@ Orientation and builtin Hera guidance SHALL direct coordinators to maintain Task
 
 ### Requirement: Focus-aware board hint row
 
-The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused boards SHALL show `⌘→ open board · p plan`; focused boards SHALL show `←/→ tabs · j/k move · ⏎ expand · r reply · x clear · c copy · d defer · D deferred · o decide · p plan · ctrl+q back` with default bindings. Rebindable labels SHALL come from the active keymap; structural focus, Enter and back labels SHALL reflect the actual fixed keys. In Tasks, the hint SHALL omit clear, defer and deferred-visibility controls, include the Show finished binding, and continue to show the tab, movement, expansion and browser controls. Items SHALL scroll above the hint. Narrow panes SHALL clip the hint to available cells without wrapping, overflow or item overlap.
+The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused coordinator boards SHALL show `⌘→ open board · p plan`. Focused boards SHALL include Show finished on every tab. Rebindable labels SHALL come from the active keymap. Structural focus, Enter and back labels SHALL reflect the actual fixed keys. The Tasks hint SHALL omit clear, defer and deferred-visibility controls and continue to show tab, movement, expansion and browser controls where available. Items SHALL scroll above the hint. Narrow panes SHALL display complete hints within the available cells.
 
 #### Scenario: Unfocused and empty board
 
-- **WHEN** the board is visible without focus, including with no open items
+- **WHEN** the coordinator board is visible without focus, including with no open items
 - **THEN** the bottom interior row shows the muted open-board and plan hint
 
 #### Scenario: Focused board with many items
 
-- **WHEN** focus enters a board whose items exceed its height
-- **THEN** the bottom interior row shows movement, expand, reply, clear, copy, defer, deferred visibility, decide, plan and Ctrl+Q back hints while the selected item scrolls above it
+- **WHEN** focus enters a coordinator board whose items exceed its height
+- **THEN** the hint row offers Show finished alongside the existing board actions applicable to the tab while the selected item scrolls above it
 
 #### Scenario: Rebound action
 
@@ -133,7 +133,7 @@ The TUI SHALL reserve the bottom interior row of every visible board for a singl
 #### Scenario: Narrow board
 
 - **WHEN** the board is narrower than its hint text
-- **THEN** the hint clips cleanly on its reserved row without overwriting the border or item content
+- **THEN** complete hints fit on the reserved row without overwriting the border or item content
 
 ### Requirement: Orange unread mailbox glyph
 
@@ -311,9 +311,10 @@ An FYI comment or comment-and-dismiss SHALL also accept annotations in addition 
 
 ### Requirement: FYI comment summaries in the board-notice outbox
 
-A successful FYI batch containing new comments SHALL atomically create exactly one self-addressed summary for the owning coordinator through the existing board-notice outbox, attributed `Aaron (board)`. It SHALL list commented item IDs/subjects/notes in ID order, explicitly distinguishing open commented items from comment-and-dismiss items already resolved, followed by that coordinator's remaining open decision and FYI IDs. Silent dismissals SHALL NOT appear as feedback entries or generate notices, though their state SHALL be reflected in remaining-open IDs when a comment notice is produced. A batch with no new comments SHALL enqueue no notice. Summary size SHALL stay within 64 KiB using evenly budgeted notes, preserving full notes in action receipts; shortened notes SHALL end with a pointer naming role ID and action ID. An authenticated `GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id}` SHALL return the successful receipt and full comment to master/device clients and return 404 for an unknown receipt; decision sessions and scope tokens SHALL receive 403. This read route SHALL be documented for coordinator recovery through the authenticated API proxy. Delivery SHALL be durable and exactly once even when no binding exists at commit, and SHALL never also create a dropped notice.
+A successful FYI batch containing new comments SHALL atomically create exactly one self-addressed summary for the owning coordinator through the existing board-notice outbox, attributed `Aaron (board)`. It SHALL list commented item IDs/subjects/notes in ID order, explicitly distinguishing open commented items from comment-and-dismiss items already resolved, followed by that coordinator's remaining open decision and FYI IDs. Silent dismissals SHALL NOT appear as feedback entries or generate notices, though their state SHALL be reflected in remaining-open IDs when a comment notice is produced. A batch with no new comments SHALL enqueue no notice. Summary size SHALL stay within 64 KiB using evenly budgeted notes, preserving full notes in action receipts; shortened notes SHALL end with a pointer naming role ID and action ID. An authenticated `GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id}` SHALL return the successful receipt and full comment to master/device clients and return 404 for an unknown receipt. Argus scope tokens SHALL receive 403. A Takk browser session cookie SHALL grant no access to this Argus route. This read route SHALL be documented for coordinator recovery through the authenticated API proxy. Delivery SHALL be durable and exactly once even when no binding exists at commit, and SHALL never also create a dropped notice.
 
 The same existing summary SHALL include each annotation as a type, quoted selection and any comment; no separate annotation notice SHALL be sent. Notes and annotation entries SHALL share the 64 KiB summary budget, with a role/action receipt pointer for every shortened or omitted entry. Full stored annotation feedback SHALL be included in the privileged receipt response.
+
 #### Scenario: Large annotation summary
 
 - **WHEN** sixteen FYI actions each carry twenty 4 KiB annotations
@@ -575,12 +576,27 @@ A solo task board SHALL follow its owner's archive, restore, and deletion. Archi
 
 ### Requirement: Shared terminal board presentation
 
-The TUI SHALL render task and coordinator boards through the same terminal component. An expanded coordinator board SHALL share the right rail below coordinator details. An open board SHALL remain beside the coordinator terminal in focus mode when the expanded and focus display preference is enabled and the terminal has room. The component SHALL use cell-rendered rounded borders, gradient chips, and an animated border and tinted ring for the selected card. Context meters SHALL use gradient cells where context data is available. Pill caps SHALL have a plain-cell fallback. The closed-rail status chip SHALL show the board attention count. New task board actions SHALL be discoverable without assigning default shortcuts. Existing coordinator controls and Decide response handling SHALL remain available.
+The TUI SHALL render task and coordinator boards through the same terminal component. An expanded coordinator board SHALL share the right rail below coordinator details. An open board SHALL remain beside the coordinator terminal in focus mode when the expanded and focus display preference is enabled and the terminal has room. The component SHALL use cell-rendered rounded borders and an animated border and tinted ring for the selected card. Tab count pills, the standalone task board title count pill, and the Plan title count pill SHALL use solid theme blue with plain-cell fallback for pill caps. When the coordinator Board is visible, its title SHALL show a positive attention count as plain text in the normal title style with a space after the Board label. Each tab label and count SHALL be separated by at least one cell when shown together. The title count SHALL include unresolved, nondeferred decisions, FYIs and ready actions, regardless of whether they have been read. A zero attention count SHALL omit the title count. The terminal board SHALL omit the context meter and the status bar SHALL omit the board chip. Existing coordinator controls and Decide response handling SHALL remain available.
 
 #### Scenario: Open either board in the TUI
 
 - **WHEN** Aaron opens a task or coordinator board in the expanded layout
 - **THEN** the same board component appears below the corresponding details in the right rail, with colors and borders rendered in terminal cells
+
+#### Scenario: Read a decision without resolving it
+
+- **WHEN** an open attention item is marked read
+- **THEN** the board title still includes the item in its count until the item is resolved or deferred
+
+#### Scenario: Toggle the coordinator Plan and Board
+
+- **WHEN** the operator switches between Plan and Board with open attention items
+- **THEN** the Plan title shows the attention count in a blue pill and the Board title shows the same count in the normal title style
+
+#### Scenario: Switch to an empty Plan in a narrow pane
+
+- **WHEN** the Plan pane is shown in place of a board and the authoring hint cannot fit
+- **THEN** the pane is titled Plan and the authoring hint is omitted
 
 ### Requirement: Task board todo approval
 
@@ -715,3 +731,57 @@ Coordinator join/reclaim, status responses and Hera recycle seed context SHALL i
 
 - **WHEN** the coordinator reclaims a board with 25 open tasks and ten resolved ones
 - **THEN** the summary lists 20 in Tasks tab order and says five more open tasks are available through the list tool
+
+### Requirement: TUI board footers fit complete hints
+
+The shared coordinator and task board footer SHALL display the longest leading sequence of complete hints that fits in its interior terminal cell width. Separators SHALL appear only between visible hints. The footer SHALL omit the command-palette shortcut hint at every width. Settings → Appearance SHALL offer a local, persisted **Board palette context** toggle, off by default, that restores the task board's `Palette: Decide` label. Changes SHALL apply immediately. The label SHALL appear only after all regular hints fit and only if it fits in full. The app-wide command palette binding and the direct board Decide binding SHALL remain available.
+
+#### Scenario: A trailing hint overflows the focused board
+
+- **WHEN** the board has 44 interior columns and a trailing footer hint does not fit
+- **THEN** the footer ends at the last complete hint that fits
+
+#### Scenario: A normal-width board has space for additional hints
+
+- **WHEN** the task board is wide enough and the preference is off
+- **THEN** it shows only the regular hints
+
+#### Scenario: Enable the palette context label
+
+- **WHEN** the user enables Board palette context
+- **THEN** a task board wide enough for the complete label displays `Palette: Decide` after its regular hints immediately
+- **AND** a 44-column task board omits the label while retaining the same regular hints
+- **AND** the preference persists when the user restarts the TUI
+
+### Requirement: Numbered decision answers on focused TUI boards
+
+The local TUI SHALL support configurable board shortcuts defaulting to `1`–`9` for selecting the corresponding structured option on an open decision. The shortcuts SHALL operate on the selected item in the focused coordinator or task Board. The TUI SHALL use the existing decision answer transaction with the option ID and displayed item revision.
+
+#### Scenario: Answer a selected decision
+
+- **WHEN** a focused local board has an open structured decision selected and the operator presses the binding for an available option
+- **THEN** the TUI submits that option whether the decision is expanded or collapsed and briefly confirms a successful answer in the status bar
+
+#### Scenario: Ineligible shortcut
+
+- **WHEN** the bound option position is out of range, the selection is missing, resolved, lacks structured options, or is a different kind of item
+- **THEN** the TUI logs the skipped action without changing the board
+
+#### Scenario: Remote board
+
+- **WHEN** the remote TUI handles a decision option shortcut
+- **THEN** the shortcut remains inert like the Decide launcher
+
+#### Scenario: Shortcut discovery
+
+- **WHEN** a focused local board has an open decision with structured options selected
+- **THEN** the footer shows the pick hint when the full hint fits, and the help overlay lists the configured bindings
+
+### Requirement: Resolved items on terminal board tabs
+
+On terminal Decisions, FYIs, Actions and Todos tabs, the Show finished binding SHALL toggle the selected kind's resolved history below open items. History SHALL be hidden by default and SHALL remain visible in compact layouts when enabled. Toggling history SHALL preserve open counts and open selection.
+
+#### Scenario: Reveal and hide a resolved item
+
+- **WHEN** the operator toggles Show finished on a terminal board tab
+- **THEN** eligible resolved rows appear below open rows, and toggling again hides them

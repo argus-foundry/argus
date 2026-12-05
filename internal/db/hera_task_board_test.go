@@ -1,139 +1,96 @@
 package db
 
 import (
-	"sync"
+	"errors"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
-func TestTaskBoardLifecycle(t *testing.T) {
-	d := heraTestDB(t)
+func TestTaskBoardOwnerLifecycle(t *testing.T) {
+	d := testDB(t)
 	task := &model.Task{ID: "solo", Name: "Solo task", Worktree: "/wt/solo"}
 	testutil.NoError(t, d.Add(task))
-
-	_, err := d.PostHeraTaskBoardItem(task.ID, "fyi", "", "", HeraBoardMetadataPatch{})
-	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
+	failed := errors.New("Takk unavailable")
+	_, err := d.EnsureHeraTaskBoard(task.ID, func(int64) error { return failed })
+	testutil.ErrorIs(t, err, failed)
 	_, err = d.HeraTaskBoard(task.ID)
 	testutil.ErrorIs(t, err, ErrHeraNotFound)
-	_, err = d.PostHeraTaskBoardItem(task.ID, HeraBoardKindTask, "Missing state", "Details", HeraBoardMetadataPatch{})
-	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
-	_, err = d.HeraTaskBoard(task.ID)
-	testutil.ErrorIs(t, err, ErrHeraNotFound)
-
-	var posts sync.WaitGroup
-	items := make([]*HeraBoardItem, 2)
-	failures := make([]error, len(items))
-	for i := range items {
-		posts.Go(func() {
-			items[i], failures[i] = d.PostHeraTaskBoardItem(task.ID, "decision", "Choose", "Details", HeraBoardMetadataPatch{})
+	var provisioned int64
+	binding, err := d.EnsureHeraTaskBoard(task.ID, func(roleID int64) error { provisioned = roleID; return nil })
+	testutil.NoError(t, err)
+	testutil.Equal(t, binding.RoleID, provisioned)
+	again, err := d.EnsureHeraTaskBoard(task.ID, func(int64) error { return failed })
+	testutil.NoError(t, err)
+	testutil.Equal(t, again.ID, binding.ID)
+	owners, err := d.ListHeraTaskBoardOwners()
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, owners, []HeraTaskBoardOwner{{RoleID: provisioned, TaskID: task.ID, Name: task.Name}})
+	for _, tc := range []struct {
+		name string
+		id   int64
+		orch bool
+	}{
+		{"role", binding.RoleID, false}, {"orchestrator", binding.OrchestratorID, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, err := d.IsHeraTaskBoardTarget(tc.id, tc.orch)
+			testutil.NoError(t, err)
+			testutil.True(t, ok)
 		})
 	}
-	posts.Wait()
-	for _, err := range failures {
-		testutil.NoError(t, err)
-	}
-	role := items[0].RoleID
-	testutil.Equal(t, items[1].RoleID, role)
-	patch := HeraBoardMetadataPatch{Task: &HeraBoardTaskPatch{State: new(HeraBoardTaskPending)}}
-	work, err := d.PostHeraBoardItemWithMetadata(role, HeraBoardKindTask, "Solo work", "Details", patch)
-	testutil.NoError(t, err)
-	list, err := d.ListHeraOrchestrators(false)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(list), 0)
-	_, err = d.HeraLiveBindingByTask(task.ID)
-	testutil.ErrorIs(t, err, ErrHeraNotFound)
-	coordinate, err := d.TaskHoldsLiveHeraCoordinatorBinding(task.ID)
-	testutil.NoError(t, err)
-	testutil.False(t, coordinate)
-	ended, err := d.EndHeraCoordinatorBindingsForTask(task.ID, HeraEndReasonAccepted)
-	testutil.NoError(t, err)
-	testutil.Equal(t, ended, 0)
-
-	testutil.NoError(t, d.ResolveHeraBoardItem(role, items[1].ID, "human", "Earlier reply"))
 	testutil.NoError(t, d.SetArchived(task.ID, true))
-	_, err = d.HeraTaskBoard(task.ID)
+	_, err = d.HeraTaskBoardInbox(task.ID)
 	testutil.ErrorIs(t, err, ErrHeraNotFound)
-	_, err = d.PostHeraTaskBoardItem(task.ID, "fyi", "Too late", "", HeraBoardMetadataPatch{})
+	_, err = d.EnsureHeraTaskBoard(task.ID, func(int64) error { return failed })
 	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 	testutil.NoError(t, d.SetArchived(task.ID, false))
-	board, err := d.HeraTaskBoard(task.ID)
+	revived, err := d.HeraTaskBoardInbox(task.ID)
 	testutil.NoError(t, err)
-	testutil.Equal(t, board.RoleID, role)
-	open, err := d.ListHeraBoardItems(role, false)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(open), 0)
-	history, err := d.ListHeraBoardDecideItems(role, true)
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(history), 1)
-	testutil.Equal(t, history[0].ID, work.ID)
-	testutil.Equal(t, history[0].ResolutionChoice, "dropped")
-	testutil.Equal(t, history[0].Task.State, HeraBoardTaskPending)
-	mail, err := d.PendingHeraBoardNotices()
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(mail), 1)
-	testutil.NoError(t, d.Delete(task.ID))
-	_, err = d.HeraRole(role)
-	testutil.ErrorIs(t, err, ErrHeraNotFound)
+	testutil.Equal(t, revived.ID, binding.ID)
+	testutil.Equal(t, revived.WorktreePath, task.Worktree)
 }
 
-func TestTaskBoardPruneAndArchiveGuard(t *testing.T) {
-	d := heraTestDB(t)
-	task := &model.Task{ID: "solo", Name: "Solo", Status: model.StatusComplete}
-	testutil.NoError(t, d.Add(task))
-	item, err := d.PostHeraTaskBoardItem(task.ID, "decision", "Decision", "Context", HeraBoardMetadataPatch{})
-	testutil.NoError(t, err)
-	task.Archived = true
-	testutil.NoError(t, d.Update(task))
-	_, err = d.AnswerHeraBoardItems(item.RoleID, []HeraBoardAnswer{{ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Choice: "other", Note: "Late"}})
-	testutil.ErrorIs(t, err, ErrHeraBoardNotFound)
-	testutil.NoError(t, d.SetArchived(task.ID, false))
-	pruned, skipped, err := d.PruneCompleted()
-	testutil.NoError(t, err)
-	testutil.Equal(t, len(pruned), 1)
-	testutil.Equal(t, skipped, 0)
-	_, err = d.HeraRole(item.RoleID)
-	testutil.ErrorIs(t, err, ErrHeraNotFound)
-}
-
-func TestTaskBoardPromotion(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		name := "new team"
-		if existing {
-			name = "existing team"
-		}
-		t.Run(name, func(t *testing.T) {
-			d := heraTestDB(t)
-			task := &model.Task{ID: "solo", Name: "Solo", Worktree: "/wt/solo"}
+func TestTaskBoardPromotionKeepsIdentity(t *testing.T) {
+	for _, mode := range []string{"rename own orchestrator", "adopt empty team", "reject occupied team"} {
+		t.Run(mode, func(t *testing.T) {
+			d := testDB(t)
+			task := &model.Task{ID: "solo", Name: "Solo"}
 			testutil.NoError(t, d.Add(task))
-			item, err := d.PostHeraTaskBoardItem(task.ID, "decision", "Decision", "Context", HeraBoardMetadataPatch{})
+			before, err := d.EnsureHeraTaskBoard(task.ID, func(int64) error { return nil })
 			testutil.NoError(t, err)
-			binding, err := d.HeraTaskBoard(task.ID)
-			testutil.NoError(t, err)
-			testutil.NoError(t, d.ResolveHeraBoardItem(item.RoleID, item.ID, "human", "Answer"))
-			occupied := mkOrch(t, d, "occupied")
-			mkRole(t, d, occupied.ID, "coord", HeraKindCoordinator)
-			_, _, _, err = d.PromoteHeraTaskBoard(task.ID, "occupied", "", "coord", "Mission")
-			testutil.Error(t, err)
-			if existing {
-				mkOrch(t, d, "team")
+			_, _, _, err = d.PromoteHeraTaskBoard(task.ID, soloBoardNamePrefix+"reserved", "", "coord", "")
+			testutil.Contains(t, err.Error(), "reserved")
+			var existing *HeraOrchestrator
+			if mode != "rename own orchestrator" {
+				existing = mkOrch(t, d, "team")
+				if mode == "reject occupied team" {
+					mkRole(t, d, existing.ID, "coord", HeraKindCoordinator)
+				}
 			}
-			orch, role, upgraded, err := d.PromoteHeraTaskBoard(task.ID, "team", "", "coord", "Mission")
+			orch, role, binding, err := d.PromoteHeraTaskBoard(task.ID, "team", "master", "coord", "Keep this history")
+			if mode == "reject occupied team" {
+				testutil.Contains(t, err.Error(), "already has a coordinator")
+				stillSolo, err := d.HeraTaskBoard(task.ID)
+				testutil.NoError(t, err)
+				testutil.Equal(t, stillSolo.ID, before.ID)
+				return
+			}
 			testutil.NoError(t, err)
-			testutil.Equal(t, orch.SoloTaskID, "")
-			testutil.Equal(t, role.ID, item.RoleID)
-			testutil.Equal(t, upgraded.ID, binding.ID)
-			mail, err := d.HeraTaskBoardInbox(task.ID)
-			testutil.NoError(t, err)
-			testutil.Equal(t, mail.RoleID, item.RoleID)
-			notices, err := d.PendingHeraBoardNotices()
-			testutil.NoError(t, err)
-			testutil.Equal(t, len(notices), 1)
-			if existing {
-				_, err := d.HeraOrchestrator(binding.OrchestratorID)
+			testutil.Equal(t, orch.Name, "team")
+			testutil.Equal(t, role.ID, before.RoleID)
+			testutil.Equal(t, binding.ID, before.ID)
+			if existing != nil {
+				testutil.Equal(t, orch.ID, existing.ID)
+				_, err = d.HeraOrchestrator(before.OrchestratorID)
 				testutil.ErrorIs(t, err, ErrHeraNotFound)
 			}
+			_, err = d.HeraTaskBoard(task.ID)
+			testutil.ErrorIs(t, err, ErrHeraNotFound)
+			inbox, err := d.HeraTaskBoardInbox(task.ID)
+			testutil.NoError(t, err)
+			testutil.Equal(t, inbox.ID, before.ID)
 		})
 	}
 }

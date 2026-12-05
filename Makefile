@@ -1,4 +1,4 @@
-.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed mac-build mac-test mac-run mac-app
+.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed mac-build mac-test mac-run mac-app takk-bump
 
 build:
 	go build ./...
@@ -58,6 +58,11 @@ install-signed:
 # A red `make pre-pr` whose ONLY failure is `vuln` will still pass CI.
 pre-pr: build vet fmt-check lint-pr vuln test-cover-gate workspace-test
 	@echo "✓ pre-pr checks passed — safe to open/update the PR"
+
+takk-bump:
+	@test -n "$(VERSION)" || { echo 'Usage: make takk-bump VERSION=vX.Y.Z'; exit 1; }
+	go get "github.com/argus-foundry/takk@$(VERSION)"
+	go mod tidy
 
 vet:
 	go vet ./...

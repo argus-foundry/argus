@@ -9,7 +9,8 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/claudeaccount"
 	"github.com/argus-foundry/argus/internal/config"
-	"github.com/argus-foundry/argus/internal/usagebudget"
+	"github.com/argus-foundry/argus/internal/model"
+	"github.com/argus-foundry/argus/internal/providerusage"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
@@ -32,20 +33,20 @@ type accountSupportsJSON struct {
 // sign-in and stay empty for an account without a Claude config dir.
 // codex_logged_in is the Codex sign-in, absent when unknown or unsupported.
 type accountJSON struct {
-	Name            string              `json:"name"`
-	Label           string              `json:"label"`
-	ClaudeConfigDir string              `json:"claude_config_dir"`
-	CodexHome       string              `json:"codex_home"`
-	Supports        accountSupportsJSON `json:"supports"`
-	IsDefault       bool                `json:"is_default"`
-	LoggedIn        bool                `json:"logged_in"`
-	Email           string              `json:"email,omitempty"`
-	Org             string              `json:"org,omitempty"`
-	Plan            string              `json:"plan,omitempty"`
-	CodexLoggedIn   *bool               `json:"codex_logged_in,omitempty"`
-	Source          accountSourceJSON   `json:"source"`
-	Editable        bool                `json:"editable"`
-	Usage           *accountUsageJSON   `json:"usage,omitempty"`
+	Name            string                    `json:"name"`
+	Label           string                    `json:"label"`
+	ClaudeConfigDir string                    `json:"claude_config_dir"`
+	CodexHome       string                    `json:"codex_home"`
+	Supports        accountSupportsJSON       `json:"supports"`
+	IsDefault       bool                      `json:"is_default"`
+	LoggedIn        bool                      `json:"logged_in"`
+	Email           string                    `json:"email,omitempty"`
+	Org             string                    `json:"org,omitempty"`
+	Plan            string                    `json:"plan,omitempty"`
+	CodexLoggedIn   *bool                     `json:"codex_logged_in,omitempty"`
+	Source          accountSourceJSON         `json:"source"`
+	Editable        bool                      `json:"editable"`
+	Usage           *model.ClaudeUsageWindows `json:"usage,omitempty"`
 }
 
 // accountSourceJSON names where each editable account field comes from:
@@ -86,35 +87,6 @@ func accountEntry(cfg config.Config, sources config.AccountSources, name, defNam
 	}
 	a.Source, a.Editable = sourceFor(name, sources)
 	return a
-}
-
-// accountUsageJSON is an account's currently valid Claude usage (bridge
-// reading, else background probe); a window with no valid reading is omitted.
-type accountUsageJSON struct {
-	FiveHourPct      *float64 `json:"five_hour_pct,omitempty"`
-	FiveHourResetsAt string   `json:"five_hour_resets_at,omitempty"`
-	WeeklyPct        *float64 `json:"weekly_pct,omitempty"`
-	WeeklyResetsAt   string   `json:"weekly_resets_at,omitempty"`
-}
-
-func usageJSON(r usagebudget.Reading, ok bool, now time.Time) *accountUsageJSON {
-	if !ok {
-		return nil
-	}
-	five, week := usagebudget.LiveWindows(r, now)
-	if five == nil && week == nil {
-		return nil
-	}
-	out := &accountUsageJSON{}
-	if five != nil {
-		pct := five.Percentage
-		out.FiveHourPct, out.FiveHourResetsAt = &pct, five.ResetAt.UTC().Format(time.RFC3339)
-	}
-	if week != nil {
-		pct := week.Percentage
-		out.WeeklyPct, out.WeeklyResetsAt = &pct, week.ResetAt.UTC().Format(time.RFC3339)
-	}
-	return out
 }
 
 // handleListAccounts lists the built-in default account followed by the
@@ -181,7 +153,9 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		r, ok := usage[a.Name]
-		a.Usage = usageJSON(r, ok, now)
+		if ok {
+			a.Usage = providerusage.ClaudeWindows(r, now)
+		}
 		res = append(res, a)
 	}
 	writeJSON(w, http.StatusOK, res)

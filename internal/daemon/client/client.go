@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -999,6 +1000,26 @@ func (c *Client) call(method string, args, reply any) error {
 	return c.callWithTimeout(method, args, reply, rpcTimeout)
 }
 
+// SignGit asks the long-lived supervisor for an SSHSIG. A cold supervisor
+// may need two 1Password reads plus the service-account bootstrap.
+func (c *Client) SignGit(_ context.Context, req daemon.GitSignReq) (daemon.GitSignResp, error) {
+	c.mu.Lock()
+	peer := c.peerProtocol
+	c.mu.Unlock()
+	if peer < daemon.GitSignProtocolVersion {
+		return daemon.GitSignResp{}, fmt.Errorf("supervisor protocol: v%d lacks agent signing support; restart Session Supervisor from Settings", peer)
+	}
+	var reply daemon.GitSignResp
+	err := c.callWithTimeout("Daemon.GitSign", &req, &reply, 50*time.Second)
+	if errors.Is(err, ErrRPCTimeout) {
+		return daemon.GitSignResp{}, errors.New("supervisor timeout: signing RPC did not answer within 50 seconds")
+	}
+	if err != nil {
+		return daemon.GitSignResp{}, errors.New("supervisor connection: signing RPC failed or disconnected; check the session-supervisor")
+	}
+	return reply, nil
+}
+
 // callWithTimeout is like call but lets the caller pick the deadline. Used
 // for legitimately long-running RPCs (e.g. UpdateSelf, which shells out to
 // `go install`).
@@ -1237,6 +1258,17 @@ func (c *Client) AccountUsage() (map[string]usagebudget.Reading, error) {
 	var usage map[string]usagebudget.Reading
 	err := c.call("Daemon.AccountUsage", &daemon.Empty{}, &usage)
 	return usage, err
+}
+
+// ProviderUsage reads cached display windows and retries once after a daemon bounce.
+func (c *Client) ProviderUsage() (model.ProviderUsage, error) {
+	return resilient(c, func(conn *Client) (model.ProviderUsage, error) {
+		var out model.ProviderUsage
+		if err := conn.call("Daemon.ProviderUsage", &daemon.Empty{}, &out); err != nil {
+			return model.ProviderUsage{}, err
+		}
+		return out, nil
+	})
 }
 
 // RoutingUsage reads the daemon's tier-routing readings (Claude per account

@@ -17,7 +17,16 @@ func TestOpenBoardDecisions(t *testing.T) {
 		enabled        bool
 		status         int
 		response, want string
-	}{{"opens", true, 200, `{"path":"/decide?role=7","ticket":"secret-ticket"}`, "Decisions opened"}, {"empty", true, 409, `{"code":"no_decisions"}`, "No open decisions"}, {"disabled", false, 200, `{}`, "Turn the API on"}, {"failure", true, 500, `{}`, "Could not open"}, {"bad link", true, 200, `{"path":"https://evil","ticket":"s"}`, "Could not open"}} {
+		openedPath     string
+	}{
+		{"opens Takk", true, 200, `{"url":"/decide#ticket=secret-ticket&board=4"}`, "Decisions opened", "/decide#ticket=secret-ticket&board=4"},
+		{"empty", true, 409, `{"code":"no_boards"}`, "No open decisions", ""},
+		{"disabled", false, 200, `{}`, "Turn the API on", ""},
+		{"failure", true, 500, `{}`, "Could not open", ""},
+		{"unavailable", true, 500, `{"code":"board_unavailable","error":"decisions unavailable"}`, "Board unavailable", ""},
+		{"non-loopback", true, 503, `{"code":"decide_loopback_required"}`, "Decide requires a loopback Takk server", ""},
+		{"bad Takk link", true, 200, `{"url":"//evil/decide#ticket=s"}`, "Could not open", ""},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			d := testDB(t)
@@ -38,8 +47,8 @@ func TestOpenBoardDecisions(t *testing.T) {
 				return &localMaintenanceClient{baseURL: server.URL, token: "fake", hc: server.Client()}, nil
 			}
 			testutil.Contains(t, app.openBoardDecisions(7, 0), tc.want)
-			if tc.name == "opens" {
-				testutil.Equal(t, opened, server.URL+"/decide?role=7#t=secret-ticket")
+			if tc.openedPath != "" {
+				testutil.Equal(t, opened, server.URL+tc.openedPath)
 			} else {
 				testutil.Equal(t, opened, "")
 			}

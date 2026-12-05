@@ -14,9 +14,9 @@ import (
 // package does not import internal/config.
 const policyAgentKey = "agent-key"
 
-// Resolver resolves a secret reference (an op:// URI) to its value. The bool
-// is false when the reference cannot be resolved.
-type Resolver func(source string) (string, bool)
+// Resolver resolves a secret reference and returns a safe diagnostic on
+// failure. Its errors must never include secret material or raw tool output.
+type Resolver func(source string) (string, error)
 
 // KeyHolder resolves the agent signing key on first use and keeps the parsed
 // signer in memory for the life of the process. Only success is memoized: a
@@ -96,29 +96,35 @@ func loadSigner(resolve Resolver, ref string) (ssh.Signer, error) {
 		return nil, fmt.Errorf("%w: no secret resolver configured", ErrUnresolved)
 	}
 	privRef, pubRef := PrivateKeyRef(ref), PublicKeyRef(ref)
-	priv, ok := resolve(privRef)
-	if !ok || strings.TrimSpace(priv) == "" {
-		return nil, fmt.Errorf("%w: %s did not resolve", ErrUnresolved, privRef)
+	priv, err := resolve(privRef)
+	if err != nil {
+		return nil, fmt.Errorf("%w: private key resolution: %w", ErrUnresolved, err)
 	}
-	pub, ok := resolve(pubRef)
-	if !ok || strings.TrimSpace(pub) == "" {
-		return nil, fmt.Errorf("%w: %s did not resolve", ErrUnresolved, pubRef)
+	if strings.TrimSpace(priv) == "" {
+		return nil, fmt.Errorf("%w: private key field was empty", ErrUnresolved)
 	}
 	// Parse errors are reported by kind only: the x/crypto messages never
 	// echo the input, but the cause here is fixed text to be certain.
 	signer, err := ssh.ParsePrivateKey([]byte(priv))
 	if err != nil {
 		if pme := new(ssh.PassphraseMissingError); errors.As(err, &pme) {
-			return nil, fmt.Errorf("%w: %s is passphrase-protected", ErrUnresolved, privRef)
+			return nil, fmt.Errorf("%w: private key is passphrase-protected", ErrUnresolved)
 		}
-		return nil, fmt.Errorf("%w: %s is not an OpenSSH private key", ErrUnresolved, privRef)
+		return nil, fmt.Errorf("%w: private key is malformed", ErrUnresolved)
+	}
+	pub, err := resolve(pubRef)
+	if err != nil {
+		return nil, fmt.Errorf("%w: public key resolution: %w", ErrUnresolved, err)
+	}
+	if strings.TrimSpace(pub) == "" {
+		return nil, fmt.Errorf("%w: public key field was empty", ErrUnresolved)
 	}
 	want, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pub))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s is not an SSH public key", ErrUnresolved, pubRef)
+		return nil, fmt.Errorf("%w: public key is malformed", ErrUnresolved)
 	}
 	if !bytes.Equal(signer.PublicKey().Marshal(), want.Marshal()) {
-		return nil, fmt.Errorf("%w (%s)", ErrMismatch, ref)
+		return nil, ErrMismatch
 	}
 	return signer, nil
 }

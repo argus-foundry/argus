@@ -156,7 +156,7 @@ type approvalRow struct {
 	created, decided, closed, expires, body string
 }
 
-const approvalRowColumns = `a.board_id,a.role_id,a.superseded_by,a.launch,a.state,a.created_at,a.decided_at,a.closed_at,a.expires_at,b.body`
+const approvalRowColumns = `a.board_id,a.role_id,a.superseded_by,a.launch,a.state,a.created_at,a.decided_at,a.closed_at,a.expires_at,a.body`
 
 func scanApprovalRow(s rowScanner) (approvalRow, error) {
 	var r approvalRow
@@ -165,7 +165,7 @@ func scanApprovalRow(s rowScanner) (approvalRow, error) {
 }
 
 func loadApprovalTx(tx *sql.Tx, id int64) (approvalRow, error) {
-	r, err := scanApprovalRow(tx.QueryRow(`SELECT `+approvalRowColumns+` FROM resident_approvals a JOIN hera_board_items b ON b.id=a.board_id WHERE a.board_id=?`, id))
+	r, err := scanApprovalRow(tx.QueryRow(`SELECT `+approvalRowColumns+` FROM resident_approvals a WHERE a.board_id=?`, id))
 	if err != nil {
 		return r, ErrResidentApproval
 	}
@@ -216,9 +216,15 @@ func approvalStateErr(r approvalRow, now time.Time) error {
 }
 
 // closeApprovalBoardTx resolves (or re-notes) the approval's board item.
-func closeApprovalBoardTx(tx *sql.Tx, id int64, by, note string, now time.Time) error {
-	_, err := tx.Exec(`UPDATE hera_board_items SET resolved=1,resolved_by=?,resolution_note=?,updated_at=? WHERE id=?`, by, note, formatTime(now), id)
-	return err
+func (d *DB) closeApprovalBoardTx(tx *sql.Tx, id int64, by, note string, now time.Time) error {
+	if _, err := tx.Exec(`UPDATE resident_approvals SET board_note=?,board_resolver=?,board_updated_at=? WHERE board_id=?`, note, by, formatTime(now), id); err != nil {
+		return err
+	}
+	var roleID int64
+	if err := tx.QueryRow(`SELECT role_id FROM resident_approvals WHERE board_id=?`, id).Scan(&roleID); err != nil {
+		return err
+	}
+	return enqueueBoardJob(tx, BoardJob{Op: "approval", RoleID: roleID, ItemID: id})
 }
 
 func insertApprovalNoticeTx(tx *sql.Tx, roleID int64, body, tldr string, now time.Time) error {
@@ -234,7 +240,10 @@ func approvalBoardBody(call ApprovalCall, input []byte) string {
 // decision. The write lock precedes reads, including across DB handles.
 // Queuing a new request supersedes older pending requests for the same call
 // content on any launch or session.
-func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*ResidentApproval, bool, error) {
+// RequestResidentApprovalWithBoard posts an external decision between two
+// local transactions. The first pass consumes or reuses an existing request
+// when possible. The second rechecks state before associating the new item.
+func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, post func(int64, string, string) (*HeraBoardItem, error)) (*ResidentApproval, bool, error) {
 	if call.TaskID == "" || call.Launch == "" || call.Session == "" || call.Cwd == "" || !approvalToolName.MatchString(call.Tool) {
 		return nil, false, ErrResidentApproval
 	}
@@ -257,6 +266,9 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 			return nil, false, err
 		}
 		input = call.Input
+	}
+	if bytes.Equal(bytes.TrimSpace(call.Server), []byte("null")) {
+		call.Server = nil
 	}
 	if len(call.Server) > 0 {
 		call.Server, err = canonicalApprovalJSON(call.Server)
@@ -283,9 +295,12 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 	callKey := hex.EncodeToString(csum[:])
 	var a ResidentApproval
 	allow := false
-	var changed []int64
+
 	var expiredID int64
-	err = d.WithTx(func(tx *sql.Tx) error {
+	var newItem *HeraBoardItem
+	var approvalRole int64
+	var approvalSubject, approvalBody string
+	request := func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE resident_approvals SET state=state WHERE identity=?`, key); err != nil {
 			return err
 		}
@@ -293,7 +308,7 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 		if err := tx.QueryRow(`SELECT b.role_id FROM hera_bindings b JOIN tasks t ON t.id=b.argus_task_id JOIN hera_roles r ON r.id=b.role_id WHERE t.id=? AND t.kind=? AND b.ended_at IS NULL AND r.kind='coordinator'`, call.TaskID, model.KindResident).Scan(&roleID); err != nil {
 			return ErrResidentApproval
 		}
-		r, err := scanApprovalRow(tx.QueryRow(`SELECT `+approvalRowColumns+` FROM resident_approvals a JOIN hera_board_items b ON b.id=a.board_id WHERE a.identity=? ORDER BY a.board_id DESC LIMIT 1`, key))
+		r, err := scanApprovalRow(tx.QueryRow(`SELECT `+approvalRowColumns+` FROM resident_approvals a WHERE a.identity=? ORDER BY a.board_id DESC LIMIT 1`, key))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -316,12 +331,12 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 						return ErrResidentApproval
 					}
 					note := fmt.Sprintf("approved %s; ran %s", approvalClock(r.decided, now), approvalClock(formatTime(now), now))
-					if err := closeApprovalBoardTx(tx, r.id, "human", note, now); err != nil {
+					if err := d.closeApprovalBoardTx(tx, r.id, "human", note, now); err != nil {
 						return err
 					}
 					allow = true
 					a.State = ApprovalConsumed
-					changed = append(changed, r.id)
+
 					return nil
 				}
 				// The agent is retrying right now: the hook reply names the
@@ -331,27 +346,26 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 					return err
 				}
 				note := fmt.Sprintf("approved %s; expired unused %s", approvalClock(r.decided, now), approvalClock(r.expires, now))
-				if err := closeApprovalBoardTx(tx, r.id, approvalResolver, note, now); err != nil {
+				if err := d.closeApprovalBoardTx(tx, r.id, approvalResolver, note, now); err != nil {
 					return err
 				}
-				changed = append(changed, r.id)
+
 			}
 		}
-		created := formatTime(now)
 		subject := "Approve call: " + call.Tool
 		body := approvalBoardBody(call, input)
-		if !validBoardContent("decision", subject, body) {
+		if !ValidBoardContent("decision", subject, body) {
 			return ErrResidentApproval
 		}
-		res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES (?,'decision',?,?,?,?)`, roleID, subject, body, created, created)
-		if err != nil {
-			return err
+		if newItem == nil {
+			approvalRole, approvalSubject, approvalBody = roleID, subject, body
+			return errApprovalNeedsItem
 		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return err
+		if newItem.RoleID != roleID {
+			return ErrResidentApproval
 		}
-		if _, err = tx.Exec(`INSERT INTO resident_approvals(board_id,role_id,identity,call_key,launch,created_at,state,expires_at) VALUES(?,?,?,?,?,?,?,'')`, id, roleID, key, callKey, call.Launch, created, ApprovalPending); err != nil {
+		id, created := newItem.ID, formatTime(newItem.CreatedAt)
+		if _, err = tx.Exec(`INSERT INTO resident_approvals(board_id,role_id,identity,call_key,launch,created_at,state,expires_at,body) VALUES(?,?,?,?,?,?,?,'',?)`, id, roleID, key, callKey, call.Launch, created, ApprovalPending, body); err != nil {
 			return err
 		}
 		a = ResidentApproval{BoardID: id, RoleID: roleID, CreatedAt: parseTime(created), State: ApprovalPending, Expired: expiredID}
@@ -375,24 +389,26 @@ func (d *DB) RequestResidentApproval(call ApprovalCall, now time.Time) (*Residen
 			if _, err := tx.Exec(`UPDATE resident_approvals SET state=?,superseded_by=?,closed_at=? WHERE board_id=?`, ApprovalSuperseded, id, created, old); err != nil {
 				return err
 			}
-			if err := closeApprovalBoardTx(tx, old, approvalResolver, fmt.Sprintf("superseded by #%d", id), now); err != nil {
+			if err := d.closeApprovalBoardTx(tx, old, approvalResolver, fmt.Sprintf("superseded by #%d", id), now); err != nil {
 				return err
 			}
-			changed = append(changed, old)
+
 		}
 		return nil
-	})
+	}
+	err = d.WithTx(request)
+	if errors.Is(err, errApprovalNeedsItem) && post != nil {
+		newItem, err = post(approvalRole, approvalSubject, approvalBody)
+		if err == nil {
+
+			err = d.WithTx(request)
+		}
+	}
 	if err != nil {
 		uxlog.Log("[resident-approval] request failed: %v", err)
 		return nil, false, err
 	}
 	uxlog.Log("[resident-approval] request item=%d state=%s allow=%t reused=%t superseded=%v", a.BoardID, a.State, allow, a.Reused, a.Superseded)
-	for _, id := range changed {
-		if id != a.BoardID {
-			d.emitBoardChanged(a.RoleID, id, "resolved")
-		}
-	}
-	d.emitBoardChanged(a.RoleID, a.BoardID, "updated")
 	return &a, allow, nil
 }
 
@@ -413,7 +429,7 @@ func (d *DB) DecideResidentApproval(id int64, expected time.Time, launch string,
 		if r.state != ApprovalPending {
 			return approvalStateErr(r, now)
 		}
-		if expected.IsZero() || r.created != formatTime(expected) {
+		if expected.IsZero() || !parseTime(r.created).Equal(expected) {
 			return &ApprovalStateError{ID: id, State: r.state, Msg: "changed since you opened it; reopen it and review again."}
 		}
 		if approve && launch == "" {
@@ -431,7 +447,7 @@ func (d *DB) DecideResidentApproval(id int64, expected time.Time, launch string,
 		if _, err := tx.Exec(`UPDATE resident_approvals SET state=?,decided_at=?,expires_at=? WHERE board_id=?`, state, formatTime(now), expires, id); err != nil {
 			return err
 		}
-		if err := closeApprovalBoardTx(tx, id, "human", note, now); err != nil {
+		if err := d.closeApprovalBoardTx(tx, id, "human", note, now); err != nil {
 			return err
 		}
 		body := fmt.Sprintf("[argus] Aaron %s deferred call #%d. ", state, id)
@@ -443,9 +459,6 @@ func (d *DB) DecideResidentApproval(id int64, expected time.Time, launch string,
 		return insertApprovalNoticeTx(tx, roleID, body, fmt.Sprintf("Deferred call #%d %s", id, state), now)
 	})
 	uxlog.Log("[resident-approval] decision item=%d approve=%t err=%v", id, approve, err)
-	if err == nil {
-		d.emitBoardChanged(roleID, id, "resolved")
-	}
 	return err
 }
 
@@ -464,7 +477,7 @@ func (d *DB) SweepResidentApprovals(currentLaunch string, now time.Time) (int, e
 		if _, err := tx.Exec(`UPDATE resident_approvals SET state=state WHERE state IN (?,?)`, ApprovalPending, ApprovalApproved); err != nil {
 			return err
 		}
-		rows, err := tx.Query(`SELECT `+approvalRowColumns+` FROM resident_approvals a JOIN hera_board_items b ON b.id=a.board_id WHERE a.state IN (?,?) ORDER BY a.board_id`, ApprovalPending, ApprovalApproved)
+		rows, err := tx.Query(`SELECT `+approvalRowColumns+` FROM resident_approvals a WHERE a.state IN (?,?) ORDER BY a.board_id`, ApprovalPending, ApprovalApproved)
 		if err != nil {
 			return err
 		}
@@ -505,7 +518,7 @@ func (d *DB) SweepResidentApprovals(currentLaunch string, now time.Time) (int, e
 			if n, err := res.RowsAffected(); err != nil || n != 1 {
 				continue
 			}
-			if err := closeApprovalBoardTx(tx, r.id, approvalResolver, note, now); err != nil {
+			if err := d.closeApprovalBoardTx(tx, r.id, approvalResolver, note, now); err != nil {
 				return err
 			}
 			body := fmt.Sprintf("[argus] Deferred call #%d %s, so nothing ran. If it is still needed, re-send the exact call; it will queue a fresh approval on Aaron's board.\n\nStored canonical call:\n%s", r.id, why, r.body)
@@ -522,7 +535,6 @@ func (d *DB) SweepResidentApprovals(currentLaunch string, now time.Time) (int, e
 	}
 	for _, l := range lapsed {
 		uxlog.Log("[resident-approval] lapsed item=%d", l.id)
-		d.emitBoardChanged(l.roleID, l.id, "resolved")
 	}
 	return len(lapsed), nil
 }
@@ -530,7 +542,7 @@ func (d *DB) SweepResidentApprovals(currentLaunch string, now time.Time) (int, e
 // withdrawResidentApprovalTx is the agent's own cancellation of a pending
 // approval item. It can only close an item, never grant one; any other state
 // returns the state-specific error.
-func withdrawResidentApprovalTx(tx *sql.Tx, id int64, note string, now time.Time) error {
+func (d *DB) withdrawResidentApprovalTx(tx *sql.Tx, id int64, note string, now time.Time) error {
 	if _, err := tx.Exec(`UPDATE resident_approvals SET state=state WHERE board_id=?`, id); err != nil {
 		return err
 	}
@@ -552,7 +564,7 @@ func withdrawResidentApprovalTx(tx *sql.Tx, id int64, note string, now time.Time
 	if note != "" {
 		text += ": " + note
 	}
-	return closeApprovalBoardTx(tx, id, "agent", text, now)
+	return d.closeApprovalBoardTx(tx, id, "agent", text, now)
 }
 
 // residentApprovalStateErrTx explains, for a generic human dismissal, why an

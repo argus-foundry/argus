@@ -5,14 +5,18 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/gitsign"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
@@ -41,13 +45,16 @@ type gsEnv struct {
 
 func (e *gsEnv) cfgFn() config.Config { e.mu.Lock(); defer e.mu.Unlock(); return e.cfg }
 
-func (e *gsEnv) resolve(sc config.SecretsConfig, src string) (string, bool) {
+func (e *gsEnv) resolve(sc config.SecretsConfig, src string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls[src]++
 	e.sc = append(e.sc, sc)
 	v, ok := e.values[src]
-	return v, ok
+	if !ok {
+		return "", errors.New("test field not found")
+	}
+	return v, nil
 }
 
 func newGSEnv(policy, ref string, values map[string]string) *gsEnv {
@@ -149,20 +156,91 @@ func TestNewGitSigner(t *testing.T) {
 	})
 }
 
-// The daemon's key-holder resolver bypasses agent.Resolve's process-wide
-// memo: a value changed behind the same source is seen on the next resolve,
-// and nothing is retained for a replaced holder's old reference.
-func TestNewGitSigner_ResolverUncached(t *testing.T) {
-	agent.ResetSecretMemoCache()
-	t.Cleanup(agent.ResetSecretMemoCache)
-	value := "old"
-	prev := agent.SetSecretResolver(func(string) (string, bool) { return value, true })
-	t.Cleanup(func() { agent.SetSecretResolver(prev) })
+func TestSigBounce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	pub, priv := gsKey(t)
+	e := newGSEnv("agent-key", gsRef, map[string]string{
+		gitsign.PublicKeyRef(gsRef): pub, gitsign.PrivateKeyRef(gsRef): priv,
+	})
+	e.cfg.Supervisor.Enabled = true
+	sup := NewSupervisor(e.cfgFn)
+	sup.signGit = newGitSigner(e.cfgFn, e.resolve)
+	sup.gitSignToken = func() (string, error) { return "master", nil }
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	serveTestServer(t, sup, sock)
+	<-sup.ready
+	info, err := os.Stat(sock)
+	testutil.NoError(t, err)
+	testutil.Equal(t, info.Mode().Perm(), os.FileMode(0o600))
+	payload := []byte("commit contents")
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pub))
+	testutil.NoError(t, err)
 
-	v, ok := gitSignResolve(config.SecretsConfig{}, "env://GS_UNCACHED")
-	testutil.Equal(t, ok, true)
-	testutil.Equal(t, v, "old")
-	value = "new"
-	v, _ = gitSignResolve(config.SecretsConfig{}, "env://GS_UNCACHED")
-	testutil.Equal(t, v, "new")
+	badClient := dialRPC(t, sock)
+	var refused GitSignResp
+	testutil.NoError(t, badClient.Call("Daemon.GitSign", &GitSignReq{Namespace: "git", Data: payload, Token: "wrong"}, &refused))
+	testutil.Contains(t, refused.Failure, "supervisor auth")
+	testutil.Equal(t, len(refused.Signature), 0)
+	testutil.Equal(t, len(e.calls), 0)
+
+	for _, taskID := range []string{"coord-one", "coord-two"} {
+		// Reconnect and recreate daemon-side signing state while keeping
+		// the same listening supervisor.
+		c := dialRPC(t, sock)
+		bridge := func(_ context.Context, req GitSignReq) (GitSignResp, error) {
+			var reply GitSignResp
+			err := c.Call("Daemon.GitSign", &req, &reply)
+			return reply, err
+		}
+		f := routeGitSigning(e.cfgFn, "master", bridge, nil)
+		sig, err := f(context.Background(), taskID, "git", payload)
+		testutil.NoError(t, err)
+		testutil.NoError(t, gitsign.Verify(key, "git", payload, sig))
+	}
+	testutil.Equal(t, e.calls[gitsign.PrivateKeyRef(gsRef)], 1)
+}
+
+func TestGitSigningDoesNotFallBackFromSupervision(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Git.AgentCommitSigning = config.GitSigningAgentKey
+	called := false
+	local := func(context.Context, string, string, []byte) ([]byte, error) {
+		called = true
+		return []byte("local"), nil
+	}
+	sign := routeGitSigning(func() config.Config { return cfg }, "master", nil, local)
+	sig, err := sign(context.Background(), "1", "git", nil)
+	testutil.Contains(t, err.Error(), "supervisor connection")
+	testutil.Equal(t, len(sig), 0)
+	testutil.False(t, called)
+
+	cfg.Supervisor.Enabled = false
+	sig, err = sign(context.Background(), "1", "git", nil)
+	testutil.NoError(t, err)
+	testutil.Equal(t, string(sig), "local")
+	testutil.True(t, called)
+}
+
+func TestReportGitSignFailure(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	testutil.NoError(t, os.MkdirAll(db.DataDir(), 0o700))
+	testutil.NoError(t, os.WriteFile(filepath.Join(db.DataDir(), "api-token"), []byte("test-master-token"), 0o600))
+	logFile, err := os.CreateTemp(t.TempDir(), "signing-log")
+	testutil.NoError(t, err)
+	t.Cleanup(func() { _ = logFile.Close() })
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logFile, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	svc := &RPCService{}
+	req := GitSignFailureReq{Token: "bad-token", TaskID: "123", Step: gitsign.FailureRead, Reason: gitsign.ReasonMissing}
+	testutil.Contains(t, svc.ReportGitSignFailure(req, &Empty{}).Error(), "master token required")
+	req.Token = "test-master-token"
+	testutil.NoError(t, svc.ReportGitSignFailure(req, &Empty{}))
+	req.Reason = "raw untrusted text"
+	testutil.Contains(t, svc.ReportGitSignFailure(req, &Empty{}).Error(), "invalid signing diagnostic step")
+	logs, err := os.ReadFile(logFile.Name())
+	testutil.NoError(t, err)
+	testutil.Contains(t, string(logs), `task=123 step="read data file" reason="required input not found"`)
+	testutil.False(t, strings.Contains(string(logs), "test-master-token"))
+	testutil.False(t, strings.Contains(string(logs), "raw untrusted text"))
 }

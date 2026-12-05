@@ -21,7 +21,7 @@ type unitFixture struct {
 	parent, child *HeraOrchestrator
 	pc, sub, cc   *HeraRole
 	task          *model.Task
-	fyi, fyi2     *HeraBoardItem
+	block         string
 }
 
 func newUnitFixture(t *testing.T) *unitFixture {
@@ -46,15 +46,6 @@ func newUnitFixture(t *testing.T) *unitFixture {
 	testutil.NoError(t, err)
 	f.cc, _, err = d.CreateHeraRoleWithBinding(CreateHeraRoleInput{OrchestratorID: f.child.ID, Name: "coord", Kind: HeraKindCoordinator, ArgusProject: "p"}, f.task.ID, f.task.Worktree)
 	testutil.NoError(t, err)
-	f.fyi, err = d.PostHeraBoardItem(f.cc.ID, "fyi", "note", "body")
-	testutil.NoError(t, err)
-	f.fyi2, err = d.PostHeraBoardItem(f.cc.ID, "fyi", "second", "body2")
-	testutil.NoError(t, err)
-	// Exclusions a real done-done sub-coordinator carries: a resolved decision,
-	// an archived child worker, a cancelled planned child, and a DONE dependent.
-	dec, err := d.PostHeraBoardItem(f.cc.ID, "decision", "settled", "b")
-	testutil.NoError(t, err)
-	testutil.NoError(t, d.ResolveHeraBoardItem(f.cc.ID, dec.ID, "agent", "ok"))
 	kt := &model.Task{Name: "kid-done", Status: model.StatusComplete, Project: "p"}
 	testutil.NoError(t, d.Add(kt))
 	kid, _, err := d.CreateHeraRoleWithBinding(CreateHeraRoleInput{OrchestratorID: f.child.ID, Name: "kid-done", Kind: HeraKindWorker, ArgusProject: "p"}, kt.ID, "/wt/kid-done")
@@ -81,15 +72,15 @@ func (f *unitFixture) assertUntouched(t *testing.T) {
 	testutil.Equal(t, o.ArchivedAt == nil, true)
 	live, _ := f.d.ListHeraLiveBindingsByTask(f.task.ID)
 	testutil.Equal(t, len(live), 2) // sub worker hat + child coordinator hat
-	up, _ := f.d.ListHeraBoardItems(f.pc.ID, true)
-	testutil.Equal(t, len(up), 0)
-	left, _ := f.d.ListHeraBoardItems(f.cc.ID, false)
-	testutil.Equal(t, len(left), 2)
+
+	jobs, err := f.d.PendingBoardJobs()
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(jobs), 0)
 }
 
 func TestArchiveHeraUnit_CommitsEverythingTogether(t *testing.T) {
 	f := newUnitFixture(t)
-	id, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+	id, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 	testutil.NoError(t, err)
 	testutil.Equal(t, id, f.task.ID)
 	g, _ := f.d.Get(f.task.ID)
@@ -98,16 +89,6 @@ func TestArchiveHeraUnit_CommitsEverythingTogether(t *testing.T) {
 	testutil.Equal(t, r.ArchivedAt != nil, true)
 	o, _ := f.d.HeraOrchestrator(f.child.ID)
 	testutil.Equal(t, o.ArchivedAt != nil, true)
-	// BOTH open fyi items moved, each carrying its idempotence marker.
-	up, _ := f.d.ListHeraBoardItems(f.pc.ID, false)
-	testutil.Equal(t, len(up), 2)
-	for i, it := range []*HeraBoardItem{f.fyi, f.fyi2} {
-		testutil.Equal(t, up[i].Kind, "fyi")
-		testutil.Equal(t, strings.HasPrefix(up[i].Subject, "[sub] "), true)
-		testutil.Contains(t, up[i].Body, "— moved from sub fyi #"+itoa(it.ID))
-	}
-	left, _ := f.d.ListHeraBoardItems(f.cc.ID, false)
-	testutil.Equal(t, len(left), 0)
 	// The child coordinator hat is ended with the restorable "accepted" reason.
 	live, _ := f.d.ListHeraLiveBindingsByTask(f.task.ID)
 	testutil.Equal(t, len(live), 1)
@@ -136,7 +117,7 @@ func TestArchiveHeraUnit_AnyStepFailureRollsBackEverything(t *testing.T) {
 				return nil
 			}
 			t.Cleanup(func() { archiveUnitStepHook = nil })
-			_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+			_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 			if err == nil || !strings.Contains(err.Error(), "injected") {
 				t.Fatalf("expected the injected failure, got %v", err)
 			}
@@ -158,7 +139,7 @@ func TestArchiveHeraUnit_PreCommitRunsLastAndRefusalRollsBack(t *testing.T) {
 	var seen []string
 	archiveUnitStepHook = func(s string) error { seen = append(seen, s); return nil }
 	t.Cleanup(func() { archiveUnitStepHook = nil })
-	_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID, PreCommit: func(string) error {
+	_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID, PreCommit: func(string) error {
 		seen = append(seen, "precommit")
 		return &ArchiveRefusedError{Reason: "session busy"}
 	}})
@@ -205,8 +186,7 @@ func TestArchiveHeraUnit_ReverifiesEveryClauseInTx(t *testing.T) {
 			testutil.NoError(t, err)
 		}, "kid"},
 		"open decision": {func(t *testing.T, f *unitFixture) {
-			_, err := f.d.PostHeraBoardItem(f.cc.ID, "decision", "pick", "b")
-			testutil.NoError(t, err)
+			f.block = "open decision board item"
 		}, "decision"},
 		"pinned task": {func(t *testing.T, f *unitFixture) {
 			tk, _ := f.d.Get(f.task.ID)
@@ -218,7 +198,7 @@ func TestArchiveHeraUnit_ReverifiesEveryClauseInTx(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newUnitFixture(t)
 			tc.mutate(t, f)
-			_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+			_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 			var refused *ArchiveRefusedError
 			if !errors.As(err, &refused) {
 				t.Fatalf("expected ArchiveRefusedError, got %v", err)
@@ -253,50 +233,37 @@ func TestArchiveHeraUnit_LinkedChildOrchestrator(t *testing.T) {
 	testutil.NoError(t, f.d.Add(ct))
 	cc2, _, err := f.d.CreateHeraRoleWithBinding(CreateHeraRoleInput{OrchestratorID: f.child.ID, Name: "coord2", Kind: HeraKindCoordinator, ArgusProject: "p"}, ct.ID, "/wt/cc2")
 	testutil.NoError(t, err)
-	_, err = f.d.PostHeraBoardItem(cc2.ID, "fyi", "linked", "b")
-	testutil.NoError(t, err)
 	testutil.NoError(t, f.d.CreateHeraOrchLink(f.parent.ID, f.child.ID, f.sub.ID))
 
-	_, err = f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+	_, err = f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 	testutil.NoError(t, err)
 	o, _ := f.d.HeraOrchestrator(f.child.ID)
 	testutil.Equal(t, o.ArchivedAt != nil, true)
-	up, _ := f.d.ListHeraBoardItems(f.pc.ID, false)
-	testutil.Equal(t, len(up), 3) // fixture's 2 fyi on the (unbound) original coordinator + 1 on coord2
 	// The link-only child's coordinator lives on a DIFFERENT task: its binding must be ended too.
 	var ended int
 	testutil.NoError(t, f.d.conn.QueryRow(`SELECT COUNT(*) FROM hera_bindings WHERE role_id=? AND ended_at IS NOT NULL`, cc2.ID).Scan(&ended))
 	testutil.Equal(t, ended, 1)
 }
 
-// Marker dedupe must be an exact suffix match: role names containing LIKE
-// wildcards, or a different role's marker for the same item id, must not
-// suppress the repost (which would silently drop the fyi).
-func TestArchiveHeraUnit_FyiDedupeIsExactNotLike(t *testing.T) {
-	f := newUnitFixture(t)
-	// A parent-board item whose body ends with ANOTHER role's marker for the same id.
-	_, err := f.d.PostHeraBoardItem(f.pc.ID, "fyi", "other", "x\n\n— moved from su_ fyi #"+itoa(f.fyi.ID))
-	testutil.NoError(t, err)
-	_, err = f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
-	testutil.NoError(t, err)
-	up, _ := f.d.ListHeraBoardItems(f.pc.ID, false)
-	testutil.Equal(t, len(up), 3) // foreign item + both re-posted fyi items
-	left, _ := f.d.ListHeraBoardItems(f.cc.ID, false)
-	testutil.Equal(t, len(left), 0)
-}
-
 func TestArchiveHeraUnit_OpenDecisionOnArchivedChildCoordinatorDoesNotBlock(t *testing.T) {
 	f := newUnitFixture(t)
-	d2, err := f.d.PostHeraBoardItem(f.cc.ID, "decision", "stale", "b")
-	testutil.NoError(t, err)
-	_ = d2
 	// Archive the child coordinator ROLE (a stale decision left behind): SQL and Go agree it's ignored.
 	testutil.NoError(t, f.d.WithTx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE hera_roles SET archived_at=? WHERE id=?`, formatTime(time.Now()), f.cc.ID)
 		return err
 	}))
-	_, err = f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+	_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 	testutil.NoError(t, err)
+}
+
+func (f *unitFixture) snapshot() (ArchiveBoardSnapshot, error) {
+	blocks := map[int64]string{f.cc.ID: f.block}
+	return ArchiveBoardSnapshot{Blocks: blocks}, nil
+}
+
+func (f *unitFixture) archive(input ArchiveUnitInput) (string, error) {
+	input.BoardSnapshot = f.snapshot
+	return f.d.ArchiveHeraUnit(input)
 }
 
 func itoa(i int64) string { return strconv.FormatInt(i, 10) }
@@ -321,16 +288,14 @@ func (r *recSink) Emit(e model.Event) {
 }
 
 func TestArchiveHeraUnit_EventsOnlyAfterCommit(t *testing.T) {
-	t.Run("success emits archived + board events", func(t *testing.T) {
+	t.Run("success emits archived events", func(t *testing.T) {
 		f := newUnitFixture(t)
 		rec := &recSink{}
 		prev := events.SetSink(rec)
 		t.Cleanup(func() { events.SetSink(prev) })
-		_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+		_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 		testutil.NoError(t, err)
 		testutil.Contains(t, strings.Join(rec.types, ","), model.EventTypeTaskArchived)
-		testutil.Equal(t, strings.Count(strings.Join(rec.ops, ","), "posted"), 2)
-		testutil.Equal(t, strings.Count(strings.Join(rec.ops, ","), "resolved"), 2)
 	})
 	t.Run("rolled-back unit emits nothing", func(t *testing.T) {
 		f := newUnitFixture(t)
@@ -344,7 +309,7 @@ func TestArchiveHeraUnit_EventsOnlyAfterCommit(t *testing.T) {
 			return nil
 		}
 		t.Cleanup(func() { archiveUnitStepHook = nil })
-		_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+		_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 		if err == nil {
 			t.Fatal("expected failure")
 		}
@@ -363,7 +328,7 @@ func TestArchiveHeraUnit_ExclusionsDoNotRefuse(t *testing.T) {
 		_, err = f.d.SendHeraMessage(f.sub.ID, r.ID, "x", "t", nil)
 		testutil.NoError(t, err)
 		testutil.NoError(t, f.d.ArchiveHeraRole(r.ID))
-		_, err = f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+		_, err = f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 		testutil.NoError(t, err)
 	})
 }
@@ -372,7 +337,7 @@ func TestArchiveHeraUnit_ResidentRefusals(t *testing.T) {
 	t.Run("resident-kind task", func(t *testing.T) {
 		f := newUnitFixture(t)
 		testutil.NoError(t, f.d.conn2Exec(`UPDATE tasks SET kind='resident' WHERE id=?`, f.task.ID))
-		_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+		_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 		var refused *ArchiveRefusedError
 		testutil.Equal(t, errors.As(err, &refused), true)
 		testutil.Contains(t, refused.Reason, "resident")
@@ -380,7 +345,7 @@ func TestArchiveHeraUnit_ResidentRefusals(t *testing.T) {
 	t.Run("child orchestrator is the standing team", func(t *testing.T) {
 		f := newUnitFixture(t)
 		testutil.NoError(t, f.d.conn2Exec(`UPDATE hera_orchestrators SET name=? WHERE id=?`, ResidentOrchestratorName, f.child.ID))
-		_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{RoleID: f.sub.ID})
+		_, err := f.archive(ArchiveUnitInput{RoleID: f.sub.ID})
 		var refused *ArchiveRefusedError
 		testutil.Equal(t, errors.As(err, &refused), true)
 		testutil.Contains(t, refused.Reason, "standing team")

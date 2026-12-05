@@ -3,6 +3,8 @@ package tui
 import (
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/argus/internal/tui/hera"
 	"github.com/argus-foundry/argus/internal/tui/widget"
@@ -55,6 +57,8 @@ func enterResidentFromProjects(t *testing.T, f *residentViewFixture, holdExcursi
 func TestSmoke_CtrlGResidentTabNothingNeedsInputTouchesNothing(t *testing.T) {
 	f := newResidentViewFixture(t)
 	defer f.stop()
+	boardtest.TakkForTUI(t, f.d, nil)
+	readUI(t, f.a.tapp, func() { primeTakkBoard(t, f.a, f.d) })
 	enterResidentFromProjects(t, f, true)
 	ret := &residentReturn{tab: widget.TabTasks, taskID: "origin"}
 	var focus hera.Focus
@@ -152,6 +156,8 @@ func TestSmoke_CtrlGResidentTabFallsThroughToProjects(t *testing.T) {
 func TestSmoke_CtrlGResidentTabNoopStaysPut(t *testing.T) {
 	f := newResidentViewFixture(t)
 	defer f.stop()
+	boardtest.TakkForTUI(t, f.d, nil)
+	readUI(t, f.a.tapp, func() { primeTakkBoard(t, f.a, f.d) })
 	seedNeedsInputWorker(t, f.d, "orch", "pw")
 
 	f.a.tapp.QueueEvent(tcell.NewEventKey(tcell.KeyCtrlG, 0, 0))
@@ -169,6 +175,8 @@ func TestSmoke_CtrlGResidentTabNoopStaysPut(t *testing.T) {
 func TestSmoke_ResidentTeamInterruptionDoesNotLeakIntoProjects(t *testing.T) {
 	f := newResidentViewFixture(t)
 	defer f.stop()
+	boardtest.TakkForTUI(t, f.d, nil)
+	readUI(t, f.a.tapp, func() { primeTakkBoard(t, f.a, f.d) })
 	seedNeedsInputWorker(t, f.d, "orch", "pw")
 	readUI(t, f.a.tapp, func() {
 		f.a.switchTab(widget.TabHera)

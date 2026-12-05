@@ -33,4 +33,5 @@ func TestHeadlessInputFromMCP(t *testing.T) {
 		SandboxOverride:  "enabled",
 	}
 	testutil.DeepEqual(t, got, want)
+	testutil.DeepEqual(t, headlessInputFromMCP(mcp.TaskCreateInput{UseDefaultBackend: true}), HeadlessInput{UseDefaultBackend: true})
 }

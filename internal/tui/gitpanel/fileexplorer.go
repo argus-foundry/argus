@@ -33,6 +33,9 @@ type FilePanel struct {
 	cursor      int
 	offset      int
 	focused     bool
+	filter      fileFilter
+
+	OnFilterChange func()
 
 	// The virtual folder is rendered after the Git rows, but never enters the
 	// Git tree, path lookup, or diff cursor. 0 selects Git, 1 the folder,
@@ -78,10 +81,21 @@ func NewFilePanel() *FilePanel {
 // SetFiles updates the file list and rebuilds rows. Returns a directory path
 // that needs children fetched (when the cursor lands on an unexpanded dir).
 func (fp *FilePanel) SetFiles(files []gitutil.ChangedFile) string {
-	fp.files = files
-	if fp.artifactRow != 0 {
-		defer fp.ensureVisible()
+	return fp.setFiles(files, files)
+}
+
+// SetGitSnapshot preserves the normal tree while using Git's decoded paths for filtering.
+func (fp *FilePanel) SetGitSnapshot(files []gitutil.ChangedFile, changes []gitutil.FileChange) string {
+	search := make([]gitutil.ChangedFile, 0, len(changes))
+	for _, f := range changes {
+		search = append(search, gitutil.ChangedFile{Path: f.Path, Status: f.Status, IsDir: f.Kind == gitutil.FileKindDirectory})
 	}
+	return fp.setFiles(files, search)
+}
+
+func (fp *FilePanel) setFiles(files, search []gitutil.ChangedFile) string {
+	fp.files = files
+	fp.filter.files = search
 	// Prune stale expansion state
 	dirs := make(map[string]bool)
 	for _, f := range files {
@@ -94,6 +108,18 @@ func (fp *FilePanel) SetFiles(files []gitutil.ChangedFile) string {
 			delete(fp.expanded, path)
 			delete(fp.dirChildren, path)
 		}
+	}
+	if fp.HasFileQuery() {
+		fp.rebuildFilteredRows()
+		return ""
+	}
+	// A normal status refresh does not update the expanded search inventory.
+	// Re-fetch it the next time a query needs it.
+	fp.filter.untracked = nil
+	fp.filter.untrackedReady = false
+	fp.filter.untrackedError = false
+	if fp.artifactRow != 0 {
+		defer fp.ensureVisible()
 	}
 	fp.buildRows()
 	fp.clampCursor()
@@ -121,6 +147,9 @@ func (fp *FilePanel) SetDirChildren(dir string, children []gitutil.ChangedFile) 
 		cursorPath = fp.rows[fp.cursor].Path
 	}
 	fp.dirChildren[dir] = children
+	if fp.HasFileQuery() {
+		return
+	}
 	fp.buildRows()
 	// Restore cursor to the same file by path (row indices shift on child insertion).
 	for i, r := range fp.rows {
@@ -141,6 +170,7 @@ func (fp *FilePanel) SetDirChildren(dir string, children []gitutil.ChangedFile) 
 func (fp *FilePanel) Clear() {
 	fp.files = nil
 	fp.rows = nil
+	fp.filter = fileFilter{}
 	fp.expanded = make(map[string]bool)
 	fp.dirChildren = make(map[string][]gitutil.ChangedFile)
 	fp.cursor = 0
@@ -212,6 +242,9 @@ func (fp *FilePanel) artifactRows() int {
 // SetFocused updates the focus state.
 func (fp *FilePanel) SetFocused(f bool) {
 	fp.focused = f
+	if !f {
+		fp.EndFileFilter()
+	}
 }
 
 // Focused returns whether the file panel is focused.
@@ -300,13 +333,8 @@ func (fp *FilePanel) CursorDown() string {
 // DiffCursorDown moves down, skipping directories and excluding the virtual folder.
 func (fp *FilePanel) DiffCursorDown() string {
 	fp.artifactRow = 0
-	_, _, _, h := fp.GetInnerRect()
-	visible := max(h-3, 1) // reserve for border + header
 	if fp.cursor < len(fp.rows)-1 {
 		fp.cursor++
-		if fp.cursor >= fp.offset+visible {
-			fp.offset = fp.cursor - visible + 1
-		}
 	}
 	fetch := fp.autoExpand()
 	if !fp.awaitingFetch(fetch) {
@@ -377,6 +405,9 @@ func (fp *FilePanel) skipToFile(dir int) {
 func (fp *FilePanel) ensureVisible() {
 	_, _, _, h := fp.GetInnerRect()
 	visible := max(h-3, 1)
+	if fp.filterLineVisible() {
+		visible = max(h-3-boolRow(fp.filterNotice() != ""), 1)
+	}
 	index := fp.CursorIndex()
 	if index < fp.offset {
 		fp.offset = index
@@ -395,17 +426,20 @@ func (fp *FilePanel) CursorIndex() int {
 
 func (fp *FilePanel) buildRows() {
 	fp.rows = nil
-	for _, f := range fp.files {
-		fp.rows = append(fp.rows, fpRow{ChangedFile: f, indent: 0})
-		if f.IsDir && fp.expanded[f.Path] {
-			if children, ok := fp.dirChildren[f.Path]; ok {
-				fp.rows = buildChildTree(fp.rows, children, f.Path, 1)
+	if fp.HasFileQuery() {
+		fp.buildFilteredRows()
+	} else {
+		for _, f := range fp.files {
+			fp.rows = append(fp.rows, fpRow{ChangedFile: f, indent: 0})
+			if f.IsDir && fp.expanded[f.Path] {
+				if children, ok := fp.dirChildren[f.Path]; ok {
+					fp.rows = buildChildTree(fp.rows, children, f.Path, 1)
+				}
 			}
 		}
 	}
 
-	// Notify on row composition change so the App can force a tcell Sync.
-	// Mirrors TaskListView.buildRows; same tmux/iTerm2 ghost-cell motivation.
+	// Notify the app's log-only layout hook when the composition changes.
 	sig := fp.rowsSignature()
 	if sig != fp.lastRowsSig {
 		fp.lastRowsSig = sig
@@ -500,7 +534,7 @@ func (fp *FilePanel) clampCursor() {
 }
 
 func (fp *FilePanel) autoExpand() string {
-	if fp.cursor < 0 || fp.cursor >= len(fp.rows) {
+	if fp.HasFileQuery() || fp.cursor < 0 || fp.cursor >= len(fp.rows) {
 		return ""
 	}
 	row := fp.rows[fp.cursor]
@@ -569,8 +603,23 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 		return
 	}
 
+	if fp.filterLineVisible() {
+		fp.drawFilterLine(screen, x, y+height-1, width)
+		height--
+	}
+	if notice := fp.filterNotice(); notice != "" {
+		if height > 0 {
+			widget.DrawText(screen, x, y, width, notice, theme.StyleDimmed)
+			y++
+			height--
+		}
+	}
+	if height <= 0 {
+		return
+	}
+	fp.ensureVisible()
 	totalRows := len(fp.rows) + fp.artifactRows()
-	if totalRows == 0 {
+	if totalRows == 0 && !fp.HasFileQuery() {
 		widget.DrawText(screen, x, y, width, "No changes", theme.StyleDimmed)
 		return
 	}
@@ -581,7 +630,7 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 		if idx >= totalRows {
 			break
 		}
-		isCursor := fp.focused && idx == fp.CursorIndex()
+		isCursor := fp.focused && idx == fp.CursorIndex() && (idx < len(fp.rows) || fp.OnArtifactRow())
 		if idx >= len(fp.rows) {
 			fp.drawArtifactRow(screen, x, y+i, width, idx-len(fp.rows), isCursor)
 			continue
@@ -632,6 +681,10 @@ func (fp *FilePanel) Draw(screen tcell.Screen) {
 		}
 
 		maxNameW := x + width - col - 1
+		if fp.HasFileQuery() {
+			drawFilterText(screen, col, y+i, maxNameW, name, nameStyle)
+			continue
+		}
 		if len(name) > maxNameW && maxNameW > 3 {
 			name = "…" + name[len(name)-maxNameW+1:]
 		}
@@ -693,9 +746,13 @@ func (fp *FilePanel) MouseHandler() func(action tview.MouseAction, event *tcell.
 			}
 
 			// Position cursor on the clicked row (content starts 1 cell inside border).
-			_, ey, _, _ := fp.GetInnerRect()
+			_, ey, _, eh := fp.GetInnerRect()
 			_, my := event.Position()
-			clickedRow := fp.offset + (my - ey - 1)
+			first := ey + 1 + boolRow(fp.filterNotice() != "")
+			if my < first || my >= ey+eh-1-boolRow(fp.filterLineVisible()) {
+				return true, nil
+			}
+			clickedRow := fp.offset + my - first
 			if clickedRow >= 0 && clickedRow < len(fp.rows) {
 				fp.cursor = clickedRow
 				fp.artifactRow = 0

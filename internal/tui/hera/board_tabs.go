@@ -48,6 +48,9 @@ func (b *boardView) firstOpenTab() (int, bool) {
 }
 
 func (b *boardView) toggleFinished() {
+	if b.allItems == nil {
+		b.allItems = b.items
+	}
 	var selected int64
 	if item := b.selected(); item != nil {
 		selected = item.ID
@@ -150,20 +153,20 @@ func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 	counts := b.counts()
 	labels := boardTabLabels
 	selected := widget.Pill{Icons: b.icons, Padded: true, Ink: theme.ColorBoardWhite, Under: theme.ColorBoardBG, Fill: theme.ColorBoardTab}
-	badge := widget.Pill{Icons: b.icons, Ink: theme.ColorBoardBadgeInk, Under: theme.ColorBoardBG, Ramp: widget.Aurora}
+	badge := b.countPill()
 	var numbers [5]string
 	for i, count := range counts {
 		numbers[i] = fmt.Sprint(count)
 	}
 	tabWidth := func(i int) int {
-		labelWidth := len(labels[i]) + 1
+		labelWidth := len(labels[i])
 		if i == b.tab {
 			labelWidth = selected.Width(labels[i])
 		}
 		if counts[i] > 0 {
-			return labelWidth + badge.Width(numbers[i])
+			return labelWidth + 1 + badge.Width(numbers[i])
 		}
-		return labelWidth + 1
+		return labelWidth + 2
 	}
 	total := 4
 	for i := range labels {
@@ -193,8 +196,9 @@ func (b *boardView) drawTabs(screen tcell.Screen, x, y, width int) {
 			col += selected.Width(labels[i])
 		} else {
 			widget.DrawText(screen, col, y, len(labels[i]), labels[i], boardStyle.Foreground(theme.ColorBoardMuted))
-			col += len(labels[i]) + 1
+			col += len(labels[i])
 		}
+		col++ // Leave one cell between the label (or its cap) and the count.
 		if counts[i] > 0 {
 			badge.Draw(screen, col, y, numbers[i])
 		} else {

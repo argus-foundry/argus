@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
 func TestBoardTaskTools(t *testing.T) {
 	s, d := testHeraServer(t)
+	s.SetBoardStore(boardtest.Open(t, d))
 	owner := seedCoordinator(t, s, d, "own", "/wt/own")
 	seedCoordinator(t, s, d, "other", "/wt/other")
 	binding, err := d.HeraLiveBindingByTask(owner.ID)
@@ -50,7 +52,7 @@ func TestBoardTaskTools(t *testing.T) {
 	testutil.Nil(t, rows[0].Task.Blocker)
 	resolve := fmt.Sprintf(`{"cwd":"/wt/own","id":%d,"outcome":"done"}`, row.ID)
 	testutil.True(t, call("resolve", resolve).IsError)
-	unchanged, err := d.ListHeraBoardItems(binding.RoleID, false)
+	unchanged, err := s.board.ListHeraBoardItems(binding.RoleID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, unchanged[0].UpdatedAt.Equal(rows[0].UpdatedAt), true)
 	testutil.False(t, update("/wt/own", `{"pr_url":null}`).IsError)
@@ -66,10 +68,11 @@ func TestBoardTaskTools(t *testing.T) {
 
 func TestCoordinatorJoinAndStatusRestoreBoardTasks(t *testing.T) {
 	s, d := testHeraServer(t)
+	s.SetBoardStore(boardtest.Open(t, d))
 	owner := seedCoordinator(t, s, d, "own", "/wt/own")
 	binding, err := d.HeraLiveBindingByTask(owner.ID)
 	testutil.NoError(t, err)
-	item, err := d.PostHeraBoardItemWithMetadata(binding.RoleID, db.HeraBoardKindTask, "Record launch", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+	item, err := s.board.PostHeraBoardItemWithMetadata(binding.RoleID, db.HeraBoardKindTask, "Record launch", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 		State: new(db.HeraBoardTaskPending),
 	}})
 	testutil.NoError(t, err)

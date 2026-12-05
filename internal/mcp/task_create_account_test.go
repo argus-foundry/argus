@@ -45,10 +45,12 @@ func TestTaskCreate_Account(t *testing.T) {
 		name, args    string
 		wantAccount   string
 		wantInherited bool
+		wantDefault   bool
 		wantErr       string
 	}{
 		{name: "no caller, no account", args: `{}`},
 		{name: "caller_id inherits", args: `{"caller_id":"caller1"}`, wantAccount: "work", wantInherited: true},
+		{name: "default backend still inherits", args: `{"caller_id":"caller1","use_default_backend":true}`, wantAccount: "work", wantInherited: true, wantDefault: true},
 		{name: "cwd inherits", args: `{"cwd":"/tmp/worktrees/myapp/caller/sub"}`, wantAccount: "work", wantInherited: true},
 		{name: "explicit overrides caller", args: `{"caller_id":"caller1","account":"personal"}`, wantAccount: "personal"},
 		{name: "explicit default overrides caller", args: `{"caller_id":"caller1","account":"default"}`, wantAccount: "default"},
@@ -75,6 +77,7 @@ func TestTaskCreate_Account(t *testing.T) {
 			testutil.False(t, cr.IsError)
 			testutil.Equal(t, got.Account, tc.wantAccount)
 			testutil.Equal(t, got.InheritedAccount, tc.wantInherited)
+			testutil.Equal(t, got.UseDefaultBackend, tc.wantDefault)
 		})
 	}
 }
@@ -89,6 +92,9 @@ func TestTaskCreate_SchemaDocumentsAccount(t *testing.T) {
 			_, ok := props[k]
 			testutil.True(t, ok)
 		}
+		option, ok := props["use_default_backend"].(map[string]interface{})
+		testutil.True(t, ok)
+		testutil.Equal[any](t, option["type"], "boolean")
 		testutil.Contains(t, def.Description, "inherits the calling task's account")
 		return
 	}

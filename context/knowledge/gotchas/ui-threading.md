@@ -88,6 +88,10 @@ For tcell v2.13.x:
 
 ## Widget painting
 
+- **Append the optional task-board palette label after the regular footer hints.** The renderer fits complete hints in terminal cells, including each separator. The label must have the lowest priority so toggling it cannot displace a control.
+
+- **Workspace bracket paste follows the actual focus owner, not the logical agent-focus enum.** Focus the file panel for classic filter editing, but keep the Tasks rail wrapper focused and delegate its pane paste to Workspace; otherwise the text bypasses key capture and reaches the PTY. Restore paste ownership on the key path, not in `updateFocusIndicators`: board/checklist layout calls it under tview's draw lock, where even `GetFocus` deadlocks. Decode paths from Git's NUL-delimited inventory, supplement collapsed directories off-thread without mutating tree expansion, and reject results from a former view binding even if the task ID is unchanged.
+
 - **The agent Workspace artifact folder is a virtual tail, not a Git path.** Keep its selection separate from the Git cursor so a manifest entry with the same filename cannot reach diff or worktree actions. Fence background manifest results by view binding, not just task ID: leaving and returning to the same task can overlap two reads.
 
 - **Every widget that uses `DrawBorderedPanel` inherits an interior blank-fill.** `DrawBorderedPanel` calls `FillArea` on the inner rect with `(' ', StyleDefault)` before drawing the border. Defense-in-depth on top of `tview.Clear()`'s screen-wide blank.

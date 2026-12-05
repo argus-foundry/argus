@@ -14,7 +14,7 @@ const soloBoardNamePrefix = "@task-board/"
 
 // updateTaskBoardArchive shares the task write's transaction across all archive
 // entry points. Deletion uses the task → orchestrator foreign key.
-func updateTaskBoardArchive(tx *sql.Tx, taskID string, archived bool) error {
+func (d *DB) updateTaskBoardArchive(tx *sql.Tx, taskID string, archived bool) error {
 	var orchID int64
 	err := tx.QueryRow(`SELECT id FROM hera_orchestrators WHERE solo_task_id=?`, taskID).Scan(&orchID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -26,10 +26,11 @@ func updateTaskBoardArchive(tx *sql.Tx, taskID string, archived bool) error {
 	var date any
 	if archived {
 		date = formatTime(time.Now())
-		if _, err := tx.Exec(`UPDATE hera_board_items SET resolved=1,is_read=1,resolved_by='task_archive',
- resolution_choice=CASE WHEN kind='fyi' THEN 'dismissed' ELSE 'dropped' END,
- resolution_note='Task archived', updated_at=?
- WHERE resolved=0 AND role_id IN (SELECT id FROM hera_roles WHERE orchestrator_id=?)`, date, orchID); err != nil {
+		var roleID int64
+		if err := tx.QueryRow(`SELECT id FROM hera_roles WHERE orchestrator_id=? AND kind='coordinator'`, orchID).Scan(&roleID); err != nil {
+			return err
+		}
+		if err := enqueueBoardJob(tx, BoardJob{Op: "archive", RoleID: roleID}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE hera_bindings SET ended_at=?,end_reason='task_board_archived'
@@ -49,6 +50,21 @@ func updateTaskBoardArchive(tx *sql.Tx, taskID string, archived bool) error {
 	return err
 }
 
+// queuePurgedTaskBoard runs before the task's foreign-key cascade removes the
+// solo owner. Takk keeps the item history after its board is hidden.
+func (d *DB) queuePurgedTaskBoard(tx *sql.Tx, taskID string) error {
+	var roleID int64
+	err := tx.QueryRow(`SELECT r.id FROM hera_orchestrators o JOIN hera_roles r ON r.orchestrator_id=o.id
+		WHERE o.solo_task_id=? AND r.kind='coordinator'`, taskID).Scan(&roleID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return enqueueBoardJob(tx, BoardJob{Op: "hide", RoleID: roleID})
+}
+
 const taskBoardBindings = `SELECT b.id,b.role_id,b.orchestrator_id,b.argus_task_id,b.worktree_path,b.started_at,b.ended_at,b.end_reason
  FROM hera_bindings b JOIN hera_orchestrators o ON o.id=b.orchestrator_id
  JOIN hera_roles r ON r.id=b.role_id JOIN tasks t ON t.id=b.argus_task_id
@@ -62,6 +78,24 @@ func (d *DB) HeraTaskBoard(taskID string) (*HeraBinding, error) {
 
 func taskBoardBinding(q rowQuerier, taskID string) (*HeraBinding, error) {
 	return scanHeraBinding(q.QueryRow(taskBoardBindings+` AND o.solo_task_id=t.id AND t.id=?`, taskID))
+}
+
+// EnsureHeraTaskBoard reserves the stable board role after provisioning its
+// external board. The provision callback must not call back into this DB.
+func (d *DB) EnsureHeraTaskBoard(taskID string, provision func(roleID int64) error) (*HeraBinding, error) {
+	var binding *HeraBinding
+	err := d.WithTx(func(tx *sql.Tx) error {
+		var err error
+		binding, err = taskBoardBinding(tx, taskID)
+		if errors.Is(err, ErrHeraNotFound) {
+			binding, err = createTaskBoard(tx, taskID)
+			if err == nil {
+				return provision(binding.RoleID)
+			}
+		}
+		return err
+	})
+	return binding, err
 }
 
 func (d *DB) HeraTaskBoardInbox(taskID string) (*HeraBinding, error) {
@@ -110,47 +144,6 @@ func (d *DB) IsHeraTaskBoardTarget(id int64, orchestrator bool) (bool, error) {
 	}
 	err := d.conn.QueryRow(query, id).Scan(&solo)
 	return solo, err
-}
-
-func guardArchivedTaskBoard(tx *sql.Tx, roleID int64) error {
-	var archived bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM hera_roles r JOIN hera_orchestrators o ON o.id=r.orchestrator_id
- WHERE r.id=? AND o.solo_task_id IS NOT NULL AND o.archived_at IS NOT NULL)`, roleID).Scan(&archived)
-	if err != nil {
-		return err
-	}
-	if archived {
-		return ErrHeraBoardNotFound
-	}
-	return nil
-}
-
-func (d *DB) PostHeraTaskBoardItem(taskID, kind, subject, body string, patch HeraBoardMetadataPatch, structure ...*HeraBoardStructure) (*HeraBoardItem, error) {
-	var item *HeraBoardItem
-	err := d.WithTx(func(tx *sql.Tx) error {
-		binding, err := taskBoardBinding(tx, taskID)
-		if errors.Is(err, ErrHeraNotFound) {
-			binding, err = createTaskBoard(tx, taskID)
-		}
-		if err != nil {
-			return err
-		}
-		if kind == HeraBoardKindTask {
-			item, _, err = writeBoardTaskTx(tx, binding.RoleID, 0, subject, body, patch, structure)
-			return err
-		}
-		item, err = insertHeraBoardItem(tx, binding.RoleID, kind, subject, body, patch, structure...)
-		return err
-	})
-	if err != nil {
-		uxlog.Log("[board] task post task=%s err=%v", taskID, err)
-		return nil, err
-	}
-	if kind == HeraBoardKindTask {
-		logBoardTask("write", item.RoleID, item.ID, true, nil)
-	}
-	d.emitBoardChanged(item.RoleID, item.ID, "posted")
-	return item, nil
 }
 
 func createTaskBoard(tx *sql.Tx, taskID string) (*HeraBinding, error) {

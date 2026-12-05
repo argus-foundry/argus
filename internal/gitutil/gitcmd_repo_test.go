@@ -225,6 +225,26 @@ func TestFetchFileDiff(t *testing.T) {
 	})
 }
 
+func TestListUntrackedFiles(t *testing.T) {
+	t.Parallel()
+	t.Run("literal nested paths and ignores", func(t *testing.T) {
+		dir := initRepo(t, t.TempDir())
+		testutil.NoError(t, os.MkdirAll(filepath.Join(dir, "nested", "deep"), 0o755))
+		testutil.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("*.ignored\n"), 0o644))
+		path := "nested/deep/界 space\nname.txt"
+		for _, name := range []string{path, "nested/a.ignored", "README.md"} {
+			testutil.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("changed\n"), 0o644))
+		}
+		files, err := ListUntrackedFiles(dir)
+		testutil.NoError(t, err)
+		testutil.DeepEqual(t, files, []ChangedFile{{Path: path, Status: "??"}})
+	})
+	t.Run("invalid worktree", func(t *testing.T) {
+		_, err := ListUntrackedFiles(filepath.Join(t.TempDir(), "missing"))
+		testutil.NotNil(t, err)
+	})
+}
+
 func TestFetchDirFiles(t *testing.T) {
 	t.Parallel()
 	t.Run("empty worktree", func(t *testing.T) {

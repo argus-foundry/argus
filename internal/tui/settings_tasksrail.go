@@ -68,6 +68,32 @@ func (sv *SettingsView) renderTaskBoardToggle(screen tcell.Screen, x, y, w, h in
 	})
 }
 
+func (sv *SettingsView) toggleBoardPaletteContext() {
+	if err := sv.database.SetConfigValue("ui.board_palette_context", strconv.FormatBool(!sv.boardPaletteContext)); err != nil {
+		sv.taskBoardError = "Could not save: " + err.Error()
+		uxlog.Log("[board] palette context preference failed: %v", err)
+		return
+	}
+	sv.boardPaletteContext = sv.database.Config().UI.BoardPaletteContext
+	sv.taskBoardError = ""
+	sv.rebuildRows()
+	uxlog.Log("[board] palette context enabled=%v", sv.boardPaletteContext)
+	if sv.OnBoardPaletteContextToggle != nil {
+		sv.OnBoardPaletteContextToggle(sv.boardPaletteContext)
+	}
+}
+
+func (sv *SettingsView) renderBoardPaletteContext(screen tcell.Screen, x, y, w, h int) {
+	sv.renderTaskBoardSettings(screen, x, y, w, h, []string{
+		"Board palette context",
+		"",
+		"Show the Palette: Decide label in task board footers",
+		"when it fits. Changes apply immediately.",
+		"",
+		"[enter/▶] toggle  [◀] rail",
+	})
+}
+
 func (sv *SettingsView) cycleTaskBoardDisplay() {
 	values := [...]string{"on-demand", "expanded", "all"}
 	next := (sv.taskBoardDisplay + 1) % len(values)

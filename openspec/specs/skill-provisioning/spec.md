@@ -133,7 +133,8 @@ The builtin `argus-handoff` skill SHALL accept a standalone `backend=<name>` arg
 #### Scenario: No backend selection
 
 - **WHEN** `argus-handoff` creates a task without a backend directive
-- **THEN** it omits the `backend` field
+- **THEN** it omits the `backend` field and passes `use_default_backend: true` in either delivery mode and on duplicate-name retries
+- **AND** it does not infer a backend from the calling task, but still identifies the caller for account inheritance and sandbox validation
 
 #### Scenario: Handoff without task creation
 
@@ -173,4 +174,49 @@ Argus SHALL ship a portable `argus-artifact` Agent Skill whose description inclu
 
 - **WHEN** the requested artifact MCP tool is missing
 - **THEN** the skill directs the agent to explain the limitation and provide any generated local file path without claiming registration, opening, or publication
+
+### Requirement: Argus handoff transfers context without prescribing skills
+
+The builtin `argus-handoff` skill SHALL NOT select or require a skill for the receiving agent. It SHALL omit "Invoke First" from the generated handoff and present the transferred context as reference data in both KB and direct modes. It MAY preserve user-supplied workflow context as reference, without making it a prerequisite imposed by Argus. This does not override independent user or project instructions.
+
+#### Scenario: Remaining work maps to a skill
+
+- **WHEN** remaining work maps to a broad skill such as `/dev` or a task-specific skill
+- **THEN** the handoff contains neither an "Invoke First" section nor a skill requirement from Argus
+
+#### Scenario: User workflow context is relevant
+
+- **WHEN** the user provided workflow context needed to understand the work
+- **THEN** the handoff may record it as reference without making it an Argus prerequisite
+
+#### Scenario: Receiving prompt is workflow-neutral
+
+- **WHEN** a handoff creates a follow-up task in KB or direct mode
+- **THEN** the receiving prompt presents the handoff as reference data and tells the receiver to follow its own user and project instructions without mandating skill invocation
+
+### Requirement: Builtin argus-complete supports completion after a PR merge
+
+The builtin `argus-complete` skill SHALL document immediate completion for an unqualified invocation and merge-gated completion when the user explicitly asks for it, including Pi's `/skill:argus-complete after merged`. It SHALL instruct the agent to use the current task worktree path as `cwd` for the existing completion tool without depending on harness-specific shell expansion.
+
+For merge-gated completion, the skill SHALL instruct the agent to resolve and pin the task's PR by canonical URL before waiting, report which PR it is watching, and poll its GitHub state no more often than every 30 seconds for at most 30 minutes while the session is active. Only a successful check reporting `MERGED` permits a call to complete the task. The skill SHALL NOT instruct the agent to merge the PR, enable auto-merge, archive or stop the session, or set up a background job.
+
+#### Scenario: Task PR is already merged
+
+- **WHEN** the user requests after-merge completion and the task's PR is confirmed merged on the first check
+- **THEN** the skill directs the agent to complete the current task without waiting
+
+#### Scenario: Open PR merges during the wait
+
+- **WHEN** the task's PR is initially open and later reports `MERGED` during the wait
+- **THEN** the skill directs the agent to complete the task only after seeing that result for the pinned PR
+
+#### Scenario: Merge cannot be confirmed
+
+- **WHEN** no unambiguous PR can be resolved, GitHub lookup fails, the PR closes unmerged, or the wait ends without confirmed merge
+- **THEN** the skill directs the agent to stop without changing the task and report why if the session is still active
+
+#### Scenario: Plain invocation remains immediate
+
+- **WHEN** the user invokes the skill without a merge condition
+- **THEN** the skill directs the agent to call the completion tool without a PR lookup
 

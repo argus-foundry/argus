@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/gitutil"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -15,6 +16,7 @@ import (
 func TestPollBoardTaskEvidence(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d, _ := testDaemon(t)
+	d.board = boardtest.Open(t, d.db)
 	orch, err := d.db.CreateHeraOrchestrator("board-evidence", "")
 	testutil.NoError(t, err)
 	coord, err := d.db.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: orch.ID, Name: "coord", Kind: db.HeraKindCoordinator})
@@ -22,7 +24,7 @@ func TestPollBoardTaskEvidence(t *testing.T) {
 	node, err := d.db.CreateHeraPlannedRole(db.CreateHeraRoleInput{OrchestratorID: orch.ID, Name: "node"})
 	testutil.NoError(t, err)
 	const pr = "https://github.com/owner/repo/pull/3"
-	linked, err := d.db.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Ship node", "Body", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+	linked, err := d.board.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Ship node", "Body", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 		State: new(db.HeraBoardTaskReadyToRelease),
 		WorkLink: db.HeraBoardTaskField[db.HeraBoardTaskWorkLink]{Set: true, Value: &db.HeraBoardTaskWorkLink{
 			Kind: db.HeraBoardTaskLinkPlanNode, ID: node.ID,
@@ -31,7 +33,7 @@ func TestPollBoardTaskEvidence(t *testing.T) {
 	testutil.NoError(t, err)
 	read := func() *db.HeraBoardTask {
 		t.Helper()
-		rows, err := d.db.ListHeraBoardItems(coord.ID, false)
+		rows, err := d.board.ListHeraBoardItems(coord.ID, false)
 		testutil.NoError(t, err)
 		testutil.Equal(t, rows[0].ID, linked.ID)
 		testutil.Equal(t, rows[0].UpdatedAt, linked.UpdatedAt)
@@ -45,7 +47,7 @@ func TestPollBoardTaskEvidence(t *testing.T) {
 	poll()
 	testutil.Equal(t, read().Evidence.NodeStatus, "planned")
 
-	_, err = d.db.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Same PR", "Body", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+	_, err = d.board.PostHeraBoardItemWithMetadata(coord.ID, db.HeraBoardKindTask, "Same PR", "Body", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 		State: new(db.HeraBoardTaskPending), PRURL: db.HeraBoardTaskField[string]{Set: true, Value: new("https://github.com/OWNER/REPO/pull/3")},
 	}})
 	testutil.NoError(t, err)
@@ -98,12 +100,12 @@ func TestPollBoardTaskEvidence(t *testing.T) {
 	testutil.Equal(t, got.Evidence.PRURL, pr)
 	testutil.Equal(t, got.Evidence.PRHeadSHA, "next")
 	testutil.False(t, got.Evidence.PRAvailable)
-	testutil.ErrorIs(t, d.db.ResolveHeraBoardWorkItem(coord.ID, linked.ID, "done", ""), db.ErrHeraBoardInvalid)
+	testutil.ErrorIs(t, d.board.ResolveHeraBoardWorkItem(coord.ID, linked.ID, "done", ""), db.ErrHeraBoardInvalid)
 
 	result = gitutil.PREvidence{State: "merged", HeadSHA: "next", CIState: "passing"}
 	poll()
 	testutil.Equal(t, read().EffectiveState, db.HeraBoardTaskReadyToRelease)
 	poll()
 	testutil.Equal(t, fetches, 5)
-	testutil.NoError(t, d.db.ResolveHeraBoardWorkItem(coord.ID, linked.ID, "done", "Released"))
+	testutil.NoError(t, d.board.ResolveHeraBoardWorkItem(coord.ID, linked.ID, "done", "Released"))
 }

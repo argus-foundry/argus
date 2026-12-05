@@ -36,10 +36,9 @@ func open(platform, rawURL string, run func(context.Context, string, string) (st
 		return fallback(rawURL)
 	}
 	fragment, err := url.ParseQuery(target.Fragment)
-	if err != nil || fragment.Get("t") == "" {
+	if err != nil || fragment.Get("ticket") == "" {
 		return fallback(rawURL)
 	}
-	fragment.Set("launch", target.RawQuery)
 	page := target.Scheme + "://" + target.Host + target.EscapedPath()
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()

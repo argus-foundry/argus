@@ -7,7 +7,7 @@
 //
 // Increment SW_VERSION on any shell change to bust the cache.
 
-const SW_VERSION = 'argus-shell-v131';
+const SW_VERSION = 'argus-shell-v137';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -43,7 +43,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   // Decision pages always come from the daemon. Never cache launch URLs.
-  if (url.pathname === '/decide') return;
+  if (url.pathname === '/decide' || url.pathname.startsWith('/decide/')) return;
 
   // /api/* — network only, never cache (auth, dynamic data).
   if (url.pathname.startsWith('/api/')) {

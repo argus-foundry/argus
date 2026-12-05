@@ -48,6 +48,19 @@ header h1 span { color: var(--accent); }
 .status-dot.ok { background: var(--green); }
 .status-dot.err { background: var(--red); }
 .header-stats { font-size: 13px; color: var(--text-dim); }
+.config-warning {
+  flex-shrink: 0;
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 8px 12px;
+  background: #2d2000;
+  border-bottom: 1px solid var(--yellow);
+  color: #f4d58a;
+  font-size: 13px;
+}
+header .config-warning { margin-top: 8px; }
 
 /* Auth screen */
 #auth-screen {
@@ -1071,6 +1084,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <h1><span class="status-dot" id="conn-dot"></span>Argus</h1>
       <div class="header-stats" id="header-stats"></div>
     </div>
+    <div class="config-warning" role="status" hidden></div>
   </header>
 
   <div class="tabs">
@@ -1108,6 +1122,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <button class="overflow-btn" id="btn-overflow" aria-label="More actions" type="button">⋯</button>
       <div class="overflow-menu" id="overflow-menu"></div>
     </div>
+    <div class="config-warning" role="status" hidden></div>
     <div class="term-status" id="term-status" style="display:none">
       <span class="dot"></span><span id="term-status-text">connecting…</span>
     </div>
@@ -2187,7 +2202,11 @@ function startRefreshTimer() {
     // Keep the Hera roster live while its tab is foregrounded; otherwise poll
     // the task list as usual. The detail overlay (opened from a Hera role)
     // sits on top of whichever tab is active, so a refresh here is harmless.
-    if (document.querySelector('.tab.active')?.dataset.tab === 'hera') { loadHera(); return; }
+    if (document.querySelector('.tab.active')?.dataset.tab === 'hera') {
+      refreshConfigWarning();
+      loadHera();
+      return;
+    }
     refresh();
   }, 5000);
 }
@@ -2242,6 +2261,9 @@ async function api(path, opts = {}) {
 function logout() {
   localStorage.removeItem('argus-token');
   TOKEN = '';
+  configWarningRequest?.abort();
+  configWarningRequest = null;
+  renderConfigWarning('');
   closeDetail();
   stopProviderUsage();
   // Stop the poll loop. Without this, setInterval keeps calling refresh(),
@@ -2255,11 +2277,46 @@ function logout() {
   document.getElementById('auth-screen').style.display = 'flex';
 }
 
+let configWarningRequest = null;
+
+function renderConfigWarning(loadError) {
+  const message = loadError
+    ? 'config.toml rejected. Argus is running on defaults with config overrides ignored, so agent commit signing is blocked. Run argus doctor.\n' + loadError
+    : '';
+  for (const banner of document.querySelectorAll('.config-warning')) {
+    if (banner.textContent === message) continue;
+    banner.hidden = !message;
+    banner.textContent = message;
+  }
+}
+
+async function refreshConfigWarning() {
+  if (!TOKEN || configWarningRequest) return;
+  const request = new AbortController();
+  configWarningRequest = request;
+  try {
+    const response = await api('/api/config', { cache: 'no-store', signal: request.signal });
+    if (!response.ok) {
+      console.debug('[config] warning refresh failed', response.status);
+      return;
+    }
+    const config = await response.json();
+    if (!request.signal.aborted) {
+      renderConfigWarning(typeof config.ConfigFileError === 'string' ? config.ConfigFileError : '');
+    }
+  } catch (error) {
+    if (!request.signal.aborted) console.debug('[config] warning refresh failed', error);
+  } finally {
+    if (configWarningRequest === request) configWarningRequest = null;
+  }
+}
+
 // --- Refresh ---
 // Returns true on success, false on any failure (network or non-2xx). Callers
 // like retryConnection() use the return value as an explicit success signal
 // instead of inferring it from connectFailures or offlineShown.
 async function refresh() {
+  refreshConfigWarning();
   try {
     const tasksUrl = listFilter === FILTER_ARCHIVED ? '/api/tasks?archived=1' : '/api/tasks';
     const [statusR, tasksR] = await Promise.all([api('/api/status'), api(tasksUrl)]);
@@ -6314,6 +6371,7 @@ function renderHeraRole(role) {
     '<span class="hera-role-dot ' + escAttr(dotCls) + '"></span>' +
     '<span class="hera-kind">' + esc(role.kind) + '</span>' +
     '<span class="hera-role-name">' + esc(role.name) + '</span>' +
+    (role.board_unavailable ? '<span class="hera-tag">Board unavailable</span>' : '') +
     task +
     '<button type="button" class="hera-menu-btn" aria-label="Role actions" onclick="event.stopPropagation();openHeraMenu(\'role\',' + Number(role.role_id) + ')">⋯</button>' +
     '</div>';
@@ -8281,7 +8339,19 @@ async function refreshDecideCounts(){
 async function openDecide(){
   if(decideLaunching)return;decideLaunching=true;
   const entry=document.getElementById('decide-entry-button');entry.disabled=true;
-  try{const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();const url=new URL(data.path,location.origin);if(data.path!=='/decide'||url.origin!==location.origin||!data.ticket)throw Error();location.assign(data.path+'#t='+encodeURIComponent(data.ticket));}
+  try{
+    const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok){
+      if(['board_unavailable','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
+      throw Error();
+    }
+    if(data.url?.startsWith('/decide#ticket=')){
+      const url=new URL(data.url,location.origin);
+      if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){location.assign(url);return;}
+    }
+    throw Error();
+  }
   catch{showToast('Could not open Decide. Check your connection and retry.');}
   finally{decideLaunching=false;entry.disabled=false;}
 }

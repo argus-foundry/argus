@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/api"
 	"github.com/argus-foundry/argus/internal/config"
@@ -105,6 +107,7 @@ func newResEnv(t *testing.T) *resEnv {
 	cfg.KB.MetisVaultPath = vault
 	e := &resEnv{db: d, run: &fakeResRunner{}, cfg: cfg, now: time.Unix(1_800_000_000, 0)}
 	e.m = newResidentManager(d, e.run, func() config.Config { return e.cfg })
+	e.m.board, _ = boardtest.Takk(t, d)
 	e.m.now = func() time.Time { return e.now }
 	return e
 }

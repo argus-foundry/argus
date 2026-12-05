@@ -1,11 +1,8 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
@@ -13,13 +10,35 @@ import (
 )
 
 func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
-	// Read solo owners first. A role promoted between the reads then appears
-	// on both sides of the snapshot, where it can be deduplicated by ID.
-	tasks, err := s.db.ListHeraTaskBoardOwners()
+	rows, err := s.decisionBoardRows()
 	if err != nil {
 		return nil, err
 	}
-	m, err := heramodel.BuildModel(s.db, nil, nil, nil, nil)
+	counts, err := s.board.HeraBoardOpenCounts()
+	if err != nil {
+		return nil, err
+	}
+	for n := range rows {
+		count := counts[rows[n].RoleID]
+		rows[n].Deferred = count.Deferred
+		rows[n].Decisions = count.Decisions
+		rows[n].FYIs = count.FYIs
+		rows[n].Actions = count.Actions
+		rows[n].Todos = count.Todos
+		rows[n].Tasks = count.Tasks
+		rows[n].ReadyActions = count.ReadyActions
+	}
+	return rows, nil
+}
+
+func (s *Server) decisionBoardRows() ([]heramodel.BoardCoordinator, error) {
+	// Read solo owners first. A role promoted between the reads then appears
+	// on both sides of the snapshot, where it can be deduplicated by ID.
+	tasks, err := s.board.ListHeraTaskBoardOwners()
+	if err != nil {
+		return nil, err
+	}
+	m, err := heramodel.BuildModel(struct{ heraRosterReader }{s.db}, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -33,24 +52,11 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 			rows = append(rows, heramodel.BoardCoordinator{RoleID: task.RoleID, OwnerKind: "task", TaskName: task.Name})
 		}
 	}
-	counts, err := s.db.HeraBoardOpenCounts()
-	if err != nil {
-		return nil, err
-	}
-	for n := range rows {
-		rows[n].Deferred = counts[rows[n].RoleID].Deferred
-		rows[n].Decisions = counts[rows[n].RoleID].Decisions
-		rows[n].FYIs = counts[rows[n].RoleID].FYIs
-		rows[n].Actions = counts[rows[n].RoleID].Actions
-		rows[n].Todos = counts[rows[n].RoleID].Todos
-		rows[n].Tasks = counts[rows[n].RoleID].Tasks
-		rows[n].ReadyActions = counts[rows[n].RoleID].ReadyActions
-	}
 	return rows, nil
 }
 
 func (s *Server) decisionVisible(role int64) (bool, error) {
-	rows, err := s.decisionNavigation()
+	rows, err := s.decisionBoardRows()
 	if err != nil {
 		return false, err
 	}
@@ -64,7 +70,7 @@ func (s *Server) decisionVisible(role int64) (bool, error) {
 
 func decisionReadAccess(r *http.Request) bool {
 	origin := authOrigin(r)
-	return origin == "master" || origin == "device" || origin == "rail-board"
+	return origin == "master" || origin == "device"
 }
 
 func (s *Server) handleDecisionNavigation(w http.ResponseWriter, r *http.Request) {
@@ -109,28 +115,6 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
 }
 
-// decisionSessionRoute is deliberately an exact method/path allowlist. Internal
-// tags are overwritten after credential verification, never trusted from HTTP.
-func decisionSessionRoute(method, path string) bool {
-	if method == http.MethodGet && (path == "/api/hera/board/decision-navigation" || path == "/api/hera/board/decision-events") {
-		return true
-	}
-	parts := strings.Split(path, "/")
-	if len(parts) == 8 && parts[1] == "api" && parts[2] == "hera" && parts[3] == "roles" && parts[5] == "board" && parts[7] == "defer" && method == http.MethodPut {
-		role, e := strconv.ParseInt(parts[4], 10, 64)
-		item, e2 := strconv.ParseInt(parts[6], 10, 64)
-		return e == nil && e2 == nil && role > 0 && item > 0 && fmt.Sprint(role) == parts[4] && fmt.Sprint(item) == parts[6]
-	}
-	if len(parts) != 7 || parts[1] != "api" || parts[2] != "hera" || parts[3] != "roles" || parts[5] != "board" {
-		return false
-	}
-	role, err := strconv.ParseInt(parts[4], 10, 64)
-	if err != nil || role <= 0 || fmt.Sprint(role) != parts[4] {
-		return false
-	}
-	return method == http.MethodGet && (parts[6] == "decisions" || parts[6] == "decide-items") || method == http.MethodPost && (parts[6] == "answers" || parts[6] == "fyi-actions")
-}
-
 func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 	includeFinished := r.URL.Query().Get("include_finished_tasks") == "true"
 	role, ok := s.decisionRole(w, r)
@@ -140,7 +124,7 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	items, err := s.db.ListHeraBoardDecideItems(role, includeFinished)
+	items, err := s.board.ListHeraBoardDecideItems(role, includeFinished)
 	if err != nil {
 		uxlog.Log("[board] Decide read failed role=%d include_finished=%t", role, includeFinished)
 		writeErr(w, 500, "board unavailable", nil)

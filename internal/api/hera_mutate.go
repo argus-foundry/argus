@@ -19,7 +19,7 @@ import (
 
 func (s *Server) buildHeraModel() (*heramodel.Model, error) {
 	runningSet, idleSet, needsInputSet := s.sessionStateMaps()
-	m, err := heramodel.BuildModel(s.db, needsInputSet, idleSet, runningSet, nil)
+	m, err := heramodel.BuildModel(struct{ heraRosterReader }{s.db}, needsInputSet, idleSet, runningSet, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func (s *Server) heraKindHandler(orch bool, fn func(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) heraTeamTarget(w http.ResponseWriter, id int64, orch bool) bool {
-	solo, err := s.db.IsHeraTaskBoardTarget(id, orch)
+	solo, err := s.board.IsHeraTaskBoardTarget(id, orch)
 	if err != nil {
 		heraErr(w, "team target lookup", err)
 		return false
@@ -137,6 +137,7 @@ func (s *Server) handleHeraArchive(archive bool) func(http.ResponseWriter, *http
 			}()
 		}
 		uxlog.Log("[api-hera] archive=%v orch=%v id=%d", archive, t.orch, t.id)
+		s.refreshDecideAfterArchive()
 		heraOK(w)
 	}
 }
@@ -312,6 +313,7 @@ func (s *Server) handleHeraNukeOrch(w http.ResponseWriter, r *http.Request) {
 	p := hera.PreviewNukeSubtree(s.db, subtree)
 	reclaimed, bg, nerr := hera.NukeSubtree(s.db, s.nukeRunner(), subtree)
 	s.goHeraBG(bg)
+	s.refreshDecideAfterArchive() // a cascade can commit some removals before an error
 	if nerr != nil {
 		s.writeNukeRefusal(w, "orch", id, nerr, "hera nuke failed")
 		return
@@ -348,6 +350,7 @@ func (s *Server) handleHeraNukeRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.goHeraBG(bg)
+	s.refreshDecideAfterArchive()
 	uxlog.Log("[api-hera] nuke role %d", id)
 	heraOK(w)
 }

@@ -581,6 +581,21 @@ struct ClientRequestTests {
 
     // MARK: - Config resolution
 
+    @Test("Config snapshots carry the file rejection and clear it after repair")
+    func configFileRejection() async throws {
+        let client = makeClient()
+        let rejection = #"{"ConfigFileError":"invalid <value> & \"key\""}"#
+        MockURLProtocol.stubJSON(body: Data(rejection.utf8))
+        #expect(try await client.config().configFileError == #"invalid <value> & "key""#)
+        #expect(MockURLProtocol.lastRequest?.url?.path == "/api/config")
+
+        MockURLProtocol.stubJSON(body: Data(#"{"ConfigFileError":""}"#.utf8))
+        #expect(try await client.config().configFileError.isEmpty)
+
+        MockURLProtocol.stubJSON(body: Data("{}".utf8))
+        #expect(try await client.config().configFileError.isEmpty)
+    }
+
     @Test("ArgusConfig.resolve reads a trimmed token from a file")
     func configResolveFromFile() throws {
         let dir = FileManager.default.temporaryDirectory

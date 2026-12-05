@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
@@ -27,7 +29,8 @@ func TestResidentTeamSectionContent(t *testing.T) {
 	coords, err := database.ListHeraRolesByKind(o.ID, db.HeraKindCoordinator)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(coords), 1)
-	_, err = database.PostHeraBoardItemWithMetadata(coords[0].ID, db.HeraBoardKindTask, "Parked resident work", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+	store, _ := boardtest.Takk(t, database)
+	_, err = store.PostHeraBoardItemWithMetadata(coords[0].ID, db.HeraBoardKindTask, "Parked resident work", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 		State: new(db.HeraBoardTaskDeferred),
 	}})
 	testutil.NoError(t, err)
@@ -45,6 +48,7 @@ func TestResidentTeamSectionContent(t *testing.T) {
 	runner := &residentRecycleCaptureRunner{needs: []string{"t-stuck"}}
 	cfg := recycleTestConfig()
 	r := newTaskRecycleRunner(database, runner, func() config.Config { return cfg })
+	r.board = store
 	got := r.residentSeed(res, "")
 
 	testutil.Contains(t, got, "Tasks (1 open, 0 omitted)")

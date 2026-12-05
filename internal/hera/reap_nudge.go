@@ -45,6 +45,7 @@ type ReapNudgeStore interface {
 // stops or mutates a role. It runs one goroutine: Poke schedules a sweep after
 // a debounce, and a slow periodic sweep catches transitions no event announces.
 type ReapNudger struct {
+	Archive ArchiveStore
 	store   ReapNudgeStore
 	runner  ArchiveRunner
 	git     GitCheck
@@ -82,7 +83,7 @@ type reapItem struct {
 // nil skips delivery (the message is still stored).
 func NewReapNudger(store ReapNudgeStore, runner ArchiveRunner, git GitCheck, handoff HandoffCheck, deliver func(*db.HeraMessage)) *ReapNudger {
 	return &ReapNudger{
-		store: store, runner: runner, git: git, handoff: handoff, deliver: deliver,
+		store: store, Archive: store, runner: runner, git: git, handoff: handoff, deliver: deliver,
 		now:           time.Now,
 		sweepInterval: reapSweepInterval, debounce: reapPokeDebounce, reeval: reapReevalInterval,
 		cooldown: reapRenudgeCooldown, coordGap: reapCoordGap, budget: reapSweepBudget,
@@ -189,7 +190,7 @@ func (n *ReapNudger) Sweep() {
 					deferred++
 					continue
 				}
-				res := ArchiveRoleWith(n.store, n.runner, n.git, r, ArchiveOptions{DryRun: true, Handoff: n.handoff})
+				res := ArchiveRoleWith(n.Archive, n.runner, n.git, r, ArchiveOptions{DryRun: true, Handoff: n.handoff})
 				ev = reapEval{fp: fp, at: n.now(), archivable: res.Archived && res.Kind != "", kind: res.Kind}
 				n.cache[r.ID] = ev
 				evaluated++

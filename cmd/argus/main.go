@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/backendtier"
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/daemon"
 	dclient "github.com/argus-foundry/argus/internal/daemon/client"
 	"github.com/argus-foundry/argus/internal/db"
@@ -82,6 +84,9 @@ func main() {
 		case "kb":
 			runKBCommand(os.Args[2:])
 			return
+		case "board":
+			exitBoardCommand(os.Args[2:])
+			return
 		case "token":
 			runTokenCommand(os.Args[2:])
 			return
@@ -106,6 +111,8 @@ func main() {
 		case "artifact":
 			runArtifactCommand(os.Args[2:])
 			return
+		case "start":
+			os.Exit(startCommand(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 
@@ -326,6 +333,7 @@ func runTUI() {
 		})
 	}
 
+	boardCfg := database.Config().Board
 	app := tui.New(database, runner, daemonConnected)
 	app.EnableTypingLog(os.Getenv("ARGUS_TYPING_LOG") == "1")
 	app.SetSkew(skewResult)
@@ -344,12 +352,22 @@ func runTUI() {
 		n := notify.New(notify.AdaptRunner(func(id string) notify.SessionHandleIface {
 			return runner.Get(id)
 		}), ft)
+		watchCtx, stopWatch := context.WithCancel(context.Background())
+		defer stopWatch()
 		go func() {
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
-			for range ticker.C {
-				hera.DeliverBoardNotices(database, hera.New(database, n))
-				n.Reconcile(time.Now())
+			store := board.ForServer(watchCtx, database, boardCfg, nil)
+			go board.WatchNotices(watchCtx, store, 5*time.Second)
+			service := hera.New(database, n)
+			for {
+				select {
+				case <-watchCtx.Done():
+					return
+				case now := <-ticker.C:
+					hera.DeliverBoardNotices(store, service)
+					n.Reconcile(now)
+				}
 			}
 		}()
 	}
@@ -494,6 +512,7 @@ func runDaemon() {
 	}
 
 	d.SetRuntimeSource(skew.NewRuntimeSource(d.BootInfo))
+	d.EnableBoardService()
 
 	if err := d.Serve(daemon.DefaultSocketPath()); err != nil {
 		if errors.Is(err, daemon.ErrDaemonAlreadyRunning) {

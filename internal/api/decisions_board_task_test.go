@@ -16,7 +16,7 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 	pr := "https://github.com/owner/repo/pull/23"
 	post := func(role int64, subject string) *db.HeraBoardItem {
 		t.Helper()
-		item, err := d.PostHeraBoardItemWithMetadata(role, db.HeraBoardKindTask, subject, "Context", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+		item, err := s.board.PostHeraBoardItemWithMetadata(role, db.HeraBoardKindTask, subject, "Context", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 			State: &state, PRURL: db.HeraBoardTaskField[string]{Set: true, Value: &pr},
 		}})
 		testutil.NoError(t, err)
@@ -24,22 +24,21 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 	}
 	active := post(c.ID, "Open story")
 	finished := post(c.ID, "Handed over")
-	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, finished.ID, "dropped", "Parent owns story #12"))
+	testutil.NoError(t, s.board.ResolveHeraBoardWorkItem(c.ID, finished.ID, "dropped", "Parent owns story #12"))
 	hiddenTask := post(hidden.ID, "Hidden story")
-	testutil.NoError(t, d.ResolveHeraBoardWorkItem(hidden.ID, hiddenTask.ID, "dropped", "Hidden history"))
+	testutil.NoError(t, s.board.ResolveHeraBoardWorkItem(hidden.ID, hiddenTask.ID, "dropped", "Hidden history"))
 	testutil.NoError(t, d.ArchiveHeraRole(hidden.ID))
-	fyi, err := d.PostHeraBoardItem(c.ID, "fyi", "Old notice", "Body")
+	fyi, err := s.board.PostHeraBoardItem(c.ID, "fyi", "Old notice", "Body")
 	testutil.NoError(t, err)
-	testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, fyi.ID, "agent", "Settled"))
-	changed, err := d.UpdateHeraBoardTaskEvidence(active, db.HeraBoardTaskObservation{
+	testutil.NoError(t, s.board.ResolveHeraBoardItem(c.ID, fyi.ID, "agent", "Settled"))
+	changed, err := s.board.UpdateHeraBoardTaskEvidence(active, db.HeraBoardTaskObservation{
 		PR: &db.HeraBoardTaskPRObservation{URL: pr, State: "open", HeadSHA: "head", CIState: "passing", ObservedAt: time.Now(), Available: true},
 	})
 	testutil.NoError(t, err)
 	testutil.True(t, changed)
 
 	base := fmt.Sprintf("/api/hera/roles/%d/board", c.ID)
-	session, _, err := s.decisions.mint(c.ID, true)
-	testutil.NoError(t, err)
+
 	for _, tc := range []struct {
 		name, query string
 		rows        int
@@ -48,7 +47,7 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 		{"with finished", "?include_finished_tasks=true", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := decideCall(t, s, "GET", base+"/decide-items"+tc.query, "", session)
+			res := decideCall(t, s, "GET", base+"/decide-items"+tc.query, "", "test-token")
 			testutil.Equal(t, res.Code, 200)
 			var response struct {
 				Items []*db.HeraBoardItem
@@ -71,8 +70,7 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 			}
 		})
 	}
-	testutil.Equal(t, decideCall(t, s, "GET", fmt.Sprintf("/api/hera/roles/%d/board/decide-items?include_finished_tasks=true", hidden.ID), "", session).Code, 403)
-	testutil.Equal(t, decideCall(t, s, "GET", base+"?include_resolved=true", "", session).Code, 403)
+	testutil.Equal(t, decideCall(t, s, "GET", fmt.Sprintf("/api/hera/roles/%d/board/decide-items?include_finished_tasks=true", hidden.ID), "", "test-token").Code, 403)
 	general := decideCall(t, s, "GET", base+"?include_resolved=true", "", "test-token")
 	testutil.Equal(t, general.Code, 200)
 	testutil.Contains(t, general.Body.String(), `"unread_count":1`)
@@ -91,7 +89,6 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 		{"read-state", "PUT", item + "/read-state", "test-token", `,"read":false`, 400},
 		{"dismiss", "POST", item + "/dismiss", "test-token", "", 400},
 		{"defer master", "PUT", item + "/defer", "test-token", `,"deferred":true`, 400},
-		{"defer page", "PUT", item + "/defer", session, `,"deferred":true`, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"expected_updated_at":%q%s}`, ts(active.UpdatedAt), tc.fields)
@@ -99,10 +96,10 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 		})
 	}
 	action := fmt.Sprintf(`{"actions":[{"action_id":"try","item_id":%d,"expected_updated_at":%q,"action":"done"}]}`, active.ID, ts(active.UpdatedAt))
-	res := decideCall(t, s, "POST", base+"/fyi-actions", action, session)
+	res := decideCall(t, s, "POST", base+"/fyi-actions", action, "test-token")
 	testutil.Equal(t, res.Code, 200)
 	testutil.Contains(t, res.Body.String(), `"outcome":"not_found"`)
-	items, err := d.ListHeraBoardItems(c.ID, false)
+	items, err := s.board.ListHeraBoardItems(c.ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 2)
 	testutil.Equal(t, items[1].UpdatedAt.Equal(active.UpdatedAt), true)
@@ -111,10 +108,10 @@ func TestBoardTaskScopedReadsAndHistory(t *testing.T) {
 }
 
 func TestDecideTaskOrder(t *testing.T) {
-	s, d, c, _, normal := boardRESTFixture(t)
+	s, _, c, _, normal := boardRESTFixture(t)
 	post := func(state string) int64 {
 		t.Helper()
-		item, err := d.PostHeraBoardItemWithMetadata(c.ID, db.HeraBoardKindTask, state, "Context", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{State: &state}})
+		item, err := s.board.PostHeraBoardItemWithMetadata(c.ID, db.HeraBoardKindTask, state, "Context", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{State: &state}})
 		testutil.NoError(t, err)
 		return item.ID
 	}
@@ -124,11 +121,10 @@ func TestDecideTaskOrder(t *testing.T) {
 	secondReady := post(db.HeraBoardTaskReadyToRelease)
 	done := post(db.HeraBoardTaskPending)
 	dropped := post(db.HeraBoardTaskPending)
-	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, done, "done", "Released"))
-	testutil.NoError(t, d.ResolveHeraBoardWorkItem(c.ID, dropped, "dropped", "Moved to story #12"))
-	session, _, err := s.decisions.mint(c.ID, true)
-	testutil.NoError(t, err)
-	res := decideCall(t, s, "GET", fmt.Sprintf("/api/hera/roles/%d/board/decide-items?include_finished_tasks=true", c.ID), "", session)
+	testutil.NoError(t, s.board.ResolveHeraBoardWorkItem(c.ID, done, "done", "Released"))
+	testutil.NoError(t, s.board.ResolveHeraBoardWorkItem(c.ID, dropped, "dropped", "Moved to story #12"))
+
+	res := decideCall(t, s, "GET", fmt.Sprintf("/api/hera/roles/%d/board/decide-items?include_finished_tasks=true", c.ID), "", "test-token")
 	testutil.Equal(t, res.Code, 200)
 	var response struct{ Items []*db.HeraBoardItem }
 	testutil.NoError(t, json.Unmarshal(res.Body.Bytes(), &response))
@@ -140,22 +136,22 @@ func TestDecideTaskOrder(t *testing.T) {
 }
 
 func TestBoardDecisionLinkFocusesFinishedTask(t *testing.T) {
-	s, d, c, other, _ := boardRESTFixture(t)
+	s, _, c, other, _ := boardRESTFixture(t)
 	state := db.HeraBoardTaskPending
 	post := func(role int64, subject string) *db.HeraBoardItem {
 		t.Helper()
-		item, err := d.PostHeraBoardItemWithMetadata(role, db.HeraBoardKindTask, subject, "Context", db.HeraBoardMetadataPatch{
+		item, err := s.board.PostHeraBoardItemWithMetadata(role, db.HeraBoardKindTask, subject, "Context", db.HeraBoardMetadataPatch{
 			Task: &db.HeraBoardTaskPatch{State: &state},
 		})
 		testutil.NoError(t, err)
-		testutil.NoError(t, d.ResolveHeraBoardWorkItem(role, item.ID, "done", "Shipped"))
+		testutil.NoError(t, s.board.ResolveHeraBoardWorkItem(role, item.ID, "done", "Shipped"))
 		return item
 	}
 	finished := post(c.ID, "Finished here")
 	otherTask := post(other.ID, "Finished on a different board")
-	fyi, err := d.PostHeraBoardItem(c.ID, "fyi", "Old notice", "Body")
+	fyi, err := s.board.PostHeraBoardItem(c.ID, "fyi", "Old notice", "Body")
 	testutil.NoError(t, err)
-	testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, fyi.ID, "agent", "Settled"))
+	testutil.NoError(t, s.board.ResolveHeraBoardItem(c.ID, fyi.ID, "agent", "Settled"))
 	path := fmt.Sprintf("/api/hera/roles/%d/board/decision-link", c.ID)
 	for _, tc := range []struct {
 		name string
@@ -163,16 +159,16 @@ func TestBoardDecisionLinkFocusesFinishedTask(t *testing.T) {
 		code int
 	}{
 		{"finished task", finished.ID, 200},
-		{"resolved FYI", fyi.ID, 400},
+		{"resolved FYI", fyi.ID, 200},
 		{"finished task on another board", otherTask.ID, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := decideCall(t, s, "POST", path, fmt.Sprintf(`{"focus_item_id":%d}`, tc.id), "test-token")
 			testutil.Equal(t, res.Code, tc.code)
 			if tc.code == 200 {
-				var link struct{ Path string }
+				var link struct{ URL string }
 				testutil.NoError(t, json.Unmarshal(res.Body.Bytes(), &link))
-				testutil.Equal(t, link.Path, fmt.Sprintf("/decide?role=%d&focus=%d", c.ID, finished.ID))
+				testutil.Contains(t, link.URL, fmt.Sprintf("&item=%d", tc.id))
 			}
 		})
 	}

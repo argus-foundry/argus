@@ -38,7 +38,6 @@ var retryBackoff = []time.Duration{10 * time.Second, 30 * time.Second}
 // TaskStore is the DB surface the worker needs (satisfied by *db.DB).
 type TaskStore interface {
 	Store
-	hera.BoardReader
 	Get(taskID string) (*model.Task, error)
 	HeraLiveBindingByTaskAndOrchestrator(taskID string, orchID int64) (*db.HeraBinding, error)
 }
@@ -67,6 +66,7 @@ type queuedNote struct {
 // Worker drives pending ledger entries through resume, throttled.
 type Worker struct {
 	store  TaskStore
+	Boards hera.BoardReader
 	runner Runner
 	notify Notifier
 	cfgFn  func() config.Config
@@ -367,7 +367,7 @@ func (w *Worker) deliverNotes(entries map[string]*Entry, now time.Time) {
 				uxlog.Log("[board] bounce recovery binding unavailable task=%s orchestrator=%d: %v", e.TaskID, e.OrchID, err)
 				note += "\n" + hera.BoardTasksUnavailable
 			} else {
-				note += "\n" + hera.BoardTasksSummary(w.store, binding.RoleID)
+				note += "\n" + hera.BoardTasksSummary(w.Boards, binding.RoleID)
 			}
 		}
 		w.notify.ReliableNotify(e.TaskID, note, did, notify.NotifyOpts{DeadlineMS: noteDeadlineMS})

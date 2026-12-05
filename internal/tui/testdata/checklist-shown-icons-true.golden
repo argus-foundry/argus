@@ -19,8 +19,8 @@
 │ ○ Push the branch and media                              │
 │ ○ Report to the coordinator                              │
 ╰──────────────────────────────────────────────────────────╯
-╭─ Board ──────────────────────────────────────────────────╮
-│  Decisions 1 FYIs 0 Actions 0 Todos 0 Tasks 0        │
+╭─ Board 1───────────────────────────────────────────────╮
+│  Decisions  1 FYIs 0 Actions 0 Todos 0 Tasks 0       │
 │                                                          │
 │ ╭──────────────────────────────────────────────────────╮ │
 │ │ Decision #4 · ● Open                                 │ │
@@ -40,7 +40,7 @@
 │                                                          │
 │                                                          │
 │                                                          │
-│←/→ tabs · ↑/↓ move · Enter expand · Palette: Decide      │
+│←/→ tabs · ↑/↓ move · Enter expand                        │
 ╰──────────────────────────────────────────────────────────╯
 
-Cell styles SHA-256 4b587a53c10e438f46e00eb865f052dcce3540e5d983ec38f372590f4ac4ecf2
+Cell styles SHA-256 a71812d40900da0d2e78565ce6dae7d2bb2a18106fd92f38460dcb3efd4498dc

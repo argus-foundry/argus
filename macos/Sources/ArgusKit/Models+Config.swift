@@ -1,5 +1,12 @@
 import Foundation
 
+extension JSONValue {
+    /// The load error reported by the daemon's config snapshot, if any.
+    public var configFileError: String {
+        self["ConfigFileError"]?.stringValue ?? ""
+    }
+}
+
 /// A project's full configuration, as returned by `GET /api/projects/full`
 /// (`projectJSON` in `internal/api/handlers.go`). `sandbox` is left type-erased
 /// because its shape is an inherit-aware override that the SwiftUI layer can

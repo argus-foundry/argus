@@ -124,6 +124,8 @@ The `macos/` SwiftPM package (ArgusKit SDK + Argus SwiftUI app) is a thin REST/S
 
 **`MockURLProtocol` is process-global static state and only that suite is `.serialized`**, so a new suite using it runs in parallel and corrupts every other client test; add new client tests as an `extension ClientRequestTests` (see `SandboxProposalTests.swift`).
 
+- **Poll config through the fallback refresh even when the event stream is healthy.** A file repair has no SSE event. Retain the last warning on request failure and ignore in-flight results invalidated by reconnect.
+
 ## Keep place across a resize kick (keep-place-clients)
 
 **`ArgusClient.resize` reports `scrolledUp`/`composerDirty` and decodes `deferred`; the controller retries the SAME size while the daemon holds the kick.** The typed fold is the pure `KeepPlace.composerTyped`, fed from `enqueueInput` (post-Ctrl+Z-sanitize, user keyboard/paste only). The retry stops on no deferral, `terminalView.window == nil` (detached view) or `teardown()`; a new size cancels a pending retry of the old one. `ResizeResult.deferred` decodes as empty from an older daemon. Unverified without the GUI: SwiftTerm's real `canScroll`/scroll-position behavior on the alt screen and the timers end to end.
@@ -133,3 +135,5 @@ The `macos/` SwiftPM package (ArgusKit SDK + Argus SwiftUI app) is a thin REST/S
 - **A PID-less recorded snapshot cannot accept live bytes.** The first process or output frame triggers a fresh snapshot before the native terminal feeds that stream. Workspace also retries an interactive attach when its full snapshot reports recorded output.
 
 - **The Settings Backends editor must not save a backend that has `EnvVars`.** `PUT /api/backends/{name}` carries no env_vars and `db.SetBackend` replaces the whole row, so a save erases a TUI-set mapping; the editor reads `/api/config` (`BackendDraft.envMappedNames`) and locks those rows (and all rows if that read fails). Named follow-up: make the daemon PUT preserve env_vars, then drop the lock.
+
+- **Keep authenticated Argus board routes for macOS.** Native Decide uses the REST projections and response endpoints backed by Takk. The Hera roster already reports `board_unavailable` when reads fail. Rendering that field is a macOS follow-up.

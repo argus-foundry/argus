@@ -3,6 +3,8 @@ package tui
 import (
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -201,6 +203,8 @@ func TestSmoke_CtrlGCyclesThroughMultipleNeedsInputRolesWithoutRepeating(t *test
 func TestSmoke_CtrlGNoopFlashesNoticeWhenNothingNeedsInput(t *testing.T) {
 	d := testDB(t)
 	app := New(d, agent.NewRunner(nil), false)
+	boardtest.TakkForTUI(t, d, nil)
+	primeTakkBoard(t, app, d)
 	sim, stop := wireApp(t, app)
 	defer stop()
 
@@ -225,6 +229,8 @@ func TestSmoke_CtrlGNoopFromAgentViewDoesNotTearDown(t *testing.T) {
 	runner := agent.NewRunner(nil)
 	app := New(d, runner, false)
 	seedSwitcherTasks(t, app)
+	boardtest.TakkForTUI(t, d, nil)
+	primeTakkBoard(t, app, d)
 	sim, stop := wireApp(t, app)
 	defer stop()
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/model"
@@ -114,6 +115,50 @@ func TestHeraArchive_NoGitCheckRefuses(t *testing.T) {
 	testutil.Contains(t, out, "cannot be confirmed")
 	g, _ := d.Get(task.ID)
 	testutil.Equal(t, g.Archived, false)
+}
+
+func TestHeraArchiveChecksConfiguredChildBoard(t *testing.T) {
+	for _, tc := range []struct{ name, reason string }{
+		{"takk", "open task board item"},
+		{"unavailable Takk", "board unreadable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, d := testHeraServer(t)
+			if tc.name == "unavailable Takk" {
+				store, endpoint := boardtest.Takk(t, d)
+				s.SetBoardStore(store)
+				endpoint.Close()
+			} else {
+				s.SetBoardStore(boardtest.Open(t, d))
+			}
+			s.SetHeraArchiver(&archRunner{}, func(*model.Task) (bool, string) { return true, "" })
+			coord := seedCoordinator(t, s, d, "parent", "/wt/parent")
+			task, worker := archWorkerRole(t, d, "parent", "subcoord", model.StatusComplete)
+			seedCoordinator(t, s, d, "child", "/wt/child")
+			childOrch := mustOrch(t, d, "child")
+			testutil.NoError(t, d.CreateHeraOrchLink(worker.OrchestratorID, childOrch, worker.ID))
+			if tc.name != "unavailable Takk" {
+				childRole, err := d.HeraRoleByName(childOrch, "coord")
+				testutil.NoError(t, err)
+				state := "pending"
+				_, err = s.board.PostHeraBoardItemWithMetadata(childRole.ID, db.HeraBoardKindTask, "Pending child work", "", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{State: &state}})
+				testutil.NoError(t, err)
+			}
+			args := fmt.Sprintf(`{"cwd":%q,"orchestrator":"parent","role_name":"subcoord"`, coord.Worktree)
+			out, bad := archCall(t, s, args+"}")
+			testutil.False(t, bad)
+			testutil.Contains(t, out, tc.reason)
+			got, err := d.Get(task.ID)
+			testutil.NoError(t, err)
+			testutil.False(t, got.Archived)
+			out, bad = archCall(t, s, args+`,"force":true,"reason":"Explicit override"}`)
+			testutil.False(t, bad)
+			testutil.Contains(t, out, "subcoord [forced]")
+			got, err = d.Get(task.ID)
+			testutil.NoError(t, err)
+			testutil.True(t, got.Archived)
+		})
+	}
 }
 
 func TestHeraArchive_SweepBudget(t *testing.T) {

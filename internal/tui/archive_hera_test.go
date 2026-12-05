@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/apiclient"
 	"github.com/argus-foundry/argus/internal/config"
@@ -123,6 +125,36 @@ func TestTUIArchive_PlainTaskArchivesAsBefore(t *testing.T) {
 		g, _ := d.Get(plain.ID)
 		return g != nil && g.Archived
 	})
+}
+
+func TestTUIArchive_SoloTakkBoardQueuesClosureWithoutChangingLegacyRows(t *testing.T) {
+	stubArchiveChecks(t, false)
+	app, database, _, _ := heraWorkerApp(t)
+	task := &model.Task{Name: "solo with board", Status: model.StatusComplete}
+	testutil.NoError(t, database.Add(task))
+
+	store := boardtest.TakkForTUI(t, database, nil)
+	item, err := store.PostHeraTaskBoardItem(task.ID, "fyi", "Keep the legacy snapshot", "", db.HeraBoardMetadataPatch{})
+	testutil.NoError(t, err)
+	before, err := database.ReadLegacyBoards(t.Context())
+	testutil.NoError(t, err)
+	primeTakkBoard(t, app, database)
+	_, stop := wireApp(t, app)
+	defer stop()
+	defer app.startTakkBoardFeed()()
+	fireArchive(t, app, task, true)
+	waitForCond(t, app.tapp, "solo task archived", func() bool {
+		archived, _ := database.Get(task.ID)
+		return archived != nil && archived.Archived
+	})
+	after, err := database.ReadLegacyBoards(t.Context())
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, after.Items, before.Items)
+	jobs, err := database.PendingBoardJobs()
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(jobs), 1)
+	testutil.Equal(t, jobs[0].Op, "archive")
+	testutil.Equal(t, jobs[0].RoleID, item.RoleID)
 }
 
 // forcerStore is a remote-mode store whose archive is refused with a hera 409

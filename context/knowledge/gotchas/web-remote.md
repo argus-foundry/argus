@@ -64,6 +64,8 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 ## HTML escaping in `index.html`
 
+- **Render the config load error with `textContent` in both the header and the fixed task detail view.** Detail covers the header, and the Hera poll skips the task refresh. Only a successful config snapshot should update the warning during a connection.
+
 - **`esc()` only escapes `<`, `>`, `&` — NOT `"` or `'`.** It builds via `textContent` → `innerHTML`, which is safe in element-content position but injectable in attribute position when the attribute value is double-quoted. Patterns like `data-foo="${esc(name)}"` or `<option value="${esc(p)}">` are vulnerable to attribute escape via a `"` in `name`. For untrusted strings going into attributes, use `escAttr()` (which extends `esc()` by also escaping `"` and `'`), or prefer index-based lookup against a render-time array (see `renderedProjects` in `renderTaskList`). Project names, task IDs, etc. all flow from user-controlled DB rows.
 
 ## Detail-view layout
@@ -131,6 +133,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **`cmd/argus-test-server/` runs an isolated API server with `HOME=$tempdir`** — it MUST set HOME before any path resolution because `WorktreeDir()` and `db.DataDir()` resolve through `$HOME`. Without the override, the harness writes to the real `~/.argus/`.
 - **Rebuild `/tmp/argus-test-server` after editing `internal/api/static/`** — `routes.go` uses `//go:embed static/...`, so `index.html`, `sw.js`, the manifest, and `vendor/*` are baked into the binary at compile time. `playwright.config.ts` uses `reuseExistingServer: false` and re-spawns the binary per run, but it does NOT recompile it — the cached binary's old assets ship instead. Symptom: Playwright fails with "X is not a function" referring to a JS symbol you just added, or assertions silently green against stale markup. `go build -o /tmp/argus-test-server ./cmd/argus-test-server` before each Playwright run that touches static assets.
 - **`/test/reset` is a separate HTTP listener on `port+10`** — it's not under auth, so it must NOT be on the public listener. Tests call it from beforeEach to clear state between specs.
+- **`Runner.StopAll` cancels the launch context permanently.** The Playwright reset stops individual sessions and waits for exit so the API and task creator can reuse their runner.
 - **Playwright tests are NOT parallel** — `fullyParallel: false, workers: 1` in `playwright.config.ts`. The test server is single-tenant; concurrent tests would race on the seed task. Don't change this without rewriting the harness for multi-tenant isolation.
 - **The `desktop` project cascades after ~7-8 specs run together** — the test server stops responding on `port+10` and every subsequent `resetServer()` fails with `ECONNREFUSED 127.0.0.1:7754`, marking the rest of the desktop run as failed in 4ms. Reproducible on `origin/master` independent of any feature branch. Workaround for local development: run `--project=iphone` (passes 21+ specs cleanly) or split the desktop run by spec file. Don't burn cycles diagnosing this from a feature branch — it's a harness issue, not a regression.
 - **Synthesizing touch events in WebKit Playwright requires calling handlers directly, not `dispatchEvent`.** Two dead ends: (1) `page.dispatchEvent('touchstart', { touches: [{ clientX, clientY }] })` constructs a TouchEvent whose `touches` is an empty TouchList — plain `{clientX, clientY}` objects don't satisfy the Touch interface, so handlers reading `e.touches[0].clientX` see `undefined`. (2) `new Touch(...)` throws `Illegal constructor` in WebKit. The working pattern for testing tap/swipe logic is `await page.evaluate(() => { (window as any).onTermTouchStart({ touches: [...] }); (window as any).onTermTouchEnd({ changedTouches: [...] }); })` — the top-level functions in `static/index.html` are accessible on `window` since the script isn't a module. This bypasses the addEventListener wiring but exercises the discrimination logic.
@@ -329,7 +332,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 ## Board decisions
 
-- **`/decide` is a standalone shell, excluded from service-worker caching.** Strip the single-use 90-second fragment ticket before fetching; exchange for an 8-hour in-memory rail-board session kept only in sessionStorage; decision auth permits only scoped navigation and current rail-visible board reads/actions; never treat it as a device or plugin token, and bump SW_VERSION for shell changes.
+- **Exclude `/decide` from service-worker caching.** Argus proxies the allowlisted Takk routes. Takk exchanges the fragment ticket for a scoped review cookie. Keep Argus bearer tokens out of proxy requests.
 
 - **An HTTP Decide page cannot rely on direct `file://` navigation.** Chromium blocks it, so the View in browser action copies the encoded file URL for the address bar. Keep path action labels outside the selectable text projection and retain `~/` verbatim for Copy path when the page has no home directory.
 - **Restore `/decide` appearance in the head before styles/body, and guard access to localStorage itself as well as reads/writes.** The theme key holds only light/dark/system; System stays CSS-driven so live OS changes work, and storage failure must not prevent temporary selection.
@@ -338,7 +341,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **FYI retry IDs must work on phone HTTP origins: use crypto.getRandomValues, not secure-context-only randomUUID.** Persist the original action ID and immutable payload before first send; lock uncertain responses until retry confirms them, and clear acknowledged comments even though their FYIs stay open. An access refusal on a retry does not settle an earlier unknown commit; keep its frozen payload until receipt replay confirms it.
 
-- **A rail-board session is dynamic board-only authority, never a device credential.** Recheck the shared rail projection on every read/write; keep hidden-board drafts unavailable while other boards submit, and never close on a refused or missing result. Strip a new ticket and supersede any stored session before exchange, including failure paths.
+- **Takk review cookies grant scoped board access.** Before proxying a review request, refresh the navigation published to Takk so a hidden board loses access while visible siblings remain available.
 
 - **Poll snapshots must be accepted explicitly rather than overwrite edits.** Fence late results by submission generation and stop polling on completion; compare consistent snapshot shapes to avoid a permanent refresh banner.
 
@@ -358,6 +361,14 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Keep the phone Decide submit bar outside the board scroll area.** A sticky footer over the document can intercept a tap even after the browser scrolls a choice into the viewport. Board navigation and live updates must use the same scroll container as the cards.
 
+- **Check phone Decide tab contents as well as their button bounds.** Shrinking a button below its intrinsic width can leave its box inside the strip while its label or badge spills out. Use two-digit counts and exercise each selection, since the selected label is heavier.
+
+- **Use an opaque foreground on solid Decide pills.** Aurora's translucent surface token is intended for frost effects and makes text nearly disappear on the warning fill.
+
+- **Decide's phone overflow depends on available actions as well as the queue length.** Deferred items can keep it reachable with an empty queue, and the active filter can still be turned off after restoring the last deferred item. Focus the first visible, enabled sheet action.
+
+- **Let the phone board flex to the footer's rendered height.** The queue can switch between a single line and a row of touch targets while the board remains open. A fixed inset can cover options or waste space.
+
 - **Priority order lives in one pure function (`BoardDecisions.order`/`band`), applied client-side per tab.** Bands: blocking actions, then decisions/FYIs/ready actions, then pending-trigger items and todos; ascending id inside a band. The server order is not trusted, and `order` must not mutate the record list.
 - **New kinds are deliberately not annotatable.** Their body skips `selectable()` and the Annotations trigger is hidden, and `valid()` rejects a completion draft that carries annotations; adding annotation support needs backend work first (out of scope for this change).
 - **Keep the Tasks column in the same count grid as the other kinds.** The rail and drawer derive their segment widths from all visible boards. Phone swipes traverse adjacent tabs without wrapping. Keyboard tab cycling uses the existing count-aware navigation.
@@ -376,13 +387,19 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Decide rail count widths come from the whole visible roster.** The legend and every board row use the same segment width, even when one board has wider counts. Hide inactive attention dots with `visibility` so they keep their slot.
 
-- **Native Decide relaunch must change only the existing tab's fragment.** The page strips the ticket before exchange, then applies the requested query with `replaceState` so it can renew the session and preserve editors and drafts in the current document. Wait for active board mutations before replacing the session, and fence stale reads from expiring it.
+- **Native Decide relaunch must change only the existing tab's fragment.** The fragment carries the new Takk ticket, board and item so the browser can reuse the document and drafts.
 
-- **Decide SSE delivers invalidations without board data.** Subscribe before the opening signal and recheck scoped reads on every snapshot. Fence live reads around local writes, keep frozen submissions intact, and reconnect with the new session when a relaunch reuses the tab.
+- **Takk Decide uses Takk's scoped event stream.** The Argus general event stream remains available to native clients.
 
 - **Keep Decide's measured card nodes stable through the answer transition.** Persist the response at lock-in, then defer live painting and fragment relaunch until the receipt and focus hand-off finish. Restore the arrival tag by record key if a live revision replaces the focused card.
 
 - **Use the same closure check for Decide counts and completion motion.** A queued comment or todo start can fold for review while its item remains open, so only a queued closure runs the timed hand-off.
+
+- **Keep Takk's Decide page, assets and session traffic outside the PWA cache.** The proxy preserves the public Host, rebuilds forwarded headers and sends only Takk's review cookie. Takk checks the browser origin and CSRF token, so its startup allowlist includes the API bind retry ports and the MagicDNS HTTPS address used by Tailscale Serve.
+
+- **The embedded Decide origin list is a startup snapshot.** Restart the daemon after Tailscale comes online or the MagicDNS name changes. The two Tailscale CLI lookups are bounded to five seconds each during startup.
+
+- **Keep the Takk ticket and focus in the URL fragment for browser relaunch.** The page consumes the fragment and translates board and item into its local query. Finished-item launches also need the scoped item read and closed board-item list.
 
 - **Board trigger_pending alone changes attention/order, not authored response revision.** Emit the update and mark unread, but keep updated_at stable so queued Done receipts remain valid; body/command/trigger text/blocking edits still advance it.
 

@@ -36,8 +36,6 @@ type StatusBar struct {
 	errMsg    string
 	infoMsg   string
 	activeTab Tab
-	// BoardIndicator supplies the active view's attention count and icon preference.
-	BoardIndicator func() (count int, icons bool)
 	// ChecklistIndicator supplies the current plan step while the task rail is closed.
 	ChecklistIndicator func() (label string, icons bool)
 
@@ -370,19 +368,6 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	}
 
 	// Draw left text
-	var chip string
-	var chipIcons bool
-	if sb.BoardIndicator != nil {
-		count, icons := sb.BoardIndicator()
-		if count > 0 {
-			chip = fmt.Sprintf("◆ board %d", count)
-			chipIcons = icons
-		}
-	}
-	chipWidth := 0
-	if chip != "" {
-		chipWidth = len([]rune(chip)) + 3
-	}
 	leftStyle := theme.StyleStatusBar
 	if sb.errMsg != "" || (sb.infoMsg == "" && sb.configWarning != "") {
 		leftStyle = tcell.StyleDefault.Background(theme.ColorStatusBG).Foreground(theme.ColorError)
@@ -391,14 +376,11 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 	}
 	col := x
 	for _, r := range left {
-		if col >= x+width-chipWidth {
+		if col >= x+width {
 			break
 		}
 		screen.SetContent(col, y, r, nil, leftStyle)
 		col++
-	}
-	if chipWidth > 0 && chipWidth <= width {
-		col += 1 + DrawBoardChip(screen, col+1, y, chip, chipIcons, theme.ColorStatusBG)
 	}
 	if sb.ChecklistIndicator != nil {
 		label, icons := sb.ChecklistIndicator()

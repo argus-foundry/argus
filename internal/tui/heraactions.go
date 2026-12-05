@@ -1399,6 +1399,11 @@ func (a *App) heraDoForceRecycle(role *hera.RoleView) {
 		a.pendingRerenderRestart[taskID] = generation
 	}
 	rr := daemon.NewHeraRecycleRunner(d, runner, d.Config)
+	if a.takkBoard != nil {
+		if store := a.takkBoard.store.Load(); store != nil {
+			rr.SetBoardStore(store)
+		}
+	}
 	if err := herasvc.RecycleCoord(d, rr, role.RoleID, sessionID, herasvc.RecycleHumanForced); err != nil {
 		delete(a.pendingRerenderRestart, taskID)
 		a.statusbar.SetError("Force recycle failed: " + err.Error())

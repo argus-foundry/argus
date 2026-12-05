@@ -1,0 +1,59 @@
+## Board service
+
+- **Merge and tag the Takk release before bumping Argus.** Run `make takk-bump VERSION=vX.Y.Z`, verify the pin with `go list -m github.com/argus-foundry/takk`, and review the `go.mod` and `go.sum` diff. Keep temporary `replace` directives out of the commit.
+
+- **Verify both the embedded assets and the upgrade path on a disposable store.** Run `go test ./internal/daemon -run TestEmbeddedBoardLifecycle` to check the embedded Decide page and JavaScript and exercise bootstrap, writes and restart. For a release with asset changes, compare the assets served by the new binary with the tagged Takk sources. For schema changes, seed a temporary store using the previous tag, open that same store with the new build, and verify that the seeded boards and items are readable through the Takk client. Run `make pre-pr` before pushing.
+
+- **The daemon singleton owns the embedded listener and store.** Argus binds IPv4 loopback, publishes the actual bound address after bootstrap, and drains HTTP before closing Takk and releasing the singleton lock. Fresh embedded startup creates no boards or items and skips standalone installation, puma-dev and onboarding. An independent `takk serve` uses its own data directory and port. An external `[board] url` disables local hosting.
+
+- **An external Decide listener must be on loopback.** Put Argus's browser-facing origins in standalone Takk's `trusted_origins` and enable `trust_forwarded_headers` for Tailscale Serve. These are Takk startup settings.
+
+- **Reuse `argus.token` across starts and keep it at mode 0600.** Takk validates the saved administrator token on bootstrap. The endpoint document only carries the listener URL and human identity. Read them through `internal/board/takkconn`, and keep the administrator credential out of logs, browser sessions and URLs.
+
+- **Promotion updates an existing Takk board's external key.** The standalone and team prefixes share the same Argus role ID. Discover both prefixes before creating a board so promotion and restarts preserve item IDs, receipts and draft targets.
+
+- **Assign every Argus item to `argus`, and persist bridge mail before acknowledging its notice.** Takk sends feedback to the assignee's integration inbox. Persist a whole batch with one unique notice ID in the local outbox transaction, then acknowledge it. On replay, skip rendering once the ID already exists because open items may have changed.
+
+- **Use the board's current preset versions for imports.** Takk keeps existing pins on their original transition definitions. Importing Argus decisions, FYIs or todos onto older preset versions can lose dismissal or completion actions even when the stored values match.
+
+- **A shared Takk inbox can fill its first page with notices for other boards.** Query Argus boards directly when that happens and leave foreign notices unacknowledged. Keep transport failures pending. Store a short board pointer if permanent feedback data makes the original summary impossible to render.
+
+- **Board mappings created by another process become visible after the two-second cache expires.** Board discovery never holds the cache lock across HTTP. If both keys have open or deferred items, return board unavailable and leave both visible. Otherwise keep the board with open items, then prefer the board with history and use the lowest ID to break ties.
+
+- **Keep SQLite writers stopped for the one-time Takk cutover.** The daemon allows up to five minutes for migration before accepting daemon RPCs, MCP, or REST traffic. It verifies the source digest in the success-marker transaction and checks for legacy writes on later starts.
+
+- **Persist the migration's kind versions before sending the first batch.** Takk fingerprints the item and all its receipts together. An upgrade can change the current preset version, and the full item envelope must fit under Takk's 2 MiB import cap.
+
+- **The archive guard reads Takk open counts before taking the Argus write lock.** Include deferred decisions, actions, todos and Tasks. Forced archive can commit while Takk is down. Commit FYI forwarding, solo-board closure and handoff posts to the local board outbox with the lifecycle transaction, then retry through the adapter. Match forwarded FYIs by exact body suffix before resolving the source.
+
+- **Resident approval rows are authoritative.** A request posts its Takk decision before registering the grant locally. A decision commits the grant state, local Hera notice and close job before contacting Takk. Ordinary board answers, dismissals and authored edits must check the local approval projection.
+
+- **Read rail attention from the adapter cache.** Refresh external changes from Takk's event cursor on the notification tick. A matching receipt and Takk notice represent one board change, even though the notice still needs to be saved to Hera mail.
+
+- **Keep exact dismissal notes through the Argus API.** SQLite accepted NUL bytes in dismissal notes. Takk rejects them in response text, so an opaque transport marker references the original Argus note for those responses.
+
+- **Purging a solo task cascades through its legacy board ownership foreign keys.** The purge queues a Takk hide and can change the source digest. A restart verifies retained source rows by import fingerprint and keeps previously verified history whose source owner was purged.
+
+- **The Takk action preset only supports a done receipt.** Argus projects task-archive closure as dropped. Takk’s raw receipt and Decide history show done until the action preset supports a dropped transition.
+
+- **Takk network calls run off the local pane delivery tick.** Board jobs, remote notices and attention have independent request budgets. A bridge or Hera roster response uses `board_unavailable` when its board attention read fails and preserves its other data.
+
+- **Read Takk's event head before loading a full TUI snapshot.** Advance the cursor only after the affected board snapshots load, so an event arriving during the read is available on the next poll. Each changed batch uses one cross-board counts request and each HTTP request has its own deadline.
+
+- **Keep closed-only boards, with separate queries for the eight recent human outcomes and all finished Tasks.** Use Takk's recent-terminal order to limit human history at the service. Count finished Tasks independently before deciding which queries the board needs.
+
+- **Keep the finished projection when an item closes between the open and finished requests.** The event may still arrive on the next poll. An equal snapshot should keep its revision.
+
+- **TUI mutations wake the cursor poll.** A successful mutation can already be visible through the Store's event stream before its status callback runs. An unchanged projection keeps the same revision and skips another rail rebuild.
+
+- **Scope Decide tickets from the rail snapshot after syncing navigation.** Takk membership can include hidden and historical boards. Build the ticket's explicit scope from visible Argus roles, translated to Takk board IDs, and validate a focused item against its selected board. The resident team's board is outside the ordinary Hera rail.
+
+- **Refresh existing boards before forwarding a ticket exchange or browser-session request.** Takk's hidden-board check uses the published metadata. Serialize the Argus rail read and publication with ticket minting so an older snapshot cannot reopen an archived board. Only ticket minting provisions empty boards.
+
+- **Read Decide's SQLite change fingerprint from a dedicated observer connection.** A writer's own `PRAGMA data_version` misses its writes. Coalesce concurrent refreshes and sample before reading navigation. After a publication error, discard the cached snapshot because the failing attempt may have updated only some boards.
+
+- **A request already in flight when an archive commits can finish against the prior metadata.** The next request observes the committed archive before it can reach Takk.
+
+- **Remove the old `[board] backend` key when editing config.** Argus ignores it and logs a warning once per config loader. Verify cutover using the `board_migration` marker in `data.sql` and `rg -F '[board] migration verified' "$HOME/.argus/daemon.log"`. Keep the source tables until the later cleanup.
+
+- **Roll back with the previous Argus build and the pre-cutover `data.sql` backup.** Board writes made after cutover live only in Takk and will be missing from the restored SQLite board.

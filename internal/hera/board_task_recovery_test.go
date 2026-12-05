@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
@@ -14,9 +16,10 @@ func TestRecycleSeedTaskSummary(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	_, _, role := seedRecycleCoordinator(t, d, "recycle-tasks", "/wt/coord", "coord", "mission")
+	boards, _ := boardtest.Takk(t, d)
 	post := func(subject, state string, blocker *db.HeraBoardTaskBlocker) int64 {
 		t.Helper()
-		item, err := d.PostHeraBoardItemWithMetadata(role.ID, db.HeraBoardKindTask, subject, "Private body", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+		item, err := boards.PostHeraBoardItemWithMetadata(role.ID, db.HeraBoardKindTask, subject, "Private body", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 			State: &state, Blocker: db.HeraBoardTaskField[db.HeraBoardTaskBlocker]{Set: blocker != nil, Value: blocker},
 		}})
 		testutil.NoError(t, err)
@@ -29,8 +32,8 @@ func TestRecycleSeedTaskSummary(t *testing.T) {
 		post(fmt.Sprintf("Parked %d", i), db.HeraBoardTaskDeferred, nil)
 	}
 	closed := post("Settled", db.HeraBoardTaskPending, nil)
-	testutil.NoError(t, d.ResolveHeraBoardWorkItem(role.ID, closed, "done", ""))
-	seed, err := BuildRecycleSeedPrompt(d, role.ID, "")
+	testutil.NoError(t, boards.ResolveHeraBoardWorkItem(role.ID, closed, "done", ""))
+	seed, err := BuildRecycleSeedPrompt(d, role.ID, "", boards)
 	testutil.NoError(t, err)
 	testutil.Contains(t, seed, "## Tasks (25 open, 5 omitted)")
 	testutil.Contains(t, seed, fmt.Sprintf(`#%d [blocked] "Ship \"pilot\"" (external) "Vendor says \"Friday\""`, blocked))

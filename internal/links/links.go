@@ -11,6 +11,13 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	maxURLBytes   = 4096
+	maxLabelRunes = 120
 )
 
 // Link represents a URL extracted from content with an optional display label.
@@ -43,46 +50,59 @@ func IsPR(raw string) bool {
 	return prPathRe.MatchString(u.Path)
 }
 
-// mdLinkRe matches markdown links: [text](url)
-var mdLinkRe = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^\s)]+)\)`)
+// mdLinkRe locates explicit [text](url) candidates, including malformed
+// targets with whitespace. Those targets must not reach the bare URL scan.
+var mdLinkRe = regexp.MustCompile(`\[([^\[\]]*)\]\(([\p{Z}\p{Cc}]*https?://[^()]*(?:\([^()]*\)[^()]*)*)\)`)
 
-// bareLinkRe matches bare URLs not already inside markdown link syntax.
-// Excludes characters that are never valid in URLs per RFC 3986 (", `, {, }, <)
-// and all ASCII control characters (\x00-\x1f, including \x1b ESC) to prevent
-// matching through formatted/structured text containing URLs.
-var bareLinkRe = regexp.MustCompile(`https?://[^\s)\]<>"\x60{}\x00-\x1f]+`)
+// bareLinkRe stops at Unicode whitespace, controls and surrounding punctuation
+// that would otherwise splice formatted or structured text into the URL.
+var bareLinkRe = regexp.MustCompile(`https?://[^\p{Z}\p{Cc})\]<>"\x60{}]+`)
 
-// osc8Re matches OSC 8 hyperlink tags: \x1b]8;params;URL\x07 or \x1b]8;params;URL\x1b\\
-// Captures the URL in group 1. Opening tags have a non-empty URL; closing tags are empty.
-var osc8Re = regexp.MustCompile(`\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)`)
+// osc8Re matches one complete OSC 8 tag. Group 1 is its target (empty on close).
+var osc8Re = regexp.MustCompile(`^\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)$`)
 
 // ansiRe matches ANSI escape sequences (CSI, OSC, simple escapes).
-// Mirrors widget.AnsiRe so this package doesn't depend on the TUI layer.
-var ansiRe = regexp.MustCompile(`\x1b(?:\[[\x20-\x3f]*[\x40-\x7e]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-B]|[78DEHM])`)
+// Also consumes unfinished or cancelled OSC payloads so a partial hyperlink
+// never exposes its target to the bare URL matcher.
+var ansiRe = regexp.MustCompile(`\x1b(?:\[[\x20-\x3f]*[\x40-\x7e]|\][^\x07\x18\x1a\x1b]*(?:[\x07\x18\x1a]|\x1b\\)?|[()][0-9A-B]|[78DEHM])`)
 
-// stripANSI removes ANSI escape sequences from raw terminal output.
-// OSC 8 hyperlink tags are replaced with their embedded URL (+ space separator)
-// so the URL is preserved for extraction.
-//
-// SGR (style/color) sequences ending in 'm' are stripped to empty so that
-// color codes mid-URL don't break the URL. All other ANSI sequences (cursor
-// movement, erase, mode changes) are replaced with a space to prevent text
-// from different screen positions from merging into false URLs.
+// stripANSI removes formatting while preserving valid OSC 8 targets for
+// extraction. SGR disappears to preserve mid-URL colors; other escapes leave
+// a line break so text from different screen positions can't form one label.
 func stripANSI(s string) string {
-	// First pass: extract URLs from OSC 8 hyperlinks before general stripping.
-	// Opening tags become "URL " (preserving the link target); closing tags
-	// (empty URL) become just a space — harmless for subsequent URL matching.
-	s = osc8Re.ReplaceAllString(s, "$1 ")
-	// Second pass: conditionally replace ANSI sequences.
 	return ansiRe.ReplaceAllStringFunc(s, func(seq string) string {
-		// SGR sequences are CSI ending in 'm' — strip to preserve URL continuity.
-		// seq[0] is always ESC (\x1b); seq[1]=='[' means CSI (vs ']' for OSC, etc.)
-		if len(seq) >= 3 && seq[1] == '[' && seq[len(seq)-1] == 'm' {
+		if seq[1] == '[' && seq[len(seq)-1] == 'm' {
 			return ""
 		}
-		// Everything else (cursor movement, erase, etc.) → space.
-		return " "
+		if strings.HasPrefix(seq, "\x1b]8;") {
+			if m := osc8Re.FindStringSubmatch(seq); m != nil && validURLText(m[1]) {
+				return "\n" + m[1] + "\n"
+			}
+		}
+		return "\n"
 	})
+}
+
+func validURLText(raw string) bool {
+	return len(raw) <= maxURLBytes &&
+		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) &&
+		strings.IndexFunc(raw, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r)
+		}) < 0
+}
+
+// pickerLabel returns the safe display label, or "" to show only the URL.
+func pickerLabel(label string) string {
+	if strings.IndexFunc(label, func(r rune) bool {
+		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+	}) >= 0 {
+		return ""
+	}
+	label = strings.TrimSpace(label)
+	if utf8.RuneCountInString(label) > maxLabelRunes {
+		return ""
+	}
+	return label
 }
 
 // cleanURL strips trailing punctuation that is not part of the URL.
@@ -174,32 +194,40 @@ func Extract(content string) []Link {
 	seen := make(map[string]bool)
 	var out []Link
 
-	// First pass: markdown links
-	for _, m := range mdLinkRe.FindAllStringSubmatch(content, -1) {
-		raw := m[2]
-		if isTruncatedURL(raw) {
-			continue
+	add := func(raw, label string) {
+		if !validURLText(raw) || isTruncatedURL(raw) {
+			return
 		}
 		u := cleanURL(raw)
-		if u == "" || seen[u] || !hasValidHost(u) {
-			continue
+		if seen[u] || !hasValidHost(u) {
+			return
 		}
 		seen[u] = true
-		out = append(out, Link{Label: m[1], URL: u, IsPR: IsPR(u)})
+		if label == "" {
+			label = u
+		}
+		out = append(out, Link{Label: label, URL: u, IsPR: IsPR(u)})
 	}
 
-	// Second pass: bare URLs not already captured
-	for _, raw := range bareLinkRe.FindAllString(content, -1) {
-		if isTruncatedURL(raw) {
-			continue
-		}
-		u := cleanURL(raw)
-		if u == "" || seen[u] || !hasValidHost(u) {
-			continue
-		}
-		seen[u] = true
-		out = append(out, Link{Label: u, URL: u, IsPR: IsPR(u)})
+	// Prefer Markdown labels over bare occurrences of the same URL.
+	markdown := mdLinkRe.FindAllStringSubmatchIndex(content, -1)
+	for _, m := range markdown {
+		add(content[m[4]:m[5]], pickerLabel(content[m[2]:m[3]]))
 	}
+
+	// Scan around explicit destinations, not inside them. Otherwise a rejected
+	// target containing whitespace would reappear as a clickable URL prefix.
+	addBare := func(part string) {
+		for _, raw := range bareLinkRe.FindAllString(part, -1) {
+			add(raw, "")
+		}
+	}
+	start := 0
+	for _, m := range markdown {
+		addBare(content[start:m[4]])
+		start = m[5]
+	}
+	addBare(content[start:])
 
 	// PR links lead the list — they're almost always the one the user wants to
 	// open. Stable so relative order within the PR and non-PR groups is the

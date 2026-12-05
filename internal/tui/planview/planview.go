@@ -1572,9 +1572,10 @@ func (w *Widget) Draw(screen tcell.Screen) {
 // agents are the rail's concern; the plan graph depicts only the AUTHORED plan.
 // Two dim, centered lines: the state and an authoring hint.
 func (w *Widget) drawEmptyPlan(screen tcell.Screen, inner widget.InnerRect) {
-	lines := []string{
-		"No plan authored.",
-		"Author one with hera_plan_node / hera_plan.",
+	const authorHint = "Author one with hera_plan_node / hera_plan."
+	lines := []string{"No plan authored."}
+	if len(authorHint) <= inner.W && inner.H >= 2 {
+		lines = append(lines, authorHint)
 	}
 	top := inner.Y + (inner.H-len(lines))/2
 	if top < inner.Y {

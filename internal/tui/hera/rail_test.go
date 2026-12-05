@@ -1880,6 +1880,31 @@ func TestRail_DrawDoesNotPanic(t *testing.T) {
 	r.Draw(sim)
 }
 
+func TestRail_BoardUnavailableRespectsSetting(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	testutil.NoError(t, sim.Init())
+	defer sim.Fini()
+	sim.SetSize(40, 10)
+
+	rail := NewRail()
+	rail.SetRect(0, 0, 40, 10)
+	rail.SetModel(heramodel.Model{BoardUnavailable: true})
+	for _, tc := range []struct {
+		name string
+		auto bool
+	}{
+		{"enabled", true},
+		{"disabled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rail.SetBoardAuto(tc.auto)
+			rail.Draw(sim)
+			sim.Show()
+			testutil.Equal(t, strings.Contains(rowText(sim, 0, 40), "board unavailable"), tc.auto)
+		})
+	}
+}
+
 // TestRail_CursorToParent covers BUG-016: the Left-arrow parent-nav helper.
 func TestRail_CursorToParent(t *testing.T) {
 	t.Run("worker to orch header", func(t *testing.T) {

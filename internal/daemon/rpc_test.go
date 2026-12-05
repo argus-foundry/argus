@@ -48,6 +48,23 @@ func startTestSession(t *testing.T, taskID, cmd string) (*Daemon, *rpc.Client) {
 	return d, c
 }
 
+func TestRPC_ProviderUsage(t *testing.T) {
+	d, sock := testDaemon(t)
+	testutil.NoError(t, d.db.SetConfigValue("api.enabled", "false"))
+	testutil.NoError(t, d.db.SetAccount("work", config.Account{Label: "Work", ClaudeConfigDir: t.TempDir()}))
+	serveTestServer(t, d, sock)
+	waitForSocket(t, sock)
+	c := dialRPC(t, sock)
+
+	var got model.ProviderUsage
+	testutil.NoError(t, c.Call("Daemon.ProviderUsage", &Empty{}, &got))
+	testutil.DeepEqual(t, got.Claude, []model.ClaudeUsageAccount{
+		{Name: "default", Label: "default"},
+		{Name: "work", Label: "Work"},
+	})
+	testutil.Nil(t, got.Codex)
+}
+
 func TestDaemon_DefaultPaths(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	sock := DefaultSocketPath()
@@ -576,16 +593,18 @@ func TestHeadlessCreateTask(t *testing.T) {
 	d, _ := testDaemon(t)
 	testutil.NoError(t, d.db.SetBackend("test", config.Backend{Command: "echo hello"}))
 	testutil.NoError(t, d.db.SetConfigValue("defaults.backend", "test"))
-	testutil.NoError(t, d.db.SetProject("proj", config.Project{Path: repo, Branch: "HEAD"}))
+	testutil.NoError(t, d.db.SetBackend("project-pin", config.Backend{Command: "echo project"}))
+	testutil.NoError(t, d.db.SetProject("proj", config.Project{Path: repo, Branch: "HEAD", Backend: "project-pin"}))
 
 	task, err := HeadlessCreateTask(d.db, d.runner, HeadlessInput{
-		Name:    "my-task",
-		Prompt:  "my prompt",
-		Project: "proj",
-		Backend: "test",
+		Name:              "my-task",
+		Prompt:            "my prompt",
+		Project:           "proj",
+		UseDefaultBackend: true,
 	})
 	testutil.NoError(t, err)
 	testutil.NotNil(t, task)
+	testutil.Equal(t, task.Backend, "test")
 	testutil.Equal(t, task.Project, "proj")
 	testutil.Equal(t, task.Status, model.StatusInProgress)
 

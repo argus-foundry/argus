@@ -77,6 +77,26 @@ func TestGitSignCommand_NonJSONErrorResponse(t *testing.T) {
 	testutil.Contains(t, errOut.String(), "HTTP 502")
 }
 
+func TestGitSignCommand_ReportsVerificationFailure(t *testing.T) {
+	srv, _ := fakeSignDaemon(t, func(w http.ResponseWriter) {
+		writeJSONTest(w, http.StatusOK, map[string]string{"signature": "not an SSHSIG"})
+	})
+	env, _ := newGitSignEnv(t, srv, &keygenStub{})
+	var reported gitsign.FailureStep
+	var reason gitsign.FailureReason
+	env.reportFailure = func(step gitsign.FailureStep, why gitsign.FailureReason) {
+		reported = step
+		reason = why
+	}
+	pub, data := writeSignInputs(t)
+	var out, errOut bytes.Buffer
+	testutil.NotEqual(t, gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", pub, data}, env, &out, &errOut), 0)
+	testutil.Equal(t, reported, gitsign.FailureVerify)
+	testutil.Equal(t, reason, gitsign.ReasonUnverified)
+	testutil.Contains(t, errOut.String(), "not an armored SSH signature")
+	assertNoSigFile(t, data)
+}
+
 func TestRealGitSignEnv(t *testing.T) {
 	t.Run("override needs both url and token", func(t *testing.T) {
 		t.Setenv("ARGUS_GIT_SIGN_URL", "http://127.0.0.1:1")
@@ -130,11 +150,10 @@ func TestGitSignCommand_RejectsSignatureFromOtherKey(t *testing.T) {
 	otherSig, err := gitsign.Sign(other, "git", []byte(helperData))
 	testutil.NoError(t, err)
 	for _, tc := range []struct {
-		name string
-		sig  string
+		name, sig, cause string
 	}{
-		{"different key", string(otherSig)},
-		{"not a signature", "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHZmFrZQ==\n-----END SSH SIGNATURE-----\n"},
+		{"different key", string(otherSig), "Session Supervisor by default"},
+		{"not a signature", "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHZmFrZQ==\n-----END SSH SIGNATURE-----\n", "verify signature: SSH signature does not verify"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := fakeSignDaemon(t, func(w http.ResponseWriter) {
@@ -144,8 +163,7 @@ func TestGitSignCommand_RejectsSignatureFromOtherKey(t *testing.T) {
 			pub, data := writeSignInputs(t)
 			var out, errOut bytes.Buffer
 			testutil.NotEqual(t, gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", pub, data}, env, &out, &errOut), 0)
-			testutil.Contains(t, errOut.String(), "signature was not made by the session's configured key")
-			testutil.Contains(t, errOut.String(), "restart the daemon, then restart or recycle this session")
+			testutil.Contains(t, errOut.String(), tc.cause)
 			testutil.Contains(t, errOut.String(), coordinatorMsg)
 			assertNoSigFile(t, data)
 		})
@@ -259,11 +277,13 @@ func TestGitSignCommand_UnresolvedPublicKeyAtLaunch(t *testing.T) {
 			testutil.NoError(t, os.WriteFile(empty, []byte(content), 0o600))
 			srv, reqs := fakeSignDaemon(t, nil)
 			env, sl := newGitSignEnv(t, srv, &keygenStub{})
+			env.publicKeyError = "op read (service account): test timeout"
 			discovered := 0
 			env.daemon = func() (string, string, error) { discovered++; return srv.URL, helperToken, nil }
 			var out, errOut bytes.Buffer
 			testutil.NotEqual(t, gitSignCommand([]string{"-Y", "sign", "-n", "git", "-f", empty, "-U", data}, env, &out, &errOut), 0)
-			testutil.Contains(t, errOut.String(), `the agent signing public key (git.agent_signing_key "/public key") did not resolve when this session launched; run `+"`argus doctor`"+`, fix the key, then restart or recycle this session`)
+			testutil.Contains(t, errOut.String(), "the agent signing public key did not resolve when this session launched (op read (service account): test timeout)")
+			testutil.Contains(t, errOut.String(), "run argus doctor")
 			testutil.Contains(t, errOut.String(), coordinatorMsg)
 			testutil.Equal(t, len(*reqs), 0)
 			testutil.Equal(t, discovered, 0)

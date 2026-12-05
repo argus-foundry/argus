@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/gdamore/tcell/v2"
@@ -19,14 +21,16 @@ func TestResidentBoardLoadsAndHandlesKeys(t *testing.T) {
 			coord = r.ID
 		}
 	}
-	first, err := f.d.PostHeraBoardItem(coord, "fyi", "Tell Kuljit", "Skills repo moved")
+	store, _ := boardtest.Takk(t, f.d)
+	f.p.boardStore = store
+	first, err := store.PostHeraBoardItem(coord, "fyi", "Tell Kuljit", "Skills repo moved")
 	testutil.NoError(t, err)
-	second, err := f.d.PostHeraBoardItem(coord, "fyi", "Second reminder", "Details")
+	second, err := store.PostHeraBoardItem(coord, "fyi", "Second reminder", "Details")
 	testutil.NoError(t, err)
 	f.p.SetBoardAuto(true)
 	f.enter(t)
 	testutil.True(t, f.p.showBoard)
-	testutil.Equal(t, f.p.boardTitle(), " Plan · Board (2) ")
+	testutil.Equal(t, f.p.board.openAttentionCount(), 2)
 	testutil.Equal(t, f.p.rail.Model().Active[0].CoordRole().BoardUnread, 2)
 	testutil.Equal(t, f.p.board.selected().ID, first.ID)
 	f.p.Machine().ToRail()
@@ -71,14 +75,16 @@ func TestResidentBoardAutoShowsArrival(t *testing.T) {
 			f.enter(t)
 			testutil.False(t, f.p.showBoard)
 			coord := f.p.rail.Model().Active[0].CoordRole().RoleID
-			_, err := f.d.PostHeraBoardItem(coord, "fyi", "Arrived while viewing", "Reminder")
+			store, _ := boardtest.Takk(t, f.d)
+			f.p.boardStore = store
+			_, err := store.PostHeraBoardItem(coord, "fyi", "Arrived while viewing", "Reminder")
 			testutil.NoError(t, err)
 			f.p.Refresh()
 			testutil.Equal(t, f.p.showBoard, auto)
 			testutil.Equal(t, len(f.p.board.items), 1)
 			f.p.showBoard = false
 			item := f.p.board.items[0]
-			_, err = f.d.UpdateHeraBoardItem(coord, item.ID, "fyi", item.Subject, "Material update")
+			_, err = store.UpdateHeraBoardItem(coord, item.ID, "fyi", item.Subject, "Material update")
 			testutil.NoError(t, err)
 			f.p.Refresh()
 			testutil.Equal(t, f.p.showBoard, auto)
@@ -92,12 +98,14 @@ func TestResidentBoardTaskStaysQuiet(t *testing.T) {
 	f.enter(t)
 	coord := f.p.rail.Model().Active[0].CoordRole().RoleID
 	state := db.HeraBoardTaskBlocked
-	row, err := f.d.PostHeraBoardItemWithMetadata(coord, db.HeraBoardKindTask, "Rollout", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
+	store, _ := boardtest.Takk(t, f.d)
+	f.p.boardStore = store
+	row, err := store.PostHeraBoardItemWithMetadata(coord, db.HeraBoardKindTask, "Rollout", "Details", db.HeraBoardMetadataPatch{Task: &db.HeraBoardTaskPatch{
 		State:   &state,
 		Blocker: db.HeraBoardTaskField[db.HeraBoardTaskBlocker]{Set: true, Value: &db.HeraBoardTaskBlocker{Kind: "aaron", Detail: "Approve rollout"}},
 	}})
 	testutil.NoError(t, err)
-	_, err = f.d.UpdateHeraBoardItem(coord, row.ID, db.HeraBoardKindTask, row.Subject, "Updated context")
+	_, err = store.UpdateHeraBoardItem(coord, row.ID, db.HeraBoardKindTask, row.Subject, "Updated context")
 	testutil.NoError(t, err)
 	f.p.Refresh()
 	role := f.p.rail.Model().Active[0].CoordRole()
@@ -105,7 +113,7 @@ func TestResidentBoardTaskStaysQuiet(t *testing.T) {
 	testutil.Equal(t, role.BoardJump, 0)
 	testutil.False(t, f.p.showBoard)
 
-	testutil.NoError(t, f.d.ResolveHeraBoardWorkItem(coord, row.ID, "done", "Released"))
+	testutil.NoError(t, store.ResolveHeraBoardWorkItem(coord, row.ID, "done", "Released"))
 	f.p.Refresh()
 	testutil.Equal(t, len(f.p.board.items), 0)
 	f.p.handleBoardKey(tcell.NewEventKey(tcell.KeyRune, 'F', 0), nil)
@@ -114,7 +122,7 @@ func TestResidentBoardTaskStaysQuiet(t *testing.T) {
 	testutil.False(t, f.p.showBoard)
 
 	blocking := true
-	_, err = f.d.PostHeraBoardItemWithMetadata(coord, "action", "Approve rollout", "Take action", db.HeraBoardMetadataPatch{Blocking: &blocking})
+	_, err = store.PostHeraBoardItemWithMetadata(coord, "action", "Approve rollout", "Take action", db.HeraBoardMetadataPatch{Blocking: &blocking})
 	testutil.NoError(t, err)
 	f.p.Refresh()
 	role = f.p.rail.Model().Active[0].CoordRole()

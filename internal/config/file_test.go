@@ -1,9 +1,12 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +14,19 @@ import (
 
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestFileLoaderWarnsOnceForLegacyBoardBackend(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	loader := NewFileLoader(writeFile(t, "[board]\nbackend = 'takk'\nport = 7755\n"))
+	for range 2 {
+		cfg := loader.Apply(DefaultConfig())
+		testutil.Equal(t, cfg.Board.Port, 7755)
+	}
+	testutil.Equal(t, strings.Count(logs.String(), `level=WARN msg="argus config: [board] backend is ignored; board storage uses Takk"`), 1)
+}
 
 // writeFile writes contents to a config.toml inside a fresh temp dir and returns
 // the path.

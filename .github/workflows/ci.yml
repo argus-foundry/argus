@@ -155,3 +155,45 @@ jobs:
         with:
           coverage-artifact-name: coverage
           coverage-file-name: coverage.out
+
+  decide-browser:
+    name: Decide browser
+    # Keep the runner image compatible with the Playwright version in the lockfile.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web-tests
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web-tests/package-lock.json
+
+      - run: npm ci
+
+      - name: Install browser dependencies
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Build API harness
+        run: go build ../cmd/argus-test-server
+
+      - name: Run Decide against the Go API
+        env:
+          ARGUS_DECIDE_TEST_SERVER: ./argus-test-server
+        run: npx playwright test --config playwright.decide-api.config.ts
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: decide-browser
+          path: web-tests/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

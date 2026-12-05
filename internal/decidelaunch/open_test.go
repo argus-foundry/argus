@@ -10,7 +10,7 @@ import (
 )
 
 func TestOpen(t *testing.T) {
-	const target = "http://127.0.0.1:7743/decide?role=23&focus=17#t=secret"
+	const target = "http://127.0.0.1:7743/decide#ticket=secret&board=23&item=17"
 	for _, tc := range []struct {
 		name, platform, result string
 		runErr, openErr        error
@@ -32,7 +32,7 @@ func TestOpen(t *testing.T) {
 				deadline, ok := ctx.Deadline()
 				testutil.Equal(t, ok && time.Until(deadline) > 0 && time.Until(deadline) <= 1500*time.Millisecond, true)
 				testutil.Equal(t, page, "http://127.0.0.1:7743/decide")
-				testutil.Equal(t, fragment, "#launch=role%3D23%26focus%3D17&t=secret")
+				testutil.Equal(t, fragment, "#board=23&item=17&ticket=secret")
 				return tc.result, tc.runErr
 			}
 			fallback := func(rawURL string) error {
@@ -45,4 +45,17 @@ func TestOpen(t *testing.T) {
 			testutil.Equal(t, opened, tc.wantOpen)
 		})
 	}
+}
+
+func TestReuseTakkDecideTab(t *testing.T) {
+	const target = "http://127.0.0.1:7743/decide#ticket=secret&board=4&item=17"
+	var reused bool
+	run := func(_ context.Context, page, fragment string) (string, error) {
+		reused = true
+		testutil.Equal(t, page, "http://127.0.0.1:7743/decide")
+		testutil.Equal(t, fragment, "#board=4&item=17&ticket=secret")
+		return "reused", nil
+	}
+	testutil.NoError(t, open("darwin", target, run, func(string) error { return errors.New("unexpected fallback") }))
+	testutil.True(t, reused)
 }

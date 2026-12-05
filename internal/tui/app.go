@@ -267,6 +267,7 @@ type App struct {
 	artifactTransfers   sync.WaitGroup
 	artifactCancel      context.CancelFunc
 	workspaceArtifacts  *workspaceArtifactWatch // UI goroutine; one per agent binding
+	workspaceGit        *workspaceGitWatch      // UI goroutine; one per agent binding
 
 	// Error modal (created on demand to surface failed actions prominently)
 	errorModal *modal.ErrorModal
@@ -307,6 +308,7 @@ type App struct {
 	// in-process-runner fallback) leaves the status bar permanently showing
 	// unknown, which is the correct degradation (no daemon-local cache to ask).
 	lastUsageCheck time.Time
+	usageLimits    usageLimitRefresh // UI-thread owned
 
 	// Session-supervisor restart caution gate. Reused by two callers: the
 	// Settings → System row and the startup skew modal's "Restart supervisor"
@@ -379,6 +381,7 @@ type App struct {
 	taskBoard      taskBoardState
 	checklist      taskChecklist
 	boardAnimation boardAnimation
+	takkBoard      *takkBoardFeed
 	crossTabArrows bool // Cmd+Left/Right traversal of the whole tab/pane chain (default off)
 	// agentCrossReturn remembers the agent view a Cmd+Right hop left from, so
 	// Cmd+Left from the Hera rail can restore it. Main goroutine only; cleared
@@ -897,6 +900,7 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 	app.settings.OnDeleteSchedule = func(id string) { app.deleteSchedule(id) }
 	app.settings.OnRunSchedule = func(id string) { app.runScheduleNow(id) }
 	app.settings.OnBranchChange = func() { app.forceRedraw("settings branch changed") }
+	app.settings.onCategoryChange = app.refreshUsageLimits
 	app.settings.OnHeraToggle = func(enabled bool) {
 		// The second tab is always the native Hera view now, so the toggle no
 		// longer relabels or re-routes it; it only flips cfg.Hera.Enabled, which
@@ -913,6 +917,9 @@ func New(database store.Store, runner agent.SessionProvider, daemonConnected boo
 		app.taskBoard.enabled = enabled
 	}
 	app.settings.OnAgentChecklistToggle = app.setAgentChecklist
+	app.settings.OnBoardPaletteContextToggle = func(enabled bool) {
+		app.taskBoard.panel.ShowPaletteContext = enabled
+	}
 	app.settings.OnStreamFocus = app.openStreamSection
 	app.settings.OnStreamBlur = app.closeStreamSection
 	app.settings.SetPluginSubmit(app.submitPluginSection)
@@ -1034,6 +1041,7 @@ func (a *App) buildUI() {
 	a.gitPanel = gitpanel.NewGitPanel()
 	a.gitPanel.OnBranchChange = func() { a.forceRedraw("agent git panel branch changed") }
 	a.filePanel = gitpanel.NewFilePanel()
+	a.filePanel.OnFilterChange = func() { a.refreshWorkspaceFilter(false) }
 	a.agentPane = terminal.NewTerminalPane()
 	a.agentPane.SetOwedFunc(a.paneRerenderOwed, a.rerenderKeyHint)
 	a.agentPane.OnOwedClick = a.rerenderHotkeyClassic
@@ -1110,6 +1118,12 @@ func (a *App) buildUI() {
 	// The rail identifies the selected task; only the classic page needs the
 	// task-name header. Rail content starts directly below the root tab bar.
 	a.tasksRailPage = taskview.NewRailPage(a.tasklist, a.agentPanels, a.agentPane)
+	a.tasksRailPage.PanePasteTarget = func() tview.Primitive {
+		if a.agentFocus == focusFiles && !a.agentPane.InDiffMode() {
+			return a.filePanel
+		}
+		return a.agentPane
+	}
 	a.tasksRailPage.Resident = a.residentBox
 	a.tasksRailPage.PaneFocused = func() bool { return a.mode == modeAgent }
 	a.tasksRailPage.OnRailFocus = a.focusTasksRail
@@ -1125,6 +1139,7 @@ func (a *App) buildUI() {
 		heraReader = d
 	}
 	a.heraPage = hera.NewHeraPage(heraReader)
+	a.initBoardStore()
 	if d, ok := a.db.(*db.DB); ok {
 		// The resident tab is this same page re-pointed at the standing team.
 		a.heraPage.SetResidentReader(heramodel.NewResidentReader(d, d))
@@ -1134,11 +1149,10 @@ func (a *App) buildUI() {
 	a.heraPage.BoardIcons = a.db.Config().UI.ShowIcons
 	a.heraPage.BoardInFocus = taskBoardDisplayIndex(a.taskBoard.display) == 2
 	a.heraPage.Keys = a.activeKeymap
-	a.statusbar.BoardIndicator = a.boardAttentionChip
 	a.statusbar.ChecklistIndicator = a.checklistChip
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
-			go a.mutateHeraBoard(d, roleID, itemID, updatedAt, false)
+			go a.mutateHeraBoard(roleID, itemID, updatedAt, false)
 		}
 		a.heraPage.OnBoardDecide = func(roleID, focusItemID int64) {
 			go func() {
@@ -1150,15 +1164,19 @@ func (a *App) buildUI() {
 				})
 			}()
 		}
-		a.heraPage.OnBoardDismiss = func(roleID, itemID int64) { go a.mutateHeraBoard(d, roleID, itemID, time.Time{}, true) }
+		a.heraPage.OnBoardDismiss = func(roleID, itemID int64) { go a.mutateHeraBoard(roleID, itemID, time.Time{}, true) }
+		a.heraPage.OnBoardAnswer = func(item *db.HeraBoardItem, option db.HeraBoardOption) {
+			go a.answerHeraBoardDecision(item, option)
+		}
 		a.heraPage.OnBoardComplete = func(item *db.HeraBoardItem, outcome string) {
-			go a.completeHeraBoardItem(d, item, outcome)
+			go a.completeHeraBoardItem(item, outcome)
 		}
 		a.taskBoard.panel.Keys = a.activeKeymap
+		a.taskBoard.panel.OnAnswer = a.heraPage.OnBoardAnswer
 		a.taskBoard.panel.OnStart = func(item *db.HeraBoardItem) { a.heraPage.OnBoardComplete(item, "start") }
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand
-		a.heraPage.OnApprovalDecision = func(item *db.HeraBoardItem, approve bool) { a.confirmResidentApproval(d, item, approve) }
+		a.heraPage.OnApprovalDecision = a.confirmResidentApproval
 		// Persist + restore the rail's fold/selection state across restarts
 		// (BUG-002). Local-only: remote mode (apistore) has no config table seam,
 		// so persistence stays off. Mirrors the heraReader / heraOps type-assert.
@@ -1759,6 +1777,8 @@ func (a *App) Run() error {
 	// the transient status-bar notice instead of a modal (design D6). This is the
 	// nine-times-in-ten false alarm the surface version exists to remove.
 	a.prepareRun()
+	stopBoardFeed := a.startTakkBoardFeed()
+	defer stopBoardFeed()
 
 	uxlog.Log("[tui] starting tcell/tview application")
 	return a.tapp.Run()
@@ -1926,7 +1946,7 @@ func (a *App) onTick() {
 		// QueueUpdateDraw closure), matching the keymap cache's threading.
 		a.refreshKeymap()
 		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
-		if boardErr == nil && taskID == boardTaskID {
+		if (boardErr == nil || board.unavailable) && taskID == boardTaskID {
 			a.applyTaskBoard(board)
 		}
 		if taskID == boardTaskID {
@@ -1935,6 +1955,7 @@ func (a *App) onTick() {
 		a.refreshResidentTab()
 		a.pollResidentState()
 		a.pollResidentUnread()
+		a.refreshUsageLimits()
 		a.reconcileTasksRail()
 
 		// Refresh task list side panels.
@@ -1990,7 +2011,7 @@ func (a *App) onTick() {
 			// Refresh git status periodically.
 			// lastGitRefresh is only accessed on the tview goroutine.
 			if a.worktreeDir != "" && time.Since(a.lastGitRefresh) > 3*time.Second {
-				go a.fetchGitStatus(taskID, a.worktreeDir, a.worktreeBase)
+				a.refreshAgentGitStatus()
 			}
 		}
 
@@ -4340,6 +4361,21 @@ func (a *App) activeKeymap() *keymap.Keymap {
 
 func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 	a.repaint.noteKey() // echo frames keep the fast cap; nil-safe before the pump exists
+	if a.filePanel != nil && a.filePanel.HasFocus() {
+		// Restore classic paste ownership after leaving Workspace by key. Do
+		// not do this in updateFocusIndicators: layout calls it during Draw,
+		// while tview already holds its application lock.
+		defer func() {
+			if a.mode == modeAgent && a.agentFocus != focusFiles && a.filePanel.HasFocus() {
+				a.tapp.SetFocus(a.agentPane)
+			}
+		}()
+	}
+	// Filter input owns text before global/agent commands can interpret it.
+	// Keep the structural Ctrl+Q back ladder available.
+	if event.Key() != tcell.KeyCtrlQ && a.editingWorkspaceFilter() {
+		return a.handleAgentKey(event)
+	}
 	// This global action also works with a rune binding on a focused pane.
 	// A modal or text editor owns it as an ignored key, without dismissing it.
 	// A plugin view is full surrender, so the key falls through to the plugin.
@@ -4957,6 +4993,7 @@ func (a *App) applyDefaultAgentZen() {
 	cfg := a.db.Config().UI
 	a.taskBoard.enabled = cfg.TaskBoard
 	a.taskBoard.display, a.taskBoard.icons = cfg.TaskBoardDisplay, cfg.ShowIcons
+	a.taskBoard.panel.ShowPaletteContext = cfg.BoardPaletteContext
 	a.setAgentChecklist(cfg.AgentChecklist)
 	if cfg.DefaultAgentZoom {
 		a.setAgentZen()
@@ -5076,6 +5113,10 @@ func (a *App) returnToAgentView(ret *residentReturn) bool {
 
 // handleAgentKey handles keys when the agent view is active.
 func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
+	if a.editingWorkspaceFilter() {
+		a.filePanel.HandleFileFilterKey(event)
+		return nil
+	}
 	var entered time.Time
 	if a.typing != nil {
 		entered = a.typing.now()
@@ -5095,8 +5136,12 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			return nil
 		}
 		if a.agentFocus == focusFiles {
-			a.agentFocus = focusTerminal
-			a.updateFocusIndicators()
+			if a.filePanel.HasFileQuery() {
+				a.filePanel.ClearFileFilter()
+			} else {
+				a.agentFocus = focusTerminal
+				a.updateFocusIndicators()
+			}
 			return nil
 		}
 		// When focused on terminal, forward escape to PTY if alive, otherwise consume it
@@ -5316,14 +5361,10 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 func (a *App) handleFilePanelKey(event *tcell.EventKey) *tcell.EventKey {
 	switch event.Key() {
 	case tcell.KeyUp:
-		if dir := a.filePanel.CursorUp(); dir != "" {
-			go a.fetchDirChildren(dir)
-		}
+		a.requestDirChildren(a.filePanel.CursorUp())
 		return nil
 	case tcell.KeyDown:
-		if dir := a.filePanel.CursorDown(); dir != "" {
-			go a.fetchDirChildren(dir)
-		}
+		a.requestDirChildren(a.filePanel.CursorDown())
 		return nil
 	case tcell.KeyEnter:
 		if !a.filePanel.ToggleArtifactFolder() {
@@ -5338,15 +5379,17 @@ func (a *App) handleFilePanelKey(event *tcell.EventKey) *tcell.EventKey {
 		// Resolve for all non-structural keys so ctrl/named overrides work.
 		if act, ok := a.activeKeymap().Resolve(keymap.CtxFilePnl, event); ok {
 			switch act {
-			case keymap.ActFileDown:
-				if dir := a.filePanel.CursorDown(); dir != "" {
-					go a.fetchDirChildren(dir)
+			case keymap.ActFileFilter:
+				a.filePanel.BeginFileFilter()
+				if !a.tasksRailViewing {
+					a.tapp.SetFocus(a.filePanel)
 				}
 				return nil
+			case keymap.ActFileDown:
+				a.requestDirChildren(a.filePanel.CursorDown())
+				return nil
 			case keymap.ActFileUp:
-				if dir := a.filePanel.CursorUp(); dir != "" {
-					go a.fetchDirChildren(dir)
-				}
+				a.requestDirChildren(a.filePanel.CursorUp())
 				return nil
 			case keymap.ActFileFinder:
 				a.openInFinder()
@@ -5371,16 +5414,12 @@ func (a *App) handleDiffKey(event *tcell.EventKey) *tcell.EventKey {
 	switch event.Key() {
 	case tcell.KeyUp:
 		// Navigate to previous file's diff.
-		if dir := a.filePanel.DiffCursorUp(); dir != "" {
-			go a.fetchDirChildren(dir)
-		}
+		a.requestDirChildren(a.filePanel.DiffCursorUp())
 		a.openFileDiff()
 		return nil
 	case tcell.KeyDown:
 		// Navigate to next file's diff.
-		if dir := a.filePanel.DiffCursorDown(); dir != "" {
-			go a.fetchDirChildren(dir)
-		}
+		a.requestDirChildren(a.filePanel.DiffCursorDown())
 		a.openFileDiff()
 		return nil
 	case tcell.KeyPgUp:
@@ -5428,13 +5467,25 @@ func (a *App) handleDiffKey(event *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
+// refreshAgentGitStatus snapshots the current view before scheduling Git work.
+func (a *App) refreshAgentGitStatus() {
+	watch := a.workspaceGit
+	if watch == nil || watch.loadingStatus {
+		return
+	}
+	watch.loadingStatus = true
+	go a.fetchGitStatus(watch, a.agentState.TaskID, a.worktreeDir, a.worktreeBase)
+}
+
 // fetchGitStatus runs git status asynchronously and updates the panels.
-func (a *App) fetchGitStatus(taskID, dir, base string) {
+func (a *App) fetchGitStatus(watch *workspaceGitWatch, taskID, dir, base string) {
 	msg := gitutil.FetchGitStatus(taskID, dir, gitutil.Options{BaseBranch: base})
 	a.tapp.QueueUpdateDraw(func() {
-		if taskID != a.agentState.TaskID {
+		if watch == nil || watch != a.workspaceGit {
+			uxlog.Log("[workspace-filter] skipped stale Git status task=%s", taskID)
 			return
 		}
+		watch.loadingStatus = false
 		a.lastGitRefresh = time.Now()
 		a.gitPanel.SetStatus(msg.Status, msg.Diff, msg.BranchFiles)
 		// Merge committed + uncommitted files
@@ -5442,20 +5493,24 @@ func (a *App) fetchGitStatus(taskID, dir, base string) {
 			gitutil.ParseGitDiffNameStatus(msg.BranchFiles),
 			gitutil.ParseGitStatus(msg.Status),
 		)
-		if dir := a.filePanel.SetFiles(files); dir != "" {
-			go a.fetchDirChildren(dir)
-		}
-		uxlog.Log("[tui] git status refreshed: %d files", len(files))
+		a.requestDirChildren(a.filePanel.SetGitSnapshot(files, msg.Files))
+		a.refreshWorkspaceFilter(true)
+		uxlog.Log("[tui] git status refreshed: %d files, error=%v", len(files), msg.Err)
 	})
 }
 
-// fetchDirChildren fetches directory children asynchronously.
-func (a *App) fetchDirChildren(dirPath string) {
-	taskID := a.agentState.TaskID
-	dir := a.worktreeDir
+// requestDirChildren snapshots the view before visiting the worktree off-thread.
+func (a *App) requestDirChildren(dirPath string) {
+	if a.worktreeDir != "" && dirPath != "" {
+		go a.fetchDirChildren(a.workspaceGit, a.agentState.TaskID, a.worktreeDir, dirPath)
+	}
+}
+
+func (a *App) fetchDirChildren(watch *workspaceGitWatch, taskID, dir, dirPath string) {
 	msg := gitutil.FetchDirFiles(taskID, dir, dirPath)
 	a.tapp.QueueUpdateDraw(func() {
-		if taskID != a.agentState.TaskID {
+		if watch != a.workspaceGit {
+			uxlog.Log("[tui] skipped stale workspace directory task=%s", taskID)
 			return
 		}
 		a.filePanel.SetDirChildren(msg.DirPath, msg.Files)
@@ -5469,19 +5524,27 @@ func (a *App) openFileDiff() {
 		return
 	}
 	filePath := f.Path
-	dir := a.worktreeDir
+	watch, taskID, dir := a.workspaceGit, a.agentState.TaskID, a.worktreeDir
 	opts := gitutil.Options{BaseBranch: a.worktreeBase}
 	go func() {
-		msg := gitutil.FetchFileDiff(a.agentState.TaskID, dir, filePath, opts)
-		a.tapp.QueueUpdateDraw(func() {
-			if msg.TaskID != a.agentState.TaskID {
-				return
-			}
-			if msg.Diff != "" {
-				a.agentPane.EnterDiffMode(msg.Diff, msg.FilePath)
-			}
-		})
+		msg := gitutil.FetchFileDiff(taskID, dir, filePath, opts)
+		a.tapp.QueueUpdateDraw(func() { a.applyWorkspaceDiff(watch, msg) })
 	}()
+}
+
+func (a *App) applyWorkspaceDiff(watch *workspaceGitWatch, msg gitutil.FileDiffMsg) {
+	selected := a.filePanel.SelectedFile()
+	// Clearing the query or leaving the pane while Git runs must not open a
+	// late diff over the newly selected file or the terminal.
+	if watch != a.workspaceGit || msg.TaskID != a.agentState.TaskID ||
+		a.mode != modeAgent || a.agentFocus != focusFiles || a.editingWorkspaceFilter() ||
+		selected == nil || selected.Path != msg.FilePath {
+		uxlog.Log("[workspace-filter] skipped stale diff task=%s", msg.TaskID)
+		return
+	}
+	if msg.Diff != "" {
+		a.agentPane.EnterDiffMode(msg.Diff, msg.FilePath)
+	}
 }
 
 // systemOpener is the package-level seam for the macOS `open` command. Tests
@@ -5725,6 +5788,7 @@ func (a *App) switchTab(t widget.Tab) {
 	a.agentCrossReturn = nil // any other navigation forgets the agent-view hop
 	a.residentReturn = nil
 	a.header.SetTab(t)
+	a.refreshUsageLimits()
 	a.statusbar.SetTab(t)
 	a.persistLastTab(t)
 	a.syncResidentBox()
@@ -6001,6 +6065,7 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentPane.SetFocused(true)
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
+	a.workspaceGit = nil
 	a.workspaceArtifacts = nil
 	a.filePanel.SetFocused(false)
 
@@ -6079,6 +6144,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.lastGitRefresh = time.Time{}
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
+	a.workspaceGit = &workspaceGitWatch{}
 	a.workspaceArtifacts = &workspaceArtifactWatch{taskID: task.ID}
 
 	sess := a.runner.Get(task.ID)
@@ -6117,7 +6183,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 	a.refreshWorkspaceArtifacts()
 	// Kick off initial git status
 	if a.worktreeDir != "" {
-		go a.fetchGitStatus(task.ID, a.worktreeDir, a.worktreeBase)
+		a.refreshAgentGitStatus()
 	}
 
 	// Keep PTY dimensions in sync for existing running sessions.
@@ -6211,6 +6277,7 @@ func (a *App) refreshTickConfig() {
 	cfg := a.db.Config()
 	a.taskBoard.enabled = cfg.UI.TaskBoard
 	a.taskBoard.display, a.taskBoard.icons = cfg.UI.TaskBoardDisplay, cfg.UI.ShowIcons
+	a.taskBoard.panel.ShowPaletteContext = cfg.UI.BoardPaletteContext
 	a.setAgentChecklist(cfg.UI.AgentChecklist)
 	a.heraPage.BoardIcons = cfg.UI.ShowIcons
 	a.heraPage.BoardInFocus = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay) == 2
@@ -8528,9 +8595,10 @@ func (a *App) jumpToNextNeedsInput() {
 		}
 		// Decide BEFORE mutating anything: switching tabs clears the resident
 		// return target, rebinds panes and drops the rail filter/selection.
-		if a.heraPage.Rail().NeedsInputCountIn(a.heraPage.ProjectsModel()) < 1 {
+		projects := a.heraPage.ProjectsModel()
+		if a.heraPage.Rail().NeedsInputCountIn(projects) < 1 {
 			uxlog.Log("[resident-view] ctrl+g: nothing needs input anywhere; no-op")
-			a.flashNotice("No role needs input")
+			a.reportNoNeedsInput(projects.BoardUnavailable)
 			return
 		}
 		if a.mode == modeAgent {
@@ -8563,6 +8631,14 @@ func (a *App) jumpToNextNeedsInput() {
 	}
 	if rail.RestoreExcursion() {
 		a.flashNotice("Rail restored")
+		return
+	}
+	a.reportNoNeedsInput(rail.Model().BoardUnavailable)
+}
+
+func (a *App) reportNoNeedsInput(boardUnavailable bool) {
+	if boardUnavailable && a.db.Config().UI.CoordinatorBoard {
+		a.flashNotice("Board unavailable")
 		return
 	}
 	a.flashNotice("No role needs input")
@@ -9915,6 +9991,8 @@ func (a *App) exitAgentView() {
 		return
 	}
 	uxlog.Log("[tui] exiting agent view")
+	a.workspaceGit = nil
+	a.filePanel.SetFocused(false)
 	a.workspaceArtifacts = nil
 	a.mu.Lock()
 	a.mode = modeTaskList

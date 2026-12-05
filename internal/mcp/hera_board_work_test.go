@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
 func TestBoardWorkTools(t *testing.T) {
 	s, d := testHeraServer(t)
+	s.SetBoardStore(boardtest.Open(t, d))
 	task := seedCoordinator(t, s, d, "work", "/wt/work")
 	b, err := d.HeraLiveBindingByTask(task.ID)
 	testutil.NoError(t, err)
@@ -28,7 +30,7 @@ func TestBoardWorkTools(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { testutil.Equal(t, call("post", tc.body).IsError, tc.invalid) })
 	}
-	items, err := d.ListHeraBoardItems(b.RoleID, false)
+	items, err := s.board.ListHeraBoardItems(b.RoleID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 2)
 	testutil.Equal(t, items[0].Command, "Unlock 1Password")
@@ -45,7 +47,7 @@ func TestBoardWorkTools(t *testing.T) {
 	testutil.Equal(t, call("resolve", fmt.Sprintf(`{"cwd":"/wt/work","id":%d,"outcome":"dropped"}`, items[0].ID)).IsError, true)
 	testutil.Equal(t, call("resolve", fmt.Sprintf(`{"cwd":"/wt/work","id":%d}`, items[0].ID)).IsError, false)
 	testutil.Equal(t, call("resolve", fmt.Sprintf(`{"cwd":"/wt/work","id":%d,"outcome":"dropped"}`, items[1].ID)).IsError, false)
-	all, err := d.ListHeraBoardItems(b.RoleID, true)
+	all, err := s.board.ListHeraBoardItems(b.RoleID, true)
 	testutil.NoError(t, err)
 	testutil.Equal(t, all[0].ResolutionChoice, "done")
 	testutil.Equal(t, all[1].ResolutionChoice, "dropped")

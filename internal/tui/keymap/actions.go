@@ -1,5 +1,7 @@
 package keymap
 
+import "slices"
+
 // Context scopes a binding table. The same physical key can map to different
 // actions in different contexts, so every Resolve call names its context.
 type Context string
@@ -90,6 +92,7 @@ const (
 	ActAgentScrollEnd  Action = "agent.scroll_end"
 
 	// File panel
+	ActFileFilter   Action = "filepanel.filter"
 	ActFileDown     Action = "filepanel.nav_down"
 	ActFileUp       Action = "filepanel.nav_up"
 	ActFileFinder   Action = "filepanel.finder"
@@ -170,7 +173,33 @@ const (
 	ActBoardCopy         Action = "hera_board.copy"
 	ActBoardTabPrev      Action = "hera_board.tab_prev"
 	ActBoardTabNext      Action = "hera_board.tab_next"
+	ActBoardPick1        Action = "hera_board.pick_1"
+	ActBoardPick2        Action = "hera_board.pick_2"
+	ActBoardPick3        Action = "hera_board.pick_3"
+	ActBoardPick4        Action = "hera_board.pick_4"
+	ActBoardPick5        Action = "hera_board.pick_5"
+	ActBoardPick6        Action = "hera_board.pick_6"
+	ActBoardPick7        Action = "hera_board.pick_7"
+	ActBoardPick8        Action = "hera_board.pick_8"
+	ActBoardPick9        Action = "hera_board.pick_9"
 )
+
+var boardOptionActions = [...]Action{
+	ActBoardPick1, ActBoardPick2, ActBoardPick3, ActBoardPick4, ActBoardPick5,
+	ActBoardPick6, ActBoardPick7, ActBoardPick8, ActBoardPick9,
+}
+
+// BoardOptionIndex returns the zero-based option position, or -1 for other actions.
+func BoardOptionIndex(action Action) int { return slices.Index(boardOptionActions[:], action) }
+
+// BoardOptionBindings returns the bindings in displayed option order.
+func (m *Keymap) BoardOptionBindings() [len(boardOptionActions)]Binding {
+	var bindings [len(boardOptionActions)]Binding
+	for i, action := range boardOptionActions {
+		bindings[i], _ = m.BindingFor(CtxHeraBoard, action)
+	}
+	return bindings
+}
 
 func optionalAgentBoardAction(ctx Context, act Action) bool {
 	return ctx == CtxAgent && (act == ActAgentTaskBoard || act == ActAgentDecide)
@@ -208,7 +237,7 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActAgentScrollEnd: "shift+end",
 	},
 	CtxFilePnl: {
-		ActFileDown: "j", ActFileUp: "k", ActFileFinder: "f",
+		ActFileFilter: "/", ActFileDown: "j", ActFileUp: "k", ActFileFinder: "f",
 		ActFileOpen: "o", ActFileEditor: "e", ActFileTerminal: "t",
 	},
 	CtxDiff: {
@@ -229,7 +258,13 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActHeraAdopt: "J", ActHeraNewCoord: "n", ActHeraClear: "c",
 		ActHeraCleanup: "C", ActHeraInbox: "i", ActHeraMoveAccount: ">",
 	},
-	CtxHeraBoard: {ActBoardDecide: "o", ActBoardToggle: "p", ActBoardReply: "r", ActBoardDismiss: "x", ActBoardStart: "s", ActBoardDefer: "d", ActBoardShowDeferred: "D", ActBoardShowFinished: "F", ActBoardDown: "j", ActBoardUp: "k", ActBoardCopy: "c", ActBoardTabPrev: "left", ActBoardTabNext: "right"},
+	CtxHeraBoard: {
+		ActBoardDecide: "o", ActBoardToggle: "p", ActBoardReply: "r", ActBoardDismiss: "x", ActBoardStart: "s",
+		ActBoardDefer: "d", ActBoardShowDeferred: "D", ActBoardShowFinished: "F", ActBoardDown: "j", ActBoardUp: "k",
+		ActBoardCopy: "c", ActBoardTabPrev: "left", ActBoardTabNext: "right",
+		ActBoardPick1: "1", ActBoardPick2: "2", ActBoardPick3: "3", ActBoardPick4: "4", ActBoardPick5: "5",
+		ActBoardPick6: "6", ActBoardPick7: "7", ActBoardPick8: "8", ActBoardPick9: "9",
+	},
 }
 
 // actionLabels are the human-readable descriptions used in the help overlay.
@@ -261,7 +296,7 @@ var actionLabels = map[Action]string{
 	ActAgentScrollUp: "scroll up", ActAgentScrollDown: "scroll down",
 	ActAgentScrollPgUp: "scroll page up", ActAgentScrollPgDn: "scroll page down", ActAgentScrollEnd: "scroll to bottom",
 
-	ActFileDown: "navigate down", ActFileUp: "navigate up", ActFileFinder: "reveal in Finder",
+	ActFileFilter: "filter changed files", ActFileDown: "navigate down", ActFileUp: "navigate up", ActFileFinder: "reveal in Finder",
 	ActFileOpen: "open file", ActFileEditor: "open in editor", ActFileTerminal: "open terminal",
 
 	ActDiffSplit: "toggle split/unified", ActDiffScrollDown: "scroll down", ActDiffScrollUp: "scroll up",
@@ -287,7 +322,7 @@ var actionLabels = map[Action]string{
 	ActBoardReply:        "compose reply / approve exact resident call",
 	ActBoardDefer:        "defer / restore selected item",
 	ActBoardShowDeferred: "show / hide deferred items",
-	ActBoardShowFinished: "show / hide finished tasks (Tasks tab)",
+	ActBoardShowFinished: "show / hide finished items on the current tab",
 	ActBoardDismiss:      "clear (dismiss FYI · done action/todo · deny call)",
 	ActBoardStart:        "start selected todo",
 	ActBoardDown:         "next board item",
@@ -295,6 +330,15 @@ var actionLabels = map[Action]string{
 	ActBoardCopy:         "copy action command / step",
 	ActBoardTabPrev:      "previous board kind tab",
 	ActBoardTabNext:      "next board kind tab",
+	ActBoardPick1:        "answer selected decision with option 1",
+	ActBoardPick2:        "answer selected decision with option 2",
+	ActBoardPick3:        "answer selected decision with option 3",
+	ActBoardPick4:        "answer selected decision with option 4",
+	ActBoardPick5:        "answer selected decision with option 5",
+	ActBoardPick6:        "answer selected decision with option 6",
+	ActBoardPick7:        "answer selected decision with option 7",
+	ActBoardPick8:        "answer selected decision with option 8",
+	ActBoardPick9:        "answer selected decision with option 9",
 }
 
 // HelpRow is one rendered help line: the key chord and its action label.
@@ -356,7 +400,7 @@ var contextOrder = map[Context][]Action{
 	CtxAgent: {ActAgentLinks, ActAgentArtifacts, ActAgentSession, ActAgentOpenPR, ActAgentZoom, ActAgentCopy, ActAgentRerender,
 		ActAgentPaneLeft, ActAgentPaneRight, ActAgentTaskPrev, ActAgentTaskNext,
 		ActAgentScrollUp, ActAgentScrollDown, ActAgentScrollPgUp, ActAgentScrollPgDn, ActAgentScrollEnd},
-	CtxFilePnl: {ActFileDown, ActFileUp, ActFileFinder, ActFileOpen, ActFileEditor, ActFileTerminal},
+	CtxFilePnl: {ActFileFilter, ActFileDown, ActFileUp, ActFileFinder, ActFileOpen, ActFileEditor, ActFileTerminal},
 	CtxDiff: {ActDiffSplit, ActDiffScrollDown, ActDiffScrollUp,
 		ActDiffFinder, ActDiffOpen, ActDiffEditor, ActDiffTerminal},
 	CtxSettings: {ActSettingsDown, ActSettingsUp, ActSettingsNew, ActSettingsEdit, ActSettingsDelete,
@@ -365,7 +409,7 @@ var contextOrder = map[Context][]Action{
 	CtxHeraRail: {ActHeraSpawn, ActHeraNewCoord, ActHeraRename, ActHeraArchive, ActHeraPin,
 		ActHeraStatAdv, ActHeraStatRev, ActHeraKanbanAdv, ActHeraKanbanRev, ActHeraAdopt, ActHeraClear,
 		ActHeraCleanup, ActHeraInbox, ActHeraMoveAccount, ActHeraDelete},
-	CtxHeraBoard: {ActBoardDecide, ActBoardToggle, ActBoardReply, ActBoardDismiss, ActBoardStart, ActBoardDefer, ActBoardShowDeferred, ActBoardShowFinished, ActBoardCopy, ActBoardTabPrev, ActBoardTabNext, ActBoardDown, ActBoardUp},
+	CtxHeraBoard: append([]Action{ActBoardDecide, ActBoardToggle, ActBoardReply, ActBoardDismiss, ActBoardStart, ActBoardDefer, ActBoardShowDeferred, ActBoardShowFinished, ActBoardCopy, ActBoardTabPrev, ActBoardTabNext, ActBoardDown, ActBoardUp}, boardOptionActions[:]...),
 }
 
 // ResidentAccess classifies a Projects-rail action for the resident tab.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
@@ -13,17 +14,18 @@ func TestBoardSurvivesRecycle(t *testing.T) {
 	d, err := db.OpenInMemory()
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
+	store := boardtest.Open(t, d)
 	_, _, role := seedRecycleCoordinator(t, d, "board", "/wt/board", "branch", "mission")
-	i, err := d.PostHeraBoardItem(role.ID, "decision", "Choose", "body")
+	i, err := store.PostHeraBoardItem(role.ID, "decision", "Choose", "body")
 	testutil.NoError(t, err)
-	prompt, err := BuildRecycleSeedPrompt(d, role.ID, "")
+	prompt, err := BuildRecycleSeedPrompt(d, role.ID, "", store)
 	testutil.NoError(t, err)
 	testutil.Contains(t, prompt, fmt.Sprintf("#%d [decision] Choose", i.ID))
-	items, err := d.ListHeraBoardItems(role.ID, false)
+	items, err := store.ListHeraBoardItems(role.ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, items[0].Read, false)
-	testutil.NoError(t, d.ResolveHeraBoardItem(role.ID, i.ID, "agent", "done"))
-	testutil.Contains(t, BoardSummary(d, role), "no open items")
+	testutil.NoError(t, store.ResolveHeraBoardItem(role.ID, i.ID, "agent", "done"))
+	testutil.Contains(t, BoardSummary(store, role), "no open items")
 }
 
 type failedBoardReader struct{}
@@ -43,7 +45,8 @@ func TestBoardSummaryAnnotationGuidance(t *testing.T) {
 	d, err := db.OpenInMemory()
 	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
-	for _, store := range []any{d, failedBoardReader{}} {
+	boards, _ := boardtest.Takk(t, d)
+	for _, store := range []any{boards, failedBoardReader{}} {
 		t.Run(fmt.Sprintf("%T", store), func(t *testing.T) {
 			got := BoardSummary(store, &db.HeraRole{Kind: db.HeraKindCoordinator})
 			for _, rule := range []string{"address every annotation", "COMMENT", "DELETION", "suggestion", "fyi-actions", "comment-only decisions remain open"} {

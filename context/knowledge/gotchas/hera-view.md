@@ -419,6 +419,8 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 
 ## Coordinator board
 
+- **Use keyboard focus for the shared board border and title, and the rendered pane for the coordinator count style.** The same open attention count moves between the Plan pill and the Board title text, regardless of which pane has keyboard focus. Selection animation has its own style.
+
 - **Route board wheel events by its drawn rectangle, without changing focus.** The board shares the details column with the inert roster, and the hidden plan has a zero rectangle; forwarding to that plan silently drops scrolling. Clear the board rectangle each page draw so hidden or too-short layouts cannot retain a stale mouse target, and cancel pending cursor follow on explicit scrolling.
 
 - **Lay out every wrapped header before computing board cursor-follow offsets, reserving the hint row and unread marker first.** Board text uses display-column widths (including grapheme-aware painting); body bold markers must be removed before word wrapping, and bullet continuations consume their own hanging-indent width.
@@ -520,6 +522,8 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 
 ## Coordinator board Task evidence
 
-- **Evidence freshness can expire while SQLite's `data_version` stays stable.** The visible Tasks tab must let a cache deadline trigger its normal model refresh. A daemon evidence write uses the existing cross-connection refresh gate and leaves the author's revision alone.
+- **Evidence freshness can expire while SQLite's `data_version` stays stable.** The visible Tasks tab must let a cache deadline trigger its normal model refresh. A daemon evidence write appears through Takk's cursor and preserves the author's response revision.
 
 - **Keep Task history separate from the shared TUI board's recent human outcomes.** The TUI snapshot includes finished Tasks independently of the bounded human history. Show finished reveals them in the Tasks tab on coordinator and solo boards.
+
+- **Include the published Takk snapshot revision in the rail's SQLite change gate.** Forced refresh, ProjectsModel, board selection, Ctrl+G and the jump switcher all read the same memory snapshot. The Takk poll owns HTTP, including recovery and evidence expiry. A snapshot change invalidates an in-flight rail build, and the rail refreshes even while the Tasks tab is visible so Ctrl+G sees new attention.

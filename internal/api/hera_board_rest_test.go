@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/events"
 	"github.com/argus-foundry/argus/internal/model"
@@ -38,13 +39,16 @@ func (b *boardSink) count() int {
 func boardRESTFixture(t *testing.T) (*Server, *db.DB, *db.HeraRole, *db.HeraRole, *db.HeraBoardItem) {
 	t.Helper()
 	s, d := testServer(t)
+	store, upstream := boardtest.Takk(t, d)
+	s.SetBoardStore(store)
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
 	o, err := d.CreateHeraOrchestrator("o", "")
 	testutil.NoError(t, err)
 	c, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord", Kind: db.HeraKindCoordinator})
 	testutil.NoError(t, err)
 	c2, err := d.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: o.ID, Name: "coord2", Kind: db.HeraKindCoordinator})
 	testutil.NoError(t, err)
-	i, err := d.PostHeraBoardItem(c.ID, "decision", "Pick", "body")
+	i, err := s.board.PostHeraBoardItem(c.ID, "decision", "Pick", "body")
 	testutil.NoError(t, err)
 	return s, d, c, c2, i
 }
@@ -67,7 +71,7 @@ func codeOf(t *testing.T, rr *httptest.ResponseRecorder) string {
 }
 
 func TestBoardReadState(t *testing.T) {
-	s, d, c, c2, i := boardRESTFixture(t)
+	s, _, c, c2, i := boardRESTFixture(t)
 	sink := &boardSink{}
 	prev := events.SetSink(sink)
 	t.Cleanup(func() { events.SetSink(prev) })
@@ -94,7 +98,7 @@ func TestBoardReadState(t *testing.T) {
 	t.Run("GET does not change read state", func(t *testing.T) {
 		before := sink.count()
 		testutil.Equal(t, doBoard(s, "GET", fmt.Sprintf("/api/hera/roles/%d/board", c.ID), "").Code, 200)
-		n, _, _ := d.HeraBoardUnread(c.ID)
+		n, _, _ := s.board.HeraBoardUnread(c.ID)
 		testutil.Equal(t, n, 1)
 		testutil.Equal(t, sink.count(), before)
 	})
@@ -121,20 +125,20 @@ func TestBoardReadState(t *testing.T) {
 			testutil.Equal(t, rr.Code, 404)
 			testutil.Equal(t, codeOf(t, rr), "board_item_not_found")
 		}
-		n, _, _ := d.HeraBoardUnread(c.ID)
+		n, _, _ := s.board.HeraBoardUnread(c.ID)
 		testutil.Equal(t, n, 1)
 	})
 	t.Run("stale revision leaves changed item unread", func(t *testing.T) {
-		_, err := d.UpdateHeraBoardItem(c.ID, i.ID, "decision", "Pick", "edited")
+		_, err := s.board.UpdateHeraBoardItem(c.ID, i.ID, "decision", "Pick", "edited")
 		testutil.NoError(t, err)
 		rr := doBoard(s, "PUT", base, fmt.Sprintf(`{"read":true,"expected_updated_at":%q}`, ts(i.UpdatedAt)))
 		testutil.Equal(t, rr.Code, 409)
 		testutil.Equal(t, codeOf(t, rr), "revision_conflict")
-		n, _, _ := d.HeraBoardUnread(c.ID)
+		n, _, _ := s.board.HeraBoardUnread(c.ID)
 		testutil.Equal(t, n, 1)
 	})
 	t.Run("resolved item", func(t *testing.T) {
-		testutil.NoError(t, d.ResolveHeraBoardItem(c.ID, i.ID, "agent", ""))
+		testutil.NoError(t, s.board.ResolveHeraBoardItem(c.ID, i.ID, "agent", ""))
 		rr := doBoard(s, "PUT", base, fmt.Sprintf(`{"read":true,"expected_updated_at":%q}`, ts(i.UpdatedAt)))
 		testutil.Equal(t, rr.Code, 409)
 		testutil.Equal(t, codeOf(t, rr), "item_resolved")
@@ -167,9 +171,7 @@ func TestBoardDismiss(t *testing.T) {
 	testutil.Equal(t, got.Unread, 0)
 
 	testutil.Equal(t, doBoard(s, "POST", path, body).Code, 200)
-	notices, err := d.PendingHeraBoardNotices()
-	testutil.NoError(t, err)
-	_ = notices
+	boardtest.Drain(t, s.board)
 	var n int
 	for _, m := range mustMsgs(t, d, c.ID) {
 		if m.FromRoleID == m.ToRoleID {
@@ -188,14 +190,14 @@ func TestBoardDismiss(t *testing.T) {
 		}
 	})
 	t.Run("stale revision conflicts", func(t *testing.T) {
-		i2, err := d.PostHeraBoardItem(c.ID, "decision", "Two", "b")
+		i2, err := s.board.PostHeraBoardItem(c.ID, "decision", "Two", "b")
 		testutil.NoError(t, err)
-		_, err = d.UpdateHeraBoardItem(c.ID, i2.ID, "decision", "Two", "changed")
+		_, err = s.board.UpdateHeraBoardItem(c.ID, i2.ID, "decision", "Two", "changed")
 		testutil.NoError(t, err)
 		rr := doBoard(s, "POST", fmt.Sprintf("/api/hera/roles/%d/board/%d/dismiss", c.ID, i2.ID), fmt.Sprintf(`{"expected_updated_at":%q}`, ts(i2.UpdatedAt)))
 		testutil.Equal(t, rr.Code, 409)
 		testutil.Equal(t, codeOf(t, rr), "revision_conflict")
-		unread, _, _ := d.HeraBoardUnread(c.ID)
+		unread, _, _ := s.board.HeraBoardUnread(c.ID)
 		testutil.Equal(t, unread, 1)
 	})
 	t.Run("ownership and auth", func(t *testing.T) {
@@ -204,13 +206,6 @@ func TestBoardDismiss(t *testing.T) {
 		rr = httptest.NewRecorder()
 		unauthed(s).ServeHTTP(rr, httptest.NewRequest("POST", path, strings.NewReader(body)))
 		testutil.Equal(t, rr.Code, http.StatusUnauthorized)
-	})
-	t.Run("persistence failure never reports success", func(t *testing.T) {
-		i3, err := d.PostHeraBoardItem(c.ID, "fyi", "Three", "b")
-		testutil.NoError(t, err)
-		testutil.NoError(t, d.Close())
-		rr := doBoard(s, "POST", fmt.Sprintf("/api/hera/roles/%d/board/%d/dismiss", c.ID, i3.ID), fmt.Sprintf(`{"expected_updated_at":%q}`, ts(i3.UpdatedAt)))
-		testutil.Equal(t, rr.Code, 500)
 	})
 }
 
@@ -245,11 +240,12 @@ func TestBoardDismissEscapedNoteLimit(t *testing.T) {
 			if rr.Code != tc.status {
 				return
 			}
-			all, err := d.ListHeraBoardItems(c.ID, true)
+			all, err := s.board.ListHeraBoardItems(c.ID, true)
 			testutil.NoError(t, err)
 			testutil.Equal(t, all[0].Resolved, tc.status == 200)
 			if tc.status == 200 {
 				testutil.Equal(t, all[0].ResolutionNote, tc.note)
+				boardtest.Drain(t, s.board)
 				notices, err := d.HeraInbox(c.ID)
 				testutil.NoError(t, err)
 				testutil.Equal(t, len(notices), 1)
@@ -268,10 +264,11 @@ func TestBoardDismissTransportLimit(t *testing.T) {
 	rr := doBoard(s, "POST", fmt.Sprintf("/api/hera/roles/%d/board/%d/dismiss", c.ID, i.ID), body)
 	testutil.Equal(t, rr.Code, 400)
 	testutil.Equal(t, codeOf(t, rr), "invalid_request")
-	items, err := d.ListHeraBoardItems(c.ID, false)
+	items, err := s.board.ListHeraBoardItems(c.ID, false)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(items), 1)
 	testutil.Equal(t, items[0].Read, false)
+	boardtest.Drain(t, s.board)
 	notices, err := d.HeraInbox(c.ID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(notices), 0)

@@ -80,6 +80,7 @@ func (d *Daemon) runBounceRecovery() {
 	w := bouncerecovery.NewWorker(d.db,
 		&bounceRecoveryRunner{revive: NewHeraReviveRunner(d.db, d.runner, d.cfgFn), runner: d.runner},
 		d.notifier, d.cfgFn)
+	w.Boards = d.board
 	// A resumed agent launched before the MCP port binds would start without
 	// its --mcp-config and, being alive, never be restarted to get it. Wait for
 	// the port unless the MCP server is disabled (it would never bind).

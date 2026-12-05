@@ -3,6 +3,8 @@ package hera
 import (
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
@@ -40,9 +42,11 @@ func TestBoardHopperFromStoredItems(t *testing.T) {
 			if tc.kind == "action" {
 				patch.Blocking = &blocking
 			}
-			item, err := d.PostHeraBoardItemWithMetadata(coord.ID, tc.kind, "Needs Aaron", "Details", patch)
+			store, _ := boardtest.Takk(t, d)
+			item, err := store.PostHeraBoardItemWithMetadata(coord.ID, tc.kind, "Needs Aaron", "Details", patch)
 			testutil.NoError(t, err)
 			p := NewHeraPage(d)
+			p.boardStore = store
 			p.SetSessionResolver(resolverFor(map[string]*fakeSession{
 				"tc": {id: "tc", alive: true}, "tw": {id: "tw", alive: true},
 			}))
@@ -70,7 +74,7 @@ func TestBoardHopperFromStoredItems(t *testing.T) {
 			testutil.Equal(t, p.SelectionContext().FocusTaskID(), "tw")
 			// Acknowledging the item removes its envelope and candidate while
 			// the worker continues to qualify.
-			testutil.NoError(t, d.ReadHeraBoardItem(coord.ID, item.ID))
+			testutil.NoError(t, store.ReadHeraBoardItem(coord.ID, item.ID))
 			p.Refresh()
 			testutil.Equal(t, r.coordMarker(oid), heraIconCoord)
 			testutil.Equal(t, r.NeedsInputCount(), 1)

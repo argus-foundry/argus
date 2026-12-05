@@ -39,26 +39,28 @@ func TestHelpModal_InputHandler(t *testing.T) {
 	}
 }
 
-func TestHelpModal_Draw(t *testing.T) {
-	// Height must clear the full section list (the modal scrolls when it can't);
-	// 180 leaves headroom so every section — including the last ones, Hera plan
-	// DAG and Modals & Forms — renders without scrolling.
-	sim := drawAt(t, 100, 180)
+// drawFullHelpBody gives every help row room on the simulated screen, with
+// headroom for the border and footer independent of the production size logic.
+func drawFullHelpBody(t *testing.T) string {
+	t.Helper()
 	m := NewHelpModal()
-	m.SetRect(0, 0, 100, 180)
+	const width = 100
+	height := len(helpRows(m.sectionsFor())) + 8
+	sim := drawAt(t, width, height)
+	m.SetRect(0, 0, width, height)
 	m.Draw(sim)
 	sim.Sync()
-
-	// Guard against silent under-testing: if a future section pushes the content
-	// past the window, the body-substring asserts below would pass only because
-	// the overflowed rows scrolled off. Require everything to fit (no scroll) so
-	// such an overflow fails loudly here instead.
 	testutil.Equal(t, m.maxScroll, 0)
+	return screenString(sim)
+}
 
-	body := screenString(sim)
+func TestHelpModal_Draw(t *testing.T) {
+	body := drawFullHelpBody(t)
 	testutil.Contains(t, body, "Keybindings")
 	testutil.Contains(t, body, "Coordinator board")
 	testutil.Contains(t, body, "open Decide in browser (task or coordinator board)")
+	testutil.Contains(t, body, "answer selected decision with option 1")
+	testutil.Contains(t, body, "answer selected decision with option 9")
 	testutil.Contains(t, body, "start selected todo")
 	testutil.Contains(t, body, "show or hide completed checklist steps")
 	testutil.Contains(t, body, "toggle plan / human board")
@@ -70,7 +72,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "show / hide deferred items")
 	testutil.Contains(t, body, "previous board kind tab")
 	testutil.Contains(t, body, "next board kind tab")
-	testutil.Contains(t, body, "show / hide finished tasks (Tasks tab)")
+	testutil.Contains(t, body, "show / hide finished items on the current tab")
 	testutil.Contains(t, body, "Task List")
 	testutil.Contains(t, body, "toggle all Tasks projects open")
 	testutil.Contains(t, body, "select tasks; skip headers and focus-fold projects")
@@ -92,7 +94,9 @@ func TestHelpModal_Draw(t *testing.T) {
 	testutil.Contains(t, body, "fan group; open member/leaf, drill sub-coord")
 	testutil.Contains(t, body, "collapse fanned group / drill out to parent plan")
 	testutil.Contains(t, body, "Workspace")
-	testutil.Contains(t, body, "open diff, toggle folder, or open artifact")
+	testutil.Contains(t, body, "filter changed files")
+	testutil.Contains(t, body, "keep filter, or open diff / artifact / folder")
+	testutil.Contains(t, body, "clear file filter")
 	testutil.Contains(t, body, "back to projects; Esc again cancels")
 	testutil.Contains(t, body, "Settings")
 	testutil.Contains(t, body, "cycle tier account")
@@ -167,6 +171,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	// Hera focused-pane ctrl+y copy-staged-clipboard binding must be discoverable
 	// — fail the build if it's ever silently dropped.
 	testutil.Contains(t, body, "copy staged text (focused pane)")
+	testutil.Contains(t, body, "PgUp / PgDn       terminal history; sent to live fullscreen agents")
 	// The `J` adopt/reparent rail key must be discoverable in the overlay so a
 	// future removal of the binding fails the build (keybinding-help contract).
 	testutil.Contains(t, body, "adopt freelancer / reparent coordinator")
@@ -368,13 +373,7 @@ func TestHelpModal_DrawShowsScrollPositionWhenOverflow(t *testing.T) {
 }
 
 func TestHelpModal_DrawHidesScrollHintWhenFits(t *testing.T) {
-	// Give the modal enough room that every row fits.
-	sim := drawAt(t, 100, 180)
-	m := NewHelpModal()
-	m.SetRect(0, 0, 100, 180)
-	m.Draw(sim)
-	sim.Sync()
-	body := screenString(sim)
+	body := drawFullHelpBody(t)
 	testutil.Contains(t, body, "[esc / ?] close")
 	if strings.Contains(body, "[↑↓ / jk]") {
 		t.Errorf("scroll position indicator should not render when all rows fit")

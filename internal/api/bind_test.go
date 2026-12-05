@@ -5,12 +5,44 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestTakkDecideOrigins(t *testing.T) {
+	origins := takkDecideOrigins(7743, net.ParseIP("100.65.0.2"), "Host.Tail.TS.NET.")
+	for _, origin := range []string{
+		"http://127.0.0.1:7743",
+		"http://100.65.0.2:7743",
+		"http://host.tail.ts.net:7743",
+		"http://host:7743",
+		"https://host.tail.ts.net:7743",
+		"https://host.tail.ts.net",
+		"http://127.0.0.1:7751",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			testutil.True(t, slices.Contains(origins, origin))
+		})
+	}
+	testutil.False(t, slices.Contains(origins, "http://127.0.0.1:7752"))
+	testutil.DeepEqual(t, takkDecideOrigins(65535, net.ParseIP("192.168.1.4"), "bad/host"), []string{
+		"http://127.0.0.1:65535", "http://localhost:65535",
+	})
+}
+
+func TestTakkDecideOriginsDiscoversLocalNode(t *testing.T) {
+	dir := t.TempDir()
+	const shim = "#!/bin/sh\ncase \"$1\" in\nstatus) echo '{\"Self\":{\"DNSName\":\"argus.tail.ts.net.\"}}';;\nip) echo '100.96.42.7';;\nesac\n"
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "tailscale"), []byte(shim), 0o755))
+	t.Setenv("PATH", dir)
+	origins := TakkDecideOrigins(7743)
+	testutil.True(t, slices.Contains(origins, "http://100.96.42.7:7743"))
+	testutil.True(t, slices.Contains(origins, "https://argus.tail.ts.net"))
+}
 
 func TestSelectTailscaleIP(t *testing.T) {
 	mk := func(cidrs ...string) []net.Addr {

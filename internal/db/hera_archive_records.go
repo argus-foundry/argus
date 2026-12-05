@@ -164,18 +164,12 @@ func coordinatorForOrch(tx *sql.Tx, orchID int64) (int64, error) {
 // BoardPost is a board item queued inside a transaction.
 type BoardPost struct{ Kind, Subject, Body string }
 
-func postBoardTx(tx *sql.Tx, roleID int64, p BoardPost) (int64, error) {
+func enqueueBoardPost(tx *sql.Tx, roleID int64, p BoardPost) error {
 	p.Subject = TruncateUTF8(strings.ReplaceAll(p.Subject, "\n", " "), 240)
-	if !validBoardContent(p.Kind, p.Subject, p.Body) {
-		return 0, ErrHeraBoardInvalid
+	if !ValidBoardContent(p.Kind, p.Subject, p.Body) {
+		return ErrHeraBoardInvalid
 	}
-	now := formatTime(time.Now())
-	res, err := tx.Exec(`INSERT INTO hera_board_items(role_id,kind,subject,body,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
-		roleID, p.Kind, p.Subject, p.Body, now, now)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
+	return enqueueBoardJob(tx, BoardJob{Op: "post", RoleID: roleID, Kind: p.Kind, Subject: p.Subject, Body: p.Body})
 }
 
 // UnarchiveUnitInput names the role to bring back.
@@ -188,7 +182,7 @@ type UnarchiveUnitInput struct {
 // unarchiveTx is the shared un-archive body: role visible, task un-archived,
 // a review-parked/complete task rolled back to in_progress, terminal role
 // status reopened, the open handed_off record settled, optional board post.
-func unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived, oldPinned int, statusFrom model.Status, boardRole, boardItem int64, err error) {
+func (d *DB) unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived, oldPinned int, statusFrom model.Status, err error) {
 	if _, err = tx.Exec(`UPDATE hera_roles SET id=id WHERE id=?`, in.RoleID); err != nil {
 		return
 	}
@@ -217,7 +211,7 @@ func unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived,
 	if _, err = tx.Exec(`UPDATE hera_roles SET archived_at=NULL WHERE id=?`, in.RoleID); err != nil {
 		return
 	}
-	if oldArchived, oldPinned, err = setArchivedTx(tx, taskID, false); err != nil {
+	if oldArchived, oldPinned, err = d.setArchivedTx(tx, taskID, false); err != nil {
 		return
 	}
 	var statusStr, startedStr, endedStr string
@@ -252,12 +246,12 @@ func unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldArchived,
 		if coord == 0 {
 			uxlog.Log("[hera] unarchive role=%d: no coordinator for the board item (skipped)", in.RoleID)
 		} else {
-			item, perr := postBoardTx(tx, coord, *in.Board)
+			perr := enqueueBoardPost(tx, coord, *in.Board)
 			if perr != nil {
 				err = perr
 				return
 			}
-			boardRole, boardItem = coord, item
+
 		}
 	}
 	return
@@ -271,29 +265,25 @@ func (d *DB) UnarchiveHeraUnit(in UnarchiveUnitInput) (string, error) {
 		taskID                 string
 		oldArchived, oldPinned int
 		from                   model.Status
-		boardRole, boardItem   int64
 	)
 	err := d.WithTx(func(tx *sql.Tx) error {
 		var err error
-		taskID, oldArchived, oldPinned, from, boardRole, boardItem, err = unarchiveTx(tx, in)
+		taskID, oldArchived, oldPinned, from, err = d.unarchiveTx(tx, in)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
-	d.emitUnarchived(taskID, oldArchived, oldPinned, from, boardRole, boardItem)
+	d.emitUnarchived(taskID, oldArchived, oldPinned, from)
 	uxlog.Log("[hera] unarchive committed role=%d task=%s", in.RoleID, taskID)
 	return taskID, nil
 }
 
-func (d *DB) emitUnarchived(taskID string, oldArchived, oldPinned int, from model.Status, boardRole, boardItem int64) {
+func (d *DB) emitUnarchived(taskID string, oldArchived, oldPinned int, from model.Status) {
 	emitArchivedEvents(taskID, false, oldArchived, oldPinned)
 	if from >= 0 {
 		events.Emit(model.EventTypeTaskStatusChanged, taskID, map[string]string{"from": from.String(), "to": model.StatusInProgress.String()})
 		events.EmitTaskUpdated(taskID, model.TaskFieldStatus)
-	}
-	if boardItem != 0 {
-		d.emitBoardChanged(boardRole, boardItem, "posted")
 	}
 }
 
@@ -315,9 +305,9 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 		settled                bool
 		oldArchived, oldPinned int
 		from                   model.Status = -1
-		boardRole, boardItem   int64
-		completed              bool
-		unarchiveErr           error
+
+		completed    bool
+		unarchiveErr error
 	)
 	err := d.WithTx(func(tx *sql.Tx) error {
 		var roleID int64
@@ -358,16 +348,16 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 				return err
 			}
 			if coord != 0 {
-				item, err := postBoardTx(tx, coord, BoardPost{Kind: "fyi",
+				err = enqueueBoardPost(tx, coord, BoardPost{Kind: "fyi",
 					Subject: "[" + name + "] handed-off PR merged",
 					Body:    "The PR for handed-off (archived) role " + name + " merged: " + prURL})
 				if err != nil {
 					return err
 				}
-				boardRole, boardItem = coord, item
+
 			}
 		case HandoffClosed:
-			_, oldArchived, oldPinned, from, boardRole, boardItem, unarchiveErr = unarchiveTx(tx, UnarchiveUnitInput{
+			_, oldArchived, oldPinned, from, unarchiveErr = d.unarchiveTx(tx, UnarchiveUnitInput{
 				RoleID: roleID, Note: "closed unmerged",
 				Board: &BoardPost{Kind: "decision",
 					Subject: "[" + name + "] handed-off PR closed without merging",
@@ -395,15 +385,12 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 	if settled {
 		switch outcome {
 		case HandoffClosed:
-			d.emitUnarchived(taskID, oldArchived, oldPinned, from, boardRole, boardItem)
+			d.emitUnarchived(taskID, oldArchived, oldPinned, from)
 		case HandoffMerged:
 			if completed {
 				events.Emit(model.EventTypeTaskStatusChanged, taskID, map[string]string{"from": model.StatusInReview.String(), "to": model.StatusComplete.String()})
 				events.Emit(model.EventTypeTaskCompleted, taskID, nil)
 				events.EmitTaskUpdated(taskID, model.TaskFieldStatus)
-			}
-			if boardItem != 0 {
-				d.emitBoardChanged(boardRole, boardItem, "posted")
 			}
 		}
 		uxlog.Log("[hera] handoff settled task=%s outcome=%s", taskID, outcome)
@@ -414,7 +401,7 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 // settleClosedBoardOnly is the fallback for a closed-unmerged handoff whose
 // un-archive failed: it still settles the record and posts the decision item.
 func (d *DB) settleClosedBoardOnly(taskID, prURL string, cause error) (bool, error) {
-	var boardRole, boardItem int64
+
 	err := d.WithTx(func(tx *sql.Tx) error {
 		var roleID, orchID int64
 		var name string
@@ -430,18 +417,15 @@ func (d *DB) settleClosedBoardOnly(taskID, prURL string, cause error) (bool, err
 		if err != nil || coord == 0 {
 			return err
 		}
-		item, err := postBoardTx(tx, coord, BoardPost{Kind: "decision",
+		err = enqueueBoardPost(tx, coord, BoardPost{Kind: "decision",
 			Subject: "[" + name + "] handed-off PR closed without merging",
 			Body: "The PR for handed-off role " + name + " was closed WITHOUT merging (" + prURL + "). " +
 				"Automatically reviving the role failed (" + cause.Error() + "); the role is still archived. Decide what happens to the work."})
-		boardRole, boardItem = coord, item
+
 		return err
 	})
 	if err != nil {
 		return false, err
-	}
-	if boardItem != 0 {
-		d.emitBoardChanged(boardRole, boardItem, "posted")
 	}
 	return true, nil
 }

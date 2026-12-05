@@ -40,9 +40,10 @@ import (
 // "unknown" rather than aborting the command. Exits 0 when healthy, 1 otherwise.
 func runDoctor() {
 	actors := gatherActors()
+	cfg := gatherAccountsConfig()
 	fmt.Print(doctor.Render(actors))
 	fmt.Print(doctor.RenderStopHook(gatherStopHookStatus()))
-	fmt.Print(renderClaudeAccounts(gatherAccountsConfig(), claudeaccount.AuthStatus))
+	fmt.Print(renderClaudeAccounts(cfg, claudeaccount.AuthStatus))
 	fmt.Print(doctor.RenderProfileLibrary(gatherProfileLibraryStatus()))
 	fmt.Print(doctor.RenderSecretsBootstrap(gatherSecretsBootstrapStatus()))
 	fmt.Print(doctor.RenderAgentSigningKey(gatherAgentSigningKeyStatus()))
@@ -50,6 +51,7 @@ func runDoctor() {
 	fmt.Print(doctor.RenderBrowserOrphans(browserproc.Scan(filepath.Join(db.DataDir(), "worktrees"))))
 	fmt.Print(doctor.RenderFinishedStacks(gatherFinishedStacks()))
 	fmt.Print(doctor.RenderHostSleep(gatherHostSleep()))
+	fmt.Print(doctor.CheckBoard(context.Background(), cfg.Board))
 	if doctor.Diagnose(actors).Verdict != doctor.Healthy {
 		os.Exit(1)
 	}
@@ -341,7 +343,9 @@ func gatherAgentSigningKeyStatus() gitsign.Status {
 		cfg.API.Enabled = v == "true"
 	}
 	return agentSigningKeyStatusFromFile(cfg, filepath.Join(db.DataDir(), config.FileName),
-		func(sc config.SecretsConfig) gitsign.Resolver { return gitsign.Resolver(agent.ResolverFor(sc)) })
+		func(sc config.SecretsConfig) gitsign.Resolver {
+			return func(ref string) (string, error) { return agent.ResolveSigningSecret(sc, ref) }
+		})
 }
 
 // agentSigningKeyStatusFromFile overlays config.toml at path onto base and

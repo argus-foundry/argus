@@ -11,15 +11,17 @@ import (
 // TaskBoard displays the shared Hera board renderer in the task agent view.
 type TaskBoard struct {
 	*tview.Box
-	view           *boardView
-	tabSelected    bool
-	Focused        bool
-	Icons          bool
-	ContextPercent int
-	OnFocus        func()
-	Keys           func() *keymap.Keymap
-	OnStart        func(*db.HeraBoardItem)
-	OnDecide       func()
+	view        *boardView
+	tabSelected bool
+	Focused     bool
+	Icons       bool
+	OnFocus     func()
+	Keys        func() *keymap.Keymap
+	OnStart     func(*db.HeraBoardItem)
+	OnDecide    func()
+	OnAnswer    func(*db.HeraBoardItem, db.HeraBoardOption)
+
+	ShowPaletteContext bool
 }
 
 func NewTaskBoard() *TaskBoard {
@@ -40,8 +42,11 @@ func (b *TaskBoard) SetItems(items []*db.HeraBoardItem) {
 	b.view.filter(selected)
 }
 
+func (b *TaskBoard) SetUnavailable(unavailable bool) { b.view.unavailable = unavailable }
+
 func (b *TaskBoard) Reset() {
 	b.view = newBoardView()
+	b.view.titleCountPill = true
 	b.tabSelected = false
 }
 
@@ -50,9 +55,10 @@ func (b *TaskBoard) Selected() *db.HeraBoardItem { return b.view.selected() }
 func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
 	b.view.icons = b.Icons
-	b.view.contextPct = b.ContextPercent
+	b.view.showPaletteContext = b.ShowPaletteContext
 	b.view.startKey, b.view.finishedKey, b.view.deferredKey, b.view.decideKey = "", "", "", ""
 	keys := b.keys()
+	b.view.pickHint = b.view.decisionPickHint(keys, b.Focused && b.OnAnswer != nil)
 	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok && b.OnStart != nil {
 		b.view.startKey = binding.String()
 	}
@@ -82,6 +88,10 @@ func (b *TaskBoard) keys() *keymap.Keymap {
 func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 	v := b.view
 	action, _ := b.keys().Resolve(keymap.CtxHeraBoard, e)
+	if index := keymap.BoardOptionIndex(action); index >= 0 {
+		v.pickDecisionOption(index, b.OnAnswer)
+		return
+	}
 	switch action {
 	case keymap.ActBoardDecide:
 		if b.OnDecide != nil {
@@ -94,10 +104,8 @@ func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 		}
 		return
 	case keymap.ActBoardShowFinished:
-		if v.isTasksTab() {
-			v.toggleFinished()
-			uxlog.Log("[board] task board finished visibility show=%v rows=%d", v.showFinished, len(v.items))
-		}
+		v.toggleFinished()
+		uxlog.Log("[board] task board finished visibility show=%v rows=%d", v.showFinished, len(v.items))
 		return
 	case keymap.ActBoardShowDeferred:
 		if v.actionAvailable(action) {

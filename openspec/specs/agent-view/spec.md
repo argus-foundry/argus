@@ -453,7 +453,7 @@ A positive current-task board attention count SHALL remain visible in the status
 
 ### Requirement: Shared terminal board presentation
 
-The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
+The task rail and coordinator page SHALL render rounded board panels and cards with matching styles. Their outer border and title SHALL use the shared focused pane style while the board has keyboard focus and the shared unfocused pane style otherwise. When a title count pill is displayed, it SHALL use the same blue styling in either focus state. Tabs SHALL show open-item counts, using gradient badges for positive counts and Nerd Font caps when enabled. A 44-column content area SHALL use Dec, FYI, Act and Todo labels. Visible PR state in the task rail SHALL use a green chip, and available board context usage SHALL use a segmented gradient meter.
 
 #### Scenario: Browse an open decision
 
@@ -475,6 +475,12 @@ The task rail and coordinator page SHALL render rounded board panels and cards w
 
 - **WHEN** the selected border is hidden or the terminal loses focus
 - **THEN** the animation pauses until the border is visible and the terminal has focus again
+
+#### Scenario: Move keyboard focus between panes
+
+- **WHEN** keyboard focus enters or leaves a board in the Tasks or Hera tab
+- **THEN** its outer border and title use the shared pane style for the new focus state
+- **AND** a visible title count pill retains its blue styling
 
 ### Requirement: Tasks board enable preference
 
@@ -508,4 +514,34 @@ With a Tasks board focused, the TUI SHALL resolve the `hera_board.decide` bindin
 
 - **WHEN** the user presses the board's Decide binding while the agent terminal or a text input owns the keyboard
 - **THEN** the key goes to the focused input
+
+### Requirement: Filter changed files in the Workspace pane
+
+The TUI task view SHALL provide a rebindable Workspace filter action, defaulting to `/`, while the Workspace pane has focus. While editing, typed and pasted text SHALL narrow the current task's changed files by case-insensitive relative-path substring matches (all whitespace-separated terms must match). The filter SHALL include files inside collapsed directories, use the existing changed-file scope, and SHALL NOT perform Git or filesystem work synchronously on the UI thread. Matching rows SHALL show relative paths and retain normal file navigation and actions. Registered artifacts SHALL remain separate and unfiltered.
+
+#### Scenario: Filter a changed file inside a collapsed directory
+
+- **WHEN** the Workspace pane is focused and the user presses `/` and types a query matching a changed file inside a collapsed directory
+- **THEN** the file appears by its relative path without having to expand the directory
+- **AND** nonmatching changed files are omitted
+
+#### Scenario: Confirm or clear the filter
+
+- **WHEN** the user presses Enter while editing
+- **THEN** the query remains visible and active, and subsequent navigation and file actions act on the filtered list
+- **WHEN** the user presses Esc while editing or while a query is active in the focused Workspace pane
+- **THEN** the filter clears, the normal tree returns, and the task view stays open
+
+#### Scenario: No files match
+
+- **WHEN** the changed-file inventory has loaded and no files match the query
+- **THEN** the Workspace indicates that no changed files match
+- **AND** file actions do not target a hidden row
+
+#### Scenario: The filter is scoped to the active task and pane
+
+- **WHEN** the user switches tasks
+- **THEN** the next task starts with no Workspace filter and any late search results from the previous task are ignored
+- **WHEN** the user types `/` with the agent terminal focused
+- **THEN** it keeps its existing terminal behavior
 

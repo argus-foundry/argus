@@ -47,14 +47,14 @@ func TestGitSign_EndToEnd(t *testing.T) {
 	testutil.NoError(t, err)
 	pub := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
 	const ref = "op://claude/e2e key"
-	holder := gitsign.NewKeyHolder(func(src string) (string, bool) {
+	holder := gitsign.NewKeyHolder(func(src string) (string, error) {
 		switch src {
 		case gitsign.PublicKeyRef(ref):
-			return pub, true
+			return pub, nil
 		case gitsign.PrivateKeyRef(ref):
-			return string(pem.EncodeToMemory(block)), true
+			return string(pem.EncodeToMemory(block)), nil
 		}
-		return "", false
+		return "", nil
 	}, ref)
 
 	const token = "e2e-token"

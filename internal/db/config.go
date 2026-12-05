@@ -117,6 +117,7 @@ func (d *DB) Config() config.Config {
 		{"ui.cross_tab_arrows", &cfg.UI.CrossTabArrows},
 		{"ui.tasks_rail", &cfg.UI.TasksRail},
 		{"ui.agent_checklist", &cfg.UI.AgentChecklist},
+		{"ui.board_palette_context", &cfg.UI.BoardPaletteContext},
 		{"ui.project_first", &cfg.UI.ProjectFirst},
 		{"ui.coordinator_board", &cfg.UI.CoordinatorBoard},
 		{"ui.task_board", &cfg.UI.TaskBoard},

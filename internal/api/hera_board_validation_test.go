@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/board/boardtest"
+
 	"github.com/argus-foundry/argus/internal/events"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
@@ -17,7 +19,7 @@ func TestBoardZeroExpectedRevision(t *testing.T) {
 			for _, revision := range []string{"0001-01-01T00:00:00Z", "0001-01-01T01:00:00+01:00"} {
 				t.Run(revision, func(t *testing.T) {
 					s, d, c, _, item := boardRESTFixture(t)
-					edited, err := d.UpdateHeraBoardItem(c.ID, item.ID, "decision", "Edited", "unseen content")
+					edited, err := s.board.UpdateHeraBoardItem(c.ID, item.ID, "decision", "Edited", "unseen content")
 					testutil.NoError(t, err)
 					sink := &boardSink{}
 					prev := events.SetSink(sink)
@@ -26,13 +28,14 @@ func TestBoardZeroExpectedRevision(t *testing.T) {
 					rr := doBoard(s, action.method, fmt.Sprintf("/api/hera/roles/%d/board/%d/%s", c.ID, item.ID, action.path), body)
 					testutil.Equal(t, rr.Code, 400)
 					testutil.Equal(t, codeOf(t, rr), "invalid_request")
-					items, err := d.ListHeraBoardItems(c.ID, true)
+					items, err := s.board.ListHeraBoardItems(c.ID, true)
 					testutil.NoError(t, err)
 					testutil.Equal(t, len(items), 1)
 					testutil.DeepEqual(t, items[0], edited)
-					unread, _, err := d.HeraBoardUnread(c.ID)
+					unread, _, err := s.board.HeraBoardUnread(c.ID)
 					testutil.NoError(t, err)
 					testutil.Equal(t, unread, 1)
+					boardtest.Drain(t, s.board)
 					notices, err := d.HeraInbox(c.ID)
 					testutil.NoError(t, err)
 					testutil.Equal(t, len(notices), 0)
@@ -76,9 +79,10 @@ func TestBoardMutationConsumesBoundedBody(t *testing.T) {
 					}
 					rr := doBoard(s, action.method, fmt.Sprintf("/api/hera/roles/%d/board/%d/%s", c.ID, item.ID, action.path), body)
 					testutil.Equal(t, rr.Code, tc.status)
-					items, err := d.ListHeraBoardItems(c.ID, true)
+					items, err := s.board.ListHeraBoardItems(c.ID, true)
 					testutil.NoError(t, err)
 					testutil.Equal(t, len(items), 1)
+					boardtest.Drain(t, s.board)
 					notices, err := d.HeraInbox(c.ID)
 					testutil.NoError(t, err)
 					if tc.status == 400 {

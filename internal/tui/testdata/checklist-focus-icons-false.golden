@@ -9,8 +9,8 @@
 │ ○ Report to the coordinator                  │
 │                                              │
 ╰──────────────────────────────────────────────╯
-╭─ Board ──────────────────────────────────────╮
-│   Dec   1  FYI 0 Act 0 Todo 0 Tk 0           │
+╭─ Board  1 ───────────────────────────────────╮
+│   Dec    1  FYI 0 Act 0 Todo 0 Tk 0          │
 │                                              │
 │ ╭──────────────────────────────────────────╮ │
 │ │ Decision #4 · ● Open                     │ │
@@ -40,7 +40,7 @@
 │                                              │
 │                                              │
 │                                              │
-│←/→ tabs · ↑/↓ move · Enter expand · Palette: │
+│←/→ tabs · ↑/↓ move · Enter expand            │
 ╰──────────────────────────────────────────────╯
 
-Cell styles SHA-256 2281e2f775547da5c95a831d2baf377e54b144aa567711acaab4970ad00c644d
+Cell styles SHA-256 2df2798b417a428b3d454860d7391dbbf051cb7c85e09ae4352f5aa76cee6d2b

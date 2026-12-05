@@ -3,15 +3,19 @@
 ## Purpose
 
 Let a human answer a coordinator’s open board decisions as one round on a daemon-served page, with durable answers and one summarized coordinator message.
+
 ## Requirements
+
+The [board service](../board-service/spec.md) defines the shipping Decide transport. Takk owns the browser session, its event stream, and its allowed routes. The launch response uses the Takk ticket fragment. The requirements below describe the review experience.
+
 ### Requirement: Daemon-served decision page
 
-The daemon SHALL serve a standalone page at `GET /decide` from its REST server, without authentication because the page shell contains no data, listed as an exact path in the auth middleware's skip list. The page SHALL make no request to any host other than the daemon that served it. It SHALL render all text with text nodes (never `innerHTML`), supporting paragraphs, `- ` and `1. ` lists, paired `**bold**` spans and backtick code spans in situation text. It SHALL be usable at phone width.
+The daemon SHALL serve Takk's phone-width Decide page through the allowlisted same-origin proxy at `GET /decide`. The shell SHALL be available before the Takk browser session is established and SHALL contain no board data or credentials. The browser SHALL load page resources and make board requests through the same origin. It SHALL safely render authored board text including paragraphs, lists, paired bold spans and inline code.
 
 #### Scenario: Shell without data
 
 - **WHEN** a client requests `/decide` with no credentials
-- **THEN** the page shell is served and contains no board data, item ids or tokens
+- **THEN** the proxied Takk page shell is served and contains no board data, item ids or tokens
 
 #### Scenario: No third-party requests
 
@@ -25,27 +29,27 @@ The daemon SHALL serve a standalone page at `GET /decide` from its REST server, 
 
 ### Requirement: Scoped launch and session
 
-The page SHALL read a launch ticket from the URL fragment, remove it from address bar/history with history.replaceState before any network request, exchange it once for a decision session and store the session only in sessionStorage. A new ticket SHALL supersede old stored context. TUI and phone SHALL receive the same rail-board session class: eight-hour absolute lifetime and access limited to board navigation, payload-free change notifications and permitted board read/answer/FYI action endpoints for currently Decide-visible boards. A TUI role URL parameter SHALL choose initial selection, never restrict or grant authorization. The server SHALL recheck current board visibility on every request; hidden, archived, nuked, deleted, and non-board targets SHALL be denied. The page SHALL NOT read the PWA device credential. On expired/missing/rejected sessions it SHALL preserve drafts and Copy responses, offering Return to Argus for phone launches or press-o relaunch guidance for TUI launches. Neither ticket nor session SHALL appear in query strings, localStorage or logs.
+The browser SHALL remove the launch fragment from the address bar and history before exchanging the one-time ticket with Takk through the Argus proxy. Takk SHALL establish the browser session with its scoped HttpOnly cookie. A fresh ticket SHALL replace the previous session. TUI and phone launches SHALL use the same scoped Takk session contract. Optional board and item fragment fields SHALL select initial focus without granting access. The session SHALL cover only the boards visible at launch and requests SHALL continue to honor current board visibility. The page SHALL never read the Argus PWA device credential, and the ticket and session credential SHALL stay out of query strings, browser storage accessible to scripts, and logs. If the session is unavailable the page SHALL keep written drafts recoverable and offer a return to Argus when the launch provides that link.
 
 #### Scenario: Fragment removed
 
 - **WHEN** the page opens with a launch fragment
 - **THEN** it removes the fragment before exchange and neither address bar nor history entry retains it
 
-#### Scenario: TUI preselection is not a permission boundary
+#### Scenario: TUI preselection and scope
 
 - **WHEN** o opens coordinator 12 and the user selects another visible coordinator
-- **THEN** the same session may read and answer that visible board but no general API routes
+- **THEN** the same Takk session can review that board when it was in the launch scope and cannot use general Argus API routes
 
 #### Scenario: Visibility revoked
 
 - **WHEN** a selected coordinator becomes hidden or archived after page load
-- **THEN** further board requests are denied, choice-only drafts are dropped and written notes/annotations remain recoverable in a collapsed disclosure
+- **THEN** Takk denies subsequent requests for that board while retaining access to authorized visible siblings
 
 #### Scenario: Expired session and reload
 
 - **WHEN** the page reloads within its session lifetime
-- **THEN** it reuses the stored session and drafts; if rejected, drafts and Copy responses remain with relaunch guidance
+- **THEN** it uses the Takk session cookie and reloads the drafts, with written feedback recoverable if the session is rejected
 
 ### Requirement: Round contents and layout
 
@@ -232,8 +236,8 @@ Server-side visibility restrictions SHALL apply on every board read and write. D
 
 #### Scenario: Native relaunch renews live updates
 
-- **WHEN** a native relaunch reuses the current tab with a fresh decision session
-- **THEN** the page renews the stream using the fresh session and keeps the existing editor and drafts for work that remains in view
+- **WHEN** a native relaunch opens a fresh Takk launch ticket in the current tab
+- **THEN** the page exchanges the ticket for a new scoped Takk session, reconnects to the proxied Takk event stream and keeps the existing editor and drafts for work that remains in view
 
 #### Scenario: Connection interruption
 
@@ -795,16 +799,68 @@ When the user selects a complete decision answer or queues an individual FYI dis
 
 ### Requirement: Phone decision touch interaction
 
-On phones, the Decide page SHALL keep the submit controls visible and reserve their space outside the board's scrolling area. A touch on an available response control SHALL queue it and run the hand-off when the response completes the card.
+At phone widths of 600 CSS pixels or below, Decide SHALL show a single footer row with a wide Submit (N) button, where N is the number of queued responses, and an adjacent overflow button. The overflow button SHALL open a bottom sheet with applicable actions. With queued responses the sheet SHALL include Review queued, Copy responses, Submit & close, and the current queue help. On a selected board with deferred items, the sheet SHALL contain Show deferred (N), where N is the board's deferred item count, or Hide deferred while they are shown. That action SHALL toggle the board filter and SHALL be reachable even while the footer shows Nothing queued. The phone board SHALL use the overflow sheet for this control and SHALL direct readers to it from the empty state when deferred items are available. Wider layouts SHALL retain the existing footer and toolbar toggle.
+
+Focus SHALL move into the sheet on open. Backdrop taps, Escape, and activating a sheet action SHALL close the sheet and return focus to the overflow button when it remains available. An empty queue SHALL show a thin Nothing queued line and SHALL offer overflow only while at least one sheet action applies, including Hide deferred while the filter is active after the last deferred item is restored.
+
+The phone board SHALL reserve the footer's actual height outside the scrollport, including the empty state. A touch on an available response control SHALL queue it and run the hand-off when the response completes the card.
 
 #### Scenario: Select choices with the submit bar visible
 
 - **WHEN** the reader scrolls an option on the first decision into view and taps it
 - **THEN** Decide SHALL queue the choice, fold the answered card, and hand focus to the next unanswered decision
-- **AND** the reader SHALL be able to scroll to and tap a choice on the next card with the submit bar still visible
+- **AND** the reader SHALL be able to scroll to and tap the last choice above the submit bar
 
 #### Scenario: Navigate by touch
 
 - **WHEN** the reader taps a dimmed waiting card's heading, an enabled progress arrow, or a progress dot
 - **THEN** Decide SHALL activate the corresponding card
+
+#### Scenario: Submit actions at phone width
+
+- **WHEN** the reader queues two responses at phone width
+- **THEN** the footer SHALL show Submit (2) and an overflow button
+- **AND** the overflow sheet SHALL run the selected action and close
+- **AND** submitting the last queued response SHALL replace the submit control with Nothing queued
+
+#### Scenario: Dismiss the phone action sheet
+
+- **WHEN** the reader opens the overflow sheet and taps the backdrop or presses Escape
+- **THEN** the sheet SHALL close and focus SHALL return to the overflow button
+
+#### Scenario: Show and hide deferred items with an empty queue
+
+- **WHEN** a phone reader has two deferred items on the selected board and has queued no responses
+- **THEN** the footer SHALL show Nothing queued alongside the overflow button and the sheet SHALL offer Show deferred (2)
+- **AND** tapping it SHALL show deferred items and close the sheet
+- **AND** tapping Hide deferred on reopening the sheet SHALL hide the items and close the sheet
+
+### Requirement: Phone tab strip fits the board
+
+At phone widths through 600 CSS pixels, Decide SHALL size the tabs from their contents, hide visual badges for zero counts, and retain accessible counts and nonzero badge colors. At 360 and 390 CSS pixels the strip SHALL display all five complete labels and up to two-digit counts in one row without clipping or horizontal scrolling. The selected pill and existing touch and keyboard navigation SHALL remain available. Wider layouts SHALL retain their existing tab presentation.
+
+#### Scenario: Zero counts on a phone
+
+- **WHEN** a reader views a board whose tab counts are all zero at 360 or 390 CSS pixels
+- **THEN** all five labels fit in one row with zero badges hidden and accessible counts available
+
+#### Scenario: Two-digit counts on a phone
+
+- **WHEN** every tab has a count of 12 at either phone width
+- **THEN** all five complete labels and badges fit inside the strip without horizontal scrolling
+- **AND** tapping a tab selects its pill and opens its category
+
+#### Scenario: Desktop tab presentation
+
+- **WHEN** a reader opens the desktop layout
+- **THEN** the existing tab spacing and visible zero badges are preserved
+
+### Requirement: Readable Blocking pill on Decide action cards
+
+The standalone Decide page SHALL show the Blocking label on blocking action cards with opaque text and a contrast ratio of at least 4.5:1 against the warning pill background at all supported viewport widths.
+
+#### Scenario: Blocking action at phone and desktop widths
+
+- **WHEN** a reader opens a blocking action card on Decide at phone or desktop width
+- **THEN** the orange pill displays the word Blocking with opaque text and at least 4.5:1 contrast against the pill background
 

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -65,6 +66,8 @@ func (s *Server) writeBoardResult(w http.ResponseWriter, op string, roleID, item
 		writeCodedErr(w, http.StatusConflict, "item_resolved", "board item already resolved")
 	case errors.Is(err, db.ErrHeraBoardInvalid):
 		writeCodedErr(w, http.StatusBadRequest, "invalid_request", "invalid board request")
+	case errors.Is(err, board.ErrBoardUnavailable):
+		writeCodedErr(w, http.StatusServiceUnavailable, "board_write_failed", "board unavailable")
 	default:
 		uxlog.Log("[board] REST %s failed role=%d item=%d: %v", op, roleID, itemID, err)
 		writeCodedErr(w, http.StatusInternalServerError, "board_write_failed", "board write failed")
@@ -96,7 +99,7 @@ func (s *Server) handleHeraBoardReadState(w http.ResponseWriter, r *http.Request
 		writeCodedErr(w, http.StatusBadRequest, "invalid_request", "expected_updated_at must be nonzero RFC3339")
 		return
 	}
-	item, unread, err := s.db.SetHeraBoardItemRead(roleID, itemID, *req.Read, exp)
+	item, unread, err := s.board.SetHeraBoardItemRead(roleID, itemID, *req.Read, exp)
 	s.writeBoardResult(w, "read-state", roleID, itemID, item, unread, err)
 }
 
@@ -129,7 +132,7 @@ func (s *Server) handleHeraBoardDismiss(w http.ResponseWriter, r *http.Request) 
 		writeCodedErr(w, http.StatusBadRequest, "invalid_request", "note exceeds 64 KiB")
 		return
 	}
-	item, unread, err := s.db.DismissHeraBoardItem(roleID, itemID, exp, req.Note)
+	item, unread, err := s.board.DismissHeraBoardItem(roleID, itemID, exp, req.Note)
 	s.writeBoardResult(w, "dismiss", roleID, itemID, item, unread, err)
 }
 
@@ -137,11 +140,6 @@ func (s *Server) handleHeraBoardDefer(w http.ResponseWriter, r *http.Request) {
 	if !decisionReadAccess(r) {
 		writeCodedErr(w, http.StatusForbidden, "human_access_required", "human board access required")
 		return
-	}
-	if authOrigin(r) == "rail-board" {
-		if _, ok := s.decisionRole(w, r); !ok {
-			return
-		}
 	}
 	roleID, itemID, ok := s.boardTarget(w, r)
 	if !ok {
@@ -167,6 +165,6 @@ func (s *Server) handleHeraBoardDefer(w http.ResponseWriter, r *http.Request) {
 		writeCodedErr(w, http.StatusBadRequest, "invalid_request", "expected_updated_at must be nonzero RFC3339")
 		return
 	}
-	item, unread, err := s.db.SetHeraBoardItemDeferred(roleID, itemID, *req.Deferred, exp)
+	item, unread, err := s.board.SetHeraBoardItemDeferred(roleID, itemID, *req.Deferred, exp)
 	s.writeBoardResult(w, "defer", roleID, itemID, item, unread, err)
 }

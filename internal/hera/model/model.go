@@ -26,6 +26,7 @@ import (
 // flagged meta:hera.ready_to_close (M4 — a finished worker awaiting close-out).
 type RoleView struct {
 	BoardItems               []*db.HeraBoardItem
+	BoardUnavailable         bool
 	BoardUnread              int
 	BoardLevel               BoardLevel // most urgent open attention item; drives the rail envelope color
 	BoardJump                int        // attention items matching envelope eligibility; ctrl+g targets need > 0
@@ -343,6 +344,7 @@ func (s Selection) IsPending() bool {
 // is needed — the per-orchestrator role walk produces the fan-out the locked
 // design (Q2/Q3) and the smoke test require.
 type Model struct {
+	BoardUnavailable bool
 	// ExplicitLinks is non-nil for production projections. A nil map retains
 	// legacy fixture behavior only; hierarchy is never inferred in production.
 	ExplicitLinks map[int64]db.HeraOrchLink
@@ -372,11 +374,12 @@ func (m Model) Clone() Model {
 		return out
 	}
 	return Model{
-		ExplicitLinks: m.ExplicitLinks,
-		Pinned:        cloneOrchs(m.Pinned),
-		Active:        cloneOrchs(m.Active),
-		Archived:      cloneOrchs(m.Archived),
-		Freelance:     append([]RoleView(nil), m.Freelance...),
+		BoardUnavailable: m.BoardUnavailable,
+		ExplicitLinks:    m.ExplicitLinks,
+		Pinned:           cloneOrchs(m.Pinned),
+		Active:           cloneOrchs(m.Active),
+		Archived:         cloneOrchs(m.Archived),
+		Freelance:        append([]RoleView(nil), m.Freelance...),
 	}
 }
 
@@ -1297,6 +1300,8 @@ func BuildModel(r HeraReader, needsInput map[string]bool, sessionIdle map[string
 					items, berr := br.ListHeraBoardItems(role.ID, false)
 					if berr != nil {
 						uxlog.Log("[board] snapshot failed role=%d: %v", role.ID, berr)
+						rv.BoardUnavailable = true
+						m.BoardUnavailable = true
 					} else {
 						SortBoardItems(items)
 						rv.BoardItems = items

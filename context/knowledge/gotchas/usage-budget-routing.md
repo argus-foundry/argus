@@ -18,6 +18,8 @@ Generalizes usage-aware routing to task-backend resolution via an ordered, user-
 
 - **The reserved `dynamic` backend is resolved once at task creation; task rows contain the selected concrete backend.** Use it for the global default, project backend, or explicit new-task choice to consider all configured tiers. Existing tasks do not switch backends as usage changes, and a concrete backend choice remains pinned.
 
+- **A handoff must opt in to the global default; an omitted backend can still route elsewhere.** MCP `use_default_backend` reads the same live config snapshot as creation and treats the global setting as an explicit backend choice (including `dynamic`); an inherited account pin still applies and is never silently dropped.
+
 - **Resolve backend and account together before creation side effects.** Explicit/project backend names restrict backend choice but still permit account routing; account precedence is explicit nonblank/inherited pin → project_accounts → routed tier account → default_account → default, and stored tasks never change account on resume.
 
 - **Coordinators filter tiers to Claude-capable backends, including their accounts.** Ordinary workers omit backend; reserve an explicit Claude backend for actual worker self-promotion, Claude-only connectors/MCP, or in-session Claude review panels. If no eligible Claude tier resolves, retain the literal Claude fallback; self-promotion on a non-Claude task is rejected.
@@ -34,9 +36,11 @@ Generalizes usage-aware routing to task-backend resolution via an ordered, user-
 
 - **The Claude startup/30-minute poller probes each distinct configured Claude tier account with its own CLAUDE_CONFIG_DIR and cache.** A fresh bridge measurement skips only that account’s hidden probe; remove inherited auth overrides and parent-session markers before launch. Daemon tests must stub both probe seams to avoid real accounts and subprocesses.
 
-- **The TUI readout is a BootInfo relay from daemon caches, never a TUI-local probe.** `cla 96%s` means session binds and `cla 75%w` means week binds; stale/absent readings remain `—`, and remote/in-process fallback has no cache. The web Settings readout uses the same daemon cache snapshots; macOS parity remains the named follow-up `web-macos-routing-settings-parity`.
+- **The TUI status-bar readout is a BootInfo relay from daemon caches, never a TUI-local probe.** `cla 96%s` means session binds and `cla 75%w` means week binds; stale/absent readings remain `—`, and remote/in-process fallback has no cache. The web Settings readout uses the same daemon cache snapshots; macOS parity remains the named follow-up `web-macos-routing-settings-parity`.
 
-- **Web Settings usage is also a cache-only snapshot, and Codex currently exposes only the default account's weekly window.** `/api/accounts` supplies Claude's per-account five-hour and weekly windows; `/api/usage` supplies Codex weekly usage. A depleted Codex reading can have no reset timestamp while its existing 24-hour hold remains valid, so the UI must show the percentage without inventing a reset time.
+- **Settings usage is cache-only and independent of the routing snapshot.** Web and remote TUI use `/api/usage`; local TUI uses the equivalent daemon RPC even with HTTP off. Use the display cache (merges independently valid Claude bridge/probe windows), never the fresh routing RPC or an account sign-in lookup. A valid depleted Codex snapshot can have no reset time; display its percentage without inventing one.
+
+- **Usage Limits expires known resets at paint time, not just on fetch.** The TUI starts reads only while the category is visible, discards results after leaving, and consumes results on the existing UI tick through a buffered channel so a worker never waits on a stopped tview loop.
 
 - **config.toml wins wholesale over the DB — no per-tier merge.** `db.Config()` loads `cfg.BackendRouting.Tiers` from the `backend_tiers` DB table *before* `cfgLoader.Apply` runs, so a non-empty `[[backend_routing.tier]]` table in config.toml fully replaces the slice during TOML decode (same mechanism `Backends`/`Projects` already rely on for "config.toml wins"). There is no world where config.toml supplies tiers 1–2 and the DB supplies tier 3; whichever source is present governs the entire list. `db.BackendTiersFromConfigToml()` (via `FileLoader.DefinesBackendRoutingTiers()`) is the TUI's read-only signal — it reflects only the *last* `Config()` call's finding, so it's meaningless before one has run, and is always `false` for an in-memory/remote store.
 
