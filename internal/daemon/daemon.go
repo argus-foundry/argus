@@ -1645,7 +1645,7 @@ func (d *Daemon) Serve(sockPath string) error {
 			trustedOrigins = api.TakkDecideOrigins(cfg.API.HTTPPort)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		d.boardHost, err = startBoard(ctx, cfg.Board, d.boardDataDir, trustedOrigins...)
+		d.boardHost, err = startBoardWith(ctx, cfg.Board, d.boardDataDir, d.db, trustedOrigins...)
 		cancel()
 		if err != nil {
 			slog.Warn("[board] embedded Takk unavailable", "err", err)

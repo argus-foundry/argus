@@ -61,6 +61,7 @@ type FileLoader struct {
 	// account settings the file defines (see AccountSources).
 	accountSources            AccountSources
 	residentMaxWorkersDefined bool
+	boardPortDefined          bool
 	residentAccountsDefined   bool
 	residentAutoSwitchDefined bool
 	residentSources           ResidentSources
@@ -110,6 +111,7 @@ func (l *FileLoader) Apply(base Config) Config {
 		l.backendRoutingTierDefined = false
 		l.accountSources = AccountSources{}
 		l.residentMaxWorkersDefined = false
+		l.boardPortDefined = false
 		l.residentAccountsDefined = false
 		l.residentAutoSwitchDefined = false
 		l.residentSources = ResidentSources{}
@@ -147,6 +149,7 @@ func (l *FileLoader) Apply(base Config) Config {
 		l.backendRoutingTierDefined = false
 		l.accountSources = AccountSources{}
 		l.residentMaxWorkersDefined = false
+		l.boardPortDefined = false
 		l.residentAccountsDefined = false
 		l.residentAutoSwitchDefined = false
 		l.residentSources = ResidentSources{}
@@ -164,6 +167,7 @@ func (l *FileLoader) Apply(base Config) Config {
 	l.backendRoutingTierDefined = meta.IsDefined("backend_routing", "tier") && len(merged.BackendRouting.Tiers) > 0
 	l.accountSources = accountSourcesFrom(meta)
 	l.residentMaxWorkersDefined = meta.IsDefined("resident", "max_workers")
+	l.boardPortDefined = meta.IsDefined("board", "port")
 	l.residentAccountsDefined = meta.IsDefined("resident", "accounts") || meta.IsDefined("resident", "account")
 	l.residentAutoSwitchDefined = meta.IsDefined("resident", "auto_switch_account")
 	if legacy := strings.TrimSpace(merged.Resident.LegacyAccount); legacy != "" && !meta.IsDefined("resident", "accounts") {
@@ -339,4 +343,15 @@ func (l *FileLoader) ResidentAutoSwitchDefined() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.residentAutoSwitchDefined
+}
+
+// BoardPortDefined reports whether config.toml sets [board] port (the board's
+// Settings page then shows the port read-only).
+func (l *FileLoader) BoardPortDefined() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.boardPortDefined
 }

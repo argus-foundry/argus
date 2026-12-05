@@ -621,7 +621,6 @@ The spinner style selected in the TUI Settings view SHALL be the same persisted 
 - **WHEN** the style is changed over REST
 - **THEN** the TUI reads the new style from its existing setting
 
-
 ### Requirement: Rename project from the edit form
 
 The project edit form SHALL allow editing the name. Saving a changed name SHALL rename the project (with all references) instead of creating a second project.
@@ -693,3 +692,23 @@ The TUI SHALL fetch the daemon's cached provider readings asynchronously when th
 
 - **WHEN** a new reading is cached by the daemon while Usage Limits remains visible
 - **THEN** the category refreshes to reflect the reading without starting any provider probes
+
+### Requirement: Board settings point to the board's own page
+
+Settings SHALL include a Board category with one info row stating that board theme, display name and port are edited on the board's Settings page (the gear in Decide), showing the configured board port and a note that a port change applies after a daemon restart. A `--remote` client SHALL omit the port. The category SHALL NOT offer editable theme, display name or port rows.
+
+#### Scenario: Pointer row shown
+
+- **WHEN** the user opens the Board category
+- **THEN** one row names the board's Settings page and no editable theme, name or port row exists
+
+#### Scenario: Detail shows the configured port
+
+- **WHEN** the board port is stored as 7800
+- **THEN** the Board detail shows "Configured board port: 7800" and the daemon-restart note
+
+#### Scenario: External board
+
+- **WHEN** `[board] url` selects an external board
+- **THEN** the row says the board is external and no port is shown
+
