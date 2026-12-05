@@ -16,3 +16,21 @@ func TestCoordinatorBoardSetting(t *testing.T) {
 	testutil.Equal(t, got.Keybindings.HeraBoard["reply"], "R")
 	testutil.Equal(t, base.UI.CoordinatorBoard, true)
 }
+
+func TestBoardDefaultsAndOverrides(t *testing.T) {
+	base := DefaultConfig()
+	testutil.Equal(t, base.Board.Port, 7746)
+	testutil.Equal(t, base.Board.Port, DefaultBoardPort)
+	testutil.Equal(t, base.Board.Theme, "")
+	loader := NewFileLoader(writeFile(t, "[board]\nport = 7745\ntheme = 'ink'\n"))
+	got := loader.Apply(base)
+	testutil.NoError(t, loader.Err())
+	testutil.Equal(t, got.Board.Port, 7745)
+	testutil.Equal(t, got.Board.Theme, "ink")
+	testutil.Equal(t, got.Board.HumanName, "Aaron")
+	testutil.Equal(t, base.Board.Theme, "")
+
+	only := NewFileLoader(writeFile(t, "[board]\ntheme = 'system'\n")).Apply(base)
+	testutil.Equal(t, only.Board.Port, 7746)
+	testutil.Equal(t, only.Board.Theme, "system")
+}

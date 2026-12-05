@@ -45,7 +45,7 @@ func TestDefaultConfig(t *testing.T) {
 
 func TestBoardConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	testutil.Equal(t, cfg.Board, BoardConfig{Port: 7745, HumanName: "Aaron"})
+	testutil.Equal(t, cfg.Board, BoardConfig{Port: 7746, HumanName: "Aaron"})
 	path := writeFile(t, "[board]\nport = 0\nurl = 'http://127.0.0.1:7337'\ntoken_file = '~/board.token'\nhuman_name = 'Tester'\nbackend = 'takk'\n")
 	loaded := NewFileLoader(path).Apply(cfg)
 	testutil.Equal(t, loaded.ConfigFileError, "")

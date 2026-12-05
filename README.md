@@ -1571,14 +1571,15 @@ Full enable/verify walkthrough: **[docs/knowledge-base.md](docs/knowledge-base.m
 
 #### `[board]`
 
-The daemon reads these settings at startup and stores boards in Takk. The embedded server listens on IPv4 loopback at port 7745 by default.
+The daemon reads these settings at startup and stores boards in Takk. The embedded server listens on IPv4 loopback at port 7746 by default.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `port` | int | `7745` | Embedded Takk listener on `127.0.0.1`. Use `0` for an OS-assigned port reported in `~/.argus/takk/endpoint.json`. |
+| `port` | int | `7746` | Embedded Takk listener on `127.0.0.1`. Use `0` for an OS-assigned port reported in `~/.argus/takk/endpoint.json`. |
 | `url` | string | `""` | Base URL of an external Takk server. Setting it disables the embedded listener. Decide requires a loopback URL and uses `trusted_origins` and `trust_forwarded_headers` from standalone Takk's TOML. |
 | `token_file` | string | `""` | Required credential file when `url` is set. A leading `~/` expands to your home directory. |
 | `human_name` | string | `"Aaron"` | Display name of the human principal on the embedded server. |
+| `theme` | string | `""` | Initial Decide web theme for the embedded server (Takk built-ins such as `prism` or `ink`, or `system`). A theme Takk has saved in `~/.argus/takk/config.toml` wins; empty or unknown uses Takk's default. |
 
 Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to print per-board counts from an offline `data.sql` copy. Omit `--dry-run` to import and verify that copy. The daemon performs the live migration at startup.
 

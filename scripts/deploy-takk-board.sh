@@ -26,7 +26,7 @@
 #      for a new PID.
 #   5. Verify: "[board] migration verified" in daemon.log, a done row in
 #      board_migration, Takk listening on the board port, then `argus doctor`.
-#   Preflight also checks the board port (7745 by default) is free; if another
+#   Preflight also checks the board port (7746 by default) is free; if another
 #   service holds it, it offers to add a free '[board] port' to config.toml.
 #   If verification fails it offers to roll back immediately.
 #
@@ -48,7 +48,7 @@
 #
 # Env overrides (mostly for testing): ARGUS_DIR (~/.argus), ARGUS_REPO
 # (~/Development/Personal/argus), ARGUS_LAUNCHD_LABEL (com.drn.argus.daemon),
-# ARGUS_TAKK_PORT ([board] port in config.toml, else 7745), ARGUS_VERIFY_TIMEOUT (seconds, 180).
+# ARGUS_TAKK_PORT ([board] port in config.toml, else 7746), ARGUS_VERIFY_TIMEOUT (seconds, 180).
 
 set -u
 set -o pipefail
@@ -195,13 +195,13 @@ migration_done() {
 	sqlite3 -readonly "$DB" "SELECT COUNT(*) FROM board_migration WHERE done=1 AND error='';" 2>/dev/null | grep -qv '^0$'
 }
 
-# Port the embedded Takk will bind: [board] port in config.toml, else 7745.
+# Port the embedded Takk will bind: [board] port in config.toml, else 7746.
 configured_board_port() {
 	local p=""
 	[ -f "$CONFIG" ] && p=$(awk '
 		/^\[/ { inb = ($0 ~ /^\[board\][[:space:]]*$/) ; next }
 		inb && /^[[:space:]]*port[[:space:]]*=/ { gsub(/[^0-9]/, "", $0); print; exit }' "$CONFIG")
-	printf '%s\n' "${p:-7745}"
+	printf '%s\n' "${p:-7746}"
 }
 
 port_owner() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR==2{print $1" (pid "$2")"}'; }
@@ -258,14 +258,14 @@ cmd_deploy() {
 			die "config.toml already has a [board] section; set a free 'port =' in it by hand and re-run"
 		fi
 		local p free=""
-		for p in $(seq 7746 7799); do
+		for p in $(seq 7747 7799); do
 			if ! nc -z 127.0.0.1 "$p" >/dev/null 2>&1; then free=$p; break; fi
 		done
-		[ -n "$free" ] || die "no free port in 7746-7799; set [board] port in $CONFIG by hand"
+		[ -n "$free" ] || die "no free port in 7747-7799; set [board] port in $CONFIG by hand"
 		confirm "Add '[board] port = $free' to $CONFIG (backed up first)?" || die "aborted by user"
 		run cp -p "$CONFIG" "$dir/config.toml" || die "config backup failed"
 		if [ "$DRY_RUN" -eq 0 ]; then
-			printf '\n[board]\n# embedded Takk board; 7745 is used by %s\nport = %s\n' "${owner:-another service}" "$free" >>"$CONFIG"
+			printf '\n[board]\n# embedded Takk board; the default port is used by %s\nport = %s\n' "${owner:-another service}" "$free" >>"$CONFIG"
 		fi
 		log "+ append '[board] port = $free' to $CONFIG"
 		[ "$DRY_RUN" -eq 1 ] && log "  (dry run: skipped)"
