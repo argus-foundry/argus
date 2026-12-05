@@ -49,7 +49,7 @@ func TakkForTUI(t testing.TB, database *db.DB, wrap func(http.Handler) http.Hand
 func embeddedTakk(t testing.TB, database *db.DB, discovery bool, wrap func(http.Handler) http.Handler, origins []string) (board.Store, *httptest.Server, *client.Client) {
 	t.Helper()
 	embedded, err := embed.New(t.Context(), embed.Options{
-		DataDir: t.TempDir(), Settings: embed.Settings{AllowOverride: true},
+		DataDir: t.TempDir(), Settings: embed.Settings{AllowOverride: true, EnabledKinds: []string{"decision", "fyi", "action", "todo", board.TaskKind}},
 		TrustedOrigins: origins, TrustForwardedHeaders: len(origins) != 0,
 		SettingsPage: &embed.SettingsPage{Owner: "argus-human"},
 		TaskBoards:   &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},

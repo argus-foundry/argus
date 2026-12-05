@@ -15,3 +15,7 @@ Agents inside Argus reach the board only through `hera_board_*` (internal/mcp/he
 
 - The orientation snapshot goes stale if the human edits kinds after spawn; the section says so and names the tool.
 - Frozen legacy boards (above).
+
+## Update: Takk v0.11.0
+
+v0.11.0 adds `ResetBoardKinds`/`follows_default`. This change now also resets legacy Argus-pinned boards once at startup (see the board-service requirement "Boards Argus pinned follow the default kind list"), replacing the frozen-boards limitation above.

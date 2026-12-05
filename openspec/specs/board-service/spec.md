@@ -324,6 +324,25 @@ The embedded board's default kind list SHALL include the task kind, so a board c
 - **THEN** the kind is on that board without Argus writing a list
 
 
+### Requirement: Boards Argus pinned follow the default kind list
+
+Argus SHALL NOT write an explicit kind list to a board it creates while the default list includes the task kind. On startup, once, Argus SHALL reset to follow the default list every Argus-created board whose explicit list is exactly the list Argus used to write (decision, fyi, action, todo and the task kind), SHALL leave any other explicit list untouched, SHALL log the counts, and SHALL record completion only when no board failed so a partial failure is retried. It SHALL skip the pass when the board is disabled or unavailable, and SHALL keep a board pinned if its default list would drop the task kind.
+
+#### Scenario: Legacy board reset
+
+- **WHEN** the daemon starts and a board's list equals Argus's old list
+- **THEN** the board follows the default list and offers kinds the human adds in Takk Settings
+
+#### Scenario: Pinned board left alone
+
+- **WHEN** a board's list differs from Argus's old list
+- **THEN** it is not changed
+
+#### Scenario: Rerun
+
+- **WHEN** the pass has completed, or is rerun after a partial failure
+- **THEN** finished boards are not reset again, and the pass is a no-op once recorded
+
 ### Requirement: Takk Settings Kinds work through the Argus proxy
 
 The Argus Decide proxy SHALL forward Takk's Settings Kinds section: the asset `/settings/settings-kinds.js` (GET, HEAD), `GET` and `POST /api/v1/settings/kinds`, and `PATCH` and `DELETE /api/v1/settings/kinds/{key}` with the key unescaped, so the human can manage kinds from the board's Settings page. Takk keeps requiring the owner's browser session.

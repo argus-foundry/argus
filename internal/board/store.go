@@ -147,7 +147,16 @@ func Open(ctx context.Context, database *db.DB, cfg config.BoardConfig) (Store, 
 	if err != nil {
 		return nil, boardUnavailable("connect", err)
 	}
-	return NewTakkStore(ctx, database, conn, endpoint.HumanID)
+	store, err := NewTakkStore(ctx, database, conn, endpoint.HumanID)
+	if err != nil {
+		return nil, err
+	}
+	// One-time, idempotent: boards Argus pinned before Takk v0.11.0 start
+	// following the default kind list. A failure is logged and retried next start.
+	if _, err := ReconcileKindLists(ctx, store); err != nil {
+		slog.Warn("[board] kind list reconciliation failed", "err", err)
+	}
+	return store, nil
 }
 
 // CompareHeraBoardTasks orders Task projections.

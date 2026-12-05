@@ -8,8 +8,8 @@ github.com/alecthomas/chroma/v2 v2.23.1 h1:nv2AVZdTyClGbVQkIzlDm/rnhk1E9bU9nXwmZ
 github.com/alecthomas/chroma/v2 v2.23.1/go.mod h1:NqVhfBR0lte5Ouh3DcthuUCTUpDC9cxBOfyMbMQPs3o=
 github.com/alecthomas/repr v0.5.2 h1:SU73FTI9D1P5UNtvseffFSGmdNci/O6RsqzeXJtP0Qs=
 github.com/alecthomas/repr v0.5.2/go.mod h1:Fr0507jx4eOXV7AlPV6AVZLYrLIuIeSOWtW57eE/O/4=
-github.com/argus-foundry/takk v0.10.3 h1:8BauMHJ0AqrkxP/KQq1PAszWBGFzrji+h08CnlXSD48=
-github.com/argus-foundry/takk v0.10.3/go.mod h1:vk7AhJBlfiBYbQ4OvInLkLcxDk3D5trFIeWbo1h5uDI=
+github.com/argus-foundry/takk v0.11.0 h1:zan/38zggnfGnuW7pC6/aMqKPmNVG1JI7uqUriJQ/D4=
+github.com/argus-foundry/takk v0.11.0/go.mod h1:vk7AhJBlfiBYbQ4OvInLkLcxDk3D5trFIeWbo1h5uDI=
 github.com/charmbracelet/colorprofile v0.4.3 h1:QPa1IWkYI+AOB+fE+mg/5/4HRMZcaXex9t5KX76i20Q=
 github.com/charmbracelet/colorprofile v0.4.3/go.mod h1:/zT4BhpD5aGFpqQQqw7a+VtHCzu+zrQtt1zhMt9mR4Q=
 github.com/charmbracelet/ultraviolet v0.0.0-20260316091819-b93f6a3b8502 h1:hzWNs3UQRSUTS6YCbLaQnwqKBFXT5Yh1OOw6+26apqg=

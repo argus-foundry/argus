@@ -81,8 +81,10 @@ Aaron manages the board's kinds on Takk's Settings page: guidance text per kind,
   kind. `hera_board_post` accepts any kind that is on; if Takk rejects one as unknown, turned off or deleted, the agent
   gets Takk's reason.
 
-Boards created before this support (the Takk v0.10.3 bump) keep the explicit kind list Argus wrote for them, so kinds
-you add later show up only on boards created since. Takk has no reset-to-default call yet.
+Boards follow the installation's default kind list, so a kind you add in Takk Settings appears on every board. Boards
+that an older Argus pinned to an explicit list (Takk's four built-ins plus the task kind) are reset to follow the default
+once, at the first daemon start on this version (`[board] kind lists: reset=N ...` in the log). A board whose list you
+pinned to something else through Takk's API is left alone.
 
 ## Running without the board
 
