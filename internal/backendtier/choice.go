@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/usagebudget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
@@ -19,8 +20,8 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 	if strategy != "" && strategy != config.StrategyOrdered && strategy != config.StrategyHeadroom {
 		warnUnknownStrategy(strategy)
 	}
-	var best, unread, over Choice
-	unreadSpawns := 0
+	var best, unread, over, unhealthy Choice
+	unreadSpawns, unhealthySpawns := 0, 0
 	var score, overPct float64
 	var rd readings
 	haveReadings := false
@@ -52,6 +53,7 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 		var pct float64
 		var known bool
 		var at readingTimes
+		health := usagebudget.HealthOK
 		switch tier.Probe {
 		case config.ProbeNone:
 		case config.ProbeClaudeUsage, config.ProbeCodexUsage:
@@ -59,6 +61,16 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 				rd, haveReadings = currentReadings(), true
 			}
 			if tier.Probe == config.ProbeClaudeUsage {
+				health = rd.claudeHealth(selected)
+				if health == usagebudget.HealthSignedOut {
+					// Sessions on a signed-out account fail at once: never
+					// pick it, under any strategy, and never recall its old
+					// reading (fix-unreadable-account-routing).
+					msg := fmt.Sprintf("[routing] skipping backend=%q account=%q: signed out (run /login for that account)", tier.Backend, selected)
+					uxlog.Log("%s", msg)
+					slog.Warn(msg)
+					continue
+				}
 				pct, known = rd.claude(selected)
 				if rd.claudeAt != nil {
 					at = rd.claudeAt(selected)
@@ -90,6 +102,15 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 		if strategy != config.StrategyHeadroom {
 			if tier.Probe == config.ProbeNone || !known || pct < float64(tier.ThresholdPct) {
 				return choice
+			}
+			continue
+		}
+		if !known && health == usagebudget.HealthUnreadable {
+			// Probes keep failing on this account: rank it below every
+			// account known to work, over-threshold ones included.
+			choice.Reason += " health=unreadable"
+			if n := recentSpawns(tier.Backend, selected, time.Time{}); unhealthy.Backend == "" || n < unhealthySpawns {
+				unhealthy, unhealthySpawns = choice, n
 			}
 			continue
 		}
@@ -125,6 +146,11 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 		over.Reason += " (all tiers over threshold; least-used)"
 		uxlog.Log("[backendtier] all tiers over threshold; least-used backend=%q account=%q usage=%.2f", over.Backend, over.Account, overPct)
 		return over
+	}
+	if unhealthy.Backend != "" {
+		unhealthy.Reason += " (only unreadable tiers left)"
+		uxlog.Log("[backendtier] only unreadable tiers left; chose backend=%q account=%q", unhealthy.Backend, unhealthy.Account)
+		return unhealthy
 	}
 	return Choice{}
 }

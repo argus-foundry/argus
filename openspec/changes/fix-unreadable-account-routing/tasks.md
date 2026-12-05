@@ -14,9 +14,9 @@
 
 ## 3. Routing (backend-tier-routing)
 
-- [ ] 3.1 `choice.go`: add the unreadable bucket below `over`; skip signed_out tiers with a log line; bypass recall for signed_out; return empty when all are skipped
-- [ ] 3.2 Ordered strategy skips signed_out tiers
-- [ ] 3.3 Tests for every scenario in the backend-tier-routing delta, including the incident case (default 54%/50 vs personal unreadable → default)
+- [x] 3.1 `choice.go`: add the unreadable bucket below `over`; skip signed_out tiers with a log line; bypass recall for signed_out; return empty when all are skipped
+- [x] 3.2 Ordered strategy skips signed_out tiers
+- [x] 3.3 Tests for every scenario in the backend-tier-routing delta, including the incident case (default 54%/50 vs personal unreadable → default)
 
 ## 4. Resident (resident-agent)
 

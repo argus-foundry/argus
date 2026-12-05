@@ -16,6 +16,10 @@ import (
 type Usage struct {
 	Claude map[string]usagebudget.Reading
 	Codex  *usagebudget.Reading
+	// ClaudeHealth lists Claude accounts whose health is not ok (absent =
+	// ok). Additive over the daemon RPC: an older daemon sends none, which
+	// reads as every account ok.
+	ClaudeHealth map[string]usagebudget.HealthState `json:",omitempty"`
 }
 
 var usageSource struct {
@@ -50,6 +54,18 @@ type readings struct {
 	// not recalled past its reset.
 	claudeAt func(account string) readingTimes
 	codexAt  func() readingTimes
+	// health reports a Claude account's health (ok when nil).
+	health func(account string) usagebudget.HealthState
+}
+
+func (r readings) claudeHealth(account string) usagebudget.HealthState {
+	if r.health == nil {
+		return usagebudget.HealthOK
+	}
+	if account == "" {
+		account = config.DefaultAccountName
+	}
+	return r.health(account)
 }
 
 // readingTimes is when a reading was measured and, per quota window, its
@@ -115,6 +131,7 @@ func currentReadings() readings {
 					}
 					return timesOf(*u.Codex)
 				},
+				health: func(account string) usagebudget.HealthState { return u.ClaudeHealth[account] },
 			}
 		}
 		// ErrNoUsageSnapshot is the cached source's routine "not warm yet"; it
@@ -138,6 +155,7 @@ func currentReadings() readings {
 			r, _ := CachedReading()
 			return timesOf(usagebudget.Reading{LastProbedAt: r.LastProbedAt, ResetAt: r.ResetAt})
 		},
+		health: func(account string) usagebudget.HealthState { return usagebudget.AccountHealth(account).State },
 	}
 }
 
@@ -148,6 +166,12 @@ func LocalUsage(cfg config.Config) Usage {
 	for _, name := range cfg.AccountNamesFor("claude") {
 		if r, ok := usagebudget.CachedReadingForAccount(name); ok {
 			u.Claude[name] = r
+		}
+		if h := usagebudget.AccountHealth(name).State; h != usagebudget.HealthOK {
+			if u.ClaudeHealth == nil {
+				u.ClaudeHealth = map[string]usagebudget.HealthState{}
+			}
+			u.ClaudeHealth[name] = h
 		}
 	}
 	if r, ok := CachedReading(); ok {
