@@ -21,35 +21,69 @@ The daemon SHALL treat the effective Argus board theme as authoritative for the 
 
 ## ADDED Requirements
 
-### Requirement: Live board settings reconciliation
+### Requirement: Board settings page backed by Argus
 
-The daemon SHALL run a board-settings reconciler that compares the effective board theme and human display name against the values last applied and applies differences to the running embedded Takk without a restart: theme via `SetTheme`, display name via the idempotent principal bootstrap with the saved administrator token. The reconciler SHALL run once at startup, on a periodic tick, and immediately when the REST settings handler signals a change. A failed apply SHALL be logged with a `[board-settings]` prefix and retried on the next tick. It SHALL do nothing when `[board] url` selects an external board.
+When the daemon hosts the embedded Takk, it SHALL mount Takk's Settings page with an Argus-implemented backend exposing exactly three fields: `theme` (choice), `human_name` (text) and `port` (integer). The page owner SHALL be the board's human principal. The effective value of each field SHALL be `config.toml [board]` if defined, else the Settings kv value (`board.theme`, `board.human_name`, `board.port`), else the default. A field defined in `config.toml` SHALL be reported `unavailable` with the reason and SHALL reject updates. Validation: theme must be accepted by Takk; display name trimmed 1 to 256 characters with no control characters; port 1024 to 65535 and different from the REST and MCP ports. When `[board] url` selects an external board, no backend SHALL be mounted.
 
-#### Scenario: Theme change applies live
+#### Scenario: Read effective values and sources
 
-- **WHEN** the Settings theme changes from `prism` to `ink` while the daemon runs
+- **WHEN** the owner's session reads the settings view with `[board] port = 7800` in config.toml and no other board config
+- **THEN** `port` is 7800 and `unavailable`, `theme` and `human_name` carry their defaults and are editable
+
+#### Scenario: Invalid value rejected
+
+- **WHEN** a PATCH sets `port` to 80
+- **THEN** the response is 400 naming the range and nothing is stored
+
+#### Scenario: config.toml-defined field rejects updates
+
+- **WHEN** a PATCH sets `theme` while `config.toml [board] theme` is defined
+- **THEN** the response is 400 stating the key is set in config.toml and nothing changes
+
+#### Scenario: External board mounts no backend
+
+- **WHEN** `[board] url` is set
+- **THEN** the daemon mounts no Argus settings backend
+
+### Requirement: Theme and display name apply live, port needs a restart
+
+A PATCH that changes `theme` or `human_name` SHALL store the value and apply it to the running Takk within the same request (`SetTheme`; principal bootstrap with the saved administrator token). If the live apply fails, the stored value SHALL be rolled back and the request SHALL fail. A PATCH that changes `port` SHALL store it only; the running listener SHALL NOT move. While the effective port differs from the running listener's port, the view SHALL set `restart_pending` on the field and a `restart_message` and `restart_command`. The daemon SHALL never restart itself for this.
+
+#### Scenario: Theme applies without restart
+
+- **WHEN** the owner PATCHes `theme` to `ink`
 - **THEN** the next Decide page load carries `ink` and the daemon did not restart
 
-#### Scenario: Display name change applies live
+#### Scenario: Display name applies without restart
 
-- **WHEN** the Settings display name changes to "Aaron N."
-- **THEN** the human principal's display name on the board becomes "Aaron N." without a restart
+- **WHEN** the owner PATCHes `human_name` to "Aaron N."
+- **THEN** the human principal's display name on the board is "Aaron N."
 
-#### Scenario: Failed apply retries
+#### Scenario: Failed live apply rolls back
 
-- **WHEN** applying a theme fails once
-- **THEN** the failure is logged and the next tick applies it
+- **WHEN** applying a PATCHed theme to Takk fails
+- **THEN** the kv value is unchanged and the response is an error
 
-### Requirement: Board port change is restart-required
+#### Scenario: Port edit shows restart notice
 
-The effective board port is `config.toml [board] port` if defined, else the Settings value `board.port`, else the default. The daemon SHALL NOT re-bind the embedded listener while running. The settings surfaces SHALL report `restart_required` when the effective port differs from the running listener's port.
+- **WHEN** the owner PATCHes `port` to 7800 while the board listens on 7746
+- **THEN** the listener stays on 7746 and the next view reports `restart_pending` with a restart message and command
 
-#### Scenario: Port edit does not move the listener
+### Requirement: Settings routes through the Decide proxy
 
-- **WHEN** the port setting changes while the board listens on 7746
-- **THEN** the listener stays on 7746 and the settings report `restart_required` true
+The Argus Decide proxy SHALL allow `GET` and `HEAD` for `/settings`, `/settings/settings.js` and `/settings/settings.css`, and `GET` and `PATCH` for `/api/v1/settings`, under the same exact-path matching, `no-store` and no-referrer headers, human-session auth and trusted-origin handling (including Tailscale) as `/decide`. It SHALL NOT allow `DELETE /api/v1/settings/themes/*`, and SHALL NOT allow other methods on these paths.
 
-#### Scenario: Restart applies it
+#### Scenario: Settings reachable over Tailscale like Decide
 
-- **WHEN** the daemon restarts after the port setting changed
-- **THEN** the embedded Takk listens on the new port
+- **WHEN** a browser holding a Decide session opens `/settings` through the Tailscale origin
+- **THEN** the page loads and its data calls pass the origin and CSRF checks
+
+#### Scenario: Theme deletion route stays closed
+
+- **WHEN** a client sends `DELETE /api/v1/settings/themes/foo` through Argus
+- **THEN** the response is 404
+
+#### Scenario: Gear link appears
+
+- **WHEN** the embedded Takk serves the Decide page through Argus
+- **THEN** the page includes its Settings gear link

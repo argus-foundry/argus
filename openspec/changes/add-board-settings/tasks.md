@@ -1,35 +1,37 @@
-## 1. Config layer
+## 0. Takk release (separate project)
 
-- [ ] 1.1 Add `ConfigKeyBoardTheme/HumanName/Port` kv constants and load them into `cfg.Board` in `db.Config()` before the config.toml overlay (tests: precedence default < kv < toml)
-- [ ] 1.2 Add `FileLoader` accessor for which `[board]` keys config.toml defines (mirrors the accounts/resident `*Defined` helpers)
-- [ ] 1.3 Validation helpers: theme list constant + `ValidateBoardTheme/Name/Port` (tests, incl. port collisions)
-- [ ] 1.4 Drift test: every built-in theme id has a rule in a real embedded server's `/decide/themes.css`
+- [ ] 0.1 Takk worker implements `takk-embed-settings.md` and cuts the release (v0.8.0 or whatever its RELEASE.md says). **Argus tasks below start only after it is out.**
 
-## 2. Daemon
+## 1. Pin
 
-- [ ] 2.1 `boardApplier` interface + reconciler (startup, tick, nudge), `[board-settings]` logs, external-board no-op
-- [ ] 2.2 Startup precedence flip: apply effective theme before first serve; empty theme does nothing
-- [ ] 2.3 Live display name via `Bootstrap` with the saved token
-- [ ] 2.4 Expose running listener port for `restart_required`
-- [ ] 2.5 Tests with fake applier and injected tick (no real daemon, `t.TempDir()` HOME)
+- [ ] 1.1 `make takk-bump VERSION=<release>`; verify the build loads Decide assets and opens the board DB
 
-## 3. REST
+## 2. Config layer
 
-- [ ] 3.1 `board` section in `GET/PUT /api/settings` with validation, 400/409 handling, reconciler nudge
-- [ ] 3.2 REST tests (read, update, invalid, config.toml-locked, external)
+- [ ] 2.1 kv constants `board.theme`, `board.human_name`, `board.port`, loaded into `cfg.Board` in `db.Config()` before the config.toml overlay (tests: default < kv < toml)
+- [ ] 2.2 `FileLoader` accessor for which `[board]` keys config.toml defines
+- [ ] 2.3 Validators for name and port (collision with REST and MCP ports); theme validated by Takk
 
-## 4. TUI
+## 3. Daemon backend
 
-- [ ] 4.1 Board category rows (theme cycle, name edit with `PasteHandler`, port edit), sources and read-only markers, restart notice, external-disabled state
-- [ ] 4.2 Settings render + key tests, SimulationScreen smoke for the new category
+- [ ] 3.1 `SettingsBackend` implementation: Read (effective values, `unavailable` for toml keys, restart fields), Update (validate, kv write, live apply, rollback on failure)
+- [ ] 3.2 Late-bound `*embed.Server`; mount via the new embed option with owner = human ID; external board mounts nothing
+- [ ] 3.3 Startup reconcile (the precedence flip) and reconcile on Read; `[board-settings]` uxlog/slog lines
+- [ ] 3.4 Running-port accessor for `restart_pending`
+- [ ] 3.5 Tests with a fake applier: precedence, toml-locked reject, invalid values, rollback, restart_pending, startup flip, external no-mount; no real daemon, `t.TempDir()` HOME
 
-## 5. Web SPA
+## 4. Proxy
 
-- [ ] 5.1 Board section in the Settings view (select, two inputs, source badges, restart notice)
-- [ ] 5.2 Bump `SW_VERSION` in `internal/api/static/sw.js`; Playwright harness check if the existing settings spec has a pattern
+- [ ] 4.1 Extend `takkDecideRoute` and the middleware branch for `/settings*` and `/api/v1/settings` (GET/HEAD/PATCH only)
+- [ ] 4.2 Tests: allowed/denied method+path matrix, DELETE themes 404, trailing-slash and encoded-path rejection, Tailscale origin PATCH passes
+- [ ] 4.3 End-to-end test against a real embedded Takk behind the proxy: page loads, theme PATCH changes the Decide page theme, gear link present
 
-## 6. Docs and close-out
+## 5. TUI and web
 
-- [ ] 6.1 README Reference: REST settings fields, config keys
-- [ ] 6.2 Gotchas entry (`context/knowledge/gotchas/board-service.md`): precedence flip, reconciler-only apply path, port restart-required, duplicated theme list
-- [ ] 6.3 `make pre-pr` green; `/ralph-review add-board-settings`; archive the change in the PR
+- [ ] 5.1 TUI Board category with the pointer row (+ restart notice); settings render test
+- [ ] 5.2 Web Settings "Board settings" button reusing the Decide launcher; bump `SW_VERSION` in `internal/api/static/sw.js`
+
+## 6. Close-out
+
+- [ ] 6.1 README reference (config keys, routes), gotchas entry in `context/knowledge/gotchas/board-service.md` (precedence flip, late-bound server, no DELETE route, restart-required port)
+- [ ] 6.2 `make pre-pr` green; `/ralph-review add-board-settings`; archive the change in the PR
