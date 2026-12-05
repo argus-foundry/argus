@@ -215,7 +215,8 @@
 
 ## Task Auto-Naming
 
-- **Naming uses the final task backend/account, never a second routing decision or a Claude fallback.** Registry families without a verified isolated naming utility keep the initial slug; Codex naming pins the low-cost `gpt-6-luna` tier independently of the task model.
+- **The Apple Intelligence helper is optional and must live next to the executable of the process creating the task.** Don't look it up on PATH (the daemon and TUI can have different PATHs); shell availability doesn't guarantee launchd availability. Pass the bounded description over stdin, never argv, and keep a short local deadline inside the overall naming budget.
+- **Backend naming fallback uses the final task backend/account, never a second routing decision or a Claude fallback.** If local naming fails and the registry family has no isolated naming utility, keep the initial slug; Codex naming pins `gpt-6.2-sol` independently of the task model.
 - **Codex naming needs an auth-only temporary `CODEX_HOME` and `model_instructions_file`, not just `--ignore-user-config`.** Global skills can still inflate context without an isolated home; `base_instructions` and `features.apply_patch` are ignored by current Codex, and `tools=[]` fails config parsing. Keep the resolved account’s auth file linked, disable shell/web, parse only completed agent-message JSONL events, and remove the temporary home after both retry attempts.
 
 - **Auto-rename never touches `task.Worktree` or `task.Branch` — only `task.Name`.** Both fields are locked in at creation from the original regex slug; if you ever add code that re-derives the worktree path or branch from `Name` post-creation, the auto-rename will silently corrupt it. `task.Name` is a soft display string after creation.
