@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,6 +70,26 @@ func TestTakkDecideProxy(t *testing.T) {
 		{"POST", "/api/v1/boards", 404},
 		{"POST", "/api/v1/human-tickets", 404},
 		{"GET", "/api/v1/boards/1/settings", 404},
+		{"GET", "/settings", 204},
+		{"HEAD", "/settings", 204},
+		{"POST", "/settings", 404},
+		{"GET", "/settings/", 404},
+		{"GET", "/settings/other.js", 404},
+		{"GET", "/settings/%2e%2e/decide", 404},
+		{"GET", "/api/v1/settings", 204},
+		{"PATCH", "/api/v1/settings", 204},
+		{"PUT", "/api/v1/settings", 404},
+		{"POST", "/api/v1/settings", 404},
+		{"DELETE", "/api/v1/settings", 404},
+		{"GET", "/api/v1/settings/kinds", 204},
+		{"POST", "/api/v1/settings/kinds", 204},
+		{"DELETE", "/api/v1/settings/kinds", 404},
+		{"PATCH", "/api/v1/settings/kinds/fyi", 204},
+		{"DELETE", "/api/v1/settings/kinds/local/review", 204},
+		{"GET", "/api/v1/settings/kinds/fyi", 404},
+		{"DELETE", "/api/v1/settings/kinds/../themes/x", 404},
+		{"DELETE", "/api/v1/settings/themes/custom", 404},
+		{"GET", "/api/v1/settings/themes/custom", 404},
 		{"DELETE", "/api/v1/items/2", 404},
 		{"GET", "/api/v1/boards/01/items", 404},
 		{"GET", "/api/v1/boards/%31/items", 404},
@@ -81,6 +102,8 @@ func TestTakkDecideProxy(t *testing.T) {
 	for _, path := range []string{
 		"/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
 		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
+		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css",
+		"/settings/settings.js", "/settings/settings.css", "/settings/settings-kinds.js",
 	} {
 		cases = append(cases, routeCase{"GET", path, 204}, routeCase{"HEAD", path, 204}, routeCase{"POST", path, 404})
 	}
@@ -403,4 +426,70 @@ func TestTakkDecisionLinkRoundTrip(t *testing.T) {
 	w := call("POST", "/api/hera/board/decision-link", "{}", "", "test-token", nil)
 	testutil.Equal(t, w.Code, http.StatusServiceUnavailable)
 	testutil.Equal(t, codeOf(t, w), "board_unavailable")
+}
+
+var (
+	decidePageAsset   = regexp.MustCompile(`(?:src|href)="(/decide/[^"]+)"`)
+	settingsPageAsset = regexp.MustCompile(`(?:src|href)="(/settings/[^"]+)"`)
+)
+
+// TestTakkDecidePageLoadsThroughProxy loads the real embedded Takk page through
+// the Argus proxy and fetches every asset it references, so a Takk bump that
+// adds a page asset fails here instead of 404ing in the browser.
+func TestTakkDecidePageLoadsThroughProxy(t *testing.T) {
+	s, database := testServer(t)
+	store, upstream := boardtest.Takk(t, database)
+	s.SetBoardStore(decideNavigationFixture{store})
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	handler := s.takkDecideMiddleware(http.NotFoundHandler())
+	get := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, "http://argus.example:7743"+path, nil))
+		return w
+	}
+
+	page := get(http.MethodGet, "/decide")
+	testutil.Equal(t, page.Code, http.StatusOK)
+	testutil.Contains(t, page.Body.String(), `data-theme="prism"`)
+	assets := map[string]bool{}
+	for _, m := range decidePageAsset.FindAllStringSubmatch(page.Body.String(), -1) {
+		assets[m[1]] = true
+	}
+	for _, want := range []string{"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css"} {
+		testutil.Equal(t, assets[want], true)
+	}
+	testutil.Equal(t, len(assets) >= 6, true)
+	for path := range assets {
+		t.Run(path, func(t *testing.T) {
+			w := get(http.MethodGet, path)
+			testutil.Equal(t, w.Code, http.StatusOK)
+			testutil.Equal(t, w.Body.Len() > 0 || path == "/decide/custom-themes.css", true)
+			testutil.Equal(t, get(http.MethodHead, path).Code, http.StatusOK)
+			testutil.Equal(t, get(http.MethodPost, path).Code, http.StatusNotFound)
+		})
+	}
+	// Takk's own Settings page opens through the proxy with every asset it loads.
+	testutil.Contains(t, page.Body.String(), `id="settings-link"`)
+	settings := get(http.MethodGet, "/settings")
+	testutil.Equal(t, settings.Code, http.StatusOK)
+	settingsAssets := map[string]bool{}
+	for _, m := range decidePageAsset.FindAllStringSubmatch(settings.Body.String(), -1) {
+		settingsAssets[m[1]] = true
+	}
+	for _, m := range settingsPageAsset.FindAllStringSubmatch(settings.Body.String(), -1) {
+		settingsAssets[m[1]] = true
+	}
+	for _, want := range []string{"/settings/settings.js", "/settings/settings.css", "/decide/transport.js"} {
+		testutil.Equal(t, settingsAssets[want], true)
+	}
+	for path := range settingsAssets {
+		testutil.Equal(t, get(http.MethodGet, path).Code, http.StatusOK)
+	}
+	// Without a browser session the settings data route is refused by Takk, and
+	// theme deletion plus unknown decide assets stay unreachable through Argus.
+	testutil.Equal(t, get(http.MethodGet, "/api/v1/settings").Code, http.StatusUnauthorized)
+	for _, path := range []string{"/api/v1/settings/themes/x", "/decide/themes.json"} {
+		testutil.Equal(t, get(http.MethodGet, path).Code, http.StatusNotFound)
+	}
+	testutil.Equal(t, get(http.MethodDelete, "/api/v1/settings/themes/x").Code, http.StatusNotFound)
 }

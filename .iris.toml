@@ -31,3 +31,21 @@ command = ["make", "install-signed"]
 [restart]
 mechanism = "launchagent"
 label = "com.drn.argus.daemon"
+
+# Deploy safety net around the build + restart above. NEEDS AN IRIS BUILD WITH
+# DEPLOY HOOKS (the [deploy] table); an older iris ignores or rejects it.
+# Iris runs each hook as argv (no shell) from the checkout at the SHA being
+# deployed and exports IRIS_DEPLOY_DIR (absolute, writable, kept),
+# IRIS_DEPLOY_ID and IRIS_DEPLOY_SHA to all of them.
+#   pre      back up the binary, data.sql and ~/.argus/takk into
+#            $IRIS_DEPLOY_DIR; non-zero aborts before anything changes.
+#   post     after the restart: wait for the board listener, check
+#            board_migration, port 7746 and `argus doctor`; non-zero = failed.
+#   rollback only if build, restart or post fails: reinstall the backed-up
+#            binary, keep today's database, restart the daemon.
+# Manual fallback without iris: scripts/deploy-takk-board.sh deploy (docs/board.md).
+[deploy]
+pre = ["scripts/deploy-takk-board.sh", "backup", "--yes"]
+post = ["scripts/deploy-takk-board.sh", "verify"]
+rollback = ["scripts/deploy-takk-board.sh", "rollback", "--yes"]
+timeout_seconds = 300

@@ -691,6 +691,10 @@ const HeraCoordinatorBoardGuidance = "Track team-owned work at every stage with 
 // prompt is this orientation + HeraCheckInOrientation (check in with the parent,
 // block on hera_inbox for go/wait) + the node's goal.
 func HeraSubCoordinatorOrientation(childOrchName, parentOrchName, coordRoleName string) string {
+	return heraSubCoordinatorOrientationBase(childOrchName, parentOrchName, coordRoleName) + boardKindsSuffix()
+}
+
+func heraSubCoordinatorOrientationBase(childOrchName, parentOrchName, coordRoleName string) string {
 	return fmt.Sprintf(
 		"You are the coordinator (role %q) of hera sub-orchestrator %q, materialized as a "+
 			"sub-team under parent orchestrator %q. You OWN the decomposition of your goal: run "+
@@ -884,6 +888,10 @@ func SpawnHeraCoordinator(database *db.DB, runner SessionProvider, in HeraCoordi
 // baked into the spawn prompt itself rather than left to be discovered after a
 // coordinator has already bloated past its budget.
 func HeraCoordinatorOrientation(orchestrator string) string {
+	return heraCoordinatorOrientationBase(orchestrator) + boardKindsSuffix()
+}
+
+func heraCoordinatorOrientationBase(orchestrator string) string {
 	return fmt.Sprintf(
 		"You are the coordinator of hera orchestrator %q. Your job is to DISPATCH, track, and "+
 			"message — you do NOT implement. Whenever there is actual work to do (code to write, a "+
@@ -980,6 +988,14 @@ func DeriveHeraWorkerName(prompt string) string {
 // orchestrator and state that the worker is born-bound. Shared by the MCP arm
 // and the native Hera view.
 func HeraWorkerOrientation(orchestrator, coordinator string, residentWorker ...bool) string {
+	base := heraWorkerOrientationBase(orchestrator, coordinator, residentWorker...)
+	if len(residentWorker) > 0 && residentWorker[0] {
+		return base
+	}
+	return base + boardKindsSuffix()
+}
+
+func heraWorkerOrientationBase(orchestrator, coordinator string, residentWorker ...bool) string {
 	if len(residentWorker) > 0 && residentWorker[0] {
 		return fmt.Sprintf("You are a resident worker born bound to hera orchestrator %q under coordinator %q. You cannot ask Aaron directly or use interactive question or plan tools. When you need a decision, send hera_send(status=blocked) to the resident with the question and options, then wait using hera_inbox. Outward actions are unavailable to you: tools that send, forward, post, schedule or change things outside Argus (mail, Slack messages, calendar events, Notion, Linear, Granola writes) are denied at launch, while drafts and read-only connector calls still work. When the work needs an outward action, send it to the resident via hera_send with exactly what to send or change and to whom; the resident confirms it with Aaron and performs it. Ask for graduation if the work needs multiple PRs, multiple workers, or is a long-running program. Never self-promote with hera_new_orchestrator; ask the resident to graduate you via hera_send. Use mcp__argus__iris_gh_pr_create for pull requests.", orchestrator, coordinator)
 	}

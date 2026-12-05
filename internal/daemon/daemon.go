@@ -1331,7 +1331,9 @@ func (d *Daemon) runPRPoller() {
 			d.pollCycle++
 			d.pollPRStatesOnce(ctx)
 			d.pollManualPRsOnce(ctx)
-			d.pollBoardTaskEvidence(ctx)
+			if !board.IsDisabled(d.board) {
+				d.pollBoardTaskEvidence(ctx)
+			}
 		}
 	}
 }
@@ -1639,13 +1641,19 @@ func (d *Daemon) Serve(sockPath string) error {
 		return fmt.Errorf("pid file: %w", err)
 	}
 	var boardErr error
-	if d.boardDataDir != "" {
+	if !cfg.Board.BoardEnabled() {
+		// Off switch: no listener, no migration, nothing under ~/.argus/takk.
+		// ForServer below returns the disabled store.
+		boardErr = board.ErrBoardDisabled
+		slog.Info("[board] disabled in config")
+		uxlog.Log("[board] disabled in config")
+	} else if d.boardDataDir != "" {
 		var trustedOrigins []string
 		if cfg.Board.URL == "" && cfg.API.Enabled {
 			trustedOrigins = api.TakkDecideOrigins(cfg.API.HTTPPort)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		d.boardHost, err = startBoard(ctx, cfg.Board, d.boardDataDir, trustedOrigins...)
+		d.boardHost, err = startBoardWith(ctx, cfg.Board, d.boardDataDir, d.db, trustedOrigins...)
 		cancel()
 		if err != nil {
 			slog.Warn("[board] embedded Takk unavailable", "err", err)
@@ -1667,6 +1675,10 @@ func (d *Daemon) Serve(sockPath string) error {
 	}
 
 	d.board = board.ForServer(context.Background(), d.db, cfg.Board, boardErr)
+	// Hera orientation prompts carry the board's enabled kinds, read live at spawn.
+	// A disabled or unavailable board yields no section.
+	agent.SetBoardKindsProvider(func() string { return board.OrientationKinds(d.board, 0) })
+	defer agent.SetBoardKindsProvider(nil)
 	d.boardDrainDone = make(chan struct{})
 	go func() {
 		defer close(d.boardDrainDone)
@@ -2015,6 +2027,10 @@ func (d *Daemon) Serve(sockPath string) error {
 			endpoint := cfg.Board.URL
 			if d.boardHost != nil {
 				endpoint = d.boardHost.endpoint.URL
+			}
+			apiSrv.SetBoardDisabled(!cfg.Board.BoardEnabled())
+			if !cfg.Board.BoardEnabled() {
+				endpoint = "" // enabled = false beats [board] url
 			}
 			if err := apiSrv.SetTakkDecide(endpoint); err != nil {
 				slog.Error("[decide] configure Takk proxy", "err", err)
@@ -2396,6 +2412,8 @@ func headlessInputFromMCP(input mcp.TaskCreateInput) HeadlessInput {
 		Account:          input.Account,
 		InheritedAccount: input.InheritedAccount,
 		SandboxOverride:  input.SandboxOverride,
+
+		UseDefaultBackend: input.UseDefaultBackend,
 	}
 }
 

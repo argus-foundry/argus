@@ -329,9 +329,11 @@ const (
 	// and carry the safe cause of a lookup failure into the helper.
 	// 70: signing lookups omit competing 1Password authentication settings.
 	// 71: materialized argus-handoff instructions no longer prescribe skills.
-	// 72: spawn-time routing skips signed-out and duplicate-login Claude
+	// 72: argus-handoff uses the current global default unless explicitly overridden.
+	// 73: spawned sessions export TAKK_PLUGIN_DISABLED=1 and Claude launches disable the standalone Takk plugin through inline enabledPlugins settings.
+	// 74: spawn-time routing skips signed-out and duplicate-login Claude
 	// accounts and ranks unreadable ones last (fix-unreadable-account-routing).
-	SupervisorSpawnSurface = 72
+	SupervisorSpawnSurface = 74
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -690,7 +692,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "a83921a55198bab12016f59ae035c7c38d6681cefbf2734724fad6b44e78163a"
+	SpawnSurfaceDigest  = "2fc4199a42eff0459c6577521a4275dc572b73728fb443b5b23daaa3eea2c4dd"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 

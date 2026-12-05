@@ -20,8 +20,13 @@ import (
 	"github.com/rivo/uniseg"
 )
 
+// BoardDisabledText is what a board pane and the TUI notices say when
+// [board] enabled = false.
+const BoardDisabledText = "Board disabled ([board] enabled = false)"
+
 type boardView struct {
 	unavailable  bool
+	disabled     bool // [board] enabled = false
 	showDeferred bool
 	showFinished bool
 	prFreshUntil time.Time
@@ -172,6 +177,7 @@ func (p *HeraPage) updateBoard(o *heramodel.OrchView) {
 		uxlog.Log("[board] selection orch=%d board=%v", o.ID, p.showBoard)
 	}
 	p.board.unavailable = c != nil && c.BoardUnavailable
+	p.board.disabled = p.boardDisabled
 	if wasUnavailable && c != nil && c.BoardUnread > 0 && p.boardAuto {
 		p.showBoard = true
 	}
@@ -531,9 +537,13 @@ func (b *boardView) draw(screen tcell.Screen, x, y, w, h int, title string, focu
 		border = theme.StyleFocusedBorder
 	}
 	widget.DrawBorder(screen, x, y, w, h, border)
-	if b.unavailable {
+	if b.unavailable || b.disabled {
 		widget.DrawText(screen, x+2, y, w-3, title, border.Bold(true))
-		widget.DrawText(screen, x+2, y+1, w-3, "board unavailable", theme.StyleDimmed)
+		msg := "board unavailable"
+		if b.disabled {
+			msg = BoardDisabledText
+		}
+		widget.DrawText(screen, x+2, y+1, w-3, msg, theme.StyleDimmed)
 		return
 	}
 	b.drawTitle(screen, x+2, y, w-3, title, border.Bold(true))

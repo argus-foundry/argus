@@ -2246,11 +2246,25 @@ func TestNewTaskForm_HiddenArchetypeNavSkips(t *testing.T) {
 	testutil.Equal(t, f.focused, ntFieldProfile)
 }
 
+func TestNewTaskForm_ACAcceptsPiSkill(t *testing.T) {
+	f := NewNewTaskForm(nil, "", map[string]config.Backend{"my-pi": {Command: "pi"}}, "my-pi")
+	f.skills = []skills.SkillItem{{Name: "review"}, {Name: "commit"}}
+	handler := f.InputHandler()
+	for _, r := range "/skill:rev" {
+		handler(tcell.NewEventKey(tcell.KeyRune, r, 0), nil)
+	}
+	testutil.Equal(t, f.acOpen, true)
+	handler(tcell.NewEventKey(tcell.KeyEnter, 0, 0), nil)
+	testutil.Equal(t, string(f.prompt), "/skill:review ")
+	testutil.Equal(t, f.Done(), false)
+}
+
 func TestNewTaskForm_ACTriggerAndAccountToolFromFamily(t *testing.T) {
 	backends := map[string]config.Backend{
 		"agy":    {Command: "agy"},
 		"claude": {Command: "claude"},
 		"codex":  {Command: "/usr/local/bin/codex --x"},
+		"my-pi":  {Command: "/opt/bin/pi --foo"},
 		"mine":   {Command: "my-agent"},
 	}
 	cases := []struct{ backend, trigger, tool string }{
@@ -2258,6 +2272,7 @@ func TestNewTaskForm_ACTriggerAndAccountToolFromFamily(t *testing.T) {
 		{"claude", "/", "claude"},
 		{"codex", "$", "codex"},
 		{"mine", "/", ""},
+		{"my-pi", "/skill:", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.backend, func(t *testing.T) {

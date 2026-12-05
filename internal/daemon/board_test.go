@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -336,4 +337,54 @@ func TestServeWithBoard(t *testing.T) {
 			testutil.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
+}
+
+func TestEmbeddedBoardThemeConfig(t *testing.T) {
+	cases := []struct {
+		name, theme, want string
+	}{
+		{"default when unset", "", `data-theme="prism"`},
+		{"configured theme", "ink", `data-theme="ink"`},
+		{"unknown theme falls back", "no-such-theme", `data-theme="prism"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			cfg := config.DefaultConfig().Board
+			cfg.Port = 0
+			cfg.Theme = tc.theme
+			host, err := startBoard(t.Context(), cfg, takkconn.DataDir())
+			testutil.NoError(t, err)
+			t.Cleanup(host.stop)
+			resp, err := http.Get(host.endpoint.URL + "/decide")
+			testutil.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			testutil.NoError(t, err)
+			testutil.Contains(t, string(body), tc.want)
+			css, err := http.Get(host.endpoint.URL + "/decide/themes.css")
+			testutil.NoError(t, err)
+			testutil.NoError(t, css.Body.Close())
+			testutil.Equal(t, css.StatusCode, http.StatusOK)
+		})
+	}
+}
+
+func TestEmbeddedBoardSavedThemeWinsOverConfig(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := takkconn.DataDir()
+	testutil.NoError(t, os.MkdirAll(dir, 0o700))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("theme = \"ink\"\n"), 0o600))
+	cfg := config.DefaultConfig().Board
+	cfg.Port = 0
+	cfg.Theme = "system"
+	host, err := startBoard(t.Context(), cfg, dir)
+	testutil.NoError(t, err)
+	t.Cleanup(host.stop)
+	resp, err := http.Get(host.endpoint.URL + "/decide")
+	testutil.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	testutil.NoError(t, err)
+	testutil.Contains(t, string(body), `data-theme="ink"`)
 }

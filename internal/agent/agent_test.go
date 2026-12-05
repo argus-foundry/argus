@@ -23,8 +23,14 @@ import (
 // "command wins" path: BuildCmd's hasPermissionFlags guard must suppress
 // injection when the command already names a permission flag. Tests that
 // exercise the injection path use permModeConfig (bare "claude") instead.
+var suppressOff = false
+
 func testConfig() config.Config {
+	off := false
 	return config.Config{
+		// Existing exact-command assertions predate the standalone Takk plugin
+		// suppression; plugin_suppress_test.go covers it with the default on.
+		Board:    config.BoardConfig{SuppressStandalonePlugin: &off},
 		Defaults: config.Defaults{Backend: "claude"},
 		Backends: map[string]config.Backend{
 			"claude":   {Command: "claude --dangerously-skip-permissions --permission-mode plan", PromptFlag: ""},
@@ -259,7 +265,9 @@ func TestBuildCmd(t *testing.T) {
 // baked permission flags (so injection is exercised) and whose default
 // permission mode is the given value.
 func permModeConfig(mode string) config.Config {
+	off := false
 	return config.Config{
+		Board:    config.BoardConfig{SuppressStandalonePlugin: &off},
 		Defaults: config.Defaults{Backend: "claude", PermissionMode: mode},
 		Backends: map[string]config.Backend{
 			"claude":   {Command: "claude"},
@@ -379,6 +387,7 @@ func TestBuildCmd_OpencodeAutoApproval_BeforeOptionsSeparator(t *testing.T) {
 // already names a permission flag suppresses injection (no duplicate/conflict).
 func TestBuildCmd_PermissionMode_CommandWins(t *testing.T) {
 	cfg := config.Config{
+		Board:    config.BoardConfig{SuppressStandalonePlugin: &suppressOff},
 		Defaults: config.Defaults{Backend: "claude", PermissionMode: config.PermissionModeBypassActive},
 		Backends: map[string]config.Backend{
 			"claude": {Command: "claude --permission-mode acceptEdits"},
@@ -1373,6 +1382,7 @@ func TestBuildCmd_NoPrompt(t *testing.T) {
 // Claude-style backends with no SessionID — should NOT add --resume.
 func TestBuildCmd_ResumeNoSessionIDClaude(t *testing.T) {
 	cfg := config.Config{
+		Board:    config.BoardConfig{SuppressStandalonePlugin: &suppressOff},
 		Defaults: config.Defaults{Backend: "claude"},
 		Backends: map[string]config.Backend{
 			"claude": {Command: "claude --skip", PromptFlag: ""},
@@ -2280,6 +2290,7 @@ func TestResolveModel(t *testing.T) {
 // injection is exercised without permission-mode noise.
 func modelConfig() config.Config {
 	return config.Config{
+		Board:    config.BoardConfig{SuppressStandalonePlugin: &suppressOff},
 		Defaults: config.Defaults{Backend: "claude"},
 		Backends: map[string]config.Backend{
 			"claude":   {Command: "claude"},

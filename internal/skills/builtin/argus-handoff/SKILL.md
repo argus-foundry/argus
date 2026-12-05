@@ -99,7 +99,7 @@ There are two delivery modes. **KB mode** (default): the handoff is saved to the
 
    Call `mcp__argus__task_create` with:
    - `project`: resolved above.
-   - `backend`: the exact value of a standalone `backend=<name>` directive, when supplied. Otherwise omit the field so Argus routes the new task for the target project. That routing can choose a different backend from the calling task.
+   - `backend`: the exact value of a standalone `backend=<name>` directive, when supplied. Otherwise omit `backend` and pass `use_default_backend`: `true`. Argus reads its current global default for each new task; a `dynamic` default still routes by usage. Apply this in both modes and keep the same selection on retries. Do not infer a backend from the calling task.
    - `name`: `ho: <generated task name>`, where the generated task name is the short slug from step 2 (concise, descriptive, derived from the handoff title). Use the same name format in both modes. Argus sanitizes it for the worktree/branch.
    - `caller_id`: the Calling task ID from Context, whenever it is non-empty (omit it otherwise). This lets Argus inherit the calling task's account when that account is pinned. A pinned account must support the selected backend. If the Calling task ID is empty, pass `cwd` (`$PWD`) instead so Argus can still identify the caller.
    - `sandbox_override`: only when `$ARGUMENTS` has a `sandbox=enabled|disabled` token; otherwise omit. `disabled` requires the caller identification above.

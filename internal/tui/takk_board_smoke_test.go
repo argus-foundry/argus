@@ -15,6 +15,7 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
+	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/daemon"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
@@ -288,4 +289,26 @@ func primeTakkPage(t *testing.T, page *hera.HeraPage, d *db.DB) {
 	testutil.NoError(t, err)
 	page.UseBoardSnapshots()
 	page.SetBoardSnapshot(snapshot)
+}
+
+// [board] enabled = false: the App wires no feed, reports the disabled state on
+// every read/write path, raises no unavailable marker, and the Hera page says so.
+func TestApp_BoardDisabled(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	d, err := db.Open(filepath.Join(dir, "data.sql"))
+	testutil.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, config.FileName), []byte("[board]\nenabled = false\n"), 0o600))
+	app := New(d, agent.NewRunner(nil), false)
+	testutil.True(t, app.boardDisabled)
+	testutil.True(t, app.takkBoard == nil) // no feed goroutine to poll or log
+	_, err = app.readBoardItems(1)
+	testutil.ErrorIs(t, err, board.ErrBoardDisabled)
+	err = app.withBoardStore(func(board.Store) error { t.Fatal("must not run"); return nil })
+	testutil.ErrorIs(t, err, board.ErrBoardDisabled)
+	unread, err := app.readResidentBoardUnread()
+	testutil.NoError(t, err) // not an outage marker
+	testutil.Equal(t, unread, 0)
+	testutil.Equal(t, app.heraPage.Rail().Model().BoardUnavailable, false)
 }

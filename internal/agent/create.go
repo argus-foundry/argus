@@ -27,7 +27,8 @@ type Attachment struct {
 
 // CreateInput describes a new task to create and start.
 //
-// Only Name and Project are required. Backend defaults to cfg.Defaults.Backend.
+// Only Name and Project are required. With no backend selection, normal
+// project and usage routing apply.
 // Rows/Cols default to 24/80 — agents auto-resize when the TUI attaches.
 type CreateInput struct {
 	Name string
@@ -36,11 +37,15 @@ type CreateInput struct {
 	DisplayName string
 	Prompt      string
 	Project     string
-	Backend     string // optional; empty = cfg.Defaults.Backend
+	Backend     string // optional; empty = normal routing unless UseDefaultBackend
 	Model       string // optional; overrides the backend's default model for this task
 	Archetype   string // optional; diligence-profile resolution key (add-diligence-profiles)
 	Profile     string // optional; per-spawn profile override — overrides the project's bound profile for this one spawn; empty = use project binding
 	BaseBranch  string // optional; overrides projCfg.Branch for this task
+
+	// UseDefaultBackend uses the current global default when Backend is
+	// empty, bypassing the project backend but preserving dynamic selection.
+	UseDefaultBackend bool
 
 	// BranchNamespace optionally namespaces the created branch as
 	// "argus/<namespace>/<name>" instead of "argus/<name>"
@@ -154,6 +159,13 @@ type TaskRouting struct {
 // the resulting backend/account pair in the burst ledger. Call from a worker
 // goroutine: usage refresh may perform process and filesystem I/O.
 func ResolveTaskRouting(input CreateInput, cfg config.Config, reserve bool) (TaskRouting, error) {
+	if input.Backend == "" && input.UseDefaultBackend {
+		input.Backend = cfg.Defaults.Backend
+		if input.Backend == "" {
+			uxlog.Log("[routing] create rejected: no global default backend configured")
+			return TaskRouting{}, fmt.Errorf("no default backend configured")
+		}
+	}
 	if input.Backend != "" && input.Backend != config.DynamicBackend {
 		if _, ok := cfg.Backends[input.Backend]; !ok {
 			uxlog.Log("[routing] create rejected unknown backend=%q", input.Backend)

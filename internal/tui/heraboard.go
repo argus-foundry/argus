@@ -11,6 +11,7 @@ import (
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/decidelaunch"
+	"github.com/argus-foundry/argus/internal/tui/hera"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
@@ -46,6 +47,9 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 			case "no_boards":
 				uxlog.Log("[board] browser no decisions role=%d", roleID)
 				return "No open decisions"
+			case "board_disabled":
+				uxlog.Log("[board] browser board disabled role=%d", roleID)
+				return hera.BoardDisabledText
 			case "board_unavailable":
 				uxlog.Log("[board] browser board unavailable role=%d", roleID)
 				return "Board unavailable"

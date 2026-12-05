@@ -1378,6 +1378,17 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       </div>
     </div>
 
+    <div class="settings-section" id="board-settings-section">
+      <h3>Board</h3>
+      <div class="settings-row">
+        <div class="grow">
+          <div class="label">Board settings</div>
+          <div class="meta" id="board-settings-meta">Theme, the board's defaults and the board port are edited on the board's own Settings page. Open Decide and tap the gear.</div>
+        </div>
+        <button class="btn" id="board-settings-button" type="button" onclick="openDecide()">Open board</button>
+      </div>
+    </div>
+
     <div class="settings-section">
       <h3>Notifications</h3>
       <div class="settings-row">
@@ -6799,6 +6810,14 @@ function renderSettings() {
   // Defaults
   fillSelectOptions('default-backend', backendsCache.map(b => b.name), s.defaults.backend, true);
   fillSelectOptions('default-share-project', projectsCache.map(p => p.name), s.defaults.share_project, true);
+  // Board: [board] enabled = false disables the button and says why.
+  const boardOff = !!(s.board && s.board.enabled === false);
+  const boardButton = document.getElementById('board-settings-button');
+  if (boardButton) boardButton.disabled = boardOff;
+  const boardMeta = document.getElementById('board-settings-meta');
+  if (boardMeta) boardMeta.textContent = boardOff
+    ? 'Board disabled ([board] enabled = false in ~/.argus/config.toml). Remove that line and restart the daemon to turn it back on.'
+    : "Theme, the board's defaults and the board port are edited on the board's own Settings page. Open Decide and tap the gear.";
   // API
   document.getElementById('api-enabled').checked = !!s.api.enabled;
   const apiFlag = document.getElementById('api-restart-flag');
@@ -7684,15 +7703,15 @@ function loadSkillsForProject(project) {
   loadSkills({ project, account: createAccountValue() });
 }
 
-// Each backend's skill prefix comes from /api/backends ("$" for codex, "/"
-// otherwise). An empty backend name means the server resolves the default.
+// Each backend's skill invocation prefix comes from /api/backends. An empty
+// backend name means the server resolves the default.
 function skillTriggerFor(backendName, backends) {
   const b = (backends || []).find(x => x.name === (backendName || createDefaultBackend));
   return (b && b.skill_prefix) || '/';
 }
 
 // Factory: wires skill autocomplete to an input + dropdown pair. `getContext`
-// ({project, account?, task?}) and `getTrigger` ("/" or "$") are thunks so context can be dynamic — the
+// ({project, account?, task?}) and `getTrigger` are thunks so context can be dynamic — the
 // compose bar follows whichever task is currently open. Returns a small handle so callers can
 // imperatively close the dropdown (e.g. on detail-view teardown).
 function createSkillAutocomplete({ input, dropdown, getContext, getTrigger = () => '/' }) {
@@ -7721,8 +7740,15 @@ function createSkillAutocomplete({ input, dropdown, getContext, getTrigger = () 
   function update() {
     const { start, end, token } = tokenAtCursor();
     const trigger = getTrigger();
-    if (!token.startsWith(trigger)) { close(); return; }
-    const filter = token.slice(trigger.length).toLowerCase();
+    // Without the backend roster, "/" could insert an invalid Pi command.
+    if (!trigger) { close(); return; }
+    // Pi expands /skill: commands only at the start of its trimmed input.
+    // A bare slash still opens the list, but never becomes the insertion prefix.
+    const namespaced = trigger === '/skill:';
+    const bareSlash = namespaced && token === '/';
+    if ((namespaced && input.value.slice(0, start).trim()) ||
+        (!bareSlash && !token.startsWith(trigger))) { close(); return; }
+    const filter = bareSlash ? '' : token.slice(trigger.length).toLowerCase();
     const allSkills = cachedSkills[skillsKey(getContext() || {})] || [];
     // Case-insensitive substring match — mirrors Claude Code's slash-command
     // filter so "/rev" matches "cortex:review" not just names starting with "rev".
@@ -7824,7 +7850,8 @@ const createAC = createSkillAutocomplete({
   input: document.getElementById('create-prompt'),
   dropdown: document.getElementById('ac-dropdown'),
   getContext: createSkillsCtx,
-  getTrigger: () => skillTriggerFor(document.getElementById('create-backend').value, createBackendsCache),
+  getTrigger: () => backendsLoaded
+    ? skillTriggerFor(document.getElementById('create-backend').value, createBackendsCache) : '',
 });
 document.getElementById('create-backend').addEventListener('change', () => createAC.close());
 
@@ -7832,7 +7859,8 @@ const composeAC = createSkillAutocomplete({
   input: document.getElementById('compose-input'),
   dropdown: document.getElementById('compose-ac-dropdown'),
   getContext: composeSkillsCtx,
-  getTrigger: () => skillTriggerFor(currentTask && currentTask.backend, createBackendsCache),
+  getTrigger: () => backendsLoaded
+    ? skillTriggerFor(currentTask && currentTask.backend, createBackendsCache) : '',
 });
 
 // --- Compose bar ---
@@ -8356,7 +8384,9 @@ async function refreshDecideCounts(){
   if(document.hidden||decideCountLoading)return;
   decideCountLoading=true;
   const badge=document.getElementById('decide-count');
-  try{const response=await api('/api/hera/board/decision-counts',{cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();if(!Number.isInteger(data.total)||data.total<0)throw Error();badge.textContent=String(data.total);badge.title=data.total+' open items needing a response';}
+  try{const response=await api('/api/hera/board/decision-counts',{cache:'no-store'});
+    if(response.status===503){const off=await response.clone().json().catch(()=>null);if(off&&off.code==='board_disabled'){badge.textContent='off';badge.title='Board disabled ([board] enabled = false)';return;}}
+    if(!response.ok)throw Error();const data=await response.json();if(!Number.isInteger(data.total)||data.total<0)throw Error();badge.textContent=String(data.total);badge.title=data.total+' open items needing a response';}
   catch{badge.textContent='?';badge.title='Board counts unavailable';}
   finally{decideCountLoading=false;}
 }
@@ -8367,7 +8397,7 @@ async function openDecide(){
     const response=await api('/api/hera/board/decision-link',{method:'POST',body:'{}',cache:'no-store'});
     const data=await response.json();
     if(!response.ok){
-      if(['board_unavailable','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
+      if(['board_unavailable','board_disabled','no_boards','decide_loopback_required'].includes(data.code)){showToast(data.error);return;}
       throw Error();
     }
     if(data.url?.startsWith('/decide#ticket=')){

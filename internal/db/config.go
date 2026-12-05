@@ -20,6 +20,10 @@ import (
 // write, since Config() only ever reads this spelling.
 const ConfigKeyDefaultBackend = "defaults.backend"
 
+// ConfigKeyBoardPort is the config kv key holding the embedded board's listener
+// port, written by the board's Settings page. config.toml [board] port wins.
+const ConfigKeyBoardPort = "board.port"
+
 // ConfigFileErr returns the last error reading or parsing config.toml (nil when
 // the file is fine or simply absent; always nil for an in-memory DB). Config()
 // silently falls back to the defaults + DB values on a bad file, so a caller
@@ -168,6 +172,14 @@ func (d *DB) Config() config.Config {
 	if v, ok := kv["api.http_port"]; ok {
 		if port, err := strconv.Atoi(v); err == nil && port > 0 {
 			cfg.API.HTTPPort = port
+		}
+	}
+
+	// Board listener port edited on the board's Settings page; config.toml
+	// overrides it below.
+	if v, ok := kv[ConfigKeyBoardPort]; ok {
+		if port, err := strconv.Atoi(v); err == nil && port > 0 {
+			cfg.Board.Port = port
 		}
 	}
 
@@ -322,3 +334,7 @@ func ReadConfigValueReadOnly(path, key string) (value string, found bool, err er
 	}
 	return value, true, nil
 }
+
+// BoardPortFromConfigToml reports whether config.toml defines [board] port.
+// Call Config() first: the answer reflects the loader's latest read.
+func (d *DB) BoardPortFromConfigToml() bool { return d.cfgLoader.BoardPortDefined() }

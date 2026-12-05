@@ -358,16 +358,16 @@ The mobile PWA SHALL keep an open task detail panel aligned with the visible vie
 
 The web New Task prompt and the agent-view compose bar SHALL offer skill
 autocomplete when the whitespace-delimited token at the cursor begins with
-the backend-specific trigger character, using `$` for Codex backends (a
-command whose first word's basename is `codex`) and `/` for all other
-backends. Each input SHALL resolve its own trigger independently from its own
+the backend’s skill prefix from the backend listing: `$` for Codex, `/skill:`
+for Pi, and `/` for other backends. For Pi, suggestions SHALL only be offered
+at the start of the trimmed input, and a bare `/` SHALL also offer the list. Each input SHALL resolve its own trigger independently from its own
 backend context (the New Task prompt from the selected `#create-backend`
 option; the compose bar from the currently open task's backend) so the two
 inputs can show different triggers at the same time. Accepting a suggestion
-SHALL replace the triggering token with the trigger plus the skill name and a
+SHALL replace the triggering token with the insertion prefix plus the skill name and a
 trailing space. Changing the New Task form's selected backend while its
 dropdown is open SHALL close the dropdown rather than leave it keyed to the
-old trigger character.
+old prefix.
 
 #### Scenario: Codex task compose bar opens on `$`
 
@@ -399,6 +399,13 @@ old trigger character.
 - **WHEN** the New Task form's autocomplete dropdown is open for one backend's
   trigger and the user changes the selected backend
 - **THEN** the dropdown closes
+
+#### Scenario: Pi skills in both web inputs
+
+- **WHEN** the user types a leading `/` or `/skill:rev` in the New Task prompt or the compose bar targeting a Pi-family backend
+- **THEN** the dropdown shows all skills or skills whose name contains `rev`, respectively
+- **AND** accepting `review` inserts `/skill:review ` without submitting
+- **AND** a Pi skill token after ordinary prompt text does not open the picker
 
 ### Requirement: Swipe gestures on task rows change task status
 

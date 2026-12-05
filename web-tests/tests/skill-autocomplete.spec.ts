@@ -146,6 +146,7 @@ test.describe('New Task — backend-conditional skill trigger', () => {
           backends: [
             { name: 'claude', command: 'claude', kind: 'claude', label: 'Claude Code', skill_prefix: '/' },
             { name: 'codex', command: '/usr/local/bin/codex --foo', kind: 'codex', label: 'Codex', skill_prefix: '$' },
+            { name: 'my-pi', command: '/opt/bin/pi', kind: 'pi', label: 'my-pi', skill_prefix: '/skill:' },
           ],
         }),
       });
@@ -176,6 +177,37 @@ test.describe('New Task — backend-conditional skill trigger', () => {
     await expect(drop).toHaveClass(/open/);
     await prompt.press('Enter');
     await expect(prompt).toHaveValue('$commit ');
+  });
+
+  test('Pi opens on a leading slash and inserts the qualified skill command', async ({ page }) => {
+    await setup(page);
+    await page.selectOption('#create-backend', 'my-pi');
+    const createPosts: string[] = [];
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/tasks' && req.method() === 'POST') {
+        createPosts.push(req.postData() ?? '');
+      }
+    });
+    const prompt = page.locator('#create-prompt');
+    const drop = page.locator('#ac-dropdown');
+
+    await prompt.fill('investigate /skill:co');
+    await expect(drop).not.toHaveClass(/open/);
+
+    await prompt.fill('/');
+    await expect(drop).toHaveClass(/open/);
+    await expect(drop.locator('.ac-item')).toContainText('commit');
+    await prompt.press('Enter');
+    await expect(prompt).toHaveValue('/skill:commit ');
+    await expect(drop).not.toHaveClass(/open/);
+
+    await prompt.fill('/skill:nomatch');
+    await expect(drop).not.toHaveClass(/open/);
+    await prompt.fill('/skill:OM');
+    await expect(drop).toHaveClass(/open/);
+    await drop.locator('.ac-item').click();
+    await expect(prompt).toHaveValue('/skill:commit ');
+    expect(createPosts).toEqual([]);
   });
 
   test('Claude backend ignores "$" and switching backend closes dropdown', async ({ page }) => {

@@ -217,6 +217,12 @@ type Family struct {
 	// sources / inline hook that isolate it from user settings) as per-launch
 	// flags; nil means the family cannot enforce it.
 	PermissionRulesFlag func(p ResidentPolicy) string
+	// DisablePluginsFlag disables the named `<plugin>@<marketplace>` ids for one
+	// launch through an inline --settings JSON; nil means the family has no
+	// per-launch plugin switch. Never emitted beside another --settings (the
+	// last one wins, it does not merge): the resident merges via
+	// ResidentPolicy.DisablePlugins instead.
+	DisablePluginsFlag func(ids []string) string
 	// StripPermissionFlags removes permission-mode flags from a backend command
 	// so the resident can be forced out of bypass modes (ask rules do not
 	// prompt under bypass).
@@ -317,6 +323,29 @@ type ResidentPolicy struct {
 	// Sandbox is the user's Claude `sandbox` settings block with its
 	// allowlisted restrictive keys only (residentSandbox). Nil omits it.
 	Sandbox json.RawMessage
+	// DisablePlugins are plugin ids set to false in the inline settings'
+	// enabledPlugins, merged into the same --settings JSON.
+	DisablePlugins []string
+}
+
+// enabledPluginsOff builds the enabledPlugins block that disables every id.
+func enabledPluginsOff(ids []string) map[string]any {
+	m := make(map[string]any, len(ids))
+	for _, id := range ids {
+		m[id] = false
+	}
+	return m
+}
+
+// claudeDisablePluginsFlag disables plugins for one Claude launch. Verified
+// with claude 2.1.337: the plugin's MCP server, skills, slash commands, tools
+// and hooks are all absent, and an id that is not installed is a silent no-op.
+func claudeDisablePluginsFlag(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(map[string]any{"enabledPlugins": enabledPluginsOff(ids)})
+	return " --settings " + shellQuote(string(raw))
 }
 
 // claudePermissionRulesFlag makes the resident's Claude launch self-contained:
@@ -363,6 +392,9 @@ func claudePermissionRulesFlag(p ResidentPolicy) string {
 	}
 	if len(p.Sandbox) > 0 {
 		settings["sandbox"] = p.Sandbox
+	}
+	if len(p.DisablePlugins) > 0 {
+		settings["enabledPlugins"] = enabledPluginsOff(p.DisablePlugins)
 	}
 	raw, _ := json.Marshal(settings)
 	return " --setting-sources project --settings " + shellQuote(string(raw))
@@ -761,6 +793,7 @@ var families = []*Family{
 		MCPConfigFileFlag:    claudeMCPConfigFileFlag,
 		PermissionFlags:      config.PermissionModeFlags,
 		PermissionRulesFlag:  claudePermissionRulesFlag,
+		DisablePluginsFlag:   claudeDisablePluginsFlag,
 		StripPermissionFlags: stripClaudePermissionFlags,
 		UnattendedUsageProbe: config.ProbeClaudeUsage,
 		UnattendedWorker: func(command string) (string, error) {

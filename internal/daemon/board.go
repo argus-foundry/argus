@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
 	"github.com/argus-foundry/argus/internal/config"
@@ -21,6 +22,10 @@ import (
 	"github.com/argus-foundry/argus/internal/inject/atomicfile"
 	"github.com/argus-foundry/takk/embed"
 )
+
+// boardHumanID is the board principal Argus mints Decide sessions for. It owns
+// the board's Settings page.
+const boardHumanID = "argus-human"
 
 type boardHost struct {
 	server       *http.Server
@@ -67,6 +72,12 @@ func (d *Daemon) EnableBoardService() {
 }
 
 func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trustedOrigins ...string) (*boardHost, error) {
+	return startBoardWith(ctx, cfg, dir, nil, trustedOrigins...)
+}
+
+// startBoardWith is startBoard plus the store behind the board's Settings page.
+// A nil store still mounts Takk's own settings; it just adds no Argus field.
+func startBoardWith(ctx context.Context, cfg config.BoardConfig, dir string, store boardSettingsStore, trustedOrigins ...string) (*boardHost, error) {
 	if cfg.URL != "" {
 		slog.Info("[board] external endpoint configured, skipping embedded listener")
 		return nil, nil
@@ -76,17 +87,26 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trusted
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
+	page := &embed.SettingsPage{Owner: boardHumanID}
+	if store != nil {
+		page.Host = &boardHostSettings{store: store, runningPort: ln.Addr().(*net.TCPAddr).Port}
+	}
 	// Argus's administrator creates boards for coordinator roles explicitly.
 	takk, err := embed.New(ctx, embed.Options{
-		DataDir: dir, Settings: embed.Settings{AllowOverride: true},
+		DataDir: dir, Theme: cfg.Theme,
+		// argus/task is in the default kind list so a board follows the list: kinds the
+		// human adds in Takk Settings reach agents without Argus writing per-board lists.
+		Settings:       embed.Settings{AllowOverride: true, EnabledKinds: []string{"decision", "fyi", "action", "todo", board.TaskKind}},
 		TrustedOrigins: trustedOrigins, TrustForwardedHeaders: len(trustedOrigins) != 0,
+		SettingsPage: page,
+		TaskBoards:   &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},
 	})
 	if err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("open Takk: %w", err)
 	}
 	endpointPath := filepath.Join(dir, takkconn.EndpointFileName)
-	endpoint := takkconn.Endpoint{URL: "http://" + ln.Addr().String(), HumanID: "argus-human"}
+	endpoint := takkconn.Endpoint{URL: "http://" + ln.Addr().String(), HumanID: boardHumanID}
 	if err := bootstrapBoard(ctx, takk, dir, cfg.HumanName, endpoint, endpointPath); err != nil {
 		_ = ln.Close()
 		_ = takk.Close()
@@ -106,7 +126,7 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trusted
 			slog.Error("[board] listener stopped unexpectedly", "err", err)
 		}
 	}()
-	slog.Info("[board] embedded Takk listening", "url", endpoint.URL, "version", embed.Version)
+	slog.Info("[board] embedded Takk listening", "url", endpoint.URL, "version", embed.Version, "theme", boardThemeLog(cfg.Theme))
 	return host, nil
 }
 
@@ -206,8 +226,19 @@ func (d *Daemon) watchBoardNotices() {
 		case <-d.done:
 			return
 		case now := <-ticker.C:
-			hera.DeliverBoardNotices(d.board, service)
+			if !board.IsDisabled(d.board) {
+				hera.DeliverBoardNotices(d.board, service)
+			}
 			d.notifier.Reconcile(now)
 		}
 	}
+}
+
+// boardThemeLog names the configured initial theme for the startup log. Takk
+// ignores an empty or unknown value and uses its default.
+func boardThemeLog(theme string) string {
+	if theme == "" {
+		return "(default)"
+	}
+	return theme
 }

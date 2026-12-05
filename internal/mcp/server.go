@@ -51,6 +51,9 @@ type TaskCreateInput struct {
 	Backend  string // optional configured name or "dynamic"
 	AutoName bool
 
+	// UseDefaultBackend requests the global default when Backend is empty.
+	UseDefaultBackend bool
+
 	// Model overrides the backend's default model for this task's agent
 	// session. Empty string falls back to the backend's configured default
 	// (then the CLI's own default). Free text — not validated here.
@@ -735,17 +738,18 @@ Idempotency: when ` + "`name`" + ` is supplied (not auto-generated from prompt) 
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"name":             map[string]interface{}{"type": "string", "description": "Task name (used for branch/worktree naming). Auto-generated from prompt if omitted; idempotency check is skipped for auto-generated names."},
-				"prompt":           map[string]interface{}{"type": "string", "description": "Instructions for the agent"},
-				"project":          map[string]interface{}{"type": "string", "description": "Project name (must exist in Argus config)"},
-				"backend":          map[string]interface{}{"type": "string", "description": "Optional. Configured backend name, or 'dynamic' to use dynamic routing. Omit or leave empty to use normal task routing."},
-				"base_branch":      map[string]interface{}{"type": "string", "description": "Optional. Start point for the new worktree's branch (e.g. 'argus/parent-task'). Resolves to origin/<ref> / upstream/<ref> if no local match. Empty = project default (master/main)."},
-				"model":            map[string]interface{}{"type": "string", "description": "Optional. Model override for the agent session (e.g. 'sonnet', 'opus', 'gpt-6.2-sol', or a provider-qualified 'anthropic/claude-opus-4-5'). Delivered through the backend's supported mechanism: --model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode (which takes provider/model ids). Empty = the backend's configured default."},
-				"upsert":           map[string]interface{}{"type": "boolean", "description": "Optional. If true and a non-archived task with the same (name, project) exists, return that task instead of erroring."},
-				"account":          map[string]interface{}{"type": "string", "description": "Optional. Configured account to run the task under ('default' or a name from config.toml [accounts]). Omit to inherit the calling task's account when it is pinned (caller_id or cwd identifies it); an unpinned (auto-routed) caller lets the new task route by usage headroom."},
-				"caller_id":        map[string]interface{}{"type": "string", "description": "Optional. The calling task's ID (ARGUS_TASK_ID); the new task inherits its account unless account is passed."},
-				"cwd":              map[string]interface{}{"type": "string", "description": "Optional. Caller's worktree path (use $PWD); identifies the calling task when caller_id is omitted."},
-				"sandbox_override": map[string]interface{}{"type": "string", "description": "Optional. 'enabled' or 'disabled' forces the new task's sandbox; omit (or empty) to inherit the project / global default. 'disabled' is rejected unless caller_id or cwd identifies an unsandboxed calling task."},
+				"name":                map[string]interface{}{"type": "string", "description": "Task name (used for branch/worktree naming). Auto-generated from prompt if omitted; idempotency check is skipped for auto-generated names."},
+				"prompt":              map[string]interface{}{"type": "string", "description": "Instructions for the agent"},
+				"project":             map[string]interface{}{"type": "string", "description": "Project name (must exist in Argus config)"},
+				"backend":             map[string]interface{}{"type": "string", "description": "Optional. Configured backend name, or 'dynamic' to use dynamic routing. Omit or leave empty to use normal task routing unless use_default_backend is true."},
+				"use_default_backend": map[string]interface{}{"type": "boolean", "description": "Optional. If true and backend is omitted or empty, use Argus's current global default backend instead of the project backend or ordinary usage routing. A dynamic default still routes by usage. Account inheritance and validation still apply."},
+				"base_branch":         map[string]interface{}{"type": "string", "description": "Optional. Start point for the new worktree's branch (e.g. 'argus/parent-task'). Resolves to origin/<ref> / upstream/<ref> if no local match. Empty = project default (master/main)."},
+				"model":               map[string]interface{}{"type": "string", "description": "Optional. Model override for the agent session (e.g. 'sonnet', 'opus', 'gpt-6.2-sol', or a provider-qualified 'anthropic/claude-opus-4-5'). Delivered through the backend's supported mechanism: --model for claude/codex/pi/antigravity/cursor/omp, child-only OPENCODE_CONFIG_CONTENT for opencode (which takes provider/model ids). Empty = the backend's configured default."},
+				"upsert":              map[string]interface{}{"type": "boolean", "description": "Optional. If true and a non-archived task with the same (name, project) exists, return that task instead of erroring."},
+				"account":             map[string]interface{}{"type": "string", "description": "Optional. Configured account to run the task under ('default' or a name from config.toml [accounts]). Omit to inherit the calling task's account when it is pinned (caller_id or cwd identifies it); an unpinned (auto-routed) caller lets the new task route by usage headroom."},
+				"caller_id":           map[string]interface{}{"type": "string", "description": "Optional. The calling task's ID (ARGUS_TASK_ID); the new task inherits its account unless account is passed."},
+				"cwd":                 map[string]interface{}{"type": "string", "description": "Optional. Caller's worktree path (use $PWD); identifies the calling task when caller_id is omitted."},
+				"sandbox_override":    map[string]interface{}{"type": "string", "description": "Optional. 'enabled' or 'disabled' forces the new task's sandbox; omit (or empty) to inherit the project / global default. 'disabled' is rejected unless caller_id or cwd identifies an unsandboxed calling task."},
 			},
 			"required": []string{"prompt", "project"},
 		},
@@ -1337,6 +1341,8 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		return s.toolHeraGraduateWorker(req.ID, params.Arguments, req.caller)
 	case "hera_join":
 		return s.toolHeraJoin(req.ID, params.Arguments)
+	case "hera_board_kinds":
+		return s.toolHeraBoardKinds(req.ID, params.Arguments)
 	case "hera_board_post", "hera_board_update", "hera_board_resolve", "hera_board_list":
 		return s.toolHeraBoard(req.ID, params.Arguments, strings.TrimPrefix(params.Name, "hera_board_"))
 	case "hera_move":
@@ -1928,7 +1934,8 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 		CallerID   string `json:"caller_id"`
 		Cwd        string `json:"cwd"`
 
-		SandboxOverride string `json:"sandbox_override"`
+		SandboxOverride   string `json:"sandbox_override"`
+		UseDefaultBackend bool   `json:"use_default_backend"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return toolError(id, fmt.Sprintf("invalid task_create arguments: %v", err))
@@ -2014,7 +2021,7 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 	}()
 
 	backend := strings.TrimSpace(p.Backend)
-	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q backend=%q sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, backend, sandboxOverride, sandboxCaller)
+	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q backend=%q use_default_backend=%t sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, backend, p.UseDefaultBackend, sandboxOverride, sandboxCaller)
 	task, err := s.createTask(TaskCreateInput{
 		Name:             name,
 		Prompt:           p.Prompt,
@@ -2026,13 +2033,15 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 		Account:          account,
 		InheritedAccount: inherited,
 		SandboxOverride:  sandboxOverride,
+
+		UseDefaultBackend: p.UseDefaultBackend,
 	})
 	if err != nil {
 		log.Printf("[mcp] task_create failed: %v", err)
 		return toolError(id, fmt.Sprintf("Failed to create task: %v", err))
 	}
 
-	log.Printf("[mcp] task_create ok: id=%s name=%s status=%s", task.ID, task.Name, task.Status)
+	log.Printf("[mcp] task_create ok: id=%s name=%s status=%s backend=%q", task.ID, task.Name, task.Status, task.Backend)
 	return toolResult(id, formatTaskCreatedSummary(task, "Task created"))
 }
 

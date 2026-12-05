@@ -66,6 +66,8 @@ func (s *Server) writeBoardResult(w http.ResponseWriter, op string, roleID, item
 		writeCodedErr(w, http.StatusConflict, "item_resolved", "board item already resolved")
 	case errors.Is(err, db.ErrHeraBoardInvalid):
 		writeCodedErr(w, http.StatusBadRequest, "invalid_request", "invalid board request")
+	case errors.Is(err, board.ErrBoardDisabled):
+		writeCodedErr(w, http.StatusServiceUnavailable, "board_disabled", BoardDisabledMessage)
 	case errors.Is(err, board.ErrBoardUnavailable):
 		writeCodedErr(w, http.StatusServiceUnavailable, "board_write_failed", "board unavailable")
 	default:

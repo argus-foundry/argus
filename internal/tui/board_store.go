@@ -23,11 +23,22 @@ func (a *App) initBoardStore() {
 	if !ok {
 		return
 	}
+	if !d.Config().Board.BoardEnabled() {
+		// [board] enabled = false: no feed to poll (it would reread the migration
+		// marker every second forever) and no markers to raise.
+		a.boardDisabled = true
+		a.heraPage.UseBoardDisabled()
+		uxlog.Log("[board] TUI board disabled in config")
+		return
+	}
 	a.takkBoard = &takkBoardFeed{config: d.Config().Board, wake: make(chan struct{}, 1)}
 	a.heraPage.UseBoardSnapshots()
 }
 
 func (a *App) withBoardStore(fn func(board.Store) error) error {
+	if a.boardDisabled {
+		return board.ErrBoardDisabled
+	}
 	if a.takkBoard != nil {
 		if store := a.takkBoard.store.Load(); store != nil {
 			return fn(store)
@@ -38,6 +49,9 @@ func (a *App) withBoardStore(fn func(board.Store) error) error {
 }
 
 func (a *App) readBoardItems(roleID int64) ([]*db.HeraBoardItem, error) {
+	if a.boardDisabled {
+		return nil, board.ErrBoardDisabled
+	}
 	if a.takkBoard != nil {
 		return a.takkBoard.snapshot.Load().Items(roleID)
 	}

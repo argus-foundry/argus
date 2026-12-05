@@ -33,3 +33,9 @@ func TestCheckBoardExternal(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckBoardDisabled(t *testing.T) {
+	off := false
+	got := CheckBoard(t.Context(), config.BoardConfig{Enabled: &off, URL: "http://127.0.0.1:1"})
+	testutil.Contains(t, got, "DISABLED ([board] enabled = false)")
+}

@@ -133,7 +133,8 @@ The builtin `argus-handoff` skill SHALL accept a standalone `backend=<name>` arg
 #### Scenario: No backend selection
 
 - **WHEN** `argus-handoff` creates a task without a backend directive
-- **THEN** it omits the `backend` field
+- **THEN** it omits the `backend` field and passes `use_default_backend: true` in either delivery mode and on duplicate-name retries
+- **AND** it does not infer a backend from the calling task, but still identifies the caller for account inheritance and sandbox validation
 
 #### Scenario: Handoff without task creation
 

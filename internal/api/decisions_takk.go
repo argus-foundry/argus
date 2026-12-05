@@ -46,11 +46,15 @@ func (n *takkDecideNavigation) lock(ctx context.Context) (func(), error) {
 }
 
 var (
-	nativeBoardRoute   = regexp.MustCompile(`^/api/hera/(roles/[^/]+/)?board(/|$)`)
-	takkItemRoute      = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
-	takkAttentionRoute = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
-	takkItemsRoute     = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
-	takkResponsesRoute = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
+	nativeBoardRoute = regexp.MustCompile(`^/api/hera/(roles/[^/]+/)?board(/|$)`)
+	// Takk's Settings Kinds section (v0.10.0): list, add, then change or delete one
+	// kind by key. Keys are lowercase letters, digits, "-" and "_" and may be
+	// namespaced ("local/review"). Takk still requires the owner's browser session.
+	takkKindSettingRoute = regexp.MustCompile(`^/api/v1/settings/kinds/[a-z][a-z0-9_-]{0,39}(/[a-z][a-z0-9_-]{0,39})?$`)
+	takkItemRoute        = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
+	takkAttentionRoute   = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
+	takkItemsRoute       = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
+	takkResponsesRoute   = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
 )
 
 // SetTakkDecide selects the Takk page before serving HTTP. An empty endpoint
@@ -133,12 +137,22 @@ func (s *Server) SetTakkDecide(endpoint string) error {
 func takkDecideRoute(method, path string) bool {
 	switch path {
 	case "/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
-		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css":
+		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
+		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css":
 		return method == http.MethodGet || method == http.MethodHead
+	case "/settings", "/settings/settings.js", "/settings/settings.css", "/settings/settings-kinds.js":
+		return method == http.MethodGet || method == http.MethodHead
+	case "/api/v1/settings/kinds":
+		return method == http.MethodGet || method == http.MethodPost
+	case "/api/v1/settings":
+		return method == http.MethodGet || method == http.MethodPatch
 	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current":
 		return method == http.MethodGet
 	case "/api/v1/human-sessions":
 		return method == http.MethodPost
+	}
+	if takkKindSettingRoute.MatchString(path) {
+		return method == http.MethodPatch || method == http.MethodDelete
 	}
 	switch method {
 	case http.MethodGet:
@@ -151,14 +165,49 @@ func takkDecideRoute(method, path string) bool {
 	return false
 }
 
+// SetBoardDisabled records the [board] enabled = false off switch before
+// serving. Every board route then answers with a distinct disabled response.
+func (s *Server) SetBoardDisabled(disabled bool) { s.boardDisabled = disabled }
+
+// BoardDisabledMessage is the explanation every disabled-board response carries.
+const BoardDisabledMessage = "Board disabled in config ([board] enabled = false)"
+
+const boardDisabledPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+	`<title>Board disabled</title><body style="font:16px system-ui;max-width:32rem;margin:15vh auto;padding:0 16px">` +
+	`<h1>Board disabled</h1><p>The board is turned off in this Argus install: <code>[board] enabled = false</code> in ` +
+	`<code>~/.argus/config.toml</code>.</p><p>Remove that line (or set it to <code>true</code>) and restart the Argus daemon to turn it back on.</p>`
+
+// writeBoardDisabled answers a board route when the board is switched off:
+// 503 with a JSON body naming the setting, or a short page for browser pages.
+func writeBoardDisabled(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if r.Method == http.MethodGet && (path == "/decide" || path == "/decide/" || path == "/settings" || path == "/settings/") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(boardDisabledPage))
+		return
+	}
+	writeCodedErr(w, http.StatusServiceUnavailable, "board_disabled", BoardDisabledMessage)
+}
+
 func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if s.boardDisabled && (nativeBoardRoute.MatchString(path) ||
+			path == "/decide" || strings.HasPrefix(path, "/decide/") ||
+			path == "/settings" || strings.HasPrefix(path, "/settings/") ||
+			path == "/api/v1" || strings.HasPrefix(path, "/api/v1/")) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeBoardDisabled(w, r)
+			return
+		}
 		if nativeBoardRoute.MatchString(path) {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		switch {
 		case path == "/decide", strings.HasPrefix(path, "/decide/"),
+			path == "/settings", strings.HasPrefix(path, "/settings/"),
 			path == "/api/v1", strings.HasPrefix(path, "/api/v1/"),
 			path == "/api/hera/board/decision-session", path == "/api/hera/board/decision-events":
 			// Retired Decide endpoints also return 404 instead of the dashboard HTML.
@@ -188,6 +237,10 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) writeTakkDecideUnavailable(w http.ResponseWriter) {
+	if s.boardDisabled {
+		writeCodedErr(w, http.StatusServiceUnavailable, "board_disabled", BoardDisabledMessage)
+		return
+	}
 	if s.takkDecideError != "" {
 		writeCodedErr(w, http.StatusServiceUnavailable, "decide_loopback_required", s.takkDecideError)
 		return

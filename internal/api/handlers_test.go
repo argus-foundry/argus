@@ -2052,6 +2052,7 @@ func TestNewBackendJSON_FamilyMetadata(t *testing.T) {
 		// tell it apart from the family-named backend.
 		{"claude-haiku", "claude --model haiku", "claude", "claude-haiku", "/", true},
 		{"my-agy", "agy --mode plan", "antigravity", "my-agy", "/", false},
+		{"my-pi", "/opt/bin/pi --foo", "pi", "my-pi", "/skill:", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

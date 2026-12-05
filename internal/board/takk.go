@@ -17,7 +17,14 @@ import (
 )
 
 const (
-	takkTaskKind   = "argus/task"
+	// TaskKind is the Takk kind key Argus publishes for task items, and
+	// TaskBoardKeyPrefix is the external-key prefix of a task's own board.
+	// Takk >= v0.9.0 needs both in embed.Options.TaskBoards or Decide drops
+	// its Tasks tab and group.
+	TaskKind           = "argus/task"
+	TaskBoardKeyPrefix = "argus:task:"
+
+	takkTaskKind   = TaskKind
 	administrator  = "argus"
 	humanPrincipal = "argus-human"
 
@@ -45,6 +52,7 @@ type takkStore struct {
 	attentionCursor  string
 	attention        map[int64]boardAttention
 	attentionErr     error
+	disabled         bool // [board] enabled = false: no listener, nothing to retry or log
 	attentionVersion uint64
 	approvalsMu      sync.Mutex
 	jobsMu           sync.Mutex
@@ -64,8 +72,17 @@ func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client, hum
 	if err := s.reloadBoards(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := conn.PublishKind(ctx, taskKind()); err != nil && !apiCode(err, "conflict") {
-		return nil, unavailable("publish Task kind", err)
+	if _, err := conn.PublishKind(ctx, taskKind()); err != nil {
+		switch {
+		case managedInSettings(err):
+			// Takk >= v0.10.0 refuses a host kind whose key the human created in
+			// Settings > Kinds. Say so plainly; the board stays unavailable
+			// instead of retrying, and Argus keeps running.
+			uxlog.Log("[board] Takk refused to publish %s: a kind with that key was created in Takk Settings > Kinds. Delete it there, then restart the daemon: %v", TaskKind, err)
+			return nil, unavailable("publish Task kind (the key "+TaskKind+" is managed in Takk Settings > Kinds; delete it there)", err)
+		case !apiCode(err, "conflict"): // a conflict otherwise means this version is already published
+			return nil, unavailable("publish Task kind", err)
+		}
 	}
 	s.refreshAttention(ctx)
 	return s, nil
@@ -104,6 +121,12 @@ func itemError(operation string, err error) error {
 	case apiCode(err, "closed"):
 		return db.ErrHeraBoardResolved
 	case apiCode(err, "invalid"):
+		// Takk explains an unknown, turned-off or deleted kind; pass that on
+		// verbatim instead of the generic invalid-item error.
+		var response *client.Error
+		if errors.As(err, &response) && strings.Contains(response.Message, "kind") {
+			return fmt.Errorf("%w: %s", db.ErrHeraBoardInvalid, response.Message)
+		}
 		return db.ErrHeraBoardInvalid
 	default:
 		return unavailable(operation, err)
@@ -113,7 +136,7 @@ func itemError(operation string, err error) error {
 func roleKey(roleID int64, solo bool) string {
 	prefix := "argus:role:"
 	if solo {
-		prefix = "argus:task:"
+		prefix = TaskBoardKeyPrefix
 	}
 	return prefix + strconv.FormatInt(roleID, 10)
 }
@@ -343,16 +366,19 @@ func (s *takkStore) enableTaskKind(ctx context.Context, boardID int64) error {
 	if err != nil {
 		return unavailable("get board kinds", err)
 	}
-	for _, kind := range settings.Kinds {
-		if kind == takkTaskKind {
-			return nil
-		}
-	}
 	// Human relays and Decide tickets are both scoped to board membership.
 	// Set membership first so a failed setup can retry before enabling Tasks.
 	if err := s.client.SetMembership(ctx, boardID, s.humanID, true); err != nil {
 		return unavailable("grant human board membership", err)
 	}
+	for _, kind := range settings.Kinds {
+		if kind == takkTaskKind {
+			return nil
+		}
+	}
+	// GET returns the configured list, including kinds the human turned off, so
+	// appending keeps them. Writing the list gives the board its OWN list: it no
+	// longer follows kinds the human adds in Settings (see board-service gotchas).
 	settings.Kinds = append(settings.Kinds, takkTaskKind)
 	if _, err := s.client.SetBoardSettings(ctx, boardID, settings); err != nil {
 		return unavailable("enable Task kind", err)
