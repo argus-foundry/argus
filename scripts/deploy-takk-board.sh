@@ -6,6 +6,12 @@
 #   scripts/deploy-takk-board.sh rollback [--from DIR] [--restore-db|--keep-db] [--dry-run] [--yes]
 #   scripts/deploy-takk-board.sh status
 #
+# Typical run (from a normal terminal, not inside an Argus session):
+#   1. scripts/deploy-takk-board.sh status            # look before you leap
+#   2. scripts/deploy-takk-board.sh deploy --dry-run  # rehearsal, changes nothing
+#   3. scripts/deploy-takk-board.sh deploy            # the real deploy
+#   4. scripts/deploy-takk-board.sh rollback          # ONLY if step 3 went wrong
+#
 # deploy:
 #   1. Preflight (tools, repo, launchd job, disk space).
 #   2. Backup into ~/.argus/backups/takk-deploy-<timestamp>/:
@@ -516,7 +522,7 @@ cmd_status() {
 
 # ---------- main ----------
 
-usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 cmd="${1:-}"
 [ -n "$cmd" ] || usage 1
