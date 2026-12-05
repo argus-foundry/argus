@@ -85,3 +85,18 @@ func TestPublishKindManagedInSettingsIsAClearError(t *testing.T) {
 	_, err = NewTakkStore(t.Context(), database, conn, "argus-human")
 	testutil.NoError(t, err)
 }
+
+func TestRenderKindsSectionKeepsFullGuidanceAndExactKeys(t *testing.T) {
+	long := "A choice only the human can make, and your work depends on it. Post it, then keep going on whatever the choice does not block. Ask one question per item, give 2 to 4 options with what happens if each is chosen, and recommend one."
+	kinds := ProjectKinds([]client.Kind{
+		{Key: "decision", Label: "Decision", Purpose: long},
+		{Key: TaskKind, Label: "Task", Purpose: "Track Argus-owned work."},
+		{Key: "local/review", Label: "Review", Purpose: "First sentence. Second sentence.\nThird line."},
+	})
+	section := RenderKindsSection(kinds)
+	testutil.Contains(t, section, "- decision (Decision): "+long+"\n") // not truncated
+	testutil.Contains(t, section, "- local/review (Review): First sentence. Second sentence. Third line.\n")
+	// The task kind is passed to hera_board_post as "task"; the section says so
+	// and names the stored key rather than hiding the namespace.
+	testutil.Contains(t, section, "- task (pass kind=\"task\"; Takk stores it as argus/task): Track Argus-owned work.\n")
+}

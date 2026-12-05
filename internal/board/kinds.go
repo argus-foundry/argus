@@ -122,7 +122,9 @@ func RenderKindsSection(kinds []Kind) string {
 	b.WriteString("Board kinds (the human manages these in Takk Settings; this list is fixed at spawn, call hera_board_kinds for the live one before choosing a kind):\n")
 	for _, k := range kinds {
 		fmt.Fprintf(&b, "- %s", k.Key)
-		if k.Label != "" && k.Label != k.Key {
+		if k.Key == db.HeraBoardKindTask {
+			b.WriteString(" (pass kind=\"task\"; Takk stores it as " + TaskKind + ")")
+		} else if k.Label != "" && k.Label != k.Key {
 			fmt.Fprintf(&b, " (%s)", k.Label)
 		}
 		if k.Guidance != "" {
