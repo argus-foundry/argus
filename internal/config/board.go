@@ -36,3 +36,9 @@ func ValidateBoardPort(port, apiPort, mcpPort int) error {
 	}
 	return nil
 }
+
+// BoardRestartCommand is the command the board's restart notices name to restart the launchd-managed daemon. `argus daemon
+// restart` is deliberately not suggested: it runs the daemon in the foreground
+// of the calling terminal, and launchd will not respawn it (KeepAlive is
+// SuccessfulExit=false and the graceful stop exits 0).
+const BoardRestartCommand = "launchctl kickstart -k gui/$(id -u)/com.drn.argus.daemon"

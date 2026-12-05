@@ -30,7 +30,7 @@ When the daemon hosts the embedded Takk, it SHALL enable Takk's Settings page wi
 
 ### Requirement: Board port is a restart-required host setting
 
-The effective board port SHALL be `config.toml [board] port` if defined, else the Settings kv value `board.port`, else the default. The port SHALL appear on Takk's Settings page as a host-supplied field: validated to 1024 to 65535 and different from the REST and MCP ports, reported `unavailable` with the reason when defined in `config.toml`, persisted without moving the running listener, and reported `restart_pending` with a restart message naming `argus daemon restart` while it differs from the running listener's port. The daemon SHALL never restart itself for a port change.
+The effective board port SHALL be `config.toml [board] port` if defined, else the Settings kv value `board.port`, else the default. The port SHALL appear on Takk's Settings page as a host-supplied field: validated to 1024 to 65535 and different from the REST and MCP ports, reported `unavailable` with the reason when defined in `config.toml`, persisted without moving the running listener, and reported `restart_pending` with a restart message naming `launchctl kickstart -k gui/$(id -u)/com.drn.argus.daemon` (never `argus daemon restart`, which runs the daemon in the foreground and launchd will not respawn it) while it differs from the running listener's port. The daemon SHALL never restart itself for a port change.
 
 #### Scenario: Port edit does not move the listener
 

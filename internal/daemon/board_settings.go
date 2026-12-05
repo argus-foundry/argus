@@ -47,7 +47,7 @@ func (h *boardHostSettings) ReadSettings(context.Context) (embed.HostSettingsVie
 	}
 	return embed.HostSettingsView{
 		Fields:         []embed.SettingField{field},
-		RestartMessage: "Restart the Argus daemon (argus daemon restart) to apply the new board port.",
+		RestartMessage: "Restart the Argus daemon (" + config.BoardRestartCommand + ") to apply the new board port.",
 	}, nil
 }
 

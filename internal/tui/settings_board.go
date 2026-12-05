@@ -42,7 +42,8 @@ func (sv *SettingsView) renderBoardInfoDetail(screen tcell.Screen, x, y, w, h in
 		"",
 		"The board listener port is also edited there. It is",
 		"saved right away and applies after the Argus daemon",
-		"restarts (argus daemon restart).",
+		"restarts:",
+		"  " + config.BoardRestartCommand,
 		"",
 	}
 	if sv.boardInfo.external {

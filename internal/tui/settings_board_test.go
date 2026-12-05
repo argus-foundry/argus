@@ -31,7 +31,8 @@ func TestSettingsBoardDetailShowsPortAndRestartNote(t *testing.T) {
 	sv := testSettingsView(t)
 	text := drawBoardCategory(t, sv)
 	testutil.Contains(t, text, "Board settings")
-	testutil.Contains(t, text, "argus daemon restart")
+	testutil.Contains(t, text, "launchctl kickstart -k")
+	testutil.Equal(t, strings.Contains(text, "argus daemon restart"), false)
 	testutil.Contains(t, text, "Configured board port: 7746")
 }
 

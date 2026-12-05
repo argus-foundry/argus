@@ -76,7 +76,8 @@ func TestBoardHostSettingsRead(t *testing.T) {
 			testutil.Equal(t, field.RestartPending, tc.wantPending)
 			testutil.Equal(t, field.Unavailable != "", tc.wantLocked)
 			testutil.DeepEqual(t, field.Value, any(store.cfg.Board.Port))
-			testutil.Contains(t, view.RestartMessage, "argus daemon restart")
+			testutil.Contains(t, view.RestartMessage, "launchctl kickstart -k")
+			testutil.Equal(t, strings.Contains(view.RestartMessage, "argus daemon restart"), false)
 		})
 	}
 }
@@ -184,7 +185,8 @@ func TestEmbeddedBoardSettingsPage(t *testing.T) {
 		boardPortKey: json.RawMessage("9100"), "theme": json.RawMessage(`"ink"`),
 	})
 	testutil.NoError(t, err)
-	testutil.Contains(t, update.RestartMessage, "argus daemon restart")
+	testutil.Contains(t, update.RestartMessage, config.BoardRestartCommand)
+	testutil.Equal(t, strings.Contains(update.RestartMessage, "argus daemon restart"), false)
 	stored := database.Config().Board.Port
 	testutil.Equal(t, stored, 9100)
 	testutil.Equal(t, host.takk.Theme(), "ink")
