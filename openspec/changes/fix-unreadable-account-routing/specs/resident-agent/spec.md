@@ -22,3 +22,17 @@ An account whose health is `duplicate` SHALL be treated by the resident's accoun
 
 - **WHEN** `resident.accounts` is `["personal", "default"]` and `personal` is `duplicate` of `default`
 - **THEN** the resident starts on `default`
+
+### Requirement: A manual move onto a flagged account is re-checked before it is undone
+
+When the human moves the resident by hand onto an account flagged `signed_out` or `duplicate`, the automatic switch SHALL NOT move it away on that flag alone. It SHALL first re-check that account once: re-run the identity check and probe the account, in the background, holding the switch until the re-check finishes. The switch then decides on the fresh health. A re-check runs at most once per manual move.
+
+#### Scenario: The human fixed the account
+
+- **WHEN** `work` is flagged `signed_out`, the human runs `/login` for it and moves the resident onto it by hand, and the re-check reads its usage
+- **THEN** `work`'s health returns to `ok` and the resident stays on `work`
+
+#### Scenario: The account is still signed out
+
+- **WHEN** the human moves the resident by hand onto `work`, and the re-check still finds it signed out
+- **THEN** the resident moves off `work` under the existing confirmation ticks, and the re-check is not repeated

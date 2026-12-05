@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -185,6 +186,10 @@ func (m *residentManager) maybeAutoSwitch(task *model.Task, cfg config.Config, s
 		m.setNoneUsableEpisode(task.ID, false)
 		return
 	}
+	if manual && (dec.Reason == agent.ResidentMoveSignedOut || dec.Reason == agent.ResidentMoveDuplicate) && m.holdForRecheck(task.ID, cur, cfg) {
+		m.setSwitchTicks(0)
+		return
+	}
 	quiet := dec.Urgent || dec.NoneUsable || (!m.waiting(task.ID) && !m.hasDraft(sess))
 	if !quiet || !m.sessionIdle(task.ID, sess, now) || m.runner.HasPendingRestart(task.ID) || m.recycling(task.ID) || agent.AccountMoveInFlight(task.ID) {
 		m.setSwitchTicks(0)
@@ -276,6 +281,49 @@ func residentMoveNotice(cfg config.Config, reason, from, to string, rd usagebudg
 func (m *residentManager) manualHold(taskID, cur string) bool {
 	ov, ok, err := m.db.ResidentAccountOverride(taskID)
 	return err == nil && ok && ov.By == db.OverrideByManual && ov.Account == cur
+}
+
+// residentRecheckTimeout bounds the one-time re-check of a manually picked
+// account; the usage probe itself gives up after 45s.
+const residentRecheckTimeout = time.Minute
+
+// holdForRecheck reports whether the automatic switch must wait because the
+// account the human just moved the resident onto is flagged signed out or
+// duplicate, and that flag has not been re-checked since the move. The first
+// call starts the re-check in the background; once it finishes, the next
+// decision uses the fresh health (fix-unreadable-account-routing).
+func (m *residentManager) holdForRecheck(taskID, cur string, cfg config.Config) bool {
+	ov, ok, err := m.db.ResidentAccountOverride(taskID)
+	if err != nil || !ok {
+		return false
+	}
+	key := ov.At + "|" + cur
+	m.mu.Lock()
+	switch key {
+	case m.recheckDone:
+		m.mu.Unlock()
+		return false
+	case m.recheckRunning:
+		m.mu.Unlock()
+		return true
+	}
+	m.recheckRunning = key
+	recheck := m.recheck
+	m.mu.Unlock()
+	if recheck == nil {
+		recheck = usagebudget.RecheckAccount
+	}
+	residentLog("[resident] %s was picked by hand but is flagged unusable; re-checking it before any automatic switch", cur)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), residentRecheckTimeout)
+		defer cancel()
+		recheck(ctx, cfg, cur)
+		m.mu.Lock()
+		m.recheckRunning, m.recheckDone = "", key
+		m.mu.Unlock()
+		residentLog("[resident] re-check of %s finished", cur)
+	}()
+	return true
 }
 
 // clearManualPending drops the persisted own-restart flag.

@@ -52,3 +52,4 @@
 - [x] 8.5 Live-session detection requires the exact notice phrases and confirms them in the rendered screen's last 8 rows; quoted-history test
 - [x] 8.6 `auto` account moves skip signed-out and duplicate-login Claude accounts (`account-move` delta); test
 - [x] 8.7 Resident notices: duplicate fallback wording, "cannot run on any listed account" board subject; test
+- [x] 8.8 A manual resident move onto a signed-out or duplicate account triggers a one-time background re-check (`usagebudget.RecheckAccount`) before the automatic switch may undo it; tests for both outcomes

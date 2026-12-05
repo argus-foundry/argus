@@ -91,6 +91,53 @@ var startAccountUsageSession = func(ctx context.Context, dir, configDir string) 
 func ProbeConfiguredAccounts(ctx context.Context, cfg config.Config) error {
 	_ = Probe(ctx)
 	seen := map[string]bool{"": true, "default": true}
+	accounts := probedAccounts(cfg)
+	// Which Claude login is each account really signed in to? A later account
+	// on the same login as an earlier one is not probed: its reading would be
+	// the other account's usage under the wrong name.
+	checkIdentities(cfg, append([]string{config.DefaultAccountName}, accounts...))
+	for _, account := range accounts {
+		if seen[account] {
+			continue
+		}
+		seen[account] = true
+		if ctx.Err() != nil {
+			break
+		}
+		probeOne(ctx, cfg, account)
+	}
+	return nil
+}
+
+// RecheckAccount re-runs the identity check and probes one account now, so a
+// human who just fixed its sign-in is not overruled by a stale signed-out or
+// duplicate flag (fix-unreadable-account-routing). The result lands in the
+// account's health and usage cache like a scheduled probe's.
+func RecheckAccount(ctx context.Context, cfg config.Config, account string) {
+	checkIdentities(cfg, append(append([]string{config.DefaultAccountName}, probedAccounts(cfg)...), account))
+	if healthKey(account) == "default" {
+		_ = Probe(ctx)
+		return
+	}
+	probeOne(ctx, cfg, account)
+}
+
+// probeOne probes a named account unless it is a duplicate login.
+func probeOne(ctx context.Context, cfg config.Config, account string) {
+	if h, dup := duplicateHealth(account); dup {
+		logInfo("[usagebudget] account=%q skipped: same Claude login as %q", account, h.DuplicateOf)
+		return
+	}
+	dir, _, err := cfg.ClaudeConfigDir(account)
+	if err != nil {
+		logWarn("[usagebudget] account=%q skipped: %v", account, err)
+		return
+	}
+	_ = probeAccount(ctx, account, dir)
+}
+
+// probedAccounts lists the named accounts the scheduled round probes.
+func probedAccounts(cfg config.Config) []string {
 	accounts := []string{cfg.ResolveAccount("", "")}
 	for _, tier := range cfg.BackendRouting.Tiers {
 		if tier.Probe == config.ProbeClaudeUsage {
@@ -111,28 +158,5 @@ func ProbeConfiguredAccounts(ctx context.Context, cfg config.Config) error {
 		}
 		accounts = append(accounts, account)
 	}
-	// Which Claude login is each account really signed in to? A later account
-	// on the same login as an earlier one is not probed: its reading would be
-	// the other account's usage under the wrong name.
-	checkIdentities(cfg, append([]string{config.DefaultAccountName}, accounts...))
-	for _, account := range accounts {
-		if seen[account] {
-			continue
-		}
-		seen[account] = true
-		if h, dup := duplicateHealth(account); dup {
-			logInfo("[usagebudget] account=%q skipped: same Claude login as %q", account, h.DuplicateOf)
-			continue
-		}
-		dir, _, err := cfg.ClaudeConfigDir(account)
-		if err != nil {
-			logWarn("[usagebudget] account=%q skipped: %v", account, err)
-			continue
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		_ = probeAccount(ctx, account, dir)
-	}
-	return nil
+	return accounts
 }

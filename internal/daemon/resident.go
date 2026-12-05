@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -96,6 +97,12 @@ type residentManager struct {
 	// mover restarts the resident in place for an account move (nil = moves
 	// and the automatic switch are unavailable: tests, no runner).
 	mover residentMover
+	// recheck probes one account now (nil = usagebudget.RecheckAccount). It
+	// runs once per manual move onto a signed-out or duplicate account, before
+	// the automatic switch may undo that move. recheckRunning/recheckDone key
+	// the manual move (override time + account); both guarded by mu.
+	recheck                     func(context.Context, config.Config, string)
+	recheckRunning, recheckDone string
 	// idleTracker adds content-aware idleness to the raw signal for the
 	// automatic switch (see sessionIdle).
 	idleTracker agent.ContentIdleTracker

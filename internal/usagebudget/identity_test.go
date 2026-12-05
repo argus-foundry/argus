@@ -166,3 +166,29 @@ func TestIdentity_ConfiguredDefaultOwnsSharedLogin(t *testing.T) {
 	testutil.Equal(t, AccountHealth("personal").State, HealthOK)
 	testutil.Equal(t, AccountHealth("").DuplicateOf, "personal")
 }
+
+// RecheckAccount probes the one account now and clears a stale sign-out; a
+// duplicate login is re-flagged instead of probed.
+func TestRecheckAccount(t *testing.T) {
+	cfg, home, personalDir := identityFixture(t)
+	sampleNow()
+	writeLogin(t, home, "w", "o")
+	writeLogin(t, personalDir, "p", "o")
+	MarkSignedOut("personal", "session t1")
+	orig := startAccountUsageSession
+	t.Cleanup(func() { startAccountUsageSession = orig })
+	probed := 0
+	startAccountUsageSession = func(context.Context, string, string) (usageSession, error) {
+		probed++
+		return newFakeSession(sampleUsageFrame()), nil
+	}
+
+	RecheckAccount(context.Background(), cfg, "personal")
+	testutil.Equal(t, probed, 1)
+	testutil.Equal(t, AccountHealth("personal").State, HealthOK)
+
+	writeLogin(t, personalDir, "w", "o")
+	RecheckAccount(context.Background(), cfg, "personal")
+	testutil.Equal(t, probed, 1)
+	testutil.Equal(t, AccountHealth("personal").State, HealthDuplicate)
+}
