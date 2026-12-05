@@ -23,7 +23,8 @@ Argus never learned any of this. A probe timeout counts as "unknown", and the he
   4. `unreadable`.
 
   A `signed_out` account is never chosen. If every tier is excluded, resolution returns empty and the existing default-backend fallback applies. Last-known recall is not used for a `signed_out` account. The `ordered` strategy skips `signed_out` tiers and treats `unreadable` like unknown.
-- The resident's automatic account choice treats a `signed_out` account as unusable, the same as a depleted one.
+- Argus checks which Claude login each account is actually signed in to, using the non-secret account and organization IDs in its `.claude.json`. When two Argus accounts are the same login (as on 2026-12-04 at 20:28, when `personal` was re-logged into the work account), the later one gets health `duplicate`. It is no longer probed, so the other login's usage is never filed under its name, and it is treated like `signed_out` until the identities differ again.
+- The resident's automatic account choice treats a `signed_out` or `duplicate` account as unusable, the same as a depleted one.
 - Settings shows each Claude account's health: "signed out, run /login", or "usage unreadable since <time>". This appears in both TUI Usage Limits and web Settings, through the existing `GET /api/usage` snapshot, which gains a `health` field.
 - The daemon logs every health transition once, at WARN level, and logs nothing when the health is unchanged.
 

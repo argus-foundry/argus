@@ -90,3 +90,33 @@ A live session that hits a usage limit SHALL continue to be learned through its 
 
 - **WHEN** a live session on an account reports a five-hour rate-limit window at 100% through the bridge
 - **THEN** that account's cached reading is 100% and routing treats it as over threshold
+
+### Requirement: Accounts signed in to the same Claude login are flagged
+
+Before each probe round, the daemon SHALL read each probed Claude account's signed-in identity: the `oauthAccount` account and organization IDs in the account's `.claude.json`. It SHALL NOT read any credential or token.
+
+When two or more Argus accounts resolve to the same identity:
+
+- the first in account order (the default account, then names sorted) SHALL keep it;
+- each later one SHALL have health `duplicate`, naming the account it duplicates;
+- a `duplicate` account SHALL NOT be probed, so another login's usage is never recorded under its name;
+- a live bridge reading SHALL NOT clear `duplicate`.
+
+An account whose identity cannot be read (no file, no `oauthAccount`) SHALL be left as it is.
+
+The state SHALL clear on the first round in which the identities differ again. An account whose identity differs from the one last seen SHALL be logged once at WARN level, naming the account. The log line SHALL include only truncated IDs.
+
+#### Scenario: Both accounts signed in to work
+
+- **WHEN** `default` and `personal` both have the same account and organization IDs in their `.claude.json`
+- **THEN** `personal` is `duplicate` of `default`, is not probed, and keeps no new reading
+
+#### Scenario: Re-login to the right account clears the flag
+
+- **WHEN** `personal` is `duplicate` and the next round reads a different identity for it
+- **THEN** its health returns to `ok`, it is probed, and the identity change is logged once
+
+#### Scenario: Unknown identity is not a duplicate
+
+- **WHEN** an account's `.claude.json` is missing or has no `oauthAccount`
+- **THEN** its health is unchanged by the identity check

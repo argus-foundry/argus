@@ -56,3 +56,12 @@ Under the `ordered` strategy, a tier whose account is `signed_out` SHALL be skip
 
 - **WHEN** a `signed_out` account has a remembered reading of 10% from one hour ago
 - **THEN** routing does not score that reading and excludes the account
+
+### Requirement: Duplicate-identity accounts are excluded like signed-out accounts
+
+A tier whose account has health `duplicate` SHALL be skipped under every strategy, exactly like `signed_out`. Its last-known reading SHALL NOT be recalled. The skip SHALL be logged, naming the account it duplicates.
+
+#### Scenario: Duplicate account is skipped
+
+- **WHEN** `personal` is `duplicate` of `default` and has a remembered reading of 10%
+- **THEN** routing does not select `personal` and logs that it is the same Claude login as `default`

@@ -13,3 +13,12 @@ When the resident picks or automatically switches accounts from `resident.accoun
 
 - **WHEN** `resident.accounts` is `["personal", "default"]` and `personal` is `signed_out`
 - **THEN** the resident starts on `default`
+
+### Requirement: Resident account choice treats duplicate-identity accounts as unusable
+
+An account whose health is `duplicate` SHALL be treated by the resident's account choice exactly like a `signed_out` account. Running on it would spend another listed account's budget under the wrong name.
+
+#### Scenario: Resident skips a duplicate account
+
+- **WHEN** `resident.accounts` is `["personal", "default"]` and `personal` is `duplicate` of `default`
+- **THEN** the resident starts on `default`

@@ -28,3 +28,19 @@ Reading health SHALL NOT start probes or sign-in lookups. The macOS app is a nam
 
 - **WHEN** the daemon reports account `personal` as `unreadable` since 07:12 local time
 - **THEN** web Settings shows "Usage unreadable since 7:12 AM" under `personal`
+
+### Requirement: Usage readouts show duplicate-identity accounts
+
+`GET /api/usage` SHALL report a duplicate account as follows:
+
+- `health`: `duplicate`;
+- `duplicate_of`: the account it duplicates;
+- `health_since`: when the duplicate was first seen;
+- `config_dir`: its Claude config directory.
+
+TUI Usage Limits and web Settings SHALL show: "Same Claude login as <account> — run /login (CLAUDE_CONFIG_DIR=<dir> claude) with the right account".
+
+#### Scenario: Duplicate account in Settings
+
+- **WHEN** the daemon reports `personal` as `duplicate` of `default`
+- **THEN** TUI and web Settings show "Same Claude login as default" under `personal` with its config directory
