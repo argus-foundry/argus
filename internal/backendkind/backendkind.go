@@ -33,7 +33,7 @@ type Spec struct {
 	Binaries []string
 	// Label is the human-facing name shown in pickers.
 	Label string
-	// SkillPrefix is the character the backend uses to invoke a skill in a
+	// SkillPrefix is the prefix the backend uses to invoke a skill in a
 	// prompt; drives skill autocomplete in every client.
 	SkillPrefix string
 }
@@ -41,7 +41,7 @@ type Spec struct {
 var specs = []Spec{
 	{Kind: Claude, Binaries: []string{"claude"}, Label: "Claude Code", SkillPrefix: "/"},
 	{Kind: Codex, Binaries: []string{"codex"}, Label: "Codex", SkillPrefix: "$"},
-	{Kind: Pi, Binaries: []string{"pi"}, Label: "Pi", SkillPrefix: "/"},
+	{Kind: Pi, Binaries: []string{"pi"}, Label: "Pi", SkillPrefix: "/skill:"},
 	{Kind: Opencode, Binaries: []string{"opencode"}, Label: "OpenCode", SkillPrefix: "/"},
 	// Only `agy`: the cask links the CLI onto PATH under that name, while a bare
 	// `antigravity` may be the IDE's launcher and must stay a custom command.

@@ -73,17 +73,17 @@ The new-task form SHALL resolve a typed project name to a known project by exact
 
 ### Requirement: Skill autocomplete in the prompt
 
-The new-task form SHALL offer skill autocomplete when the space-delimited token at the cursor begins with the backend-specific trigger character, using "$" for Codex backends and "/" for all others. Accepting a suggestion SHALL replace the triggering token with the trigger plus the skill name and a trailing space; pressing Tab in the prompt while the dropdown is open SHALL accept the suggestion without advancing focus.
+The new-task form SHALL offer skill autocomplete when the space-delimited token at the cursor begins with the backend-specific skill prefix, using "$" for Codex, "/skill:" for Pi, and "/" for all others. Accepting a suggestion SHALL replace the triggering token with the prefix plus the skill name and a trailing space; pressing Tab in the prompt while the dropdown is open SHALL accept the suggestion without advancing focus.
 
-#### Scenario: Trigger character selects autocomplete prefix
+#### Scenario: Backend skill prefix opens autocomplete
 
-- **WHEN** the prompt cursor sits within a token starting with "/" on a non-Codex backend (or "$" on a Codex backend) that matches at least one skill
+- **WHEN** the prompt cursor sits within a token starting with the backend's skill prefix that matches at least one skill
 - **THEN** the autocomplete dropdown opens with the matching skills
 
 #### Scenario: Accept replaces the token
 
 - **WHEN** the user accepts a skill suggestion
-- **THEN** the triggering token is replaced with the trigger character, the skill name, and a trailing space
+- **THEN** the triggering token is replaced with the backend’s skill prefix, the skill name, and a trailing space
 
 #### Scenario: Tab accepts without advancing focus
 
