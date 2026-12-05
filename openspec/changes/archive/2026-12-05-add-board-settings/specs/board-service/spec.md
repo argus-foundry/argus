@@ -4,6 +4,11 @@
 
 The daemon SHALL NOT mirror, override or reconcile Takk-owned settings (theme, display name and any other setting Takk's Settings page stores in its data directory). `[board] theme` SHALL remain only the initial default and a theme saved by Takk SHALL win. The one setting Argus owns is the board listener port.
 
+#### Scenario: Saved display name survives a daemon restart
+
+- **WHEN** the owner saves a Display name on Takk's Settings page and the daemon restarts with `[board] human_name` set
+- **THEN** the board keeps the saved name and `[board] human_name` only seeds a board that has none
+
 #### Scenario: Takk-saved theme persists across restarts
 
 - **WHEN** the user selects a theme on Takk's Settings page and the daemon restarts
@@ -25,12 +30,12 @@ When the daemon hosts the embedded Takk, it SHALL enable Takk's Settings page wi
 
 ### Requirement: Board port is a restart-required host setting
 
-The effective board port SHALL be `config.toml [board] port` if defined, else the Settings kv value `board.port`, else the default. When the Takk release supports host fields, the port SHALL appear on Takk's Settings page as a host-supplied field: validated to 1024 to 65535 and different from the REST and MCP ports, reported `unavailable` with the reason when defined in `config.toml`, persisted without moving the running listener, and reported `restart_pending` with a restart message and command while it differs from the running listener's port. The daemon SHALL never restart itself for a port change.
+The effective board port SHALL be `config.toml [board] port` if defined, else the Settings kv value `board.port`, else the default. The port SHALL appear on Takk's Settings page as a host-supplied field: validated to 1024 to 65535 and different from the REST and MCP ports, reported `unavailable` with the reason when defined in `config.toml`, persisted without moving the running listener, and reported `restart_pending` with a restart message naming `argus daemon restart` while it differs from the running listener's port. The daemon SHALL never restart itself for a port change.
 
 #### Scenario: Port edit does not move the listener
 
 - **WHEN** the owner changes the port to 7800 while the board listens on 7746
-- **THEN** the listener stays on 7746 and the next view reports the port restart-pending with a restart command
+- **THEN** the listener stays on 7746 and the next view reports the port restart-pending with that restart message
 
 #### Scenario: Invalid port rejected
 

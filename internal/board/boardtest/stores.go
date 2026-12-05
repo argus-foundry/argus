@@ -42,6 +42,7 @@ func embeddedTakk(t testing.TB, database *db.DB, discovery bool, wrap func(http.
 	embedded, err := embed.New(t.Context(), embed.Options{
 		DataDir: t.TempDir(), Settings: embed.Settings{AllowOverride: true},
 		TrustedOrigins: origins, TrustForwardedHeaders: len(origins) != 0,
+		SettingsPage: &embed.SettingsPage{Owner: "argus-human"},
 	})
 	testutil.NoError(t, err)
 	t.Cleanup(func() { testutil.NoError(t, embedded.Close()) })

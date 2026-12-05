@@ -1,5 +1,7 @@
 package config
 
+import "fmt"
+
 // DefaultBoardPort is the embedded Takk listener's default loopback port. 7745
 // is avoided because Plannotator's daemon commonly holds it.
 const DefaultBoardPort = 7746
@@ -13,4 +15,24 @@ type BoardConfig struct {
 	URL       string `toml:"url"`
 	TokenFile string `toml:"token_file"`
 	HumanName string `toml:"human_name"`
+}
+
+// Board port bounds for the Settings page: unprivileged ports only.
+const (
+	MinBoardPort = 1024
+	MaxBoardPort = 65535
+)
+
+// ValidateBoardPort checks a port for the embedded board listener. It must be
+// unprivileged and must not collide with Argus's own REST or MCP listeners.
+func ValidateBoardPort(port, apiPort, mcpPort int) error {
+	switch {
+	case port < MinBoardPort || port > MaxBoardPort:
+		return fmt.Errorf("board port must be between %d and %d", MinBoardPort, MaxBoardPort)
+	case port == apiPort:
+		return fmt.Errorf("board port %d is the REST API port", port)
+	case port == mcpPort:
+		return fmt.Errorf("board port %d is the MCP port", port)
+	}
+	return nil
 }

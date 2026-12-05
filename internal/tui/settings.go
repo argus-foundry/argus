@@ -82,6 +82,8 @@ const (
 	srBridge
 	srResident
 	srUsageLimit
+	// srBoardInfo is the read-only pointer to the board's own Settings page.
+	srBoardInfo
 )
 
 // settingsCategory groups related settings rows into a left-rail entry.
@@ -113,6 +115,10 @@ const (
 	catKnowledgeBase
 	catRemoteAPI
 	catHera
+	// catBoard points at the embedded Takk board's own Settings page; Takk owns
+	// those settings, so Argus shows no editable board rows (see
+	// settings_board.go).
+	catBoard
 	catBridge
 	catResident
 	catTodo
@@ -152,6 +158,8 @@ func (c settingsCategory) Label() string {
 		return "Remote API"
 	case catHera:
 		return "Hera"
+	case catBoard:
+		return "Board"
 	case catBridge:
 		return "Bridge"
 	case catResident:
@@ -174,7 +182,7 @@ func (c settingsCategory) Label() string {
 // present, render after a "Plugins" header below this list.
 var builtinCategories = []settingsCategory{
 	catSystem, catSandbox, catProjects, catBackends, catBackendTiers, catAccounts, catUsageLimits,
-	catDefaults, catSchedules, catKnowledgeBase, catRemoteAPI, catHera, catBridge, catResident, catTodo,
+	catDefaults, catSchedules, catKnowledgeBase, catRemoteAPI, catHera, catBoard, catBridge, catResident, catTodo,
 	catAppearance, catLogs,
 }
 
@@ -348,6 +356,7 @@ type SettingsView struct {
 	apiEnabledAtBoot bool // value when daemon started; used to show "restart required"
 	apiBootRecorded  bool // true after first Refresh captures boot value
 	apiPort          int
+	boardInfo        boardInfo
 	// hostSleep is the latest async host-sleep diagnosis (local mode only; a
 	// --remote client would be checking the wrong machine).
 	hostSleep    hostsleep.Report
@@ -701,6 +710,7 @@ func (sv *SettingsView) Refresh() {
 	}
 	sv.apiEnabled = cfg.API.Enabled
 	sv.apiPort = cfg.API.HTTPPort
+	sv.loadBoardInfo(cfg)
 	if sv.apiPort == 0 {
 		sv.apiPort = 7743
 	}
@@ -1269,6 +1279,9 @@ func (sv *SettingsView) rebuildRows() {
 			metisLabel += " (restart required)"
 		}
 		sv.rows = append(sv.rows, settingsRow{kind: srVaultPath, label: metisLabel, key: vaultKeyMetis})
+
+	case catBoard:
+		sv.rows = append(sv.rows, sv.boardRows()...)
 
 	case catBridge:
 		sv.rows = append(sv.rows, sv.bridgeRows()...)
@@ -3341,6 +3354,8 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		widget.DrawText(screen, x, y+2, w, text, theme.StyleDimmed)
 	case srWarning:
 		sv.renderWarningDetail(screen, x, y, w, h, row)
+	case srBoardInfo:
+		sv.renderBoardInfoDetail(screen, x, y, w, h)
 	case srSecretsBootstrap:
 		sv.renderSecretsBootstrapDetail(screen, x, y, w, h)
 	case srSandboxProposal:

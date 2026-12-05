@@ -22,6 +22,10 @@ import (
 	"github.com/argus-foundry/takk/embed"
 )
 
+// boardHumanID is the board principal Argus mints Decide sessions for. It owns
+// the board's Settings page.
+const boardHumanID = "argus-human"
+
 type boardHost struct {
 	server       *http.Server
 	takk         *embed.Server
@@ -67,6 +71,12 @@ func (d *Daemon) EnableBoardService() {
 }
 
 func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trustedOrigins ...string) (*boardHost, error) {
+	return startBoardWith(ctx, cfg, dir, nil, trustedOrigins...)
+}
+
+// startBoardWith is startBoard plus the store behind the board's Settings page.
+// A nil store still mounts Takk's own settings; it just adds no Argus field.
+func startBoardWith(ctx context.Context, cfg config.BoardConfig, dir string, store boardSettingsStore, trustedOrigins ...string) (*boardHost, error) {
 	if cfg.URL != "" {
 		slog.Info("[board] external endpoint configured, skipping embedded listener")
 		return nil, nil
@@ -76,17 +86,22 @@ func startBoard(ctx context.Context, cfg config.BoardConfig, dir string, trusted
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
+	page := &embed.SettingsPage{Owner: boardHumanID}
+	if store != nil {
+		page.Host = &boardHostSettings{store: store, runningPort: ln.Addr().(*net.TCPAddr).Port}
+	}
 	// Argus's administrator creates boards for coordinator roles explicitly.
 	takk, err := embed.New(ctx, embed.Options{
 		DataDir: dir, Settings: embed.Settings{AllowOverride: true}, Theme: cfg.Theme,
 		TrustedOrigins: trustedOrigins, TrustForwardedHeaders: len(trustedOrigins) != 0,
+		SettingsPage: page,
 	})
 	if err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("open Takk: %w", err)
 	}
 	endpointPath := filepath.Join(dir, takkconn.EndpointFileName)
-	endpoint := takkconn.Endpoint{URL: "http://" + ln.Addr().String(), HumanID: "argus-human"}
+	endpoint := takkconn.Endpoint{URL: "http://" + ln.Addr().String(), HumanID: boardHumanID}
 	if err := bootstrapBoard(ctx, takk, dir, cfg.HumanName, endpoint, endpointPath); err != nil {
 		_ = ln.Close()
 		_ = takk.Close()

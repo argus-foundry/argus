@@ -6,7 +6,7 @@ The embedded Takk board has settings but no way to change them short of hand-edi
 
 - **Takk side (separate project, worker 10c, new release):** the `embed` package exports the Settings page behind an option, with a way for the host to add its own fields. Argus does not specify or build this.
 - **Argus side (this change, implemented after that release):**
-  - Bump the Takk pin and enable the embedded Settings option.
+  - Bump the Takk pin (v0.8.1) and enable the embedded Settings option.
   - Allow `/settings`, its assets and `GET/PATCH /api/v1/settings` through `takkDecideRoute`, with the same human-session auth as `/decide`, including over Tailscale.
   - Add the board **port** as a restart-required host field (Argus-owned: persisted in Argus config, never applied live, Argus never restarts the daemon). If the Takk release ships no host-field hook, the port stays config.toml-only and this is stated in the Non-Goals.
   - Link to the page from Argus Settings (TUI and web).

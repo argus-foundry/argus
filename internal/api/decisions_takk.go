@@ -136,6 +136,10 @@ func takkDecideRoute(method, path string) bool {
 		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
 		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css":
 		return method == http.MethodGet || method == http.MethodHead
+	case "/settings", "/settings/settings.js", "/settings/settings.css":
+		return method == http.MethodGet || method == http.MethodHead
+	case "/api/v1/settings":
+		return method == http.MethodGet || method == http.MethodPatch
 	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current":
 		return method == http.MethodGet
 	case "/api/v1/human-sessions":
@@ -160,6 +164,7 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 		}
 		switch {
 		case path == "/decide", strings.HasPrefix(path, "/decide/"),
+			path == "/settings", strings.HasPrefix(path, "/settings/"),
 			path == "/api/v1", strings.HasPrefix(path, "/api/v1/"),
 			path == "/api/hera/board/decision-session", path == "/api/hera/board/decision-events":
 			// Retired Decide endpoints also return 404 instead of the dashboard HTML.
