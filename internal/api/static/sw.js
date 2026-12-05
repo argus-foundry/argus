@@ -7,7 +7,7 @@
 //
 // Increment SW_VERSION on any shell change to bust the cache.
 
-const SW_VERSION = 'argus-shell-v137';
+const SW_VERSION = 'argus-shell-v138';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',

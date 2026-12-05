@@ -25,10 +25,10 @@
 
 ## 5. Surfacing (settings-view)
 
-- [ ] 5.1 Add `health` / `health_since` to `model.ClaudeUsageAccount` and fill them in `providerusage.Cached`; test omission when ok
-- [ ] 5.2 TUI Usage Limits: render the health line; test both states and the healthy case
-- [ ] 5.3 Web Settings: render the health line; bump `SW_VERSION`; workspace/static test if one exists for the usage panel
-- [ ] 5.4 README Reference: note the new `GET /api/usage` fields
+- [x] 5.1 Add `health` / `health_since` to `model.ClaudeUsageAccount` and fill them in `providerusage.Cached`; test omission when ok
+- [x] 5.2 TUI Usage Limits: render the health line; test both states and the healthy case
+- [x] 5.3 Web Settings: render the health line; bump `SW_VERSION`; workspace/static test if one exists for the usage panel
+- [x] 5.4 README Reference: note the new `GET /api/usage` fields
 
 ## 6. Docs and gate
 

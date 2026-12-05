@@ -23,6 +23,9 @@ type usageLimitWindow struct {
 	label string
 	pct   *float64
 	reset string
+	// health replaces the reading line when the account is signed out or
+	// unreadable (fix-unreadable-account-routing).
+	health model.ClaudeUsageAccount
 }
 
 type usageLimitResult struct {
@@ -124,8 +127,8 @@ func (sv *SettingsView) setUsageLimits(snapshot model.ProviderUsage, notice stri
 				usage = *account.Usage
 			}
 			sv.usageWindows = append(sv.usageWindows,
-				usageLimitWindow{"Claude Code · Five-hour · " + label, usage.FiveHourPct, usage.FiveHourResetsAt},
-				usageLimitWindow{"Claude Code · Weekly · " + label, usage.WeeklyPct, usage.WeeklyResetsAt},
+				usageLimitWindow{"Claude Code · Five-hour · " + label, usage.FiveHourPct, usage.FiveHourResetsAt, account},
+				usageLimitWindow{"Claude Code · Weekly · " + label, usage.WeeklyPct, usage.WeeklyResetsAt, account},
 			)
 		}
 		codex := usageLimitWindow{label: "Codex · Weekly · default"}
@@ -167,7 +170,7 @@ func (sv *SettingsView) renderUsageLimits(screen tcell.Screen, x, y, w, h int) {
 		}
 		widget.DrawText(screen, x, rowY, w, prefix+sv.rows[i].label, style)
 		if rowY+1 < y+h && w > 2 {
-			widget.DrawText(screen, x+2, rowY+1, w-2, usageLimitReading(window.pct, window.reset, now), theme.StyleDimmed)
+			widget.DrawText(screen, x+2, rowY+1, w-2, usageLimitLine(window, now), theme.StyleDimmed)
 		}
 	}
 	if overflow {
@@ -191,4 +194,27 @@ func usageLimitReading(pct *float64, reset string, now time.Time) string {
 		return "Unavailable"
 	}
 	return fmt.Sprintf("%g%% used · resets %s", *pct, at.In(now.Location()).Format("Jan 02 15:04 MST"))
+}
+
+// usageLimitLine is a window's second line: the account's health when it is
+// signed out or unreadable, otherwise its reading.
+func usageLimitLine(window usageLimitWindow, now time.Time) string {
+	if h := accountHealthLine(window.health, now); h != "" {
+		return h
+	}
+	return usageLimitReading(window.pct, window.reset, now)
+}
+
+// accountHealthLine words a non-ok account health for Settings; "" when ok.
+func accountHealthLine(a model.ClaudeUsageAccount, now time.Time) string {
+	switch a.Health {
+	case "signed_out":
+		return fmt.Sprintf("Signed out — run /login (CLAUDE_CONFIG_DIR=%s claude)", a.ConfigDir)
+	case "unreadable":
+		if at, err := time.Parse(time.RFC3339, a.HealthSince); err == nil {
+			return "Usage unreadable since " + at.In(now.Location()).Format("Jan 02 15:04 MST")
+		}
+		return "Usage unreadable"
+	}
+	return ""
 }

@@ -10,6 +10,13 @@ type ClaudeUsageAccount struct {
 	Name  string              `json:"name"`
 	Label string              `json:"label"`
 	Usage *ClaudeUsageWindows `json:"usage,omitempty"`
+	// Health is "signed_out" or "unreadable"; omitted when the account is ok.
+	// HealthSince (RFC3339) is when that state began. ConfigDir is the
+	// account's Claude config directory, set only when signed out so the
+	// readout can say where to run /login.
+	Health      string `json:"health,omitempty"`
+	HealthSince string `json:"health_since,omitempty"`
+	ConfigDir   string `json:"config_dir,omitempty"`
 }
 
 // A nil percentage denotes an unavailable window, distinct from 0% used.
