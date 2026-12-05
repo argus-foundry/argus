@@ -20,8 +20,8 @@
 
 ## 4. Resident (resident-agent)
 
-- [ ] 4.1 Treat signed_out like depleted in the resident account decision (`agent.DecideResidentAccount` / usable-account helper); unreadable is not depleted
-- [ ] 4.2 Tests: start skips a signed_out first entry; the auto switch leaves a signed_out account; every-listed-unusable counts signed_out
+- [x] 4.1 Treat signed_out like depleted in the resident account decision (`agent.DecideResidentAccount` / usable-account helper); unreadable is not depleted
+- [x] 4.2 Tests: start skips a signed_out first entry; the auto switch leaves a signed_out account; every-listed-unusable counts signed_out
 
 ## 5. Surfacing (settings-view)
 

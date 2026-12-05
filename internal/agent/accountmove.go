@@ -222,7 +222,7 @@ func moveAccount(database *db.DB, runner accountMoveRunner, in AccountMoveInput,
 	if resident != nil {
 		now := time.Now()
 		usage := AccountUsage(cfg)
-		eligible = func(name string) bool { return !AccountDepleted(usage[name], now) }
+		eligible = func(name string) bool { return !AccountUnusable(name, usage[name], now) }
 		noneMsg = "no other Claude account is available (every other account is depleted or unusable)"
 	} else if worker, werr := database.IsResidentWorker(task.ID); werr != nil {
 		uxlog.Log("[resident] move refused task=%s: worker identity lookup failed: %v", task.ID, werr)
@@ -485,7 +485,7 @@ func PreviewMoveTarget(database *db.DB, task *model.Task, cfg config.Config, usa
 	if database != nil && task != nil {
 		if task.IsResident() {
 			now := time.Now()
-			picked, _, ok := pickMoveTargetWhere(cfg, usage, backendCommand, exclude, func(name string) bool { return !AccountDepleted(usage[name], now) })
+			picked, _, ok := pickMoveTargetWhere(cfg, usage, backendCommand, exclude, func(name string) bool { return !AccountUnusable(name, usage[name], now) })
 			return picked, ok
 		}
 		worker, err := database.IsResidentWorker(task.ID)

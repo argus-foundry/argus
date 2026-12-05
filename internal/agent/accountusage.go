@@ -108,3 +108,21 @@ func AccountDepleted(r usagebudget.Reading, now time.Time) bool {
 	five, week := usagebudget.LiveWindows(r, now)
 	return (five != nil && five.Percentage >= 100) || (week != nil && week.Percentage >= 100)
 }
+
+// accountHealth reads an account's health. Test seam.
+var accountHealth = usagebudget.AccountHealth
+
+// AccountSignedOut reports whether Claude Code shows the named account
+// (normalized, "default" for the default account) as signed out. Health lives
+// in the daemon; other processes always see ok.
+func AccountSignedOut(name string) bool {
+	return accountHealth(storedAccount(name)).State == usagebudget.HealthSignedOut
+}
+
+// AccountUnusable reports whether the resident cannot run turns on the named
+// account: depleted, or signed out (fix-unreadable-account-routing). An
+// unreadable account is not unusable: its reading is unknown, and unknown
+// fails open.
+func AccountUnusable(name string, r usagebudget.Reading, now time.Time) bool {
+	return AccountDepleted(r, now) || AccountSignedOut(name)
+}
