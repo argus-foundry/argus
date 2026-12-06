@@ -164,6 +164,12 @@ func reconcileHeraReclaim(ctx context.Context, d *db.DB, runner SessionChecker, 
 		uxlog.Log("[hera] reclaim sweep: retried worktree+branch removal task=%s", id)
 	}
 
+	// An unmerged handoff keeps its row (and stack) until the PR settles.
+	if open, err := d.HandoffOpen(id); err != nil || open {
+		uxlog.Log("[hera] reclaim sweep: waiting on handed-off PR task=%s err=%v", id, err)
+		return
+	}
+
 	stackRepo := reclaimStackRepository(ctx, cfg, t, lease)
 	byBase := StackTasksInRepository(ctx, cfg, stackRepo, allTasks)
 	sum.StackedBranchesDeleted += reconcileStackedBranches(ctx, d, cfg, stackRepo, byBase, t, map[string]mergesafety.Verdict{}, lease != nil)
