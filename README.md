@@ -243,7 +243,7 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+g`              | Jump directly to the next role needing input or coordinator with an unread board — no popup, no typing (see the Task List table above — same global action) |
 | `ctrl+b`              | Restore the rail's pre-interruption fold/selection snapshot at any time (see the Task List table above — same global action) |
 | `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
-| Command palette       | Toggle the task board or open it in Decide. Optional bindings are `agent.task_board` and `agent.task_decide`. |
+| Command palette       | Open the task's board in Decide. Optional binding is `agent.task_decide`. The task board itself is always in the right rail while Appearance → Task board is on. |
 | `o` (focused task board) | Open the task's board or selected item in Decide. Rebind with `[keybindings.hera_board] decide`. |
 | `1`–`9` (focused task board) | Answer the selected open decision by option number. Rebind each option with `[keybindings.hera_board] pick_1` through `pick_9`. |
 | `F` (focused task board) | Show or hide finished items on the current board tab. Rebind with `[keybindings.hera_board] show_finished`. |
@@ -1482,8 +1482,7 @@ Registered repos, keyed by name. The DB projects table is the primary source; en
 | `spinner_style` | string | `"progress"` | Spinner animation: `progress`, `dots`, `braille`, or `classic`. |
 | `default_agent_zoom` | bool | `true` | Resting agent-view layout: `true` opens single-pane/zoomed (side panels collapsed); `false` opens the 1:3:1 three-pane layout. `Ctrl+Z` toggles at runtime. |
 | `tasks_rail` | bool | `false` | Keep a 34-column Tasks rail beside the selected agent; Appearance → Persistent task rail applies live. |
-| `task_board` | bool | `true` | Enable the Tasks board panel. Toggle live under Appearance → Task board. |
-| `task_board_display` | string | `"expanded"` | Default task-board visibility. Set `"on-demand"`, `"expanded"`, or `"all"` under Appearance → Task board display. |
+| `task_board` | bool | `true` | Show the task board in the right rail of every task that can have one (zoomed: board only; split: Git and Workspace over the board; persistent Tasks layout: about 25% of the window). Toggle live under Appearance → Task board. |
 | `agent_checklist` | bool | `false` | Show the active Claude Code or Codex plan in the local TUI. Toggle it under Appearance → Agent checklist. |
 | `board_palette_context` | bool | `false` | Show the task board's palette context label when space allows. Toggle it under Appearance → Board palette context. |
 | `cross_tab_arrows` | bool | `false` | Opt-in. One continuous `Cmd+Left`/`Cmd+Right` chain: Resident rail ⇄ resident conversation ⇄ worker pane (when shown) ⇄ Tasks list / agent view (unzoomed or zoomed) ⇄ Projects rail ⇄ coordinator pane ⇄ agent pane ⇄ Settings left pane ⇄ Settings right pane. Entering from the left lands on the leftmost pane, from the right on the rightmost. Never fires while a modal, filter / inline edit has focus, or while a Projects or resident pane is fullscreen. |

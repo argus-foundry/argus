@@ -1418,7 +1418,9 @@ func (d *DB) LiveHeraKeepAliveBinding(taskID string) (*HeraKeepAliveBinding, err
 // one live hera binding (ended_at IS NULL) to a coordinator- or worker-kind
 // role. Freelance-kind bindings do NOT count. Used by the Tasks tab
 // freelancers-only filter to identify tasks that are managed (and therefore
-// not freelancers). Returns a non-nil map even when no rows match.
+// not freelancers). A plain task's private solo task-board orchestrator does
+// not count: that task is still an ordinary task. Returns a non-nil map even
+// when no rows match.
 func (d *DB) ManagedTaskIDs() (map[string]bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1426,7 +1428,8 @@ func (d *DB) ManagedTaskIDs() (map[string]bool, error) {
 		`SELECT DISTINCT b.argus_task_id
 		 FROM hera_bindings b
 		 JOIN hera_roles r ON r.id = b.role_id
-		 WHERE b.ended_at IS NULL AND r.kind IN (?, ?)`,
+		 WHERE b.ended_at IS NULL AND r.kind IN (?, ?)
+		   AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=b.orchestrator_id AND solo.solo_task_id IS NOT NULL)`,
 		string(HeraKindCoordinator), string(HeraKindWorker))
 	if err != nil {
 		return nil, fmt.Errorf("managed task ids: %w", err)

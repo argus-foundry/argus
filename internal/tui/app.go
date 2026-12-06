@@ -1148,7 +1148,6 @@ func (a *App) buildUI() {
 	a.heraPage.SetResidentBox(a.residentBox)
 	a.heraPage.SetBoardAuto(a.db.Config().UI.CoordinatorBoard)
 	a.heraPage.BoardIcons = a.db.Config().UI.ShowIcons
-	a.heraPage.BoardInFocus = taskBoardDisplayIndex(a.taskBoard.display) == 2
 	a.heraPage.Keys = a.activeKeymap
 	a.statusbar.ChecklistIndicator = a.checklistChip
 	if d, ok := a.db.(*db.DB); ok {
@@ -4993,7 +4992,7 @@ func (a *App) setAgentZen() {
 func (a *App) applyDefaultAgentZen() {
 	cfg := a.db.Config().UI
 	a.taskBoard.enabled = cfg.TaskBoard
-	a.taskBoard.display, a.taskBoard.icons = cfg.TaskBoardDisplay, cfg.ShowIcons
+	a.taskBoard.icons = cfg.ShowIcons
 	a.taskBoard.panel.ShowPaletteContext = cfg.BoardPaletteContext
 	a.setAgentChecklist(cfg.AgentChecklist)
 	if cfg.DefaultAgentZoom {
@@ -5181,9 +5180,6 @@ func (a *App) handleAgentKey(event *tcell.EventKey) *tcell.EventKey {
 			return nil
 		case keymap.ActAgentOpenPR: // Open PR for the worktree's branch via gh
 			a.openPR()
-			return nil
-		case keymap.ActAgentTaskBoard:
-			a.toggleTaskBoard()
 			return nil
 		case keymap.ActAgentDecide:
 			a.openTaskBoardDecide()
@@ -6277,11 +6273,10 @@ func (a *App) refreshAutoRerender() {
 func (a *App) refreshTickConfig() {
 	cfg := a.db.Config()
 	a.taskBoard.enabled = cfg.UI.TaskBoard
-	a.taskBoard.display, a.taskBoard.icons = cfg.UI.TaskBoardDisplay, cfg.UI.ShowIcons
+	a.taskBoard.icons = cfg.UI.ShowIcons
 	a.taskBoard.panel.ShowPaletteContext = cfg.UI.BoardPaletteContext
 	a.setAgentChecklist(cfg.UI.AgentChecklist)
 	a.heraPage.BoardIcons = cfg.UI.ShowIcons
-	a.heraPage.BoardInFocus = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay) == 2
 	a.applyAutoRerender(cfg)
 	a.applyConfigWarning(cfg.ConfigFileError)
 }

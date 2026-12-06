@@ -99,8 +99,7 @@ func TestSmoke_BoardAnimationFollowsTerminalFocusAndPages(t *testing.T) {
 	tapp.SetRoot(app.root, true)
 	tapp.SetAfterDrawFunc(app.afterDraw)
 	app.taskBoard.owner = taskBoardSnapshot{taskID: "fixture", eligible: true}
-	app.taskBoard.display = "all"
-	app.taskBoard.defaultOpen = true
+	app.taskBoard.enabled = true
 	app.taskBoard.panel.SetItems([]*db.HeraBoardItem{{ID: 1, Kind: "fyi", Subject: "Visible card"}})
 	app.pages.SwitchToPage("agent")
 	app.startOutputRepaint()

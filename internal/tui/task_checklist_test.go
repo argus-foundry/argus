@@ -44,7 +44,7 @@ func TestChecklistVisualSnapshots(t *testing.T) {
 				app.applyTaskBoard(taskBoardSnapshot{taskID: "fixture", roleID: 1, eligible: true, items: []*db.HeraBoardItem{
 					{ID: 4, Kind: "decision", Subject: "Make the two remaining competitor slides generic?"},
 				}})
-				app.taskBoard.display, app.taskBoard.icons = "all", icons
+				app.taskBoard.enabled, app.taskBoard.icons = true, icons
 				app.gitPanel.SetStatus(" M audio/final_mix.wav\n M slides/table.html\n A vo/s07c.wav", "", "")
 				if layout == "shown" {
 					app.toggleChecklistDone()
@@ -72,7 +72,8 @@ func TestChecklistVisualSnapshots(t *testing.T) {
 					_, gitY, _, gitH := app.gitPanel.GetRect()
 					testutil.Equal(t, gitY, top)
 					testutil.True(t, gitY+gitH <= y)
-					testutil.Equal(t, y, 10)
+					// Equal halves: Git and Workspace above, checklist then board below.
+					testutil.Equal(t, y, top+44/2)
 					testutil.Equal(t, w, 60)
 				}
 				var snapshot, styles strings.Builder
@@ -106,7 +107,6 @@ func TestSmoke_ClickChecklistAndFollowLivePlan(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	d := testDB(t)
 	testutil.NoError(t, d.SetConfigValue("ui.agent_checklist", "true"))
-	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	task := &model.Task{ID: "checklist", Name: "Checklist task", Status: model.StatusComplete, Backend: "claude", SessionID: "session", Worktree: t.TempDir()}
 	testutil.NoError(t, d.Add(task))
 	store := boardtest.TakkForTUI(t, d, nil)
@@ -169,7 +169,8 @@ func TestSmoke_ClickChecklistAndFollowLivePlan(t *testing.T) {
 	app.tapp.QueueUpdateDraw(app.focusTaskChecklist)
 	app.tapp.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
 	waitForCond(t, app.tapp, "folded completed steps", func() bool { return !app.checklist.panel.openDone })
-	app.tapp.QueueUpdateDraw(app.toggleTaskBoard)
+	testutil.NoError(t, d.SetConfigValue("ui.task_board", "false"))
+	app.onTick()
 	readUI(t, app.tapp, func() {
 		testutil.False(t, app.checklistCanAnimate())
 		testutil.Contains(t, screenText(screen, 170, 46), "▸ 2/2 Build panel")
