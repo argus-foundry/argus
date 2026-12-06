@@ -137,7 +137,7 @@ func RemoveWorktreeAndBranch(worktreePath, branch, repoDir string) {
 
 // DeleteRemoteBranch deletes a remote branch on origin. Best-effort.
 func DeleteRemoteBranch(repoDir, branch string) {
-	if branch == "" || repoDir == "" {
+	if branch == "" || repoDir == "" || keepRemoteBranch(branch) {
 		return
 	}
 	cmd := exec.Command("git", "push", "origin", "--delete", branch)

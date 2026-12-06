@@ -401,6 +401,7 @@ func New(database *db.DB) *Daemon {
 		codexProbe:        backendtier.Probe,
 		usageProbeEvery:   usageBudgetProbeInterval,
 	}
+	agent.SetRemoteBranchKeeper(database.HandoffHoldsBranch)
 
 	// Capture the binary path, hash, and mtime at startup. The on-disk binary
 	// may be rebuilt while the daemon keeps running with the old in-memory
@@ -882,6 +883,13 @@ func (d *Daemon) pollPRStatesOnce(ctx context.Context) {
 		uxlog.Log("[pr] poll: read open handoff records failed: %v", herr)
 		handoffs = nil
 	}
+	// A handoff outlives its task row (task delete): watch it from the record.
+	orphans := orphanedHandoffTasks(tasks, handoffs)
+	tasks = append(tasks, orphans...)
+	orphaned := make(map[string]bool, len(orphans))
+	for _, t := range orphans {
+		orphaned[t.ID] = true
+	}
 	eligible := make([]*model.Task, 0, len(tasks))
 	terminalAtStart := make(map[string]bool, len(tasks))
 	var skipped int
@@ -903,7 +911,9 @@ func (d *Daemon) pollPRStatesOnce(ctx context.Context) {
 		}
 		terminalAtStart[t.ID] = state.IsTerminal()
 		lifecycle := model.ParsePRLifecycle(prMeta[t.ID]["lifecycle"])
-		if !d.shouldPollPR(t, state, lifecycle, now) {
+		// A terminal result that is still unsettled means settling failed: retry.
+		unsettled := handedOffEligible(t, handoffs) && state.IsTerminal()
+		if !unsettled && !d.shouldPollPR(t, state, lifecycle, now) {
 			skipped++
 			continue
 		}
@@ -927,11 +937,16 @@ func (d *Daemon) pollPRStatesOnce(ctx context.Context) {
 	for _, t := range eligible {
 		alias := prAliasID(t.ID)
 		aliasToTask[alias] = t
+		url := prMeta[t.ID]["url"]
+		if url == "" && t.Archived {
+			// Archive wipes task_meta and reclaim removes the worktree.
+			url = handoffs[t.ID].PRURL
+		}
 		inputs = append(inputs, gitutil.BranchRepoInput{
 			ID:        alias,
 			Branch:    t.Branch,
 			Worktree:  t.Worktree,
-			CachedURL: prMeta[t.ID]["url"],
+			CachedURL: url,
 		})
 	}
 
@@ -1008,6 +1023,12 @@ func (d *Daemon) pollPRStatesOnce(ctx context.Context) {
 				for _, alias := range branchToAliases[branch] {
 					t := aliasToTask[alias]
 					if t == nil {
+						continue
+					}
+					if orphaned[t.ID] {
+						// No row to cache PR state on.
+						written++
+						d.settleHandoffFromPR(t.ID, res)
 						continue
 					}
 					// IfChanged, not SetMetaBatch: an unchanged result must commit
@@ -1179,6 +1200,21 @@ func handedOffEligible(t *model.Task, handoffs map[string]db.ArchiveRecord) bool
 	}
 	_, ok := handoffs[t.ID]
 	return ok
+}
+
+// orphanedHandoffTasks stands in for the deleted task of each open handoff.
+func orphanedHandoffTasks(tasks []*model.Task, handoffs map[string]db.ArchiveRecord) []*model.Task {
+	present := make(map[string]bool, len(tasks))
+	for _, t := range tasks {
+		present[t.ID] = true
+	}
+	var out []*model.Task
+	for id, rec := range handoffs {
+		if !present[id] && rec.Branch != "" && rec.PRURL != "" {
+			out = append(out, &model.Task{ID: id, Branch: rec.Branch, Archived: true, CreatedAt: rec.CreatedAt, EndedAt: rec.CreatedAt})
+		}
+	}
+	return out
 }
 
 // settleHandoffFromPR applies a polled PR result to a handed-off archive:
