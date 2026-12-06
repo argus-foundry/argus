@@ -351,7 +351,7 @@ func DeleteRemoteBranchAtOrigin(ctx context.Context, repoDir, branch, expectTip,
 type taskGitCommand func(...string) (string, int, error)
 
 func deleteLeasedRemoteBranch(ctx context.Context, run taskGitCommand, remote, branch, expectTip string, includeGitOutput bool) error {
-	if branch == "" {
+	if branch == "" || keepRemoteBranch(branch) {
 		return nil
 	}
 	if expectTip == "" {

@@ -16,8 +16,10 @@ import (
 
 // Cleanup field outcomes reported by CleanupTaskGit.
 const (
-	CleanupRemoved       = "removed"
-	CleanupAbsent        = "absent"
+	CleanupRemoved = "removed"
+	CleanupAbsent  = "absent"
+	// CleanupKept marks a remote branch deliberately left on origin.
+	CleanupKept          = "kept"
 	CleanupFailed        = "failed"
 	CleanupNotApplicable = "not_applicable"
 )
@@ -223,7 +225,9 @@ func CleanupTaskGitContext(ctx context.Context, worktree, branch, repoDir string
 		}
 	}
 
-	if _, code, err := RunTaskGit(ctx, dir, "remote", "get-url", "origin"); err == nil {
+	if keepRemoteBranch(target) {
+		res.RemoteBranch = CleanupKept
+	} else if _, code, err := RunTaskGit(ctx, dir, "remote", "get-url", "origin"); err == nil {
 		remoteExists := func() (bool, error) {
 			_, code, err := RunTaskGit(ctx, dir, "ls-remote", "--exit-code", "--heads", "origin", target)
 			if err == nil {

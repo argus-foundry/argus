@@ -839,7 +839,8 @@ func (d *DB) createHeraTables() error {
 			actor_role_id INTEGER NOT NULL DEFAULT 0,
 			created_at    TEXT NOT NULL,
 			settled_at    TEXT,
-			settle_note   TEXT NOT NULL DEFAULT ''
+			settle_note   TEXT NOT NULL DEFAULT '',
+			branch        TEXT NOT NULL DEFAULT ''
 		);
 		CREATE INDEX IF NOT EXISTS idx_hera_archive_records_open ON hera_archive_records(task_id) WHERE settled_at IS NULL AND kind='handed_off';
 		CREATE INDEX IF NOT EXISTS idx_hera_archive_records_role ON hera_archive_records(role_id, id);
@@ -888,7 +889,10 @@ func (d *DB) createHeraTables() error {
 	if _, err := d.conn.Exec(ddl); err != nil {
 		return fmt.Errorf("creating hera tables: %w", err)
 	}
-	d.conn.Exec(`ALTER TABLE hera_messages ADD COLUMN takk_notice_id INTEGER`) //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_messages ADD COLUMN takk_notice_id INTEGER`)                 //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_archive_records ADD COLUMN branch TEXT NOT NULL DEFAULT ''`) //nolint:errcheck
+	// Records written before the column existed, whose task still does.
+	d.conn.Exec(`UPDATE hera_archive_records SET branch=COALESCE((SELECT t.branch FROM tasks t WHERE t.id=hera_archive_records.task_id),'') WHERE branch=''`) //nolint:errcheck
 	if _, err := d.conn.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_hera_msg_takk_notice ON hera_messages(takk_notice_id)`); err != nil {
 		return fmt.Errorf("indexing Takk board notices: %w", err)
 	}
