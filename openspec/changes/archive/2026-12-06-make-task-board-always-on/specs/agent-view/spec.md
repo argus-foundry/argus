@@ -8,15 +8,15 @@ In the split layout the right rail SHALL be divided into equal halves: the task'
 
 A positive current-task board attention count SHALL remain visible whenever the board is collapsed for lack of room and SHALL follow Decide attention rules. An incoming item SHALL update the board without taking focus. A discoverable, rebindable Decide action SHALL open the current task's board from either layout when a board exists.
 
-#### Scenario: Split layout
+#### Scenario: Expanded right rail
 
-- **WHEN** the user leaves full-screen focus mode on a board-capable task
-- **THEN** the right rail shows Git and GitHub with Workspace in its top half and the board in its bottom half
+- **WHEN** the board is visible in the split layout
+- **THEN** the right rail is wider than the layout without a board and shows Git and GitHub with Workspace in its top half and the board in its bottom half
 
-#### Scenario: Full-screen focus mode
+#### Scenario: Keep the board in focus mode
 
 - **WHEN** the user enters full-screen focus mode on a board-capable task
-- **THEN** the right rail shows only the board, and the left task navigation follows its own preference
+- **THEN** the right rail shows only the board, the Git and GitHub area is collapsed, and the left task navigation follows its own preference
 
 #### Scenario: Task without a board yet
 
@@ -27,6 +27,16 @@ A positive current-task board attention count SHALL remain visible whenever the 
 
 - **WHEN** a plain task posts its first board item while its agent view is open
 - **THEN** the item appears in the already-visible board without moving input focus or changing terminal width
+
+#### Scenario: Board arrival with the board closed
+
+- **WHEN** the selected task posts an item needing attention while the board is collapsed for lack of room
+- **THEN** the count refreshes without reopening the rail, changing terminal width, or moving input focus
+
+#### Scenario: Show the board on demand
+
+- **WHEN** the user turns the Tasks board setting off and later back on while a board-capable task is open
+- **THEN** the right rail disappears and returns without a zoom change, and the status bar still shows any positive attention count
 
 #### Scenario: Hera worker
 
@@ -46,7 +56,7 @@ A positive current-task board attention count SHALL remain visible whenever the 
 #### Scenario: Switch tasks
 
 - **WHEN** the user switches from a task with a populated board to another task
-- **THEN** the right rail and status bar show only the new task's board state
+- **THEN** the right rail and status bar show only the new task's board state, and nothing carries over from the previous task
 
 ### Requirement: Tasks board enable preference
 

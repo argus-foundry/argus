@@ -410,46 +410,61 @@ The Tasks-tab agent pane SHALL, on each tick, replace a dead session handle with
 
 ### Requirement: Task board in the agent view
 
-The expanded TUI task view SHALL widen the right column when the board is open and show a vertical split with the task's Git and GitHub area above the board. File browsing and diff access SHALL remain available. In full-screen focus mode the right column SHALL contain only the board when open. The persistent left task navigation SHALL continue to obey its own setting. The board SHALL let the user browse the current task's open items by kind and open Decide on the board or a selected item.
+When the Tasks board preference is enabled, the TUI task view SHALL always show the current task's board in the right rail for every task that can own a board: an unarchived ordinary task without a team binding, or the owner of a solo or coordinator board. A task with no board yet SHALL show an empty board and SHALL NOT create board storage. Hera workers and freelancers have no task board and SHALL keep the right rail without a board. There SHALL be no per-task toggle and no display preference.
 
-The TUI SHALL persist a display preference with the choices On demand, Expanded view, and Expanded and focus views. Expanded view SHALL be the default. The preference SHALL control initial visibility for tasks with a board. A discoverable, rebindable action SHALL toggle the current task's board in either layout. The override SHALL remain scoped to that task for the TUI session and apply across zoom changes. Toggling or previewing an empty board SHALL NOT create board storage. Hiding a focused board SHALL return focus to the terminal. Layout changes SHALL NOT alter board items.
+In the split layout the right rail SHALL be divided into equal halves: the task's Git and GitHub area with Workspace in the top half, and the board in the bottom half. The agent checklist, when shown, SHALL sit in the bottom half above the board. In full-screen focus mode the right rail SHALL contain only the board. File browsing and diff access SHALL remain available in the split layout. The persistent left task navigation SHALL continue to obey its own setting. The board SHALL let the user browse the current task's items by kind and open Decide on the board or a selected item. Layout changes SHALL NOT alter board items.
 
-A positive current-task board attention count SHALL remain visible in the status bar whether the board is open or closed and SHALL follow Decide attention rules. An incoming item SHALL update the count without reopening a hidden rail or taking focus. A discoverable, rebindable Decide action SHALL open the current task's board from either layout when a board exists.
+A positive current-task board attention count SHALL remain visible whenever the board is collapsed for lack of room and SHALL follow Decide attention rules. An incoming item SHALL update the board without taking focus. A discoverable, rebindable Decide action SHALL open the current task's board from either layout when a board exists.
 
 #### Scenario: Expanded right rail
 
-- **WHEN** the board is visible in the expanded layout
-- **THEN** the right rail is wider than the closed layout and shows the Git and GitHub area above the board
-
-#### Scenario: Board arrival with the board closed
-
-- **WHEN** the selected task posts an item needing attention while the board is closed
-- **THEN** the count refreshes without opening the rail, changing terminal width, or moving input focus
-
-#### Scenario: Open a selected item
-
-- **WHEN** the user selects a board item in the right column and opens Decide
-- **THEN** Decide opens on the same task board and focuses that item
+- **WHEN** the board is visible in the split layout
+- **THEN** the right rail is wider than the layout without a board and shows Git and GitHub with Workspace in its top half and the board in its bottom half
 
 #### Scenario: Keep the board in focus mode
 
-- **WHEN** Expanded and focus views is enabled and the user enters focus mode on a task with a visible board
-- **THEN** the board remains in the right rail, the upper Git and GitHub area is collapsed, and the left task navigation follows its own preference
+- **WHEN** the user enters full-screen focus mode on a board-capable task
+- **THEN** the right rail shows only the board, the Git and GitHub area is collapsed, and the left task navigation follows its own preference
+
+#### Scenario: Task without a board yet
+
+- **WHEN** the user opens a plain task that has never posted a board item
+- **THEN** the right rail shows an empty board reading "No open board items", and no board is created
+
+#### Scenario: First item arrives
+
+- **WHEN** a plain task posts its first board item while its agent view is open
+- **THEN** the item appears in the already-visible board without moving input focus or changing terminal width
+
+#### Scenario: Board arrival with the board closed
+
+- **WHEN** the selected task posts an item needing attention while the board is collapsed for lack of room
+- **THEN** the count refreshes without reopening the rail, changing terminal width, or moving input focus
 
 #### Scenario: Show the board on demand
 
-- **WHEN** the user toggles a closed board open in focus mode and later toggles it closed
-- **THEN** the right rail appears and collapses without a zoom change, and the status bar still shows any positive attention count
+- **WHEN** the user turns the Tasks board setting off and later back on while a board-capable task is open
+- **THEN** the right rail disappears and returns without a zoom change, and the status bar still shows any positive attention count
+
+#### Scenario: Hera worker
+
+- **WHEN** the user opens a Hera worker's agent view
+- **THEN** no board appears and the right rail keeps its Git and Workspace layout
+
+#### Scenario: Open a selected item
+
+- **WHEN** the user selects a board item in the right rail and opens Decide
+- **THEN** Decide opens on the same task board and focuses that item
 
 #### Scenario: Narrow terminal
 
-- **WHEN** the terminal becomes too narrow to show the requested board rail alongside a usable terminal pane
-- **THEN** the rail collapses while retaining the attention count and direct Decide action, and returns when the available width recovers
+- **WHEN** the terminal becomes too narrow to show the board rail alongside a usable terminal pane
+- **THEN** the board collapses while retaining the attention count and direct Decide action, and returns when the available width recovers
 
 #### Scenario: Switch tasks
 
 - **WHEN** the user switches from a task with a populated board to another task
-- **THEN** the right column and status bar use only the new task's board state and the previous task's toggle does not carry over
+- **THEN** the right rail and status bar show only the new task's board state, and nothing carries over from the previous task
 
 ### Requirement: Shared terminal board presentation
 
@@ -484,22 +499,27 @@ The task rail and coordinator page SHALL render rounded board panels and cards w
 
 ### Requirement: Tasks board enable preference
 
-The TUI SHALL expose a persistent Tasks board toggle under Settings → Appearance. It SHALL default to enabled. Disabling it SHALL hide the Tasks board panel in both agent layouts, including task previews, and prevent per-task display overrides from showing it. Re-enabling it SHALL restore the existing Tasks board display policy. The change SHALL apply without restarting and SHALL preserve Hera board availability.
+The TUI SHALL expose a persistent Tasks board toggle under Settings → Appearance. It SHALL default to enabled and SHALL be the only control over Tasks board visibility. Disabling it SHALL hide the Tasks board in both agent layouts, including task previews. Re-enabling it SHALL show the board again on every board-capable task. The change SHALL apply without restarting and SHALL preserve Hera board availability. Settings SHALL NOT offer a Tasks board display preference, and a leftover `ui.task_board_display` value or `agent.task_board` keybinding SHALL be ignored.
 
 #### Scenario: Existing settings
 
 - **WHEN** the toggle has never been saved
-- **THEN** the Tasks board uses the existing display preference and per-task overrides
+- **THEN** the Tasks board shows on every board-capable task
 
 #### Scenario: Disable and re-enable
 
 - **WHEN** the user turns the Tasks board off and then back on in Settings
-- **THEN** the panel is hidden while off and follows the prior display policy when enabled again, within the same running TUI
+- **THEN** the board is hidden while off and shows again when enabled, within the same running TUI
 
 #### Scenario: Persist selection
 
 - **WHEN** the user saves the Tasks board toggle and reopens Settings or restarts the TUI
 - **THEN** the saved state is used
+
+#### Scenario: Leftover display preference
+
+- **WHEN** `config.toml` still sets `ui.task_board_display` or binds `agent.task_board`
+- **THEN** the TUI starts normally and the board follows only the Tasks board toggle
 
 ### Requirement: Focused Tasks board opens Decide
 
