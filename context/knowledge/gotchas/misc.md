@@ -458,3 +458,9 @@
 - **`skill_save_from_task` writes drafts only.** The drafts directory is neither the KB nor a live skills directory; saving can never change an agent's behavior until Darren moves the file.
 - **`task_send_input` refuses a session that is blocked on a prompt** (typing into a chooser corrupts it) and only allows the Enter key; Escape would interrupt a working agent.
 
+## Chrome redirect hook (add-chrome-redirect-hook)
+
+- **Anything a launch adds to Claude's settings goes through `LaunchSettings` (resident: `ResidentPolicy`), never a second `--settings`.** The last flag wins and silently drops the first, so a backend command with its own `--settings` gets neither the hook nor the plugin disable.
+- **The hook rides argv, not a `--plugin-dir` under `~/.argus/cache`, and the grant is config.toml-only.** The cache is writable by every sandboxed agent, and any REST/MCP/Settings write path for `allow_tasks` would let an agent grant itself. Grants match task ids, never names (agents can `task_rename`).
+- **A grant emits no output rather than `allow`,** so the user's own permission rules still apply. `onFailure: "block"` makes an unrunnable hook binary block Chrome calls (verified with claude 2.1.337).
+

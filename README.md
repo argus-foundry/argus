@@ -783,6 +783,19 @@ A **per-task override** is set on the new-task prompt (TUI Sandbox selector, web
 **Always allowed write:** the task's worktree directory, `/tmp`, `/var/folders`, `~/.claude.json`, `~/.claude/`, `~/.codex/`, the task's own [account](#accounts) dir when outside `~/.claude` / `~/.codex`, `~/Library/Application Support/Google/Chrome` (Chrome's crashpad writes there regardless of `--user-data-dir`), the main repo's `.git` dir.
 **Always allowed (IOKit):** user-client opens (`iokit-open` / `iokit-open-user-client`) — required for headful Chrome (Playwright/Puppeteer), which calls `IOServiceOpen` on `IOPMrootDomain` at startup and SIGSEGVs on the denied open otherwise. The crashpad write rule above is necessary but not sufficient on its own.
 
+### Browser automation (Chrome vs Playwright)
+
+Claude-in-Chrome drives your real Chrome: it takes focus and leaves tabs behind. Argus gives every Claude session it spawns a `PreToolUse` hook (`argus chrome-hook`) that denies those calls and tells the agent to use Playwright and close its browser. Claude sessions started outside Argus are unaffected.
+
+When you want an agent to use your own Chrome (a signed-in session, say), add its task id to `~/.argus/config.toml`. The denial message includes the id:
+
+```toml
+[chrome]
+allow_tasks = ["<task id>"]
+```
+
+The next Chrome call goes through, under the usual permission rules; no restart. Remove the id to revoke it. The grant is file-only: no API, MCP tool or Settings screen writes it, and sandboxed agents cannot write that file. An unsandboxed agent can, as it can anything else you can. A backend command that already passes its own `--settings` does not get the hook (a second `--settings` would replace the first).
+
 ### Sandbox residency detection (for any skill, not just argus's own)
 
 `ARGUS_SANDBOXED=1` identifies an agent launch actually wrapped in macOS `sandbox-exec`. Argus reserves this variable: inherited values and backend/cache mappings cannot override it, and unwrapped launches leave it absent. This applies to every backend, including resume and recycle. Use this signal for permission hooks that require OS sandboxing; `ARGUS_TASK_ID` and the worktree path only identify an Argus session.
@@ -1310,6 +1323,13 @@ Every option below is overridable. A ⚠️ marks options that are **read but no
 | `max_concurrent` | int | `3` | Resumed sessions that may be starting (not yet idle) at once. |
 | `stagger_seconds` | int | `4` | Minimum gap between two resume starts. |
 | `expiry_hours` | int | `6` | Entries older than this are never resumed (for example after a long shutdown). |
+
+#### `[chrome]`
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `redirect` | bool | `true` | Deny Claude-in-Chrome tool calls (`mcp__claude-in-chrome__*`) in sessions Argus spawns and point the agent at Playwright. See [Browser automation](#browser-automation-chrome-vs-playwright). |
+| `allow_tasks` | list | `[]` | Task ids allowed to drive your real Chrome. Read on every call, so a grant applies to a running session. |
 
 #### `[devstack]`
 

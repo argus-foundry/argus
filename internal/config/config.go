@@ -29,6 +29,7 @@ type Config struct {
 	Voice           VoiceConfig          `toml:"voice"`
 	Hera            HeraConfig           `toml:"hera"`
 	Board           BoardConfig          `toml:"board" json:"-"`
+	Chrome          ChromeConfig         `toml:"chrome" json:"-"`
 	Resident        ResidentConfig       `toml:"resident"`
 	DevStack        DevStackConfig       `toml:"devstack"`
 	BounceRecovery  BounceRecoveryConfig `toml:"bounce_recovery"`

@@ -217,12 +217,12 @@ type Family struct {
 	// sources / inline hook that isolate it from user settings) as per-launch
 	// flags; nil means the family cannot enforce it.
 	PermissionRulesFlag func(p ResidentPolicy) string
-	// DisablePluginsFlag disables the named `<plugin>@<marketplace>` ids for one
-	// launch through an inline --settings JSON; nil means the family has no
-	// per-launch plugin switch. Never emitted beside another --settings (the
-	// last one wins, it does not merge): the resident merges via
-	// ResidentPolicy.DisablePlugins instead.
-	DisablePluginsFlag func(ids []string) string
+	// LaunchSettingsFlag delivers the per-launch settings (plugin disables, the
+	// Chrome redirect hook) through one inline --settings JSON; nil means the
+	// family has no such channel. Never emitted beside another --settings (the
+	// last one wins, it does not merge): the resident merges via ResidentPolicy
+	// instead.
+	LaunchSettingsFlag func(s LaunchSettings) string
 	// StripPermissionFlags removes permission-mode flags from a backend command
 	// so the resident can be forced out of bypass modes (ask rules do not
 	// prompt under bypass).
@@ -326,6 +326,18 @@ type ResidentPolicy struct {
 	// DisablePlugins are plugin ids set to false in the inline settings'
 	// enabledPlugins, merged into the same --settings JSON.
 	DisablePlugins []string
+	// ChromeHookCommand is the PreToolUse command that redirects Chrome calls
+	// to Playwright. Empty omits it.
+	ChromeHookCommand string
+}
+
+// LaunchSettings is what a non-resident launch adds to the CLI's settings.
+type LaunchSettings struct {
+	// DisablePlugins are `<plugin>@<marketplace>` ids to turn off.
+	DisablePlugins []string
+	// ChromeHookCommand is the PreToolUse command that redirects Chrome calls
+	// to Playwright. Empty omits it.
+	ChromeHookCommand string
 }
 
 // enabledPluginsOff builds the enabledPlugins block that disables every id.
@@ -337,14 +349,22 @@ func enabledPluginsOff(ids []string) map[string]any {
 	return m
 }
 
-// claudeDisablePluginsFlag disables plugins for one Claude launch. Verified
-// with claude 2.1.337: the plugin's MCP server, skills, slash commands, tools
-// and hooks are all absent, and an id that is not installed is a silent no-op.
-func claudeDisablePluginsFlag(ids []string) string {
-	if len(ids) == 0 {
+// claudeLaunchSettingsFlag renders one Claude launch's inline settings.
+// Verified with claude 2.1.337: a disabled plugin's MCP server, skills, slash
+// commands, tools and hooks are all absent, an id that is not installed is a
+// silent no-op, and hooks given here run beside the user's own.
+func claudeLaunchSettingsFlag(s LaunchSettings) string {
+	settings := map[string]any{}
+	if len(s.DisablePlugins) > 0 {
+		settings["enabledPlugins"] = enabledPluginsOff(s.DisablePlugins)
+	}
+	if s.ChromeHookCommand != "" {
+		settings["hooks"] = map[string]any{"PreToolUse": chromePreToolUse(s.ChromeHookCommand)}
+	}
+	if len(settings) == 0 {
 		return ""
 	}
-	raw, _ := json.Marshal(map[string]any{"enabledPlugins": enabledPluginsOff(ids)})
+	raw, _ := json.Marshal(settings)
 	return " --settings " + shellQuote(string(raw))
 }
 
@@ -383,6 +403,14 @@ func claudePermissionRulesFlag(p ResidentPolicy) string {
 		hooks["PermissionRequest"] = []any{map[string]any{"matcher": "Bash|mcp__.*", "hooks": []any{map[string]any{
 			"type": "command", "command": p.ApprovalHookCommand, "timeout": 10, "onFailure": "block",
 		}}}}
+	}
+	if p.ChromeHookCommand != "" {
+		hooks, ok := settings["hooks"].(map[string]any)
+		if !ok {
+			hooks = map[string]any{}
+			settings["hooks"] = hooks
+		}
+		hooks["PreToolUse"] = chromePreToolUse(p.ChromeHookCommand)
 	}
 	if p.Model != "" {
 		settings["model"] = p.Model
@@ -793,7 +821,7 @@ var families = []*Family{
 		MCPConfigFileFlag:    claudeMCPConfigFileFlag,
 		PermissionFlags:      config.PermissionModeFlags,
 		PermissionRulesFlag:  claudePermissionRulesFlag,
-		DisablePluginsFlag:   claudeDisablePluginsFlag,
+		LaunchSettingsFlag:   claudeLaunchSettingsFlag,
 		StripPermissionFlags: stripClaudePermissionFlags,
 		UnattendedUsageProbe: config.ProbeClaudeUsage,
 		UnattendedWorker: func(command string) (string, error) {

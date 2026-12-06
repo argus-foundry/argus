@@ -1,0 +1,5 @@
+- [x] Config `[chrome]` (redirect, allow_tasks) with tests
+- [x] `argus chrome-hook` subcommand with tests
+- [x] Launch delivery (single `--settings`, resident merge) with tests
+- [x] README, gotchas, backend matrix; supervisor spawn digest
+- [x] Live check against the real Claude CLI
