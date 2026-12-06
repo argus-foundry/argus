@@ -2,7 +2,7 @@
 
 ### Requirement: Chrome tool calls are redirected to Playwright
 
-Every Claude-family session Argus launches SHALL carry a `PreToolUse` hook matching `mcp__claude-in-chrome__*`. Inside an Argus task (`ARGUS_TASK_ID` set) the hook SHALL deny the call with a reason that names `browser_navigate`, `browser_snapshot`, `browser_take_screenshot` and `browser_close`, tells the agent to close the browser when done, and states how a human can allow Chrome for this task.
+Every Claude-family session Argus launches SHALL carry a `PreToolUse` hook matching `mcp__claude-in-chrome__*`. Inside an Argus task (`ARGUS_TASK_ID` set) the hook SHALL deny the call with a reason that names `browser_navigate`, `browser_snapshot`, `browser_take_screenshot` and `browser_close`, tells the agent to close the browser when done, and says only a human can allow Chrome, giving the task id and pointing to the README. The reason SHALL NOT name the config file or key that holds the grant.
 
 #### Scenario: Chrome call inside a task
 
@@ -36,7 +36,7 @@ A task SHALL be allowed to use Chrome only when its task id is listed in `[chrom
 #### Scenario: broken config file
 
 - **WHEN** `config.toml` cannot be parsed
-- **THEN** the call is denied and the reason says why
+- **THEN** the call is denied and the reason says the config could not be loaded
 
 ### Requirement: Delivery through the launch settings
 

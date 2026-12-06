@@ -48,7 +48,7 @@ func chromeHook(in io.Reader, out io.Writer, taskID string, load func() (config.
 	}
 	reason := chromeDenyReason(taskID)
 	if err != nil {
-		reason += fmt.Sprintf(" (Argus could not read config.toml, so no grant applies: %v)", err)
+		reason += " (Argus could not load its config, so no grant applies.)"
 	}
 	_ = json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            "PreToolUse",
@@ -57,11 +57,12 @@ func chromeHook(in io.Reader, out io.Writer, taskID string, load func() (config.
 	}})
 }
 
+// chromeDenyReason deliberately omits how a grant is made: the model reads it,
+// and an unsandboxed agent could follow a recipe. The README tells the human.
 func chromeDenyReason(taskID string) string {
 	return "Argus tasks don't drive the human's real Chrome. Use Playwright instead: the `playwright` MCP tools " +
 		"browser_navigate, browser_snapshot and browser_take_screenshot, or a Playwright script. " +
 		"Call browser_close when you're done and close every browser you start. " +
-		"Only if the human explicitly needs their own Chrome (for example a signed-in session), ask them to add " +
-		fmt.Sprintf("%q to allow_tasks under [chrome] in ~/.argus/config.toml. ", taskID) +
-		"That edit is theirs to make, not yours."
+		"If the human explicitly needs their own Chrome (for example a signed-in session), only they can grant it: " +
+		fmt.Sprintf("tell them this task's id is %s and point them to \"Browser automation\" in the Argus README.", taskID)
 }

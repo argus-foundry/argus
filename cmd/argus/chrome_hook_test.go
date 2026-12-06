@@ -59,11 +59,13 @@ func TestChromeHook(t *testing.T) {
 				return
 			}
 			testutil.Equal(t, decision, "deny")
-			for _, want := range []string{"browser_navigate", "browser_snapshot", "browser_take_screenshot", "browser_close", "allow_tasks", `"42"`} {
+			for _, want := range []string{"browser_navigate", "browser_snapshot", "browser_take_screenshot", "browser_close", "task's id is 42", "Browser automation"} {
 				testutil.Contains(t, reason, want)
 			}
+			// No self-grant recipe in what the model reads.
+			testutil.False(t, strings.Contains(reason, "allow_tasks") || strings.Contains(reason, "config.toml"))
 			if tc.err != nil {
-				testutil.Contains(t, reason, "bad toml")
+				testutil.Contains(t, reason, "could not load its config")
 			}
 		})
 	}

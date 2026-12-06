@@ -787,14 +787,14 @@ A **per-task override** is set on the new-task prompt (TUI Sandbox selector, web
 
 Claude-in-Chrome drives your real Chrome: it takes focus and leaves tabs behind. Argus gives every Claude session it spawns a `PreToolUse` hook (`argus chrome-hook`) that denies those calls and tells the agent to use Playwright and close its browser. Claude sessions started outside Argus are unaffected.
 
-When you want an agent to use your own Chrome (a signed-in session, say), add its task id to `~/.argus/config.toml`. The denial message includes the id:
+When you want an agent to use your own Chrome (a signed-in session, say), add its task id to `~/.argus/config.toml`. The agent can tell you the id; the denial message gives it that, but not the edit itself:
 
 ```toml
 [chrome]
 allow_tasks = ["<task id>"]
 ```
 
-The next Chrome call goes through, under the usual permission rules; no restart. Remove the id to revoke it. The grant is file-only: no API, MCP tool or Settings screen writes it, and sandboxed agents cannot write that file. An unsandboxed agent can, as it can anything else you can. A backend command that already passes its own `--settings` does not get the hook (a second `--settings` would replace the first).
+The next Chrome call goes through, under the usual permission rules; no restart. Remove the id to revoke it. The grant is file-only: no API, MCP tool or Settings screen writes it, and sandboxed agents cannot write that file. An unsandboxed agent can, as it can anything else you can, so the grant is only enforced for sandboxed tasks. A backend command that already passes its own `--settings` does not get the hook (a second `--settings` would replace the first).
 
 ### Sandbox residency detection (for any skill, not just argus's own)
 
