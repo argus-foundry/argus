@@ -106,9 +106,9 @@ func TestBuildCmd_SuppressTakkPlugin_MergesIntoResidentSettings(t *testing.T) {
 	testutil.True(t, hasEnv(cmd.Env, config.StandaloneTakkDisabledEnv+"=1"))
 }
 
-func TestClaudeDisablePluginsFlag(t *testing.T) {
-	testutil.Equal(t, claudeDisablePluginsFlag(nil), "")
-	testutil.Equal(t, claudeDisablePluginsFlag([]string{"a@b", "c@d"}), ` --settings '{"enabledPlugins":{"a@b":false,"c@d":false}}'`)
+func TestClaudeLaunchSettingsFlag(t *testing.T) {
+	testutil.Equal(t, claudeLaunchSettingsFlag(LaunchSettings{}), "")
+	testutil.Equal(t, claudeLaunchSettingsFlag(LaunchSettings{DisablePlugins: []string{"a@b", "c@d"}}), ` --settings '{"enabledPlugins":{"a@b":false,"c@d":false}}'`)
 	cfg := config.BoardConfig{}
 	testutil.True(t, cfg.SuppressStandalonePluginEnabled())
 }

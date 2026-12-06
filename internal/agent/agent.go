@@ -1090,20 +1090,30 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	// after the model resolution so the account's own model is only carried
 	// over when nothing else chose one. Families without the flag cannot be a
 	// resident backend (checked above), so nothing is silently dropped.
-	// Standalone Takk plugin suppression: Argus's embedded board is the only one
-	// an Argus agent may use. The resident merges the disable into its own
-	// inline settings below; every other Claude-family launch gets its own flag
+	// Per-launch settings. Standalone Takk plugin suppression: Argus's embedded
+	// board is the only one an Argus agent may use. Chrome redirect: agents use
+	// Playwright, never the human's browser. The resident merges both into its
+	// own inline settings below; every other Claude-family launch gets one flag
 	// right after, unless the backend command already carries a --settings
 	// (the last one wins, so a second would drop the first).
-	var disablePlugins []string
-	if cfg.Board.SuppressStandalonePluginEnabled() && fam.DisablePluginsFlag != nil {
-		disablePlugins = []string{config.StandaloneTakkPluginID}
+	var launch LaunchSettings
+	if fam.LaunchSettingsFlag != nil {
+		if cfg.Board.SuppressStandalonePluginEnabled() {
+			launch.DisablePlugins = []string{config.StandaloneTakkPluginID}
+		}
+		if cfg.Chrome.RedirectEnabled() {
+			launch.ChromeHookCommand = chromeHookCommandFn()
+		}
 	}
-	if len(disablePlugins) > 0 && (!task.IsResident() || fam.PermissionRulesFlag == nil) {
-		if strings.Contains(backend.Command, "--settings") {
-			uxlog.Log("[board] standalone Takk plugin flag skipped for task %q: backend command already has --settings (env switch still set)", task.ID)
-		} else {
-			cmdStr += fam.DisablePluginsFlag(disablePlugins)
+	if fam.LaunchSettingsFlag != nil && (!task.IsResident() || fam.PermissionRulesFlag == nil) {
+		if flag := fam.LaunchSettingsFlag(launch); flag != "" {
+			if strings.Contains(backend.Command, "--settings") {
+				uxlog.Log("[settings] per-launch settings (Takk plugin disable, Chrome redirect hook) skipped for task %q: backend command already has --settings", task.ID)
+				// BuildCmd runs in the daemon/supervisor, which never calls uxlog.Init.
+				slog.Warn("[settings] per-launch settings skipped: backend command already has --settings", "task", task.ID)
+			} else {
+				cmdStr += flag
+			}
 		}
 	}
 	if task.IsResident() && fam.PermissionRulesFlag != nil {
@@ -1125,7 +1135,8 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 			Effort:      us.Effort,
 			Sandbox:     us.Sandbox,
 
-			DisablePlugins: disablePlugins,
+			DisablePlugins:    launch.DisablePlugins,
+			ChromeHookCommand: launch.ChromeHookCommand,
 		}
 		if resolvedModel == "" && !hasModelFlag(backend.Command) {
 			policy.Model = us.Model
