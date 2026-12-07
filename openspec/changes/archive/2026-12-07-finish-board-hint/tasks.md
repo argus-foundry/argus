@@ -12,4 +12,4 @@
 
 - [x] 3.1 Mod test for a marked launch prompt
 - [x] 3.2 Spawn surface digest, gotcha, index, README
-- [ ] 3.3 `make pre-pr`, archive, PR
+- [x] 3.3 `make pre-pr`, archive, PR

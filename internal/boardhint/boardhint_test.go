@@ -45,7 +45,7 @@ func TestDecideText(t *testing.T) {
 
 // The quoted question is typed into a terminal.
 func TestQuoteIsTerminalSafe(t *testing.T) {
-	got := quote("Run \x1b[31m\"this\"\x03\r\n<now>‮?")
+	got := quote("Run \x1b[31m\"this\"\x03\r\n<now>\u202e?")
 	testutil.Equal(t, got, "Run [31mthis now?")
 	long := quote(strings.Repeat("é", 200))
 	testutil.Equal(t, len([]rune(long)), 100)
