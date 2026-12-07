@@ -1611,6 +1611,16 @@ The embedded board serves Takk's own Settings page at `/settings` through the sa
 
 Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to print per-board counts from an offline `data.sql` copy. Omit `--dry-run` to import and verify that copy. The daemon performs the live migration at startup. To move an existing machine onto the Takk build with a backup and a rollback, use `scripts/deploy-takk-board.sh` (see [docs/board.md](docs/board.md)).
 
+#### `[board.hint]`
+
+Claude sessions get a short reminder, "Consider using the Argus board if it makes sense to do so.", on a turn you did not start (a doorbell, a task notification, a scheduled wake-up) when the agent's last reply asked you something you have not answered, or when you have been away for a while. Argus's own typed `[argus]` and `[hera from …]` notices do not count as you. Nothing is hinted if the agent already posted to the board since your last message. It is a mod of its own, `argus-hint`, and needs `[bridge] enabled` and `[board] enabled`. Codex and other backends do not get it. Changes apply to new sessions.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `true` | `false` stops loading the mod. |
+| `turns` | int | `3` | The away reminder needs at least this many turns in a row without a message from you (at least 1). It fires once until you speak again. |
+| `away_minutes` | int | `5` | …and your last message to be more than this many minutes old (at least 0). |
+
 To serve Decide through Argus with an external `[board] url`, point the URL at loopback and configure the browser-facing Argus origins in Takk's `trusted_origins`. Set `trust_forwarded_headers = true` in standalone Takk when Tailscale Serve terminates HTTPS.
 
 #### `[voice]`

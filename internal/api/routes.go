@@ -84,6 +84,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/task-delete-jobs/{job_id}", s.handleGetTaskDeleteJob)
 	mux.HandleFunc("POST /api/tasks/{id}/bridge/events", s.handleBridgeEvents)
 	mux.HandleFunc("POST /api/tasks/{id}/bridge/draft", s.handleBridgeDraft)
+	mux.HandleFunc("POST /api/tasks/{id}/bridge/hint", s.handleBridgeHint)
 	mux.HandleFunc("GET /api/tasks/{id}/bridge", s.handleBridgeState)
 	mux.HandleFunc("GET /api/tasks/{id}/context", s.handleTaskContext)
 	mux.HandleFunc("GET /api/tasks/{id}/usage", s.handleTaskUsage)

@@ -1,0 +1,8 @@
+{
+  "name": "argus-hint",
+  "version": "0.1.0",
+  "description": "Reminds an unattended agent to consider the Argus board on turns the person did not start. Inert outside an argus task.",
+  "author": {
+    "name": "argus"
+  }
+}
