@@ -48,7 +48,7 @@ func TestBoardInvalidErrorsNameTheirCause(t *testing.T) {
 		{"long trigger", work("todo", HeraBoardMetadataPatch{Trigger: new(string(make([]byte, 1025)))}), "trigger: at most 1024 bytes"},
 		{"blank command", work("action", HeraBoardMetadataPatch{Blocking: &yes, Command: new(" ")}), "command: at most 16 KiB"},
 		{"pending without trigger", work("todo", HeraBoardMetadataPatch{TriggerPending: &yes}), "trigger_pending: needs a trigger"},
-		{"pending blocking", work("action", HeraBoardMetadataPatch{Blocking: &yes, Trigger: &text}), "trigger_pending: a blocking action"},
+		{"pending blocking", work("action", HeraBoardMetadataPatch{Blocking: &yes, Trigger: &text, TriggerPending: &yes}), "trigger_pending: a blocking action"},
 		{"unknown state", state("nope", nil), `task.state "nope": must be`},
 		{"blocked without blocker", state(HeraBoardTaskBlocked, nil), "task.blocker: a blocked task needs"},
 		{"blocker while pending", state(HeraBoardTaskPending, &HeraBoardTaskBlocker{}), "task.blocker: only a blocked task"},
