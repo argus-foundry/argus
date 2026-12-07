@@ -12,4 +12,4 @@
 ## Risks / Trade-offs
 
 - The JS layout can drift from the Go rail. Mitigated by tests that name the rail rule they mirror.
-- Framed Decide was verified against a locally patched Takk v1.4.3 (`frame-ancestors 'self'`), not yet against a release. There, "Submit & close" cannot close a frame; hiding it when framed is requested from Takk.
+- Framed Decide needs Takk v1.4.4, pinned by this change: it sends `frame-ancestors 'self'` and hides "Submit & close" when framed.
