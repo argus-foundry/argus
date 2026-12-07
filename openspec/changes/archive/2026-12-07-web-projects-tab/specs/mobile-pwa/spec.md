@@ -56,6 +56,10 @@ On narrow screens, tapping a coordinator or sub-coordinator row SHALL request th
 
 On wide screens (at least 660 by 500 CSS pixels) the tab SHALL show the tree as a left rail of about 28% width and the selected coordinator's board on the right under a header with its name and "Join session". The board SHALL be framed only when the Decide response headers permit same-origin framing; otherwise the pane SHALL show an "Open board" link-out. A joined session SHALL cover only the right pane until the user taps "‹ Board".
 
+#### Scenario: Framing allowed
+- **WHEN** `/decide` permits same-origin framing
+- **THEN** the pane shows the coordinator's board in a frame, and joining a session and returning does not reload it
+
 #### Scenario: Framing refused
 - **WHEN** `/decide` responds with `frame-ancestors 'none'`
 - **THEN** the pane shows the "Open board" control and no frame

@@ -2176,7 +2176,8 @@ function startRefreshTimer() {
     if (document.querySelector('.tab.active')?.dataset.tab === 'hera') {
       refreshConfigWarning();
       loadHera();
-      return;
+      // A session joined from the tree still needs its task state polled.
+      if (!isDetailViewOpen()) return;
     }
     refresh();
   }, 5000);

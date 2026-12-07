@@ -299,7 +299,7 @@ function pjSaveState(away) {
 const pjIsWide = () => window.matchMedia(PJ_WIDE_QUERY).matches;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
 
-// projectsInit runs once the app is connected.
+// projectsInit runs once, when the app first connects.
 function projectsInit() {
   if (pj.ready) return;
   pj.ready = true;
@@ -355,6 +355,7 @@ function pjMeasure() {
 }
 
 async function loadHera() {
+  projectsInit(); // also covers a boot that started offline
   const statusEl = document.getElementById('hera-status');
   try {
     const r = await api('/api/hera');
@@ -429,7 +430,7 @@ const pjChevron = (open, id) => '<button type="button" class="pj-chev" data-a="t
 function pjSubline(o, lead) {
   const parts = [lead, o.agent_count + ' agent' + (o.agent_count === 1 ? '' : 's'),
     o.total_cost_usd ? '$' + o.total_cost_usd.toFixed(2) : ''].filter(Boolean);
-  return '<small>' + esc(parts.join(' · ')) + '<span class="pj-out"> · board ↗</span></small>';
+  return '<small>' + esc(parts.join(' · ')) + '<span class="pj-out"> ↗</span></small>';
 }
 
 function pjRowHTML(row) {

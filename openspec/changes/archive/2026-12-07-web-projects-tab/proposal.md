@@ -24,7 +24,7 @@ None.
 
 ## Non-Goals
 
-- No natively drawn board in the web app. Framing depends on Takk relaxing `frame-ancestors 'none'` on `/decide` (a pending decision); until then wide screens show a link-out.
+- No natively drawn board in the web app. Framing depends on Takk sending `frame-ancestors 'self'` on `/decide` (approved; a separate Takk release). A Takk that refuses framing gets the link-out.
 - macOS follow-ups (named, not built here): start a coordinator from the app, an embedded or linked coordinator board pane, and use of the new roster fields (pin, planned, board urgency, recursive cost).
 - TUI: no behaviour change. It already has the rail and `n` for a new coordinator. Remote-mode TUI coordinator creation over the new endpoint is a follow-up.
 - No roster change event; the tab keeps polling `GET /api/hera` every 5 seconds.
