@@ -24,6 +24,44 @@ type BoardConfig struct {
 	URL                      string `toml:"url"`
 	TokenFile                string `toml:"token_file"`
 	HumanName                string `toml:"human_name"`
+	// Hint tunes the "consider the board" reminder (`[board.hint]`).
+	Hint BoardHintConfig `toml:"hint"`
+}
+
+// BoardHintConfig tunes when the argus-hint mod reminds an unattended Claude
+// agent of the board. Pointers: absent means the default, and 0 minutes is a
+// valid choice. Use HintEnabled and HintThresholds, never the fields.
+type BoardHintConfig struct {
+	Enabled     *bool `toml:"enabled"`
+	Turns       *int  `toml:"turns"`
+	AwayMinutes *int  `toml:"away_minutes"`
+}
+
+// Defaults of `[board.hint]`, matching Takk's.
+const (
+	DefaultHintTurns       = 3
+	DefaultHintAwayMinutes = 5
+	// maxHintThreshold is the most digits the mod accepts.
+	maxHintThreshold = 999999
+)
+
+// HintEnabled reports whether sessions get the board hint: on by default, and
+// never without a board.
+func (c BoardConfig) HintEnabled() bool {
+	return c.BoardEnabled() && (c.Hint.Enabled == nil || *c.Hint.Enabled)
+}
+
+// HintThresholds returns the away trigger's turn count and minutes. An
+// out-of-range value falls back to its default.
+func (c BoardConfig) HintThresholds() (turns, awayMinutes int) {
+	turns, awayMinutes = DefaultHintTurns, DefaultHintAwayMinutes
+	if v := c.Hint.Turns; v != nil && *v >= 1 && *v <= maxHintThreshold {
+		turns = *v
+	}
+	if v := c.Hint.AwayMinutes; v != nil && *v >= 0 && *v <= maxHintThreshold {
+		awayMinutes = *v
+	}
+	return turns, awayMinutes
 }
 
 // BoardEnabled reports whether Argus runs a board at all. Default true.
