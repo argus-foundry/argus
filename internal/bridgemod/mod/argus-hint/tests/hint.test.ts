@@ -154,3 +154,9 @@ test('a composer prompt is unattended only when Argus typed it', async () => {
   expect(startsUnattended('plugin', 'anything')).toBe(true)
   expect(startsUnattended('sdk', f.HERA)).toBe(false)
 })
+
+test('a marked launch prompt is the first automated turn, not the person', async () => {
+  const later = [f.says(10, 'Started.'), f.taskNotification(0.5), f.says(0.5, 'Noted.')]
+  expect(decide(f.jsonl(f.typed(10, '[argus] You are a worker agent'), ...later))?.trigger).toBe('away')
+  expect(decide(f.jsonl(f.typed(10, 'Fix the bug'), ...later))).toBeUndefined()
+})

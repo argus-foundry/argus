@@ -271,6 +271,12 @@ func voiceLaunchAmbiguous(spoken string) *voice.OpError {
 }
 
 func (a apiVoice) Send(ctx context.Context, taskID, text string) error {
+	return a.send(ctx, taskID, text, agentview.OriginUser)
+}
+
+// send types text into a live session. origin says whether it counts as the
+// person's input.
+func (a apiVoice) send(ctx context.Context, taskID, text string, origin agentview.InputOrigin) error {
 	unlock, err := a.s.lockTaskMutation(ctx, taskID)
 	if err != nil {
 		return &voice.OpError{Speech: "That was canceled.", Code: "canceled"}
@@ -298,7 +304,7 @@ func (a apiVoice) Send(ctx context.Context, taskID, text string) error {
 			return acknowledged.WriteInputAcknowledged(ctx, data, origin)
 		}
 	}
-	if _, err := write([]byte(text), agentview.OriginUser); err != nil {
+	if _, err := write([]byte(text), origin); err != nil {
 		slog.Error("[voice] input failed", "task", taskID, "err", err)
 		uxlog.Log("[voice] input failed task=%s err=%v", taskID, err)
 		return &voice.OpError{Speech: "I couldn't confirm delivery.", Code: "send_failed"}

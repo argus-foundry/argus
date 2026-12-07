@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -597,9 +596,7 @@ func (m *residentManager) Send(text, deliveryID string) error {
 	// Everything sent here is Argus-originated (the context-budget nudge), so
 	// mark it: the recycle seed's last-exchange extraction must never mistake
 	// it for the user's last message when it is typed without the bridge.
-	if !strings.HasPrefix(text, lastexchange.SystemTurnPrefix) {
-		text = lastexchange.SystemTurnPrefix + text
-	}
+	text = lastexchange.MarkSystemTurn(text)
 	n.ReliableNotify(task.ID, text, "resident:"+deliveryID, notify.NotifyOpts{})
 	residentLog("[resident] send queued task=%s delivery=%s bytes=%d", task.ID, deliveryID, len(text))
 	return nil

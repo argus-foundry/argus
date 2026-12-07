@@ -170,3 +170,18 @@ func TestExtract_SkipsArgusInjectedTurns(t *testing.T) {
 		testutil.Equal(t, extract(t, nudge, nudgeReply), Exchange{})
 	})
 }
+
+func TestMarkSystemTurn(t *testing.T) {
+	for in, want := range map[string]string{
+		"CI finished":           "[argus] CI finished",
+		"[argus] done":          "[argus] done",
+		"[hera from x] msg #1":  "[hera from x] msg #1",
+		"/compact":              "/compact",
+		"!ls":                   "!ls",
+		"":                      "",
+		"mentions [argus] here": "[argus] mentions [argus] here",
+	} {
+		testutil.Equal(t, MarkSystemTurn(in), want)
+	}
+	testutil.Contains(t, Handoff{From: "Claude", To: "Codex"}.Prompt(), SystemTurnPrefix+"You are a fresh session")
+}

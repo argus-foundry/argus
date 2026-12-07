@@ -14,6 +14,10 @@ type Request struct {
 	// and kept only when the per-launch resident token verifies
 	// (verifiedCaller). Empty for unbound connections. See toolTaskRecycle.
 	caller string
+	// agentTask is the task whose agent holds the connection, from the URL
+	// BuildCmd wrote. Unverified: it only marks that caller's typed text as
+	// automated.
+	agentTask string
 	// voiceAuth comes only from the HTTP Authorization header.
 	voiceAuth  string
 	voiceLocal bool

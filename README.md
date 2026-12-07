@@ -974,7 +974,7 @@ These tools are for a voice assistant that cannot hold the API token. Mutating o
 | `task_overview` | Every live session, needs-input first, with `state`, `needs_input`, elapsed time, a one-line `say`, and `prompt_kind` for blocked ones. Params: `query`, `project`, `include_finished`, `limit`. |
 | `task_activity` | Last `limit` (default 12, max 50) events from the agent's transcript: assistant text, tool calls, files edited, test outcomes. Other backends return cleaned terminal `lines`. |
 | `task_changes` | Files, lines added/removed, commits ahead of base and uncommitted files for the task's worktree. |
-| `task_send_input` | Type `text` (or press `key: "enter"`) in a live session. Refused when not live or blocked on a prompt. Queues for the next turn if the agent is mid-turn. |
+| `task_send_input` | Type `text` (or press `key: "enter"`) in a live session. Refused when not live or blocked on a prompt. Queues for the next turn if the agent is mid-turn. From a Claude or Codex agent the text arrives prefixed `[argus] from task <name>:`; from any other caller it is typed as yours. |
 | `task_pending_prompts` | Questions, plans and permission requests as structured data with `prompt_id`, `options`, `risk` and `risk_reason`. No target lists every blocked session. |
 | `task_answer_prompt` | Answer by `option` (index, label fragment, `approve`/`deny`) or `text`. Destructive approvals need `confirmed_by_user: true`; a stale `prompt_id` is refused. |
 | `task_pr_status` / `task_pr_open` / `task_pr_merge` | PR state, CI, review and mergeability; open via `gh` or by typing `/pr` into the session; merge only with `confirm: true` and a green, non-draft, approved-or-unreviewed PR. |
@@ -1613,11 +1613,11 @@ Run `argus board migrate --db <copy> --takk-dir <scratch-dir> --dry-run` to prin
 
 #### `[board.hint]`
 
-Claude sessions get a short reminder, "Consider using the Argus board if it makes sense to do so.", on a turn you did not start (a doorbell, a task notification, a scheduled wake-up) when the agent's last reply asked you something you have not answered, or when you have been away for a while. Argus's own typed `[argus]` and `[hera from …]` notices do not count as you. Nothing is hinted if the agent already posted to the board since your last message. It is a mod of its own, `argus-hint`, and needs `[bridge] enabled` and `[board] enabled`. Codex and other backends do not get it. Changes apply to new sessions.
+Claude and Codex sessions get a short reminder, "Consider using the Argus board if it makes sense to do so.", on a turn you did not start (a doorbell, a task notification, a scheduled wake-up) when the agent's last reply asked you something you have not answered, or when you have been away for a while. Text Argus or another agent sends is marked `[argus]` or `[hera from …]` and does not count as you. Nothing is hinted if the agent already posted to the board since your last message. Claude gets it from a mod of its own, `argus-hint`, which needs `[bridge] enabled` and `[board] enabled`; changes apply to new sessions. Codex gets it appended to the line Argus delivers (a doorbell or another agent's `task_send_input`), read from the session's rollout file; changes apply at once. Other backends do not get it.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `enabled` | bool | `true` | `false` stops loading the mod. |
+| `enabled` | bool | `true` | `false` stops loading the mod and appending to Codex deliveries. |
 | `turns` | int | `3` | The away reminder needs at least this many turns in a row without a message from you (at least 1). It fires once until you speak again. |
 | `away_minutes` | int | `5` | …and your last message to be more than this many minutes old (at least 0). |
 

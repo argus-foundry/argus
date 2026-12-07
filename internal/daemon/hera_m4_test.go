@@ -161,7 +161,7 @@ func TestHeraSpawnWorker_HappyPath(t *testing.T) {
 	// Task persisted with the oriented prompt body.
 	got, err := d.db.Get(res.Task.ID)
 	testutil.NoError(t, err)
-	testutil.Equal(t, got.Prompt, "oriented body")
+	testutil.Equal(t, got.Prompt, "[argus] oriented body")
 
 	// Live binding exists under the orchestrator.
 	bnd, err := d.db.HeraLiveBindingByTaskAndOrchestrator(res.Task.ID, orch.ID)
