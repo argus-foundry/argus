@@ -70,4 +70,11 @@ esac
 	}
 	testutil.Contains(t, output, modelArg)
 	testutil.NoError(t, c.Stop(task.ID))
+	// Wait for the owner and relay to finish writing session state before the
+	// supervisor shuts down and the test HOME is removed.
+	select {
+	case <-sess.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("routed Pi session did not finish after stop")
+	}
 }
