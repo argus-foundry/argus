@@ -2,12 +2,14 @@ package tui
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/hera"
 	"github.com/argus-foundry/argus/internal/tui/keymap"
+	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -235,6 +237,66 @@ func (a *App) focusTaskBoard() {
 func (a *App) leaveTaskBoardFocus(next agentFocus) {
 	a.agentFocus = next
 	a.updateFocusIndicators()
+}
+
+// wireTaskBoardItems gives the task view's board the coordinator board's
+// mutations. Call after the heraPage board callbacks are set.
+func (a *App) wireTaskBoardItems() {
+	panel := a.taskBoard.panel
+	panel.OnRead = a.heraPage.OnBoardRead
+	panel.OnDismiss = a.heraPage.OnBoardDismiss
+	panel.OnDefer = a.heraPage.OnBoardDefer
+	panel.OnComplete = a.heraPage.OnBoardComplete
+	panel.OnCopy = a.heraPage.OnBoardCopy
+	panel.OnReply = a.replyFromTaskBoard
+	panel.OnInfo = a.statusbar.SetInfo
+}
+
+// replyFromTaskBoard starts a reply in the task's own agent composer.
+func (a *App) replyFromTaskBoard(item *db.HeraBoardItem) {
+	sess := a.agentPane.Session()
+	if sess == nil || !sess.Alive() {
+		uxlog.Log("[board] reply skipped role=%d item=%d: no live session", item.RoleID, item.ID)
+		a.statusbar.SetInfo("Restart the agent before replying")
+		return
+	}
+	if err := hera.WriteBoardReply(sess, item); err != nil {
+		uxlog.Log("[board] reply failed role=%d item=%d: %v", item.RoleID, item.ID, err)
+		a.statusbar.SetInfo("Board reply paste failed; check the agent composer")
+		return
+	}
+	a.agentPane.ResetScroll()
+	a.leaveTaskBoardFocus(focusTerminal)
+	uxlog.Log("[board] reply composed role=%d item=%d", item.RoleID, item.ID)
+}
+
+// taskBoardStatusHints replaces the status bar's task-list hints while the
+// task board has the keyboard.
+func (a *App) taskBoardStatusHints() []widget.ResidentHint {
+	if a.mode != modeAgent || a.agentFocus != focusBoard || !a.taskBoard.open {
+		return nil
+	}
+	var hints []widget.ResidentHint
+	for _, hint := range a.taskBoard.panel.Hints() {
+		key, label, _ := strings.Cut(hint, " ")
+		hints = append(hints, widget.ResidentHint{Key: key, Label: label})
+	}
+	return hints
+}
+
+// reapplyTaskBoard shows a freshly published board snapshot without waiting
+// for the next tick.
+func (a *App) reapplyTaskBoard() {
+	id := a.taskBoard.owner.taskID
+	if id == "" {
+		return
+	}
+	snapshot, err := a.readTaskBoard(id)
+	if err != nil && !snapshot.unavailable {
+		uxlog.Log("[board] task snapshot failed task=%s: %v", id, err)
+		return
+	}
+	a.applyTaskBoard(snapshot)
 }
 
 func (a *App) openTaskBoardDecide() {

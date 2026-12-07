@@ -73,6 +73,7 @@ var helpLayout = []helpGroup{
 	{title: "Agent View", ctx: keymap.CtxAgent, extra: []HelpBinding{
 		{"Command palette", "open the current task board in Decide"},
 		{"Hera board Start it binding", "start the selected open todo on a focused task board"},
+		{"Focused task board", "Coordinator board keys act on its items; Esc returns"},
 		{"Enter (checklist)", "show or hide completed checklist steps"},
 		{"Cmd+→ (rightmost pane)", "hop to Projects rail; Cmd+← there returns (Appearance option)"},
 		{"ctrl+q / Esc", "back (diff → workspace → list)"},

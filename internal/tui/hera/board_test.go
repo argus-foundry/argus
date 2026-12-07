@@ -312,7 +312,7 @@ func TestBoardBoldAcrossWraps(t *testing.T) {
 
 func TestBoardStyledBulletAndCombiningRunes(t *testing.T) {
 	b := &boardView{items: []*db.HeraBoardItem{{ID: 1, Kind: "fyi", Subject: "S", Body: "- **漢字 one two** plain\n**e\u0301**\n- **abcdefghijklmno**\n**a** **b**", Read: true}}, expandedID: 1}
-	sim, rows := drawBoardRows(t, b, 18, 15)
+	sim, rows := drawBoardRows(t, b, 18, 22)
 	testutil.DeepEqual(t, rows[1:7], []string{"  - 漢字 one two", "    plain", "  e\u0301", "  - abcdefghijkl", "    mno", "  a b"})
 	for _, tc := range []struct {
 		x, y int
@@ -537,7 +537,7 @@ func TestBoardScrollClamp(t *testing.T) {
 		{"above top", -3, 8, 0, false},
 		{"within body", 3, 8, 3, false},
 		{"below bottom", 100, 8, 21, false},
-		{"all content fits", 100, 30, 0, false},
+		{"all content fits", 100, 32, 0, false},
 		{"empty after refresh", 100, 8, 0, true},
 		{"no content viewport", 100, 3, 0, false},
 		{"no interior", 100, 2, 0, false},

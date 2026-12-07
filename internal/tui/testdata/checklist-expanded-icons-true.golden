@@ -40,7 +40,7 @@
 │ ╰──────────────────────────────────────────────────────╯ │
 │                                                          │
 │                                                          │
-│←/→ tabs · ↑/↓ move · Enter expand                        │
+│⌘→ focus board                                            │
 ╰──────────────────────────────────────────────────────────╯
 
-Cell styles SHA-256 405c950e61af83551bfed1094498b444c44cf5337ff3b21acc93e57e6d598c0e
+Cell styles SHA-256 8a2897371ac6f13c4f4dd9fae672af2bdcc1e50cdf0c7b33bb5ca0fe97cff636

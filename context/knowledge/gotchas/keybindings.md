@@ -105,3 +105,6 @@
 - **Show finished reveals non-Task history as display-only rows.** Keep them out of the actionable cursor list so the board's numeric picks and mutations continue to target open items.
 
 - **Task evidence can expire without a database write.** The visible Tasks tab reopens the ordinary refresh gate at the earliest projected PR evidence expiry. Keep effective-state computation in the store so a stale open PR loses readiness even when the database fingerprint stays unchanged.
+
+- **The task view board and the coordinator board must share `boardView.itemKey`.** The task board once had its own key switch that handled browsing only, so `x`, `d`, `r`, `c` and read-on-expand were dropped without a log line. A new item action goes in `itemKey` plus a `boardOps` hook that both hosts fill (`HeraPage.boardOps`, `TaskBoard.HandleKey` wired by `wireTaskBoardItems`), and in `boardView.hints`, which also feeds the status bar.
+- **The board footer wraps and is capped at interior height minus 6 (one row minimum).** Layout tests on short or narrow boards lose content rows to it.

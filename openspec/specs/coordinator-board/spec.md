@@ -113,7 +113,7 @@ Orientation and builtin Hera guidance SHALL direct coordinators to maintain Task
 
 ### Requirement: Focus-aware board hint row
 
-The TUI SHALL reserve the bottom interior row of every visible board for a single muted hint, including empty boards. Unfocused coordinator boards SHALL show `⌘→ open board · p plan`. Focused boards SHALL include Show finished on every tab. Rebindable labels SHALL come from the active keymap. Structural focus, Enter and back labels SHALL reflect the actual fixed keys. The Tasks hint SHALL omit clear, defer and deferred-visibility controls and continue to show tab, movement, expansion and browser controls where available. Items SHALL scroll above the hint. Narrow panes SHALL display complete hints within the available cells.
+The TUI SHALL reserve the bottom interior rows of every visible board for muted hints, including empty boards, using as many rows as the complete hints need while leaving room for the tabs and at least five content rows (a short board keeps one hint row). Unfocused coordinator boards SHALL show `⌘→ open board · p plan`. Focused boards SHALL include Show finished on every tab and every item control applicable to the tab. Rebindable labels SHALL come from the active keymap. Structural focus, Enter and back labels SHALL reflect the actual fixed keys. The Tasks hint SHALL omit clear, defer and deferred-visibility controls and continue to show tab, movement, expansion and browser controls where available. Items SHALL scroll above the hints. Narrow panes SHALL wrap whole hints onto further rows within the available cells.
 
 #### Scenario: Unfocused and empty board
 
@@ -123,7 +123,7 @@ The TUI SHALL reserve the bottom interior row of every visible board for a singl
 #### Scenario: Focused board with many items
 
 - **WHEN** focus enters a coordinator board whose items exceed its height
-- **THEN** the hint row offers Show finished alongside the existing board actions applicable to the tab while the selected item scrolls above it
+- **THEN** the hint rows offer Show finished alongside the existing board actions applicable to the tab while the selected item scrolls above them
 
 #### Scenario: Rebound action
 
@@ -133,7 +133,7 @@ The TUI SHALL reserve the bottom interior row of every visible board for a singl
 #### Scenario: Narrow board
 
 - **WHEN** the board is narrower than its hint text
-- **THEN** complete hints fit on the reserved row without overwriting the border or item content
+- **THEN** whole hints wrap onto further rows without overwriting the border or item content
 
 ### Requirement: Orange unread mailbox glyph
 
@@ -744,12 +744,12 @@ Coordinator join/reclaim, status responses and Hera recycle seed context SHALL i
 
 ### Requirement: TUI board footers fit complete hints
 
-The shared coordinator and task board footer SHALL display the longest leading sequence of complete hints that fits in its interior terminal cell width. Separators SHALL appear only between visible hints. The footer SHALL omit the command-palette shortcut hint at every width. Settings → Appearance SHALL offer a local, persisted **Board palette context** toggle, off by default, that restores the task board's `Palette: Decide` label. Changes SHALL apply immediately. The label SHALL appear only after all regular hints fit and only if it fits in full. The app-wide command palette binding and the direct board Decide binding SHALL remain available.
+The shared coordinator and task board footer SHALL wrap complete hints onto further rows of its interior terminal cell width and SHALL never split a hint. A hint wider than the interior SHALL be omitted. Separators SHALL appear only between hints on the same row. The footer SHALL omit the command-palette shortcut hint at every width. Settings → Appearance SHALL offer a local, persisted **Board palette context** toggle, off by default, that restores the task board's `Palette: Decide` label. Changes SHALL apply immediately. The label SHALL appear after the regular hints. The app-wide command palette binding and the direct board Decide binding SHALL remain available.
 
 #### Scenario: A trailing hint overflows the focused board
 
-- **WHEN** the board has 44 interior columns and a trailing footer hint does not fit
-- **THEN** the footer ends at the last complete hint that fits
+- **WHEN** the board has 44 interior columns and a trailing footer hint does not fit on the current row
+- **THEN** that hint appears whole on the next row
 
 #### Scenario: A normal-width board has space for additional hints
 
@@ -759,8 +759,7 @@ The shared coordinator and task board footer SHALL display the longest leading s
 #### Scenario: Enable the palette context label
 
 - **WHEN** the user enables Board palette context
-- **THEN** a task board wide enough for the complete label displays `Palette: Decide` after its regular hints immediately
-- **AND** a 44-column task board omits the label while retaining the same regular hints
+- **THEN** the task board displays `Palette: Decide` after its regular hints immediately
 - **AND** the preference persists when the user restarts the TUI
 
 ### Requirement: Numbered decision answers on focused TUI boards
@@ -880,3 +879,4 @@ When Argus rejects a board request as invalid, the error returned to an agent to
 
 - **WHEN** Takk answers a board write with code `invalid` and an empty message
 - **THEN** the error names the operation Takk refused
+

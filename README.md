@@ -244,6 +244,10 @@ Settings → Appearance → **Persistent task rail** (`[ui] tasks_rail = true`, 
 | `ctrl+b`              | Restore the rail's pre-interruption fold/selection snapshot at any time (see the Task List table above — same global action) |
 | `ctrl+z`              | Toggle focus mode (default layout set by Settings → Appearance → "Default agent view") |
 | Command palette       | Open the task's board in Decide. Optional binding is `agent.task_decide`. The task board itself is always in the right rail while Appearance → Task board is on. |
+| `cmd+→` / click      | Focus the task board (twice from the terminal in the split layout, past Workspace). Its footer and the status bar then list its keys; `Esc` returns to the terminal. |
+| `x` / `d` / `D` (focused task board) | Clear the selected item (dismiss an FYI or decision, mark an action or todo done), defer or restore it, show or hide deferred items. |
+| `r` / `c` / `s` (focused task board) | Compose a reply in the task agent, copy an action's step, Start a todo. |
+| `←`/`→`, `j`/`k`, `Enter` (focused task board) | Change kind tab, move, expand (marks the item read). All board keys rebind under `[keybindings.hera_board]`. |
 | `o` (focused task board) | Open the task's board or selected item in Decide. Rebind with `[keybindings.hera_board] decide`. |
 | `1`–`9` (focused task board) | Answer the selected open decision by option number. Rebind each option with `[keybindings.hera_board] pick_1` through `pick_9`. |
 | `F` (focused task board) | Show or hide finished items on the current board tab. Rebind with `[keybindings.hera_board] show_finished`. |
