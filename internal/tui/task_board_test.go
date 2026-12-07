@@ -22,7 +22,6 @@ func TestSmoke_TaskBoardSetting(t *testing.T) {
 	testutil.NoError(t, err)
 	defer func() { testutil.NoError(t, d.Close()) }()
 	testutil.True(t, d.Config().UI.TaskBoard)
-	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	task := &model.Task{ID: "solo", Name: "Solo", Status: model.StatusComplete}
 	testutil.NoError(t, d.Add(task))
 
@@ -63,7 +62,6 @@ func TestSmoke_TaskBoardSetting(t *testing.T) {
 			app.tapp.QueueUpdateDraw(func() {
 				testutil.Equal(t, app.taskBoard.open, tc.want)
 				testutil.Equal(t, app.agentFocus, focusTerminal)
-				testutil.True(t, app.heraPage.BoardInFocus)
 			})
 			reopened, openErr := db.Open(path)
 			testutil.NoError(t, openErr)
@@ -99,7 +97,6 @@ func smokeStartTaskBoardTodo(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d := testDB(t)
 	store := boardtest.TakkForTUI(t, d, nil)
-	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	task := &model.Task{ID: "solo", Name: "Solo", Status: model.StatusComplete}
 	testutil.NoError(t, d.Add(task))
 	todo, err := store.PostHeraTaskBoardItem(task.ID, "todo", "Follow up", "Context", db.HeraBoardMetadataPatch{})
@@ -146,7 +143,6 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d := testDB(t)
 	testutil.NoError(t, d.SetConfigValue("ui.tasks_rail", "true"))
-	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	task := &model.Task{ID: "solo", Name: "Solo", Status: model.StatusComplete}
 	testutil.NoError(t, d.Add(task))
 
@@ -163,7 +159,7 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 	defer stop()
 	defer app.startTakkBoardFeed()()
 	app.tapp.QueueUpdateDraw(func() {
-		screen.SetSize(150, 40)
+		screen.SetSize(240, 40)
 		app.onTaskSelect(task, false)
 		app.applyTaskBoard(snapshot)
 	})
@@ -208,7 +204,7 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 		testutil.Equal(t, role, item.RoleID)
 		testutil.Equal(t, focus, item.ID)
 		testutil.Equal(t, len(session.writes), 1)
-		app.toggleTaskBoard()
+		app.taskBoard.enabled = false
 	})
 	app.tapp.QueueUpdateDraw(func() {
 		testutil.False(t, app.taskBoard.open)
@@ -220,30 +216,20 @@ func TestSmoke_TaskBoardRail(t *testing.T) {
 	})
 }
 
-func TestTaskBoardDisplay(t *testing.T) {
+func TestTaskBoardWantsRail(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		mode string
-		zoom bool
-		want bool
+		name     string
+		enabled  bool
+		eligible bool
+		want     bool
 	}{
-		{"default expanded", "", false, true},
-		{"default focus", "", true, false},
-		{"on demand", "on-demand", false, false},
-		{"both layouts", "all", true, true},
+		{"enabled and eligible", true, true, true},
+		{"setting off", false, true, false},
+		{"not eligible", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state := taskBoardState{
-				enabled: true,
-				display: tc.mode,
-				owner:   taskBoardSnapshot{roleID: 1, eligible: true},
-			}
-			testutil.Equal(t, state.wantsRail(tc.zoom), tc.want)
-			state.override = map[string]bool{"task": !tc.want}
-			state.owner.taskID = "task"
-			testutil.Equal(t, state.wantsRail(tc.zoom), !tc.want)
-			state.enabled = false
-			testutil.False(t, state.wantsRail(tc.zoom))
+			state := taskBoardState{enabled: tc.enabled, owner: taskBoardSnapshot{eligible: tc.eligible}}
+			testutil.Equal(t, state.wantsRail(), tc.want)
 		})
 	}
 }

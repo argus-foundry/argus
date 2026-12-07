@@ -19,6 +19,9 @@ func owedAgentView(t *testing.T, initCols int) (*App, tcell.SimulationScreen, *f
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	d := testDB(t)
+	// These tests pin the pane's own top-border notice at 80 columns; the
+	// always-on task board would take a third of that width.
+	testutil.NoError(t, d.SetConfigValue("ui.task_board", "false"))
 	app := New(d, agent.NewRunner(nil), false)
 	task := &model.Task{ID: "owed-smoke", Name: "owed", Status: model.StatusComplete, SessionID: "sid", Project: "p", Worktree: t.TempDir(), CreatedAt: time.Now()}
 	testutil.NoError(t, d.Add(task))

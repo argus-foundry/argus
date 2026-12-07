@@ -9,6 +9,9 @@
 // test's fixture. CI exports none of these, so the suite passes there and
 // false-fails in a worker sandbox.
 //
+// The scrub also detaches every git process the tests start from the host's Git
+// configuration (see isolateGit), so throwaway repos never sign or run hooks.
+//
 // Every test package installs this scrub from a TestMain:
 //
 //	func TestMain(m *testing.M) { os.Exit(testenv.Main(m)) }
@@ -21,6 +24,7 @@ package testenv
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/claudeenv"
@@ -43,6 +47,12 @@ var argusOwned = []string{
 	"ARGUS_TYPING_LOG",
 	"ARGUS_GIT_SIGN_CONFIG_ERROR",
 	"ARGUS_GIT_SIGN_PUBLIC_KEY_ERROR",
+	"ARGUS_GIT_SIGN_TOKEN",
+	"ARGUS_GIT_SIGN_URL",
+	"ARGUS_RESIDENT",
+	"ARGUS_ARTIFACT_ACCOUNT",
+	// config.StandaloneTakkDisabledEnv (a literal: config's tests import us).
+	"TAKK_PLUGIN_DISABLED",
 }
 
 // codexOwned are the Codex CLI's per-session/home variables. CODEX_HOME and
@@ -75,16 +85,52 @@ func Names() []string {
 	return slices.Compact(out)
 }
 
-// Scrub unsets every denylisted variable and returns the names that were set.
+// gitIsolation is the Git environment every test process runs with: no system
+// or global config, so a developer's commit.gpgsign, signing program and
+// core.hooksPath never reach a fixture repo. This matches CI.
+var gitIsolation = map[string]string{
+	"GIT_CONFIG_GLOBAL":   os.DevNull,
+	"GIT_CONFIG_NOSYSTEM": "1",
+}
+
+// isGitInjection reports whether name injects Git config through the
+// environment, which outranks every config file (an argus agent-key session
+// turns signing on this way).
+func isGitInjection(name string) bool {
+	switch name {
+	case "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS":
+		return true
+	}
+	return strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
+}
+
+// gitInjections returns the injection variables currently set.
+func gitInjections() []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); isGitInjection(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Scrub unsets every denylisted and Git-injection variable, applies
+// gitIsolation, and returns the names it removed.
 func Scrub() []string {
 	var removed []string
-	for _, name := range Names() {
+	for _, name := range append(Names(), gitInjections()...) {
 		if _, ok := os.LookupEnv(name); !ok {
 			continue
 		}
 		removed = append(removed, name)
 		if err := os.Unsetenv(name); err != nil {
 			panic("testenv: unsetenv " + name + ": " + err.Error())
+		}
+	}
+	for name, value := range gitIsolation {
+		if err := os.Setenv(name, value); err != nil {
+			panic("testenv: setenv " + name + ": " + err.Error())
 		}
 	}
 	return removed
@@ -98,14 +144,20 @@ func Main(m *testing.M) int {
 	return m.Run()
 }
 
-// AssertScrubbed fails the test if any denylisted variable is set. Call it
-// from a package-level guard test: it proves the package's TestMain ran the
-// scrub even when the surrounding shell is a contaminated worker env.
+// AssertScrubbed fails the test if any denylisted or Git-injection variable is
+// set, or Git is not isolated. Call it from a package-level guard test: it
+// proves the package's TestMain ran the scrub even when the surrounding shell
+// is a contaminated worker env.
 func AssertScrubbed(t testing.TB) {
 	t.Helper()
-	for _, name := range Names() {
+	for _, name := range append(Names(), gitInjections()...) {
 		if v, ok := os.LookupEnv(name); ok {
 			t.Errorf("%s leaked into the test process (len %d): TestMain must call testenv.Main/Scrub", name, len(v))
+		}
+	}
+	for name, want := range gitIsolation {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q: TestMain must call testenv.Main/Scrub", name, got, want)
 		}
 	}
 }

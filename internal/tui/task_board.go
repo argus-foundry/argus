@@ -14,17 +14,14 @@ import (
 )
 
 type taskBoardState struct {
-	panel       *hera.TaskBoard
-	right       *tview.Flex
-	owner       taskBoardSnapshot
-	override    map[string]bool
-	enabled     bool
-	display     string
-	icons       bool
-	open        bool
-	gitMoved    bool
-	entered     bool
-	defaultOpen bool
+	panel    *hera.TaskBoard
+	right    *tview.Flex
+	owner    taskBoardSnapshot
+	enabled  bool
+	icons    bool
+	open     bool
+	gitMoved bool
+	width    int
 }
 
 type taskBoardSnapshot struct {
@@ -36,28 +33,18 @@ type taskBoardSnapshot struct {
 	disabled    bool
 }
 
-func taskBoardDisplayIndex(value string) int {
-	switch value {
-	case "on-demand":
-		return 0
-	case "all":
-		return 2
-	default:
-		return 1
-	}
-}
+// taskRailMinWidth is the narrowest right rail; taskRailWindowShare is the
+// share of the whole window the rail takes in the persistent Tasks layout
+// while the board shows.
+const (
+	taskRailMinWidth    = 38
+	taskRailWindowShare = 25
+)
 
-var taskBoardDisplayLabels = [...]string{"On demand", "Expanded view", "Expanded and focus views"}
-
-func (b *taskBoardState) wantsRail(zoom bool) bool {
-	if !b.enabled || !b.owner.eligible {
-		return false
-	}
-	if value, ok := b.override[b.owner.taskID]; ok {
-		return value
-	}
-	mode := taskBoardDisplayIndex(b.display)
-	return (b.defaultOpen || (!b.entered && b.owner.roleID != 0)) && (mode == 2 || (mode == 1 && !zoom))
+// wantsRail is the whole visibility rule: the Tasks board setting is on and
+// the task can own a board. There is no per-task or per-layout preference.
+func (b *taskBoardState) wantsRail() bool {
+	return b.enabled && b.owner.eligible
 }
 
 func (a *App) initTaskBoard() {
@@ -68,7 +55,6 @@ func (a *App) initTaskBoard() {
 		AddItem(a.filePanel, 0, 1, false).
 		AddItem(a.checklist.panel, 0, 0, false).
 		AddItem(b.panel, 0, 0, false)
-	b.override = make(map[string]bool)
 	b.panel.OnFocus = func() {
 		if a.tasksRailEnabled && a.tasksRailViewing {
 			a.enterTasksRailTerminal()
@@ -120,18 +106,22 @@ func (a *App) readTaskBoard(id string) (taskBoardSnapshot, error) {
 func (a *App) resetTaskBoard(id string) {
 	b := &a.taskBoard
 	b.owner = taskBoardSnapshot{taskID: id}
-	b.entered, b.defaultOpen = false, false
 	b.panel.Reset()
 	b.panel.OnDecide = nil
+	// Prime eligibility synchronously so the rail opens at its final width
+	// with the task instead of resizing the terminal on the next tick. This
+	// only reads; it never creates board storage.
+	if id != "" {
+		if snapshot, err := a.readTaskBoard(id); err == nil {
+			a.applyTaskBoard(snapshot)
+		}
+	}
 }
 
 func (a *App) applyTaskBoard(board taskBoardSnapshot) {
 	b := &a.taskBoard
 	if board.taskID != b.owner.taskID {
 		return
-	}
-	if !b.entered {
-		b.entered, b.defaultOpen = true, board.roleID != 0
 	}
 	if b.owner.roleID != board.roleID || len(b.owner.items) != len(board.items) {
 		uxlog.Log("[board] task snapshot task=%s role=%d items=%d", board.taskID, board.roleID, len(board.items))
@@ -153,7 +143,7 @@ func (a *App) applyTaskBoard(board taskBoardSnapshot) {
 func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, int, int) {
 	b := &a.taskBoard
 	c := &a.checklist
-	open := b.wantsRail(a.agentZen) && w >= 76 && h >= 7
+	open := b.wantsRail() && w >= 76 && h >= 7
 	checklistOpen := a.checklistFits(open, w, h)
 	gitMoved := (open || checklistOpen) && !a.agentZen
 	if b.gitMoved != gitMoved {
@@ -162,16 +152,12 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 			b.right.Clear().AddItem(a.gitPanel, 0, 1, false).
 				AddItem(a.filePanel, 0, 2, false).
 				AddItem(c.panel, 0, 0, false).
-				AddItem(b.panel, 0, 5, false)
+				AddItem(b.panel, 0, 1, false)
 		} else {
 			b.right.RemoveItem(a.gitPanel)
 			a.agentLeftCol.AddItem(a.gitPanel, 0, 1, false)
 		}
 		b.gitMoved = gitMoved
-	}
-	if b.open != open {
-		uxlog.Log("[board] task rail task=%s visible=%v zoom=%v", b.owner.taskID, open, a.agentZen)
-		b.open = open
 	}
 	c.open = checklistOpen
 	c.panel.blocker = checklistBlocker(b.owner.items)
@@ -183,22 +169,29 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 		left, file, proportion = 0, 0, 0
 	}
 	if open || checklistOpen {
-		width, proportion = min(60, max(38, w/2)), 0
+		width, proportion = min(60, max(taskRailMinWidth, w/2)), 0
 		if a.agentZen {
 			width = min(48, width)
+		}
+		if open && a.tasksRailEnabled && a.tasksRailViewing {
+			_, _, windowW, _ := a.root.GetRect()
+			width = max(taskRailMinWidth, windowW*taskRailWindowShare/100)
 		}
 		if gitMoved && a.attentionBar.DesiredHeight() == 0 && a.residentBox.DesiredHeight() == 0 {
 			left = 0
 		}
 	}
 	if open {
-		board = 5
+		board = 1
+	}
+	if gitMoved && open {
+		// Equal halves: Git and Workspace (1:2) over checklist and board.
+		top := h / 2
+		gitHeight = max(top/3, 1)
+		filesHeight = max(top-gitHeight, 1)
 	}
 	if checklistOpen {
-		if gitMoved && open {
-			gitHeight, filesHeight = checklistGitHeight, checklistFilesHeight
-		}
-		checklistHeight = min(c.panel.height(), h-checklistRailReserve(a.agentZen, open))
+		checklistHeight = min(c.panel.height(), checklistRoom(a.agentZen, open, h))
 	} else if a.agentFocus == focusChecklist {
 		a.leaveTaskBoardFocus(focusTerminal)
 	}
@@ -210,6 +203,10 @@ func (a *App) applyTaskBoardLayout(_ tcell.Screen, x, y, w, h int) (int, int, in
 	b.right.ResizeItem(a.filePanel, filesHeight, file)
 	b.right.ResizeItem(c.panel, checklistHeight, 0)
 	b.right.ResizeItem(b.panel, 0, board)
+	if b.open != open || (open && b.width != width) {
+		uxlog.Log("[board] task rail task=%s visible=%v zoom=%v width=%d window=%d", b.owner.taskID, open, a.agentZen, width, w)
+	}
+	b.open, b.width = open, width
 	b.panel.Icons = b.icons
 	a.gitPanel.PRIcons = b.icons
 	if open {
@@ -240,14 +237,6 @@ func (a *App) leaveTaskBoardFocus(next agentFocus) {
 	a.updateFocusIndicators()
 }
 
-func (a *App) toggleTaskBoard() {
-	b := &a.taskBoard
-	if !b.enabled || b.owner.taskID == "" || !b.owner.eligible {
-		return
-	}
-	b.override[b.owner.taskID] = !b.wantsRail(a.agentZen)
-}
-
 func (a *App) openTaskBoardDecide() {
 	roleID := a.taskBoard.owner.roleID
 	if roleID == 0 {
@@ -264,25 +253,15 @@ func (a *App) openTaskBoardDecide() {
 }
 
 func (a *App) taskBoardPaletteRows(km *keymap.Keymap) []paletteRow {
-	if !a.taskBoard.owner.eligible {
+	if !a.taskBoard.owner.eligible || a.taskBoard.owner.roleID == 0 {
 		return nil
 	}
-	toggle := keymap.ActAgentTaskBoard
 	decide := keymap.ActAgentDecide
-	bindingLabel := func(action keymap.Action) string {
-		if binding, ok := km.BindingFor(keymap.CtxAgent, action); ok {
-			return binding.String()
-		}
-		return ""
+	label := ""
+	if binding, ok := km.BindingFor(keymap.CtxAgent, decide); ok {
+		label = binding.String()
 	}
-	var rows []paletteRow
-	if a.taskBoard.enabled {
-		rows = append(rows, paletteRow{Label: km.ActionLabel(toggle), Key: bindingLabel(toggle), invoke: a.toggleTaskBoard})
-	}
-	if a.taskBoard.owner.roleID != 0 {
-		rows = append(rows, paletteRow{Label: km.ActionLabel(decide), Key: bindingLabel(decide), invoke: a.openTaskBoardDecide})
-	}
-	return rows
+	return []paletteRow{{Label: km.ActionLabel(decide), Key: label, invoke: a.openTaskBoardDecide}}
 }
 
 // Keep this predicate in sync with the ordinary task eligibility check in

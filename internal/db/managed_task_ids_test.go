@@ -3,6 +3,7 @@ package db
 import (
 	"testing"
 
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
@@ -94,4 +95,35 @@ func TestManagedTaskIDs(t *testing.T) {
 		testutil.Equal(t, got != nil, true)
 		testutil.Equal(t, len(got), 0)
 	})
+}
+
+// A plain task's private task board owns a solo orchestrator with a live
+// coordinator binding. That is not team management.
+func TestManagedTaskIDsIgnoresSoloTaskBoards(t *testing.T) {
+	d := testDB(t)
+	solo := &model.Task{ID: "solo", Name: "Solo", Worktree: "/wt/solo"}
+	promoted := &model.Task{ID: "promoted", Name: "Promoted", Worktree: "/wt/promoted"}
+	testutil.NoError(t, d.Add(solo))
+	testutil.NoError(t, d.Add(promoted))
+	_, err := d.EnsureHeraTaskBoard(solo.ID, func(int64) error { return nil })
+	testutil.NoError(t, err)
+	_, err = d.EnsureHeraTaskBoard(promoted.ID, func(int64) error { return nil })
+	testutil.NoError(t, err)
+
+	got, err := d.ManagedTaskIDs()
+	testutil.NoError(t, err)
+	testutil.False(t, got[solo.ID])
+	testutil.False(t, got[promoted.ID])
+
+	_, _, _, err = d.PromoteHeraTaskBoard(promoted.ID, "team", "master", "coord", "")
+	testutil.NoError(t, err)
+	o := mkOrch(t, d, "orch")
+	r := mkRole(t, d, o.ID, "w", HeraKindWorker)
+	mkLiveBinding(t, d, r.ID, "task-worker", "/wt/worker")
+
+	got, err = d.ManagedTaskIDs()
+	testutil.NoError(t, err)
+	testutil.False(t, got[solo.ID])
+	testutil.True(t, got[promoted.ID])
+	testutil.True(t, got["task-worker"])
 }

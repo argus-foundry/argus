@@ -180,7 +180,6 @@ func TestSmoke_TakkBoardMutationErrors(t *testing.T) {
 
 func TestSmoke_TakkUnavailableOnTaskBoardAndResidentBox(t *testing.T) {
 	d := testDBWithConfig(t, "[board]\nbackend = \"takk\"\n")
-	testutil.NoError(t, d.SetConfigValue("ui.task_board_display", "all"))
 	testutil.NoError(t, d.SetConfigValue("resident.enabled", "true"))
 	testutil.NoError(t, d.SetConfigValue("resident.name", "Solo"))
 	resident, _, err := d.EnsureResidentTask(t.TempDir())

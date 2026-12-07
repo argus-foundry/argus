@@ -1259,6 +1259,9 @@ func TestSmoke_AgentViewEnterExit(t *testing.T) {
 // zoomed default for the next entry.
 func TestSmoke_AgentZenToggle(t *testing.T) {
 	d := testDB(t)
+	// This pins the panel collapse itself; the always-on board has its own
+	// layout tests.
+	testutil.NoError(t, d.SetConfigValue("ui.task_board", "false"))
 	runner := agent.NewRunner(nil)
 	app := New(d, runner, false)
 
@@ -1366,14 +1369,15 @@ func TestSmoke_AgentDefaultSplitLayout(t *testing.T) {
 	syncUI(t, app.tapp)
 
 	var zen bool
-	var leftW, fileW int
+	var gitW, fileW int
 	readUI(t, app.tapp, func() {
 		zen = app.agentZen
-		_, _, leftW, _ = app.agentLeftCol.GetRect()
+		_, _, gitW, _ = app.gitPanel.GetRect()
 		_, _, fileW, _ = app.filePanel.GetRect()
 	})
 	testutil.Equal(t, zen, false)
-	testutil.True(t, leftW > 0)
+	// The always-on board moves Git into the right rail with Workspace.
+	testutil.True(t, gitW > 0)
 	testutil.True(t, fileW > 0)
 
 	// Exit — exitAgentView resets to the configured (split) default.
@@ -1402,11 +1406,12 @@ func TestSmoke_AgentDefaultSplitLayout(t *testing.T) {
 	syncUI(t, app.tapp)
 	readUI(t, app.tapp, func() {
 		zen = app.agentZen
-		_, _, leftW, _ = app.agentLeftCol.GetRect()
+		_, _, gitW, _ = app.gitPanel.GetRect()
 		_, _, fileW, _ = app.filePanel.GetRect()
 	})
 	testutil.Equal(t, zen, false)
-	testutil.True(t, leftW > 0)
+	// The always-on board moves Git into the right rail with Workspace.
+	testutil.True(t, gitW > 0)
 	testutil.True(t, fileW > 0)
 }
 

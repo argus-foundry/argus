@@ -56,7 +56,6 @@ const (
 	srProjectFirst
 	srTasksRail
 	srTaskBoard
-	srTaskBoardDisplay
 	srAgentChecklist
 	srBoardPaletteContext
 	srVaultPath
@@ -390,7 +389,6 @@ type SettingsView struct {
 	tasksRail           bool
 	tasksRailError      string
 	taskBoardEnabled    bool
-	taskBoardDisplay    int
 	taskBoardError      string
 	agentChecklist      bool
 	agentChecklistError string
@@ -757,7 +755,6 @@ func (sv *SettingsView) Refresh() {
 	sv.projectFirst = cfg.UI.ProjectFirst
 	sv.tasksRail = cfg.UI.TasksRail
 	sv.taskBoardEnabled = cfg.UI.TaskBoard
-	sv.taskBoardDisplay = taskBoardDisplayIndex(cfg.UI.TaskBoardDisplay)
 	sv.agentChecklist = cfg.UI.AgentChecklist
 	sv.boardPaletteContext = cfg.UI.BoardPaletteContext
 
@@ -1377,7 +1374,6 @@ func (sv *SettingsView) rebuildRows() {
 			boardLabel = "Task board: On"
 		}
 		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoard, label: boardLabel, key: "_task_board"})
-		sv.rows = append(sv.rows, settingsRow{kind: srTaskBoardDisplay, label: "Task board display: " + taskBoardDisplayLabels[sv.taskBoardDisplay], key: "_task_board_display"})
 		if _, local := sv.database.(*db.DB); local {
 			label := "Agent checklist: Off"
 			if sv.agentChecklist {
@@ -1882,9 +1878,6 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 		case srTaskBoard:
 			sv.toggleTaskBoard()
 			return true
-		case srTaskBoardDisplay:
-			sv.cycleTaskBoardDisplay()
-			return true
 		case srAgentChecklist:
 			sv.toggleAgentChecklist()
 			return true
@@ -2328,9 +2321,6 @@ func (sv *SettingsView) handleEnter() bool {
 		return true
 	case srTaskBoard:
 		sv.toggleTaskBoard()
-		return true
-	case srTaskBoardDisplay:
-		sv.cycleTaskBoardDisplay()
 		return true
 	case srAgentChecklist:
 		sv.toggleAgentChecklist()
@@ -3386,8 +3376,6 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		sv.renderTasksRailDetail(screen, x, y, w, h)
 	case srTaskBoard:
 		sv.renderTaskBoardToggle(screen, x, y, w, h)
-	case srTaskBoardDisplay:
-		sv.renderTaskBoardDisplay(screen, x, y, w, h)
 	case srAgentChecklist:
 		sv.renderAgentChecklistDetail(screen, x, y, w, h)
 	case srBoardPaletteContext:

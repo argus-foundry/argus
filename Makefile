@@ -136,8 +136,10 @@ test-contaminated:
 	ARGUS_TASK_ID=leak ARGUS_ARCHETYPE=bug_fix ARGUS_MODEL=leak ARGUS_PROFILE=leak ARGUS_SANDBOXED=1 \
 	CODEX_HOME=/nonexistent/codex CODEX_SQLITE_HOME=/nonexistent/codex CODEX_THREAD_ID=leak \
 	CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=leak CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CONFIG_DIR=/nonexistent/claude \
+	TAKK_PLUGIN_DISABLED=1 ARGUS_ARTIFACT_ACCOUNT=leak \
+	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=true \
 	go test -count=1 -timeout 300s \
-	  -run 'EnvScrubbed|ProfileEnv|Recapture|MissingTranscript|ExportsTaskID' \
+	  -run 'EnvScrubbed|FixtureCommitsNeverSign|SuppressTakkPlugin|ProfileEnv|Recapture|MissingTranscript|ExportsTaskID' \
 	  ./internal/testenv/ ./internal/agent/ ./internal/daemon/ ./internal/tui/
 
 test-pkg:
