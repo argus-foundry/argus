@@ -23,26 +23,32 @@ func TestSettingsBoardPaletteContext(t *testing.T) {
 	panel := app.taskBoard.panel
 	panel.Focused = true
 	panel.OnDecide = func() {}
-	const narrow = "F show finished · D deferred · o decide"
-	const normal = narrow + " · ←/→ tabs · ↑/↓ move · ⏎ expand"
+	const normal = "x clear · r reply · d defer · ⏎ expand · j/k move · ←/→ tabs · c copy · D deferred · F show finished · o decide · esc terminal"
+	// The footer wraps, so read the interior bottom-up rows back into one line.
 	drawFooter := func(width int, want string) {
 		t.Helper()
 		sim := drawSim(t)
-		sim.SetSize(width, 10)
-		panel.SetRect(0, 0, width, 10)
+		sim.SetSize(width, 24)
+		panel.SetRect(0, 0, width, 24)
 		panel.Draw(sim)
 		sim.Show()
-		var row strings.Builder
-		for x := 1; x < width-1; x++ {
-			cell, _, _ := sim.Get(x, 8)
-			row.WriteString(cell)
+		var rows []string
+		for y := 1; y < 23; y++ {
+			var row strings.Builder
+			for x := 1; x < width-1; x++ {
+				cell, _, _ := sim.Get(x, y)
+				row.WriteString(cell)
+			}
+			if text := strings.TrimSpace(row.String()); strings.Contains(text, " clear") || len(rows) > 0 && text != "" {
+				rows = append(rows, text)
+			}
 		}
-		testutil.Equal(t, strings.TrimRight(row.String(), " "), want)
+		testutil.Equal(t, strings.Join(rows, " · "), want)
 	}
 
 	testutil.False(t, d.Config().UI.BoardPaletteContext)
-	drawFooter(100, normal)
-	drawFooter(46, narrow)
+	drawFooter(160, normal)
+	drawFooter(46, normal)
 
 	for _, tc := range []struct {
 		name string
@@ -60,9 +66,8 @@ func TestSettingsBoardPaletteContext(t *testing.T) {
 			testutil.NoError(t, err)
 			testutil.True(t, found)
 			testutil.Equal(t, saved, tc.want)
-			drawFooter(100, tc.wide)
-			drawFooter(80, normal)
-			drawFooter(46, narrow)
+			drawFooter(160, tc.wide)
+			drawFooter(46, tc.wide)
 
 			restarted := New(d, agent.NewRunner(nil), false)
 			testutil.Equal(t, restarted.taskBoard.panel.ShowPaletteContext, tc.want == "true")

@@ -58,6 +58,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	body := drawFullHelpBody(t)
 	testutil.Contains(t, body, "Keybindings")
 	testutil.Contains(t, body, "Coordinator board")
+	testutil.Contains(t, body, "Focused task board")
 	testutil.Contains(t, body, "open Decide in browser (task or coordinator board)")
 	testutil.Contains(t, body, "answer selected decision with option 1")
 	testutil.Contains(t, body, "answer selected decision with option 9")

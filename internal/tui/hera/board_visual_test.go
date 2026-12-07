@@ -264,7 +264,7 @@ func TestBoardResolvedHistoryToggle(t *testing.T) {
 						t.Helper()
 						surface.draw(sim)
 						sim.Show()
-						testutil.Contains(t, boardSnapshotRow(sim, height-2, width), hint)
+						testutil.Contains(t, simScreenText(sim), hint)
 						var board strings.Builder
 						for y := 2; y < height-2; y++ {
 							board.WriteString(boardSnapshotRow(sim, y, width))

@@ -61,6 +61,7 @@ type StatusBar struct {
 	// (live keymap keys, evaluated each Draw so a rebind shows immediately).
 	// nil falls back to no management hints.
 	residentRailHints func() []ResidentHint
+	boardHints        func() []ResidentHint
 
 	// Plugin-view state. When pluginActive is true, Draw renders the plugin's
 	// bar hints plus a reserved, non-displaceable exit hint instead of the
@@ -166,6 +167,12 @@ func (sb *StatusBar) SetHeraFocus(f int) {
 
 // ResidentHint is one key/label pair for the resident tab's rail hints.
 type ResidentHint struct{ Key, Label string }
+
+// SetBoardHints supplies the task board's keys; a non-empty result replaces
+// the tab's hints.
+func (sb *StatusBar) SetBoardHints(fn func() []ResidentHint) {
+	sb.boardHints = fn
+}
 
 // SetResidentRailHints wires the live, keymap-derived hint source for the
 // resident tab's rail focus (the App owns the keymap; widget never imports it).
@@ -445,6 +452,14 @@ func (sb *StatusBar) Draw(screen tcell.Screen) {
 			{"n", "new"}, {"RET", "attach"}, {"s", "status"}, {"r", "rename"},
 			{"^p", "PR"}, {"^f", "fork"}, {"^d", "del"}, {"^r", "prune"}, {"H", "hera-workers"}, {"2", "projects"}, {"3", "settings"},
 			{"?", "help"}, {"q", "quit"},
+		}
+	}
+	if sb.boardHints != nil {
+		if board := sb.boardHints(); len(board) > 0 {
+			hints = hints[:0]
+			for _, h := range board {
+				hints = append(hints, hint{h.Key, h.Label})
+			}
 		}
 	}
 	// Keep the full count summary and the final help/quit hint visible when

@@ -1,6 +1,8 @@
 package hera
 
 import (
+	"time"
+
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/tui/keymap"
 	"github.com/argus-foundry/argus/internal/uxlog"
@@ -17,9 +19,15 @@ type TaskBoard struct {
 	Icons       bool
 	OnFocus     func()
 	Keys        func() *keymap.Keymap
-	OnStart     func(*db.HeraBoardItem)
 	OnDecide    func()
 	OnAnswer    func(*db.HeraBoardItem, db.HeraBoardOption)
+	OnRead      func(roleID, itemID int64, updatedAt time.Time)
+	OnDismiss   func(roleID, itemID int64)
+	OnDefer     func(*db.HeraBoardItem, bool)
+	OnComplete  func(*db.HeraBoardItem, string) // outcome "start" or "done"
+	OnCopy      func(*db.HeraBoardItem)
+	OnReply     func(*db.HeraBoardItem)
+	OnInfo      func(string)
 
 	ShowPaletteContext bool
 }
@@ -51,6 +59,7 @@ func (b *TaskBoard) SetDisabled(disabled bool) { b.view.disabled = disabled }
 func (b *TaskBoard) Reset() {
 	b.view = newBoardView()
 	b.view.titleCountPill = true
+	b.view.taskView = true
 	b.tabSelected = false
 }
 
@@ -58,24 +67,28 @@ func (b *TaskBoard) Selected() *db.HeraBoardItem { return b.view.selected() }
 
 func (b *TaskBoard) Draw(screen tcell.Screen) {
 	x, y, width, height := b.GetRect()
-	b.view.icons = b.Icons
-	b.view.showPaletteContext = b.ShowPaletteContext
-	b.view.startKey, b.view.finishedKey, b.view.deferredKey, b.view.decideKey = "", "", "", ""
+	keys := b.syncView()
+	b.view.draw(screen, x, y, width, height, " Board ", b.Focused, keys)
+}
+
+// syncView copies the host's current options into the shared view.
+func (b *TaskBoard) syncView() *keymap.Keymap {
 	keys := b.keys()
-	b.view.pickHint = b.view.decisionPickHint(keys, b.Focused && b.OnAnswer != nil)
-	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardStart); ok && b.OnStart != nil {
-		b.view.startKey = binding.String()
-	}
-	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowFinished); ok {
-		b.view.finishedKey = binding.String()
-	}
-	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardShowDeferred); ok {
-		b.view.deferredKey = binding.String()
-	}
-	if binding, ok := keys.BindingFor(keymap.CtxHeraBoard, keymap.ActBoardDecide); ok && b.OnDecide != nil {
-		b.view.decideKey = binding.String()
-	}
-	b.view.draw(screen, x, y, width, height, " Board ", b.Focused, nil)
+	v := b.view
+	v.icons = b.Icons
+	v.showPaletteContext = b.ShowPaletteContext
+	v.canDecide = b.OnDecide != nil
+	v.canStart = b.OnComplete != nil
+	focus, _ := keys.BindingFor(keymap.CtxAgent, keymap.ActAgentPaneRight)
+	v.focusKey = arrowLabel(focus.String())
+	v.pickHint = v.decisionPickHint(keys, b.Focused && b.OnAnswer != nil)
+	return keys
+}
+
+// Hints lists the focused board's keys for the status bar.
+func (b *TaskBoard) Hints() []string {
+	keys := b.syncView()
+	return b.view.footerHints(keys, true)
 }
 
 func (b *TaskBoard) CanAnimate() bool { return len(b.view.edges) > 0 }
@@ -102,11 +115,6 @@ func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 			b.OnDecide()
 		}
 		return
-	case keymap.ActBoardStart:
-		if item := v.selected(); b.OnStart != nil && todoCanStart(item) {
-			b.OnStart(item)
-		}
-		return
 	case keymap.ActBoardShowFinished:
 		v.toggleFinished()
 		uxlog.Log("[board] task board finished visibility show=%v rows=%d", v.showFinished, len(v.items))
@@ -128,29 +136,32 @@ func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 		}
 		return
 	}
-	switch e.Key() {
-	case tcell.KeyUp:
+	switch {
+	case e.Key() == tcell.KeyUp || action == keymap.ActBoardUp:
 		v.cursor = max(0, v.cursor-1)
-	case tcell.KeyDown:
+		v.followCursor = true
+	case e.Key() == tcell.KeyDown || action == keymap.ActBoardDown:
 		v.cursor = max(0, min(len(v.items)-1, v.cursor+1))
-	case tcell.KeyPgUp:
+		v.followCursor = true
+	case e.Key() == tcell.KeyPgUp:
 		v.scroll(-max(1, v.rect.H-4))
-		return
-	case tcell.KeyPgDn:
+	case e.Key() == tcell.KeyPgDn:
 		v.scroll(max(1, v.rect.H-4))
-		return
-	case tcell.KeyEnter:
-		if item := v.selected(); item != nil {
-			if v.expandedID == item.ID {
-				v.expandedID = 0
-			} else {
-				v.expandedID = item.ID
-			}
-		}
 	default:
-		return
+		item := v.selected()
+		if item == nil || !v.actionAvailable(action) {
+			return
+		}
+		v.itemKey(action, e.Key(), item, boardOps{
+			read:     b.OnRead,
+			dismiss:  b.OnDismiss,
+			deferred: b.OnDefer,
+			complete: b.OnComplete,
+			copy:     b.OnCopy,
+			reply:    b.OnReply,
+			info:     b.OnInfo,
+		})
 	}
-	v.followCursor = true
 }
 
 func (b *TaskBoard) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {

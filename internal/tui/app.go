@@ -1156,6 +1156,7 @@ func (a *App) buildUI() {
 	a.heraPage.BoardIcons = a.db.Config().UI.ShowIcons
 	a.heraPage.Keys = a.activeKeymap
 	a.statusbar.ChecklistIndicator = a.checklistChip
+	a.statusbar.SetBoardHints(a.taskBoardStatusHints)
 	if d, ok := a.db.(*db.DB); ok {
 		a.heraPage.OnBoardRead = func(roleID, itemID int64, updatedAt time.Time) {
 			go a.mutateHeraBoard(roleID, itemID, updatedAt, false)
@@ -1179,9 +1180,9 @@ func (a *App) buildUI() {
 		}
 		a.taskBoard.panel.Keys = a.activeKeymap
 		a.taskBoard.panel.OnAnswer = a.heraPage.OnBoardAnswer
-		a.taskBoard.panel.OnStart = func(item *db.HeraBoardItem) { a.heraPage.OnBoardComplete(item, "start") }
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand
+		a.wireTaskBoardItems()
 		a.heraPage.OnApprovalDecision = a.confirmResidentApproval
 		// Persist + restore the rail's fold/selection state across restarts
 		// (BUG-002). Local-only: remote mode (apistore) has no config table seam,

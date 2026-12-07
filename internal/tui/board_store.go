@@ -118,6 +118,7 @@ func (a *App) runTakkBoardFeed(ctx context.Context, database *db.DB, ticks <-cha
 				// Ctrl+G uses the Projects rail even while the Tasks tab
 				// or a fullscreen agent is visible.
 				a.heraPage.RefreshBoardSnapshot()
+				a.reapplyTaskBoard()
 			})
 		}
 		previous = next
