@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/testenv"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/shirou/gopsutil/v4/process"
 )
@@ -24,7 +25,7 @@ func TestMain(m *testing.M) {
 		runSharedDaemonHelper(mode)
 		os.Exit(0)
 	}
-	os.Exit(runAgentTests(m))
+	os.Exit(testenv.Main(m))
 }
 
 // The same test executable runs under a fake "claude daemon run" argv. No
@@ -263,3 +264,5 @@ func TestRerenderSnapshot_ArgvWarningsAggregated(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvScrubbed(t *testing.T) { testenv.AssertScrubbed(t) }
