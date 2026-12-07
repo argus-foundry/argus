@@ -304,6 +304,31 @@ func TestExtractPickerHygiene(t *testing.T) {
 	}
 }
 
+func TestExtractEscapedLineEndings(t *testing.T) {
+	t.Parallel()
+
+	const pr = "https://github.com/thanx/connex/pull/343"
+	plain := Link{Label: pr, URL: pr, IsPR: true}
+
+	for _, tt := range []struct {
+		name, output string
+		want         []Link
+	}{
+		{"clean before escaped LF", pr + " " + pr + `\n`, []Link{plain}},
+		{"escaped LF before clean", pr + `\n` + "\n" + pr, []Link{plain}},
+		{"repeated line endings", pr + `\r\n\n`, []Link{plain}},
+		{"Markdown CRLF keeps label", "[PR details](" + pr + `\r\n) ` + pr, []Link{{Label: "PR details", URL: pr, IsPR: true}}},
+		{"OSC with escaped LF", "\x1b]8;;" + pr + `\n` + "\x1b\\PR\x1b]8;;\x1b\\", []Link{plain}},
+		{"truncated URL is still rejected", pr + `...\n`, nil},
+		{"percent escapes are preserved", pr + "?q=%0A%5Cn", []Link{{Label: pr + "?q=%0A%5Cn", URL: pr + "?q=%0A%5Cn", IsPR: true}}},
+		{"oversized raw candidate is still rejected", pr + "/" + strings.Repeat("a", maxURLBytes-len(pr)-1) + `\n`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testutil.DeepEqual(t, Extract(tt.output), tt.want)
+		})
+	}
+}
+
 func TestIsPR(t *testing.T) {
 	tests := []struct {
 		name string

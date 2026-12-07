@@ -821,11 +821,12 @@ func TestHandleGetLinks(t *testing.T) {
 		testutil.NoError(t, d.Add(task))
 
 		// Write a synthetic log with a bogus Markdown label and two OSC 8
-		// targets, one valid and one containing literal whitespace.
+		// targets, one duplicated with an escaped line ending and one invalid.
 		logPath := agent.SessionLogPath(task.ID)
 		testutil.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 		content := "[terminal transcript\r\n\x1b[8Ctools.edit output](\x1b[34mhttps://example.com/page\x1b[0m)\n" +
 			"\x1b]8;;https://github.com/org/repo/pull/42\x1b\\PR\x1b]8;;\x1b\\\n" +
+			"https://github.com/org/repo/pull/42\\n\n" +
 			"\x1b]8;;https://example.com/not a URL\x07bad target\x1b]8;;\x07"
 		testutil.NoError(t, os.WriteFile(logPath, []byte(content), 0o600))
 
@@ -847,6 +848,7 @@ func TestHandleGetLinks(t *testing.T) {
 		// URL in the log. PR URLs are flagged so the web client can mark them
 		// without re-deriving.
 		testutil.Equal(t, resp.Links[0].URL, "https://github.com/org/repo/pull/42")
+		testutil.Equal(t, resp.Links[0].Label, resp.Links[0].URL)
 		testutil.Equal(t, resp.Links[0].IsPR, true)
 		testutil.Equal(t, resp.Links[1].URL, "https://example.com/page")
 		testutil.Equal(t, resp.Links[1].Label, "https://example.com/page")
