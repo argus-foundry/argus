@@ -71,7 +71,7 @@ func boardFeedback(note string, annotations []HeraBoardAnnotation, budget int, r
 		return boardUTF8Prefix(text, limit-len(marker)) + marker
 	}
 	if per < 100 {
-		return "", ErrHeraBoardInvalid
+		return "", fmt.Errorf("%w: summary: no room for %d annotations", ErrHeraBoardInvalid, len(annotations))
 	}
 	parts := []string{clip(note, per, false)}
 	for n, a := range annotations {

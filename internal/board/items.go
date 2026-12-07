@@ -346,7 +346,7 @@ func (s *takkStore) SetHeraBoardItemDeferred(roleID, id int64, deferred bool, ex
 
 func (s *takkStore) attentionWithCount(roleID, id int64, expected time.Time, read bool, deferred *bool) (*db.HeraBoardItem, int, error) {
 	if expected.IsZero() {
-		return nil, 0, db.ErrHeraBoardInvalid
+		return nil, 0, fmt.Errorf("%w: expected_updated_at: required", db.ErrHeraBoardInvalid)
 	}
 	i, err := s.setAttention(roleID, id, &expected, read, deferred)
 	if err != nil {
@@ -364,7 +364,7 @@ func (s *takkStore) setAttention(roleID, id int64, expected *time.Time, read boo
 		return nil, err
 	}
 	if i.Kind == takkTaskKind {
-		return nil, db.ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: item %d: a task has no read or deferred state", db.ErrHeraBoardInvalid, id)
 	}
 	if i.Terminal {
 		if expected == nil {
@@ -395,7 +395,7 @@ func (s *takkStore) setAttention(roleID, id int64, expected *time.Time, read boo
 
 func presetFields(kind string, prior *db.HeraBoardItem, p db.HeraBoardMetadataPatch, structure []*db.HeraBoardStructure) (fields, error) {
 	if p.Task != nil {
-		return nil, db.ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: task: only kind task takes task fields, not kind %q", db.ErrHeraBoardInvalid, kind)
 	}
 	sameKind := prior != nil && prior.Kind == kind
 	var next *db.HeraBoardStructure

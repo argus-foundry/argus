@@ -163,7 +163,10 @@ func validKindPart(p string) bool {
 	return true
 }
 
-// validContent accepts built-in kinds and human-created custom kinds.
-func validContent(kind, subject, body string) bool {
-	return db.ValidBoardContent(kind, subject, body) || ValidCustomKindKey(kind) && db.ValidBoardText(subject, body)
+// checkContent accepts built-in kinds and human-created custom kinds.
+func checkContent(kind, subject, body string) error {
+	if ValidCustomKindKey(kind) {
+		return db.CheckBoardText(subject, body)
+	}
+	return db.CheckBoardContent(kind, subject, body)
 }

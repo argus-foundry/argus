@@ -121,13 +121,11 @@ func itemError(operation string, err error) error {
 	case apiCode(err, "closed"):
 		return db.ErrHeraBoardResolved
 	case apiCode(err, "invalid"):
-		// Takk explains an unknown, turned-off or deleted kind; pass that on
-		// verbatim instead of the generic invalid-item error.
 		var response *client.Error
-		if errors.As(err, &response) && strings.Contains(response.Message, "kind") {
+		if errors.As(err, &response) && response.Message != "" {
 			return fmt.Errorf("%w: %s", db.ErrHeraBoardInvalid, response.Message)
 		}
-		return db.ErrHeraBoardInvalid
+		return fmt.Errorf("%w: Takk refused %s without a reason", db.ErrHeraBoardInvalid, operation)
 	default:
 		return unavailable(operation, err)
 	}
@@ -324,7 +322,7 @@ func (s *takkStore) roleBoard(ctx context.Context, roleID int64, create bool) (c
 	defer unlock()
 	role, err := s.database.HeraRole(roleID)
 	if errors.Is(err, db.ErrHeraNotFound) || (err == nil && (role.Kind != db.HeraKindCoordinator || role.ArchivedAt != nil)) {
-		return client.Board{}, db.ErrHeraBoardInvalid
+		return client.Board{}, fmt.Errorf("%w: role %d: not an active coordinator, so it has no board", db.ErrHeraBoardInvalid, roleID)
 	}
 	if err != nil {
 		return client.Board{}, err

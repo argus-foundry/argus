@@ -47,13 +47,18 @@ func TestValidCustomKindKey(t *testing.T) {
 	}
 }
 
-func TestItemErrorPassesKindReasonVerbatim(t *testing.T) {
+func TestItemErrorPassesReasonVerbatim(t *testing.T) {
 	off := &client.Error{StatusCode: 400, Code: "invalid", Message: "invalid: kind local/review is turned off in Settings > Kinds; the owner can turn it on there"}
 	err := itemError("post item", off)
 	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
 	testutil.Contains(t, err.Error(), "turned off in Settings > Kinds")
 	other := &client.Error{StatusCode: 400, Code: "invalid", Message: "invalid: body too long"}
-	testutil.Equal(t, itemError("post item", other), db.ErrHeraBoardInvalid)
+	err = itemError("post item", other)
+	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
+	testutil.Contains(t, err.Error(), "body too long")
+	err = itemError("post item", &client.Error{StatusCode: 400, Code: "invalid"})
+	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
+	testutil.Contains(t, err.Error(), "Takk refused post item without a reason")
 }
 
 func TestPublishKindManagedInSettingsIsAClearError(t *testing.T) {

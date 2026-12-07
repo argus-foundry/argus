@@ -112,7 +112,7 @@ func feedbackFingerprint(a db.HeraBoardFYIAction, decision bool) string {
 
 func (s *takkStore) AnswerHeraBoardItems(roleID int64, answers []db.HeraBoardAnswer) ([]db.HeraBoardAnswerResult, error) {
 	if len(answers) == 0 || len(answers) > 16 {
-		return nil, db.ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: answers: need 1 to 16, got %d", db.ErrHeraBoardInvalid, len(answers))
 	}
 	answers = slices.Clone(answers)
 	slices.SortStableFunc(answers, func(a, b db.HeraBoardAnswer) int {
@@ -145,8 +145,8 @@ func (s *takkStore) AnswerHeraBoardItems(roleID int64, answers []db.HeraBoardAns
 }
 
 func (s *takkStore) FYIHeraBoardItems(roleID int64, actions []db.HeraBoardFYIAction) ([]db.HeraBoardFYIResult, error) {
-	if !db.ValidFYIEnvelope(actions) {
-		return nil, db.ErrHeraBoardInvalid
+	if err := db.CheckFYIEnvelope(actions); err != nil {
+		return nil, err
 	}
 	durable := make([]bool, len(actions))
 	for n := range durable {
@@ -327,7 +327,7 @@ func validFeedback(i *db.HeraBoardItem, a db.HeraBoardFYIAction) bool {
 
 func (s *takkStore) DismissHeraBoardItem(roleID, id int64, expected time.Time, note string) (*db.HeraBoardItem, int, error) {
 	if expected.IsZero() {
-		return nil, 0, db.ErrHeraBoardInvalid
+		return nil, 0, fmt.Errorf("%w: expected_updated_at: required", db.ErrHeraBoardInvalid)
 	}
 	i, err := s.resolveItem(roleID, id, "human", "", note, expected)
 	if err != nil {
@@ -343,16 +343,22 @@ func (s *takkStore) ResolveHeraBoardItem(roleID, id int64, by, note string) erro
 }
 
 func (s *takkStore) ResolveHeraBoardWorkItem(roleID, id int64, outcome, note string) error {
-	if outcome == "" || len(note) > 4096 || !utf8.ValidString(note) {
-		return db.ErrHeraBoardInvalid
+	if outcome == "" {
+		return fmt.Errorf("%w: outcome: required", db.ErrHeraBoardInvalid)
+	}
+	if len(note) > 4096 || !utf8.ValidString(note) {
+		return fmt.Errorf("%w: note: at most 4096 bytes of UTF-8", db.ErrHeraBoardInvalid)
 	}
 	_, err := s.resolveItem(roleID, id, "agent", outcome, note, time.Time{})
 	return err
 }
 
 func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expected time.Time) (*db.HeraBoardItem, error) {
-	if (by != "agent" && by != "human") || len(note) > 64*1024 {
-		return nil, db.ErrHeraBoardInvalid
+	if by != "agent" && by != "human" {
+		return nil, fmt.Errorf("%w: resolved_by %q: must be agent or human", db.ErrHeraBoardInvalid, by)
+	}
+	if len(note) > 64*1024 {
+		return nil, fmt.Errorf("%w: note: at most 64 KiB, got %d bytes", db.ErrHeraBoardInvalid, len(note))
 	}
 	ctx, cancel := boardContext(context.Background())
 	defer cancel()
@@ -375,17 +381,17 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 		return s.projectOwnedItem(roleID, wire)
 	}
 	if outcome != "" && i.Kind != db.HeraBoardKindTask && !db.BoardWorkOutcome(i.Kind, outcome) {
-		return nil, db.ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: outcome %q: not valid for kind %q (an action is done; a todo is done or dropped)", db.ErrHeraBoardInvalid, outcome, i.Kind)
 	}
 	if i.Kind == db.HeraBoardKindTask {
 		if by != "agent" {
-			return nil, db.ErrHeraBoardInvalid
+			return nil, fmt.Errorf("%w: item %d: only the owning agent resolves a task", db.ErrHeraBoardInvalid, id)
 		}
 		if outcome == "" {
 			outcome = "done"
 		}
-		if !db.ValidBoardTaskResolution(outcome, note) {
-			return nil, db.ErrHeraBoardInvalid
+		if err := db.CheckBoardTaskResolution(outcome, note); err != nil {
+			return nil, err
 		}
 	}
 	if i.Resolved {
@@ -418,7 +424,7 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 		}
 	case "action", "todo":
 		if by == "human" {
-			return nil, db.ErrHeraBoardInvalid
+			return nil, fmt.Errorf("%w: item %d: an %s is completed with a work action, not a dismissal", db.ErrHeraBoardInvalid, id, i.Kind)
 		}
 		r.Action = outcome
 		if r.Action == "" {
@@ -449,7 +455,7 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 		case "not_found":
 			return nil, db.ErrHeraBoardNotFound
 		default:
-			return nil, db.ErrHeraBoardInvalid
+			return nil, fmt.Errorf("%w: Takk answered %q to resolving item %d", db.ErrHeraBoardInvalid, result.Outcome, id)
 		}
 	}
 	if s.claimResponseEvent(wire.BoardID, r.ActionID) {

@@ -192,8 +192,8 @@ type BoardPost struct{ Kind, Subject, Body string }
 
 func enqueueBoardPost(tx *sql.Tx, roleID int64, p BoardPost) error {
 	p.Subject = TruncateUTF8(strings.ReplaceAll(p.Subject, "\n", " "), 240)
-	if !ValidBoardContent(p.Kind, p.Subject, p.Body) {
-		return ErrHeraBoardInvalid
+	if err := CheckBoardContent(p.Kind, p.Subject, p.Body); err != nil {
+		return err
 	}
 	return enqueueBoardJob(tx, BoardJob{Op: "post", RoleID: roleID, Kind: p.Kind, Subject: p.Subject, Body: p.Body})
 }

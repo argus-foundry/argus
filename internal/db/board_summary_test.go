@@ -70,13 +70,13 @@ func TestBoardFeedbackSummariesKeepRecoveryLinks(t *testing.T) {
 	body, tldr := RenderBoardDroppedDecision(decision, "Wait for legal")
 	testutil.Contains(t, body, "Wait for legal")
 	testutil.Contains(t, tldr, "dropped board decision #1")
-	testutil.False(t, ValidFYIEnvelope(nil))
+	testutil.ErrorIs(t, CheckFYIEnvelope(nil), ErrHeraBoardInvalid)
 	firstAction := HeraBoardFYIAction{ActionID: "a_1", ItemID: 1, Action: "comment", Note: "Keep it"}
-	testutil.True(t, ValidFYIEnvelope([]HeraBoardFYIAction{firstAction}))
+	testutil.NoError(t, CheckFYIEnvelope([]HeraBoardFYIAction{firstAction}))
 	for _, bad := range []HeraBoardFYIAction{
 		{ActionID: "a_1", ItemID: 2}, {ActionID: "different", ItemID: 1}, {ActionID: "bad id", ItemID: 2},
 		{ActionID: "dismiss", ItemID: 3, Action: "dismiss", Note: "new feedback"},
 	} {
-		testutil.False(t, ValidFYIEnvelope([]HeraBoardFYIAction{firstAction, bad}))
+		testutil.ErrorIs(t, CheckFYIEnvelope([]HeraBoardFYIAction{firstAction, bad}), ErrHeraBoardInvalid)
 	}
 }

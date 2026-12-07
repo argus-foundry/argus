@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,15 +38,24 @@ func ProjectStoredBoardTask(record, evidence json.RawMessage, now time.Time, res
 	return scanBoardTask(string(record), string(evidence), now, resolved)
 }
 
-func ValidBoardTaskResolution(outcome, note string) bool {
-	return utf8.ValidString(note) && (outcome == "done" || outcome == "dropped" && strings.TrimSpace(note) != "")
+// CheckBoardTaskResolution validates a task's terminal outcome and note.
+func CheckBoardTaskResolution(outcome, note string) error {
+	switch {
+	case !utf8.ValidString(note):
+		return fmt.Errorf("%w: note: must be valid UTF-8", ErrHeraBoardInvalid)
+	case outcome != "done" && outcome != "dropped":
+		return fmt.Errorf("%w: outcome %q: a task resolves as done or dropped", ErrHeraBoardInvalid, outcome)
+	case outcome == "dropped" && strings.TrimSpace(note) == "":
+		return fmt.Errorf("%w: note: required when dropping a task", ErrHeraBoardInvalid)
+	}
+	return nil
 }
 
 // ResolveHeraBoardTaskState prepares a terminal projection using the same
 // tracked-PR verification as the evidence updater.
 func (d *DB) ResolveHeraBoardTaskState(i *HeraBoardItem, outcome, note string, now time.Time) (*HeraBoardTask, error) {
-	if !ValidBoardTaskResolution(outcome, note) {
-		return nil, ErrHeraBoardInvalid
+	if err := CheckBoardTaskResolution(outcome, note); err != nil {
+		return nil, err
 	}
 	var task *HeraBoardTask
 	err := d.WithTx(func(tx *sql.Tx) error {

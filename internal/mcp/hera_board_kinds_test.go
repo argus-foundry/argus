@@ -100,6 +100,11 @@ func TestHeraBoardKindsAndCustomPost(t *testing.T) {
 	testutil.Contains(t, rejected.Content[0].Text, "kind")
 	testutil.False(t, rejected.Content[0].Text == "board: invalid item or coordinator")
 
+	// A bad option id is refused with the field and the rule, not a bare error.
+	badID := call("hera_board_post", `{"cwd":"/wt/kinds","kind":"decision","subject":"Pick","body":"x","options":[{"id":"not ok","label":"One"},{"id":"B","label":"Two"}]}`)
+	testutil.True(t, badID.IsError)
+	testutil.Contains(t, badID.Content[0].Text, `option id "not ok": must be 1 to 40`)
+
 	// An unknown custom-shaped kind is rejected by Takk, not silently accepted.
 	unknown := call("hera_board_post", `{"cwd":"/wt/kinds","kind":"local/nothing","subject":"Nope","body":"x"}`)
 	testutil.True(t, unknown.IsError)
