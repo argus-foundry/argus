@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,22 +17,26 @@ func TestFiles_ContainsRuntimeFilesOnly(t *testing.T) {
 	files, err := Files()
 	testutil.NoError(t, err)
 	for _, want := range []string{
-		".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts",
-		"hooks/tracker.ts", "hooks/reporter.ts", "hooks/measure.ts",
-		"hooks/ui.tsx", "types/index.d.ts",
+		"argus-bridge/.claude-plugin/plugin.json", "argus-bridge/hooks/hooks.json", "argus-bridge/hooks/register.ts",
+		"argus-bridge/hooks/tracker.ts", "argus-bridge/hooks/reporter.ts", "argus-bridge/hooks/measure.ts",
+		"argus-bridge/hooks/ui.tsx", "argus-bridge/types/index.d.ts",
+		"argus-hint/.claude-plugin/plugin.json", "argus-hint/hooks/hooks.json",
+		"argus-hint/hooks/register.ts", "argus-hint/hooks/hint.ts",
 	} {
 		if _, ok := files[want]; !ok {
 			t.Errorf("embedded mod is missing %s", want)
 		}
 	}
 	for name := range files {
-		if strings.HasPrefix(name, "tests/") || strings.Contains(name, ".claude-plugin/types/") || name == "tsconfig.json" {
+		if strings.Contains(name, "/tests/") || strings.Contains(name, ".claude-plugin/types/") || path.Base(name) == "tsconfig.json" {
 			t.Errorf("dev-only file embedded: %s", name)
 		}
 	}
-	var manifest struct{ Name string }
-	testutil.NoError(t, json.Unmarshal(files[".claude-plugin/plugin.json"], &manifest))
-	testutil.Equal(t, manifest.Name, "argus-bridge")
+	for _, mod := range []string{"argus-bridge", "argus-hint"} {
+		var manifest struct{ Name string }
+		testutil.NoError(t, json.Unmarshal(files[mod+"/.claude-plugin/plugin.json"], &manifest))
+		testutil.Equal(t, manifest.Name, mod)
+	}
 }
 
 // TestEmbedCoversRuntimeFilesOnDisk fails when someone adds a runtime file to
@@ -50,7 +55,9 @@ func TestEmbedCoversRuntimeFilesOnDisk(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		// .claude-plugin/types is a gitignored dev symlink (a file entry to
 		// WalkDir, not a dir), so skip it by name for both kinds.
-		switch rel {
+		// Paths are "<mod>/<rest>"; the dev-only entries sit at <rest>.
+		_, rest, _ := strings.Cut(rel, "/")
+		switch rest {
 		case "tests", "node_modules", ".claude-plugin/types":
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -60,7 +67,7 @@ func TestEmbedCoversRuntimeFilesOnDisk(t *testing.T) {
 		if d.IsDir() {
 			return nil
 		}
-		switch rel {
+		switch rest {
 		case "tsconfig.json", ".gitignore":
 			return nil
 		}
@@ -81,10 +88,15 @@ func TestMaterialize(t *testing.T) {
 
 	files, _ := Files()
 	for name, want := range files {
-		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		got, err := os.ReadFile(filepath.Join(filepath.Dir(dir), filepath.FromSlash(name)))
 		testutil.NoError(t, err)
 		testutil.Equal(t, string(got), string(want))
 	}
+
+	t.Run("the hint mod lands beside the bridge mod", func(t *testing.T) {
+		_, err := os.Stat(filepath.Join(HintModDir(dir), "hooks", "register.ts"))
+		testutil.NoError(t, err)
+	})
 
 	t.Run("idempotent and leaves no temp dirs", func(t *testing.T) {
 		before, _ := os.Stat(filepath.Join(dir, "hooks", "register.ts"))
@@ -134,7 +146,7 @@ func TestMaterialize_ConcurrentFirstLaunch(t *testing.T) {
 				// RemoveAll makes this path vanish only transiently.
 				if errs[w] == nil {
 					for name := range files {
-						if _, err := os.Stat(filepath.Join(results[w], filepath.FromSlash(name))); err != nil {
+						if _, err := os.Stat(filepath.Join(filepath.Dir(results[w]), filepath.FromSlash(name))); err != nil {
 							errs[w] = err
 							return
 						}

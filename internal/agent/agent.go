@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/argus-foundry/argus/internal/backendkind"
+	"github.com/argus-foundry/argus/internal/bridgemod"
 	"github.com/argus-foundry/argus/internal/claudeenv"
 	"github.com/argus-foundry/argus/internal/claudesession"
 	"github.com/argus-foundry/argus/internal/codexctx"
@@ -1253,6 +1254,11 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 			slog.Warn("[bridge] mod materialize failed (continuing without it)", "err", err)
 		} else if dir != "" {
 			cmdStr += " --plugin-dir " + shellQuote(dir)
+			// A separate mod: the engine skips a mod's hooks on its own
+			// submissions, and argus-bridge submits the doorbells.
+			if cfg.Board.HintEnabled() {
+				cmdStr += " --plugin-dir " + shellQuote(bridgemod.HintModDir(dir))
+			}
 		}
 	}
 
@@ -1529,6 +1535,8 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	if task.ID != "" {
 		cmd.Env = append(cmd.Env, "ARGUS_BRIDGE_GENERATION="+model.GenerateSessionID())
 		cmd.Env = append(cmd.Env, "ARGUS_TASK_ID="+task.ID)
+		turns, away := cfg.Board.HintThresholds()
+		cmd.Env = append(cmd.Env, fmt.Sprintf("ARGUS_BOARD_HINT=%d:%d", turns, away))
 		// Marks the resident spawn only, so the Stop hook asks the daemon
 		// "am I the resident?" for the resident alone; every other task pays
 		// zero extra RPCs per turn. Appended in the final env pass below so

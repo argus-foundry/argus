@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/backendkind"
@@ -23,7 +24,7 @@ func TestBuildCmd_BridgeModPluginDir(t *testing.T) {
 		cmd, _, err := BuildCmd(task, cfg, false)
 		testutil.NoError(t, err)
 		testutil.Equal(t, cmd.Args[2],
-			"claude --dangerously-skip-permissions --permission-mode plan --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-bridge' -- 'go'")
+			"claude --dangerously-skip-permissions --permission-mode plan --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-bridge' --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-hint' -- 'go'")
 	})
 
 	t.Run("resume keeps the flag before the resume id", func(t *testing.T) {
@@ -33,7 +34,29 @@ func TestBuildCmd_BridgeModPluginDir(t *testing.T) {
 		cmd, _, err := BuildCmd(task, cfg, true)
 		testutil.NoError(t, err)
 		testutil.Equal(t, cmd.Args[2],
-			"claude --dangerously-skip-permissions --permission-mode plan --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-bridge' --resume 'sid'")
+			"claude --dangerously-skip-permissions --permission-mode plan --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-bridge' --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-hint' --resume 'sid'")
+	})
+
+	t.Run("hint off loads the bridge alone", func(t *testing.T) {
+		cfg := testConfig()
+		cfg.Bridge.Enabled = true
+		off := false
+		cfg.Board.Hint.Enabled = &off
+		task := &model.Task{Name: "t", Prompt: "go", Worktree: t.TempDir()}
+		cmd, _, err := BuildCmd(task, cfg, false)
+		testutil.NoError(t, err)
+		testutil.Equal(t, cmd.Args[2],
+			"claude --dangerously-skip-permissions --permission-mode plan --plugin-dir '/fake/home/.argus/bridge-mod/abc/argus-bridge' -- 'go'")
+	})
+
+	t.Run("thresholds travel in the environment", func(t *testing.T) {
+		cfg := testConfig()
+		turns, away := 4, 0
+		cfg.Board.Hint.Turns, cfg.Board.Hint.AwayMinutes = &turns, &away
+		task := &model.Task{ID: "T1", Name: "t", Prompt: "go", Worktree: t.TempDir()}
+		cmd, _, err := BuildCmd(task, cfg, false)
+		testutil.NoError(t, err)
+		testutil.True(t, slices.Contains(cmd.Env, "ARGUS_BOARD_HINT=4:0"))
 	})
 
 	t.Run("disabled", func(t *testing.T) {

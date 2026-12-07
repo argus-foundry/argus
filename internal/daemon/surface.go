@@ -335,7 +335,9 @@ const (
 	// accounts and ranks unreadable ones last (fix-unreadable-account-routing).
 	// 75: Claude launches carry the Chrome redirect PreToolUse hook in their
 	// inline settings (add-chrome-redirect-hook).
-	SupervisorSpawnSurface = 75
+	// 76: Claude launches load the argus-hint mod beside argus-bridge and every
+	// task launch exports ARGUS_BOARD_HINT (add-board-hint).
+	SupervisorSpawnSurface = 76
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -605,6 +607,10 @@ var SupervisorSpawnPaths = []string{
 	"internal/bridgemod/mod/argus-bridge/hooks/tracker.ts",
 	"internal/bridgemod/mod/argus-bridge/hooks/ui.tsx",
 	"internal/bridgemod/mod/argus-bridge/types/index.d.ts",
+	"internal/bridgemod/mod/argus-hint/.claude-plugin/plugin.json", // the board hint mod, materialized beside it
+	"internal/bridgemod/mod/argus-hint/hooks/hint.ts",
+	"internal/bridgemod/mod/argus-hint/hooks/hooks.json",
+	"internal/bridgemod/mod/argus-hint/hooks/register.ts",
 	"internal/backendkind/backendkind.go",         // command → family classification
 	"internal/inject/antigravity/antigravity.go",  // agy global config BuildCmd refreshes before launch
 	"internal/inject/atomicfile/atomicfile.go",    // atomic writer the global-config injectors use
@@ -620,6 +626,7 @@ var SupervisorSpawnPaths = []string{
 	"internal/config/resident.go",                 // resident allow/ask/deny defaults BuildCmd turns into --settings
 	"internal/agent/chrome_hook.go",               // Chrome redirect PreToolUse hook BuildCmd injects
 	"internal/config/chrome.go",                   // [chrome] redirect switch BuildCmd reads
+	"internal/config/board.go",                    // [board] plugin suppression and hint thresholds BuildCmd reads
 	"internal/db/resident.go",                     // ResidentWorkDir BuildCmd checks for the resident
 	"internal/model/task.go",                      // Task.IsResident, the gate on every resident spawn flag
 	"internal/agent/nonclaude_context.go",         // OpenCode child-only skills config content
@@ -696,7 +703,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "c3e6b39e072d852ccfa967595e22304ed9e1ca53a3c622e1422349b18bb0c2bd"
+	SpawnSurfaceDigest  = "d09ac056cef689a2d70aa9ed3740e8845e09f29039a78688083a67d0ef174e16"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 

@@ -2,7 +2,8 @@
 // mod/argus-bridge, a TypeScript plugin) and materializes it to a
 // content-addressed directory under ~/.argus/cache for Claude's --plugin-dir flag.
 // The mod reports a session's state to the daemon as structured events; see
-// openspec/specs/argus-bridge.
+// openspec/specs/argus-bridge. A second mod, argus-hint, is materialized beside
+// it; see openspec/specs/board-hint.
 package bridgemod
 
 import (
@@ -25,10 +26,13 @@ import (
 // development files are deliberately absent.
 //
 //go:embed mod/argus-bridge/.claude-plugin/plugin.json mod/argus-bridge/hooks/hooks.json mod/argus-bridge/hooks/*.ts mod/argus-bridge/hooks/*.tsx mod/argus-bridge/types/*.d.ts
+//go:embed mod/argus-hint/.claude-plugin/plugin.json mod/argus-hint/hooks/hooks.json mod/argus-hint/hooks/*.ts
 var modFS embed.FS
 
 const (
-	embedRoot = "mod/argus-bridge"
+	embedRoot = "mod"
+	// hintDirName is the argus-hint mod's folder, a sibling of modDirName.
+	hintDirName = "argus-hint"
 	// workspace is the directory (relative to ~/.argus) materialized mods live
 	// in. Under cache/ on purpose: a sandboxed session may write only
 	// ~/.argus/cache, and Claude's hot-reload writes .claude-plugin/types/ into
@@ -43,8 +47,8 @@ const (
 	completeMarker = ".complete"
 )
 
-// Files returns the embedded files keyed by their path relative to the mod
-// root (e.g. "hooks/register.ts").
+// Files returns the embedded files of both mods keyed by their path relative to
+// the mod folder (e.g. "argus-bridge/hooks/register.ts").
 func Files() (map[string][]byte, error) {
 	out := map[string][]byte{}
 	err := fs.WalkDir(modFS, embedRoot, func(p string, d fs.DirEntry, err error) error {
@@ -103,7 +107,7 @@ func EnsureBridgeMod() (string, error) {
 }
 
 // Materialize writes the embedded files to <root>/<hash>/argus-bridge and
-// returns that directory. The write goes to a sibling temp directory that is
+// returns that directory (argus-hint lands beside it). The write goes to a sibling temp directory that is
 // renamed into place, so a concurrent launch sees all of the mod or none of it.
 func Materialize(root string) (string, error) {
 	files, err := Files()
@@ -124,7 +128,7 @@ func Materialize(root string) (string, error) {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	for name, data := range files {
-		dst := filepath.Join(tmp, modDirName, filepath.FromSlash(name))
+		dst := filepath.Join(tmp, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return "", err
 		}
@@ -147,6 +151,12 @@ func Materialize(root string) (string, error) {
 		return "", fmt.Errorf("install bridge mod: %w", err)
 	}
 	return target, nil
+}
+
+// HintModDir returns the argus-hint mod folder materialized beside the bridge
+// mod folder that Materialize or EnsureBridgeMod returned.
+func HintModDir(bridgeDir string) string {
+	return filepath.Join(filepath.Dir(bridgeDir), hintDirName)
 }
 
 // isTestBinary reports whether the current process is a Go test executable.
