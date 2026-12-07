@@ -209,17 +209,20 @@ func storeCodexReading(reading Reading) {
 	codexCache.ok = true
 }
 
+// LatestReading preserves an expired observation for launch diagnostics.
+// Callers must apply the window reset or depletion-hold deadline themselves.
+func LatestReading() (Reading, bool) {
+	codexCache.mu.RLock()
+	defer codexCache.mu.RUnlock()
+	return codexCache.reading, codexCache.ok
+}
+
 func codexSnapshot() (Reading, bool) {
 	if codexCacheSnapshotHook != nil {
 		codexCacheSnapshotHook()
 	}
-	codexCache.mu.RLock()
-	defer codexCache.mu.RUnlock()
-	if !codexCache.ok {
-		return Reading{}, false
-	}
-	reading := codexCache.reading
-	if !reading.validAt(codexNowFunc()) {
+	reading, ok := LatestReading()
+	if !ok || !reading.validAt(codexNowFunc()) {
 		return Reading{}, false
 	}
 	return reading, true

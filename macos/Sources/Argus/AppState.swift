@@ -687,6 +687,18 @@ final class AppState {
 
     /// Fetches links (PR / branch URLs) for a task's Info tab. Non-throwing:
     /// a failure yields an empty list rather than surfacing an error.
+    func launchPolicies() async -> [LaunchPolicyStatus] {
+        (try? await client?.launchPolicies()) ?? []
+    }
+
+    func launchPreview(project: String, backend: String, account: String) async -> LaunchRoute? {
+        try? await client?.launchPreview(project: project, backend: backend, account: account)
+    }
+
+    func taskLaunchRoute(taskID: String) async -> LaunchRoute? {
+        try? await client?.taskLaunchRoute(taskID: taskID)
+    }
+
     func fetchLinks(taskID: String) async -> [Link] {
         guard let client else { return [] }
         return (try? await client.links(taskID: taskID)) ?? []

@@ -1138,6 +1138,9 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `GET`    | `/api/backends`        | List with command + prompt_flag + model + models + `model_policy` (`configured`\|`curated`\|`freeform`), plus family metadata: `kind`, `label`, `skill_prefix` (`/skill:` for Pi, `$` for Codex, `/` otherwise), `session_switcher`, `account_move`                                                       |
 | `GET`    | `/api/accounts`        | List [accounts](#accounts): bare array of `{name, label, claude_config_dir, codex_home, supports: {claude, codex}, is_default, source: {label, claude_config_dir, codex_home} (each `database`, `config_file` or `builtin`), editable, logged_in, email?, org?, plan?, codex_logged_in?, usage?}` (`default` first, then configured accounts by name). Optional `?project=` makes `is_default` mark that project's default. `logged_in`/`email`/`org`/`plan` are the Claude sign-in; `codex_logged_in` is omitted when unknown. `usage` is `{five_hour_pct?, five_hour_resets_at?, weekly_pct?, weekly_resets_at?}` from the account's live sessions or background probe, omitted when no window has a current reading. Best-effort (3s); credentials are never returned. |
 | `GET`    | `/api/usage`           | Read cache-only provider usage for Settings: Claude's per-account five-hour/weekly windows and Codex's default-account weekly window. Codex reset/probe timestamps may be absent during a valid depleted hold. Claude accounts that are signed out, share another account's login, or are unreadable carry `health` (`signed_out`, `duplicate` or `unreadable`) and `health_since`; signed-out and `duplicate` ones also carry `config_dir`, and `duplicate` ones `duplicate_of` (the account whose Claude login they share). Never starts a provider probe or sign-in lookup. |
+| `GET`    | `/api/launch-routing` | Cache-only Pi launch preview. Optional query: `project`, `backend`, `account`, `model`, `profile`, `archetype`. Does not probe or reserve quota. |
+| `GET`    | `/api/launch-routing/policies` | Read-only Settings summaries for opted-in backends, including cached window freshness. |
+| `GET`    | `/api/tasks/{id}/launch-route` | Last routed launch and its reason; observed transcript model is separate and omitted if unavailable. |
 | `POST`   | `/api/accounts`        | Create a database-owned account. Body: `{"name", "label?", "claude_config_dir?", "codex_home?"}` (at least one directory, absolute or `~`-prefixed, none shared with another account). 201 with the effective account; 400 invalid, 409 duplicate. Registers directory references only: never creates a login or touches files. **Master token required.** |
 | `PATCH`  | `/api/accounts/{name}` | Update only the supplied `label` / `claude_config_dir` / `codex_home` (empty string clears one). 200 with the effective account; 404 missing, 409 if `config.toml` defines it (read-only), 400 for `default`. **Master token required.** |
 | `DELETE` | `/api/accounts/{name}` | Delete a database-owned account; 204. 409 with `{"error", "references": {tasks?, default?, projects?, artifact_projects?, resident?, tiers?}}` while any task (including resident and archived tasks), default, project mapping, artifact home, configured resident account or routing tier still names it. Never removes the credential directories. **Master token required.** |
@@ -1462,6 +1465,36 @@ threshold_pct = 90
 backend = "pi"
 probe = "none"
 ```
+
+#### `[launch_routing]` — quota-aware Pi models
+
+A launch policy picks a model **inside** a selected Pi backend. It does not change which backend the task uses. For example, select Pi in the new-task form or make it the project's backend. A task model pin or a valid diligence model wins over the policy. An existing Pi conversation resumes its transcript's selection instead of rerouting, even after you remove the policy.
+
+```toml
+[[launch_routing.policy]]
+backend = "pi"
+max_unsettled = 0 # exact quota rule; omit for a one-launch-per-subscription burst guard
+
+[[launch_routing.policy.target]]
+model = "anthropic/claude-sonnet-5-5"
+oauth_account = "default"
+five_hour_below = 80
+weekly_below = 80
+
+[[launch_routing.policy.target]]
+model = "openai-codex/gpt-6.2-sol"
+oauth_account = "default"
+weekly_below = 100
+allow_unknown_usage = true
+```
+
+Targets are tried in order. Thresholds are strict (`80` fails an `80` gate). Missing, stale or reset readings are not zero; a target may opt into unknown usage without accepting a known exhausted window. No eligible target stops the launch with a reason; a qualified explicit hosted model pin bypasses the policy. The optional burst guard is separate from measured usage and counts recent unreflected native and routed starts against their shared quota identity.
+
+`oauth_account = "default"` is your attestation that Pi's login for that provider matches the default Argus quota account. Use stock Pi with its default agent directory and working OAuth for `anthropic` / `openai-codex`. Argus checks exact model availability and OAuth mode in the session owner. A different login using the same OAuth mode cannot be detected automatically; re-check the binding whenever you change logins. Policy launches use stock providers (no provider overrides in `models.json`, no Pi extensions or trusted project-local customization), a plain `pi` command without backend `env_vars`, and do not fall back to API keys. Named accounts are not supported by this policy. Do not reuse the example attestation if your Pi logins spend a different subscription.
+
+TUI, Web and macOS show cache-only previews and the applied launch choice separately from the observed transcript model. Settings shows policy and cached quota status. Editing is TOML-only. Run matching daemon and supervisor builds before enabling; the client rejects stale owners rather than silently dropping the rule. Remove the policy to roll back new launches without editing Pi's config or switching running sessions.
+
+Existing `backend_routing` remains intact. To migrate its **ranker** (not the policy syntax or saved tier data), set `[launch_routing] legacy_mode = "shadow"`, exercise normal tasks, schedules, and Hera paths, and check the `[launch-routing]` parity/divergence logs. After reviewing any divergences, set `legacy_mode = "unified"`; unexpected divergences still retain the legacy choice. Remove the setting (or set `"legacy"`) to roll back. Retiring the old tier schema and controls is a separate, post-validation change.
 
 #### Accounts (`accounts`, `default_account`, `project_accounts`)
 

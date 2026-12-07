@@ -339,7 +339,8 @@ const (
 	// task launch exports ARGUS_BOARD_HINT (add-board-hint).
 	// 77: Claude and Codex launches tag their MCP URL with ?agent=<task id>
 	// (finish-board-hint).
-	SupervisorSpawnSurface = 77
+	// 78: PTY-owner Pi quota routing and transcript-owned resume models.
+	SupervisorSpawnSurface = 78
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -590,6 +591,12 @@ var SupervisorSpawnPaths = []string{
 	"internal/agent/agent.go",                                        // BuildCmd: argv, env, dir, cache-dir redirection
 	"internal/agent/routing.go",                                      // shared backend/account routing used by ResolveBackend
 	"internal/backendtier/choice.go",                                 // account-aware tier choice
+	"internal/agent/launch_routing.go",                               // PTY owner's quota policy and OAuth launch gate
+	"internal/config/launch_routing.go",                              // opt-in launch policies
+	"internal/db/launch_routing.go",                                  // durable owner decisions and bounded quota handoff
+	"internal/launchrouting/evaluate.go",                             // exact-target eligibility
+	"internal/launchrouting/legacy.go",                               // compatibility ranking
+	"internal/launchrouting/snapshot.go",                             // timestamped usage and auth snapshots
 	"internal/agent/git_policy.go",                                   // child-only Git signing policy
 	"internal/config/git.go",                                         // Git policy schema and validation
 	"internal/gitsign/refs.go",                                       // PublicKeyRef: the agent key's public-field reference
@@ -705,8 +712,8 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "5b5d6b3dd281b164a55f27b20a1e2c2989cc9c69a48b9232f057ef0965df136c"
-	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
+	SpawnSurfaceDigest  = "6d2a1c2ec543df000e49ed3b1fba7ba10a529d211bfb788b10f9928d5a1fbc41"
+	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 
 // SurfaceDigest computes the SHA-256 over the declared manifest's file contents,

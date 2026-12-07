@@ -145,6 +145,11 @@ func (s *Server) handlePutMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Namespace == db.LaunchRouteNamespace {
+		writeErr(w, http.StatusForbidden, "launch route metadata is owned by the session launcher", nil)
+		return
+	}
+
 	// Disambiguate single vs. batch. A request that sets both shapes is
 	// rejected — silently picking one would mask client bugs.
 	singleSet := req.Key != "" || req.Value != ""

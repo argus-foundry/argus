@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/launchrouting"
 	"github.com/argus-foundry/argus/internal/usagebudget"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -16,11 +17,25 @@ type Choice struct{ Backend, Account, Reason, Step string }
 // ResolveChoice optionally restricts selection to a backend and an account
 // pin. A blank account permits each tier to select its own identity.
 func ResolveChoice(cfg config.Config, backend, account string) Choice {
+	return resolveChoice(cfg, backend, account, true)
+}
+
+// ResolveChoicePreview must not change last-known usage or reservations.
+func ResolveChoicePreview(cfg config.Config, backend, account string) Choice {
+	return resolveChoice(cfg, backend, account, false)
+}
+
+func resolveChoice(cfg config.Config, backend, account string, remember bool) Choice {
 	strategy := cfg.BackendRouting.Strategy
 	if strategy != "" && strategy != config.StrategyOrdered && strategy != config.StrategyHeadroom {
 		warnUnknownStrategy(strategy)
 	}
 	var best, unread, over, unhealthy Choice
+	headroomStrategy := strategy == config.StrategyHeadroom
+	mode := cfg.LaunchRouting.LegacyMode
+	compare := mode == "shadow" || mode == "unified"
+	var scored []launchrouting.LegacyTier
+	var choices []Choice
 	unreadSpawns, unhealthySpawns := 0, 0
 	var score, overPct float64
 	var rd readings
@@ -92,7 +107,9 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 		}
 		if tier.Probe == config.ProbeClaudeUsage || tier.Probe == config.ProbeCodexUsage {
 			if known {
-				rememberReading(string(tier.Probe), selected, pct, at)
+				if remember {
+					rememberReading(string(tier.Probe), selected, pct, at)
+				}
 			} else if stale, _, ok := recallReading(string(tier.Probe), selected); ok {
 				pct, known = stale, true
 			}
@@ -105,17 +122,37 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 			}
 		}
 		choice.Reason = fmt.Sprintf("strategy=%s probe=%s known=%t usage=%.2f threshold=%d", strategy, tier.Probe, known, pct, tier.ThresholdPct)
-		if strategy != config.StrategyHeadroom {
+		pending := 0
+		if headroomStrategy && !known {
+			pending = recentSpawns(tier.Backend, selected, time.Time{})
+		}
+		unreadable := headroomStrategy && !known && health == usagebudget.HealthUnreadable
+		if unreadable {
+			choice.Reason += " health=unreadable"
+		}
+		if compare {
+			cmpChoice := choice
+			if unreadable {
+				cmpChoice.Reason += " (only unreadable tiers left)"
+			}
+			if headroomStrategy && known && !(float64(tier.ThresholdPct)-pct > 0) {
+				cmpChoice.Reason += " (all tiers over threshold; least-used)"
+			}
+			choices = append(choices, cmpChoice)
+			scored = append(scored, launchrouting.LegacyTier{Known: known, Uncapped: tier.Probe == config.ProbeNone,
+				Percent: pct, Threshold: tier.ThresholdPct, Pending: pending, Unreadable: unreadable})
+		}
+		if !headroomStrategy {
 			if tier.Probe == config.ProbeNone || !known || pct < float64(tier.ThresholdPct) {
-				return choice
+				best = choice
+				break
 			}
 			continue
 		}
-		if !known && health == usagebudget.HealthUnreadable {
+		if unreadable {
 			// Probes keep failing on this account: rank it below every
 			// account known to work, over-threshold ones included.
-			choice.Reason += " health=unreadable"
-			if n := recentSpawns(tier.Backend, selected, time.Time{}); unhealthy.Backend == "" || n < unhealthySpawns {
+			if n := pending; unhealthy.Backend == "" || n < unhealthySpawns {
 				unhealthy, unhealthySpawns = choice, n
 			}
 			continue
@@ -123,7 +160,7 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 		if !known {
 			// Fewest recent spawns wins so a burst of unread tiers rotates;
 			// list order breaks ties (strict <).
-			if n := recentSpawns(tier.Backend, selected, time.Time{}); unread.Backend == "" || n < unreadSpawns {
+			if n := pending; unread.Backend == "" || n < unreadSpawns {
 				unread, unreadSpawns = choice, n
 			}
 			continue
@@ -142,25 +179,44 @@ func ResolveChoice(cfg config.Config, backend, account string) Choice {
 	// is at/over its threshold. The last case must still pick a tier: returning
 	// empty would let callers fall back to the default backend on the default
 	// account, which is the most likely to be the depleted one.
-	if best.Backend != "" {
-		return best
+	legacy := best
+	if legacy.Backend == "" {
+		legacy = unread
 	}
-	if unread.Backend != "" {
-		return unread
-	}
-	if over.Backend != "" {
+	if legacy.Backend == "" && over.Backend != "" {
 		over.Reason += " (all tiers over threshold; least-used)"
 		msg := fmt.Sprintf("[backendtier] all tiers over threshold; least-used backend=%q account=%q usage=%.2f", over.Backend, over.Account, overPct)
 		uxlog.Log("%s", msg)
 		slog.Warn(msg)
-		return over
+		legacy = over
 	}
-	if unhealthy.Backend != "" {
+	if legacy.Backend == "" && unhealthy.Backend != "" {
 		unhealthy.Reason += " (only unreadable tiers left)"
 		msg := fmt.Sprintf("[backendtier] only unreadable tiers left; chose backend=%q account=%q", unhealthy.Backend, unhealthy.Account)
 		uxlog.Log("%s", msg)
 		slog.Warn(msg)
-		return unhealthy
+		legacy = unhealthy
 	}
-	return Choice{}
+	if !compare {
+		return legacy
+	}
+	var unified Choice
+	if idx := launchrouting.RankLegacy(scored, headroomStrategy); idx >= 0 {
+		unified = choices[idx]
+	}
+	if unified != legacy {
+		if remember {
+			slog.Warn("[launch-routing] legacy ranking divergence; preserving old route", "mode", mode, "strategy", strategy,
+				"legacy_backend", legacy.Backend, "legacy_account", legacy.Account, "unified_backend", unified.Backend, "unified_account", unified.Account)
+			uxlog.Log("[launch-routing] legacy ranking divergence mode=%s strategy=%s", mode, strategy)
+		}
+		return legacy
+	}
+	if remember && mode == "shadow" {
+		slog.Info("[launch-routing] legacy ranking shadow match", "strategy", strategy, "backend", legacy.Backend, "account", legacy.Account, "candidates", len(scored))
+	}
+	if mode == "unified" {
+		return unified
+	}
+	return legacy
 }

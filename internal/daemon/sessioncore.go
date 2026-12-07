@@ -219,6 +219,12 @@ func (c *sessionCore) Ping(_ *Empty, resp *PongResp) error {
 	return nil
 }
 
+// SupportsLaunchRouting lets clients fail closed before calling an older daemon.
+func (c *sessionCore) SupportsLaunchRouting(_ *Empty, resp *PongResp) error {
+	resp.OK = true
+	return nil
+}
+
 // StartSession starts a new agent session.
 func (c *sessionCore) StartSession(req *StartReq, resp *StartResp) error {
 	slog.Info("rpc.StartSession", "task", req.TaskID, "session", req.SessionID, "project", req.Project, "resume", req.Resume, "cols", req.Cols, "rows", req.Rows, "worktree", req.Worktree)

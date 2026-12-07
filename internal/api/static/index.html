@@ -1074,6 +1074,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <button type="button" id="detail-board" class="pj-join" hidden>Board ↗</button>
       <div class="detail-title" id="detail-title"></div>
       <div class="detail-subtitle" id="detail-subtitle"></div>
+      <div class="detail-subtitle" id="detail-launch-route" hidden></div>
       <button class="copy-btn" id="btn-copy" aria-label="Copy staged text" type="button">📋</button>
       <button class="overflow-btn" id="btn-overflow" aria-label="More actions" type="button">⋯</button>
       <div class="overflow-menu" id="overflow-menu"></div>
@@ -1216,6 +1217,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 
     <div class="settings-section">
       <h3>Provider usage <span id="usage-updated" class="meta" style="text-transform:none;letter-spacing:0;float:right"></span></h3>
+      <div id="launch-policy-status" class="meta" hidden></div>
       <div id="provider-usage-content">
         <div class="settings-row"><div class="meta">Loading cached usage…</div></div>
       </div>
@@ -1635,6 +1637,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <label>Model (optional)</label>
       <select id="create-model"></select>
       <input type="text" id="create-model-custom" placeholder="Model identifier" autocapitalize="none" autocorrect="off" style="display:none;margin-top:6px">
+      <div id="create-launch-preview" class="meta" role="status" hidden></div>
     </div>
     <div class="form-group">
       <label>Sandbox</label>
@@ -2741,7 +2744,21 @@ async function openDetail(id) {
   // Initial fetch in case an agent staged text BEFORE the SSE connected,
   // or for tasks that aren't running (no SSE) but still have a payload.
   fetchInitialClipboard(currentTask.id);
+  loadDetailLaunchRoute(currentTask.id, detailViewGen);
   attachTerminal(currentTask);
+}
+
+async function loadDetailLaunchRoute(id, generation) {
+  const el = document.getElementById('detail-launch-route');
+  el.hidden = true;
+  try {
+    const r = await api('/api/tasks/' + encodeURIComponent(id) + '/launch-route');
+    if (!r.ok) return;
+    const p = await r.json();
+    if (detailViewGen !== generation || currentTask?.id !== id || p.state !== 'applied') return;
+    el.textContent = 'Launched with: ' + p.message + (p.observed_model ? ' · observed: ' + p.observed_model : ' · observed model unavailable');
+    el.hidden = false;
+  } catch (e) { console.debug('[launch-routing] detail unavailable'); }
 }
 
 // Generation counter for attachTerminal. The async work below
@@ -5980,6 +5997,23 @@ function renderCreateFilesList() {
   });
 })();
 
+let createLaunchPreviewSeq = 0;
+async function loadCreateLaunchPreview() {
+  const seq = ++createLaunchPreviewSeq, el = document.getElementById('create-launch-preview');
+  el.hidden = true;
+  const project = document.getElementById('create-project').value;
+  if (!project || createModelValue()) return;
+  const q = new URLSearchParams({project, backend: document.getElementById('create-backend').value, account: createAccountValue() || ''});
+  try {
+    const r = await api('/api/launch-routing?' + q);
+    if (!r.ok) return;
+    const p = await r.json();
+    if (seq !== createLaunchPreviewSeq || !p.message) return;
+    el.textContent = 'Would launch: ' + p.message;
+    el.hidden = false;
+  } catch (e) { console.debug('[launch-routing] preview unavailable'); }
+}
+
 async function createTask() {
   const project = document.getElementById('create-project').value;
   const name = document.getElementById('create-name').value.trim();
@@ -6082,7 +6116,7 @@ function switchTab(tab) {
   stopProviderUsage();
   if (tab === 'tasks') refresh();
   if (tab === 'hera') loadHera();
-  if (tab === 'create') applyCreateDefaults();
+  if (tab === 'create') { applyCreateDefaults(); loadCreateLaunchPreview(); }
   if (tab === 'settings') loadSettings();
 }
 
@@ -6255,10 +6289,25 @@ async function loadProviderUsage() {
   }
 }
 
+async function loadLaunchPolicies() {
+  const el = document.getElementById('launch-policy-status');
+  try {
+    const r = await api('/api/launch-routing/policies');
+    if (!r.ok || !providerUsageIsVisible()) return;
+    const {policies = []} = await r.json();
+    if (!providerUsageIsVisible()) return;
+    el.replaceChildren(...policies.flatMap(p => [p.backend + ' policy (TOML): ' + p.message, ...(p.windows || [])]).map(text => {
+      const row = document.createElement('div'); row.textContent = text; return row;
+    }));
+    el.hidden = !policies.length;
+  } catch (e) { console.debug('[launch-routing] settings unavailable'); }
+}
+
 function startProviderUsage() {
   stopProviderUsage();
   loadProviderUsage();
-  providerUsageTimer = setInterval(loadProviderUsage, PROVIDER_USAGE_INTERVAL);
+  loadLaunchPolicies();
+  providerUsageTimer = setInterval(() => { loadProviderUsage(); loadLaunchPolicies(); }, PROVIDER_USAGE_INTERVAL);
 }
 
 function stopProviderUsage() {
@@ -7592,6 +7641,9 @@ const createAC = createSkillAutocomplete({
     ? skillTriggerFor(document.getElementById('create-backend').value, createBackendsCache) : '',
 });
 document.getElementById('create-backend').addEventListener('change', () => createAC.close());
+for (const id of ['create-project', 'create-backend', 'create-account', 'create-model', 'create-model-custom']) {
+  document.getElementById(id)?.addEventListener('change', loadCreateLaunchPreview);
+}
 
 const composeAC = createSkillAutocomplete({
   input: document.getElementById('compose-input'),

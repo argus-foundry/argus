@@ -73,13 +73,15 @@ type NewTaskForm struct {
 	// modelOptions[idx-1], len+1 == "custom…" (free text via modelInput).
 	// modelOptions is rebuilt for the selected backend (agent.BackendModels)
 	// and reset to "default" whenever the backend changes.
-	modelOptions   []string
-	modelIdx       int
-	modelInput     []rune // only meaningful in custom mode
-	modelCursorPos int
-	done           bool
-	canceled       bool
-	errMsg         string
+	modelOptions     []string
+	modelIdx         int
+	modelInput       []rune // only meaningful in custom mode
+	modelCursorPos   int
+	done             bool
+	canceled         bool
+	errMsg           string
+	launchPreview    string
+	launchPreviewKey *launchPreviewKey
 
 	// Diligence-profile + archetype cycling selectors (add-diligence-profiles,
 	// forms-and-modals). profileOptions is the cycler's display list: index 0 is
@@ -2055,6 +2057,9 @@ func (f *NewTaskForm) Draw(screen tcell.Screen) {
 
 	// Modal height: border(1) + padding(1) + project(1) + projAC(P) + branch(1) + branchAC(B) + backend(1) + model(1) + profile/archetype/sandbox(selectorRows) + label(1) + prompt(N) + ac(M) + name(1) + gap(1) + help(1) + padding(1) + border(1)
 	modalH := 12 + selectorRows + visiblePromptLines + acRows + projACRows + branchACRows
+	if f.launchPreview != "" {
+		modalH++
+	}
 	if f.errMsg != "" {
 		modalH += 2
 	}
@@ -2220,6 +2225,10 @@ func (f *NewTaskForm) Draw(screen tcell.Screen) {
 	row++ // gap
 
 	// Error message
+	if f.launchPreview != "" {
+		widget.DrawText(screen, innerX, row, innerW, f.launchPreview, tcell.StyleDefault)
+		row++
+	}
 	if f.errMsg != "" {
 		widget.DrawText(screen, innerX, row, innerW, f.errMsg, theme.StyleError)
 		row++
