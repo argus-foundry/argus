@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/vendor/xterm.css">
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/xterm-addon-fit.js"></script>
+<script src="/vendor/projects.js"></script>
 <style>
 :root {
   --bg: #0d1117;
@@ -708,53 +709,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 /* Pull to refresh indicator */
 .refresh-hint { text-align: center; padding: 8px; color: var(--text-dim); font-size: 12px; display: none; }
 
-/* Hera View — read-only orchestration roster. Mirrors the TUI rail: each
-   orchestrator card lists its coordinator + workers; a separate Freelance
-   section aggregates freelance roles. Tapping a bound role drills into that
-   task's terminal (openTaskById). */
-#hera-view { display: none; padding: 12px; padding-bottom: 80px; }
-.hera-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.hera-toolbar .primary { background: var(--accent); color: var(--bg); border: none; border-radius: 6px; padding: 6px 12px; font-weight: 600; cursor: pointer; }
-.hera-status { flex: 1; font-size: 12px; color: var(--text-dim); min-height: 16px; }
-.hera-status.error { color: var(--red); }
-.hera-section-title { font-size: 12px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; margin: 14px 2px 6px; }
-.hera-card {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
-}
-.hera-card.archived { opacity: 0.55; }
-.hera-card-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.hera-card-name { font-weight: 600; font-size: 14px; }
-.hera-tag { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; background: #30363d; color: var(--text-dim); text-transform: uppercase; }
-.hera-tag.pinned { background: #1a2a3a; color: var(--accent); }
-.hera-role {
-  display: flex; align-items: center; gap: 8px; padding: 6px 6px;
-  border-radius: 6px; font-size: 13px;
-}
-.hera-role.live { cursor: pointer; }
-.hera-role.live:hover { background: var(--bg); }
-.hera-role.archived { opacity: 0.5; }
-.hera-role-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-dim); }
-.hera-role-dot.working { background: var(--green); }
-.hera-role-dot.idle { background: var(--text-dim); }
-.hera-role-dot.blocked { background: var(--red); }
-.hera-role-dot.done { background: var(--accent); }
-.hera-kind { font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; flex-shrink: 0; min-width: 64px; }
-.hera-role-name { font-weight: 600; flex-shrink: 0; }
-.hera-task { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-.hera-task.unbound { font-style: italic; }
-.hera-rtc { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; background: #2d2000; color: var(--yellow); flex-shrink: 0; }
-.hera-menu-btn { background: transparent; border: none; color: var(--text-dim); font-size: 18px; line-height: 1; padding: 4px 8px; min-height: 32px; cursor: pointer; flex-shrink: 0; }
-.hera-card-header .hera-menu-btn { margin-left: auto; }
-#hera-sheet { position: fixed; inset: 0; z-index: 200; display: none; background: rgba(0,0,0,0.5); }
-#hera-sheet.open { display: flex; align-items: flex-end; }
-#hera-sheet .sheet { width: 100%; background: var(--surface); border-top: 1px solid var(--border); border-radius: 12px 12px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
-#hera-sheet .sheet-title { font-size: 12px; color: var(--text-dim); padding: 8px 12px; }
-#hera-sheet .sheet button { display: block; width: 100%; text-align: left; background: transparent; border: none; padding: 12px; font-size: 15px; min-height: 44px; color: var(--text); border-radius: 6px; }
-#hera-sheet .sheet button:active { background: var(--border); }
-#hera-sheet .sheet button.danger { color: var(--red); }
-.hera-empty { color: var(--text-dim); text-align: center; padding: 32px 12px; font-size: 13px; }
-
 /* Settings */
 #settings-view { display: none; padding: 12px; padding-bottom: 80px; }
 .settings-section {
@@ -1046,6 +1000,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
 </style>
+<link rel="stylesheet" href="/vendor/projects.css">
 </head>
 <body>
 
@@ -1116,6 +1071,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
   <div id="detail-view">
     <div class="detail-header">
       <div class="detail-back" onclick="closeDetail()">&larr; Back</div>
+      <button type="button" id="detail-board" class="pj-join" hidden>Board ↗</button>
       <div class="detail-title" id="detail-title"></div>
       <div class="detail-subtitle" id="detail-subtitle"></div>
       <button class="copy-btn" id="btn-copy" aria-label="Copy staged text" type="button">📋</button>
@@ -1211,16 +1167,19 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
     <div class="artifact-fs-body" id="artifact-fs-body"></div>
   </div>
 
-  <!-- Hera View — read-only orchestration roster (replaces the retired DAG
-       tab). Renders the orchestrator → role hierarchy returned by /api/hera;
-       tapping a role with a live binding drills into that task's terminal. -->
+  <!-- Projects tab (vendor/projects.js): coordinator tree and board pane. -->
   <div id="hera-view">
-    <div class="hera-toolbar">
-      <div id="hera-status" class="hera-status"></div>
-      <button type="button" class="primary" onclick="loadHera()">↻</button>
+    <div class="pj-rail">
+      <div class="pj-bar">
+        <input type="search" id="pj-filter" placeholder="Filter…" aria-label="Filter projects and agents" autocapitalize="off" autocomplete="off">
+        <button type="button" class="pj-jump" id="pj-jump" data-a="jump" hidden></button>
+        <button type="button" class="primary" data-a="new">+ Project</button>
+      </div>
+      <div id="hera-status" class="hera-status" role="status"></div>
+      <div id="pj-tree"></div>
     </div>
-    <div id="hera-body"></div>
-    <div id="hera-sheet" onclick="closeHeraSheet()"><div class="sheet" onclick="event.stopPropagation()"></div></div>
+    <div id="pj-pane"></div>
+    <div id="hera-sheet" onclick="if (event.target === this) closeHeraSheet()"><div class="sheet" role="dialog" aria-modal="true"></div></div>
   </div>
 
   <!-- Settings View -->
@@ -2178,6 +2137,7 @@ async function tryConnect() {
       // applyPendingTaskOpen needs the tasks list, so chain it after the
       // initial refresh resolves rather than racing it.
       refresh().then(() => applyPendingTaskOpen());
+      projectsInit();
       loadProjects();
       loadBackends();
       refreshDecideCounts();
@@ -2769,6 +2729,7 @@ async function openDetail(id) {
   document.getElementById('detail-view').classList.add('open');
   syncVisualViewport();
   document.getElementById('detail-title').textContent = currentTask.name;
+  projectsDecorateDetail(currentTask.id);
   document.getElementById('detail-subtitle').textContent =
     `${currentTask.project} \u00b7 ${statusLabel(effectiveStatus(currentTask))}${currentTask.elapsed ? ' \u00b7 ' + currentTask.elapsed : ''}`;
 
@@ -6101,6 +6062,7 @@ function switchTab(tab) {
   document.getElementById('hera-view').style.display = tab === 'hera' ? 'block' : 'none';
   document.getElementById('create-view').style.display = tab === 'create' ? 'block' : 'none';
   document.getElementById('settings-view').style.display = tab === 'settings' ? 'block' : 'none';
+  projectsLayout();
   const dv = document.getElementById('detail-view');
   dv.classList.remove('open');
   dv.style.transform = '';
@@ -6161,231 +6123,6 @@ function applyCreateDefaults() {
     // time the user opens the New Task tab.
     loadBackends();
   }
-}
-
-// --- Hera tab: orchestration roster ---
-//
-// Fetches /api/hera and renders the orchestrator → role hierarchy as cards,
-// mirroring the TUI rail: Pinned / Active / Archived orchestrator sections plus
-// a Freelance section. Each role row shows a status dot (idle/working/blocked/
-// done), the role kind + name, and — when the role holds a live binding — the
-// bound task's name and workflow badge. Tapping a live role drills into that
-// task's terminal via openTaskById (the same overlay the task list uses).
-async function loadHera() {
-  const statusEl = document.getElementById('hera-status');
-  const body = document.getElementById('hera-body');
-  statusEl.classList.remove('error');
-  let data;
-  try {
-    const r = await api('/api/hera');
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    data = await r.json();
-    // Drive the same connection-tracking machinery refresh() does. Because
-    // the 5s poll tick calls loadHera() (not refresh()) while this tab is
-    // foregrounded, the offline screen + conn-dot would otherwise never
-    // update here — a dead daemon would leave a stale green dot.
-    onConnectSuccess();
-    document.getElementById('conn-dot').className = 'status-dot ok';
-  } catch (e) {
-    document.getElementById('conn-dot').className = 'status-dot err';
-    onConnectFailure();
-    statusEl.classList.add('error');
-    statusEl.textContent = 'Failed to load Hera: ' + e.message;
-    return;
-  }
-
-  const orchs = (data && data.orchestrators) || [];
-  const freelance = (data && data.freelance) || [];
-  heraIndex = { orch: {}, role: {} };
-  for (const o of orchs) {
-    heraIndex.orch[o.id] = o;
-    for (const r of (o.roles || [])) heraIndex.role[r.role_id] = r;
-  }
-  for (const r of freelance) heraIndex.role[r.role_id] = r;
-  if (orchs.length === 0 && freelance.length === 0) {
-    statusEl.textContent = '';
-    body.innerHTML = '<div class="hera-empty">No orchestrators yet. Hera roles appear here once a coordinator is running.</div>';
-    return;
-  }
-
-  const pinned = orchs.filter(o => o.pinned && !o.archived);
-  const active = orchs.filter(o => !o.pinned && !o.archived);
-  const archived = orchs.filter(o => o.archived);
-
-  let totalRoles = freelance.length;
-  for (const o of orchs) totalRoles += (o.roles || []).length;
-  statusEl.textContent = orchs.length + ' orchestrator' + (orchs.length === 1 ? '' : 's') +
-    ' · ' + totalRoles + ' role' + (totalRoles === 1 ? '' : 's');
-
-  let html = '';
-  html += renderHeraSection('Pinned', pinned.map(renderHeraOrch));
-  html += renderHeraSection('Active', active.map(renderHeraOrch));
-  if (freelance.length) {
-    html += renderHeraSection('Freelance',
-      ['<div class="hera-card">' + freelance.map(renderHeraRole).join('') + '</div>']);
-  }
-  html += renderHeraSection('Archived', archived.map(renderHeraOrch));
-  body.innerHTML = html;
-}
-
-// --- Hera mutations: action sheet over /api/hera POSTs; nuke needs the master token ---
-let heraIndex = { orch: {}, role: {} };
-
-function closeHeraSheet() {
-  document.getElementById('hera-sheet').classList.remove('open');
-}
-
-function heraStatusLine(msg, isErr) {
-  const el = document.getElementById('hera-status');
-  el.classList.toggle('error', !!isErr);
-  el.textContent = msg;
-}
-
-async function heraAction(path, body, opts = {}) {
-  closeHeraSheet();
-  try {
-    const r = await api(path, { method: opts.method || 'POST', body: body ? JSON.stringify(body) : undefined });
-    if (!r.ok) {
-      let msg = 'HTTP ' + r.status;
-      try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (_) {}
-      if (r.status === 403) msg = 'Requires the master token';
-      throw new Error(msg);
-    }
-    await loadHera();
-    if (opts.done) showToast(opts.done);
-    return true;
-  } catch (e) {
-    heraStatusLine('Hera action failed: ' + e.message, true);
-    return false;
-  }
-}
-
-function openHeraMenu(kind, id) {
-  const isOrch = kind === 'orch';
-  const obj = (isOrch ? heraIndex.orch : heraIndex.role)[id];
-  if (!obj) return;
-  const seg = isOrch ? 'orchestrators' : 'roles';
-  const base = '/api/hera/' + seg + '/' + id;
-  const items = [];
-  const add = (label, fn, danger) => items.push({ label, fn, danger });
-  if (isOrch) {
-    add(obj.pinned ? 'Unpin' : 'Pin', () => heraAction(base + (obj.pinned ? '/unpin' : '/pin'), null, { done: obj.pinned ? 'Unpinned' : 'Pinned' }));
-  }
-  add('Rename…', () => {
-    const name = prompt('Rename ' + (isOrch ? 'project' : 'role'), obj.name);
-    if (name && name.trim() && name.trim() !== obj.name) heraAction(base + '/rename', { name: name.trim() }, { done: 'Renamed to ' + name.trim() });
-    else closeHeraSheet();
-  });
-  if (!isOrch) {
-    add('Set status…', () => {
-      const st = prompt('Role status (idle, working, blocked, done)', obj.status || 'idle');
-      if (st && st.trim()) heraAction(base + '/status', { status: st.trim().toLowerCase() }, { done: 'Status set to ' + st.trim().toLowerCase() });
-      else closeHeraSheet();
-    });
-  } else if (obj.bridge_parent_orch_id == null) {
-    add('Set kanban…', () => {
-      const st = prompt('Kanban (active, backlog, blocked, done)', obj.kanban_status || 'active');
-      if (st && st.trim()) heraAction(base + '/kanban', { status: st.trim().toLowerCase() }, { done: 'Kanban set to ' + st.trim().toLowerCase() });
-      else closeHeraSheet();
-    });
-  }
-  if (isOrch || obj.kind === 'worker') {
-    add(obj.archived ? 'Unhide' : (isOrch ? 'Archive' : 'Hide'), () => {
-      if (!obj.archived && !confirm((isOrch ? 'Archive "' : 'Hide "') + obj.name + '"?' +
-          (isOrch ? '' : ' Its live session will be stopped; the worktree is kept.'))) { closeHeraSheet(); return; }
-      heraAction(base + (obj.archived ? '/unarchive' : '/archive'), null,
-        { done: obj.archived ? 'Restored "' + obj.name + '"' : (isOrch ? 'Archived "' : 'Hidden "') + obj.name + '"' });
-    });
-  }
-  add(isOrch ? 'Nuke project…' : 'Nuke role…', () => heraNuke(kind, id), true);
-
-  const sheet = document.querySelector('#hera-sheet .sheet');
-  sheet.innerHTML = '';
-  const title = document.createElement('div');
-  title.className = 'sheet-title';
-  title.textContent = obj.name;
-  sheet.appendChild(title);
-  for (const it of items) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = it.label;
-    if (it.danger) b.className = 'danger';
-    b.addEventListener('click', it.fn);
-    sheet.appendChild(b);
-  }
-  document.getElementById('hera-sheet').classList.add('open');
-}
-
-async function heraNuke(kind, id) {
-  const isOrch = kind === 'orch';
-  const obj = (isOrch ? heraIndex.orch : heraIndex.role)[id];
-  if (!obj) return;
-  closeHeraSheet();
-  let msg;
-  if (isOrch) {
-    try {
-      const r = await api('/api/hera/orchestrators/' + id + '/nuke-preview');
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const p = (await r.json()).preview || {};
-      msg = 'Nuke "' + obj.name + '" and its whole team?\n\nRemoves ' + p.orchestrators + ' orchestrator(s) and ' + p.agents +
-        ' agent(s), stops their sessions and reclaims ' + p.worktrees + ' worktree(s) + branch(es). ' +
-        p.preserved + ' task(s) bound in another project are preserved. Rows are retained in the DB.';
-    } catch (e) {
-      heraStatusLine('Hera action failed: ' + e.message, true);
-      return;
-    }
-  } else {
-    msg = 'Nuke role "' + obj.name + '"? Its session is stopped and its worktree reclaimed unless the task is bound elsewhere.';
-  }
-  if (!confirm(msg)) return;
-  await heraAction('/api/hera/' + (isOrch ? 'orchestrators' : 'roles') + '/' + id + '/nuke', null,
-    { done: 'Nuked "' + obj.name + '" — cleanup running in background' });
-}
-
-function renderHeraSection(title, cardsHtml) {
-  if (!cardsHtml.length) return '';
-  return '<div class="hera-section-title">' + esc(title) + '</div>' + cardsHtml.join('');
-}
-
-function renderHeraOrch(o) {
-  const tags = [];
-  if (o.pinned) tags.push('<span class="hera-tag pinned">pinned</span>');
-  if (o.archived) tags.push('<span class="hera-tag">archived</span>');
-  const roles = (o.roles || []);
-  // Coordinators first, then everything else (matches the TUI rail ordering).
-  roles.sort((a, b) => (a.kind === 'coordinator' ? 0 : 1) - (b.kind === 'coordinator' ? 0 : 1));
-  const rolesHtml = roles.length
-    ? roles.map(renderHeraRole).join('')
-    : '<div class="hera-role"><span class="hera-task unbound">no roles</span></div>';
-  return '<div class="hera-card' + (o.archived ? ' archived' : '') + '">' +
-    '<div class="hera-card-header"><span class="hera-card-name">' + esc(o.name) + '</span>' +
-    tags.join('') +
-    '<button type="button" class="hera-menu-btn" aria-label="Orchestrator actions" onclick="openHeraMenu(\'orch\',' + Number(o.id) + ')">⋯</button>' +
-    '</div>' + rolesHtml + '</div>';
-}
-
-function renderHeraRole(role) {
-  const live = !!role.live && !!role.task_id;
-  const dotCls = role.status || '';
-  let task;
-  if (live) {
-    const badge = role.task_status
-      ? '<span class="task-badge badge-' + escAttr(role.task_status) + '">' + esc(statusLabel(role.task_status)) + '</span>'
-      : '';
-    const rtc = role.ready_to_close ? '<span class="hera-rtc">ready</span>' : '';
-    task = '<span class="hera-task">' + esc(role.task_name || role.task_id) + '</span>' + badge + rtc;
-  } else {
-    task = '<span class="hera-task unbound">unbound</span>';
-  }
-  const click = live ? ' onclick="openTaskById(\'' + escAttr(role.task_id) + '\')"' : '';
-  return '<div class="hera-role' + (live ? ' live' : '') + (role.archived ? ' archived' : '') + '"' + click + '>' +
-    '<span class="hera-role-dot ' + escAttr(dotCls) + '"></span>' +
-    '<span class="hera-kind">' + esc(role.kind) + '</span>' +
-    '<span class="hera-role-name">' + esc(role.name) + '</span>' +
-    (role.board_unavailable ? '<span class="hera-tag">Board unavailable</span>' : '') +
-    task +
-    '<button type="button" class="hera-menu-btn" aria-label="Role actions" onclick="event.stopPropagation();openHeraMenu(\'role\',' + Number(role.role_id) + ')">⋯</button>' +
-    '</div>';
 }
 
 // --- Settings tab: tokens + push + sandbox + KB + projects/backends + logs ---

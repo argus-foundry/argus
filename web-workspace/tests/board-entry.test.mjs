@@ -39,15 +39,6 @@ for (const [code,error] of [['board_unavailable','Board unavailable'],['no_board
  });
 }
 
-test('Hera marks unavailable board attention on the rail',()=>{
- const source=html.slice(html.indexOf('function renderHeraRole('),html.indexOf('// --- Settings tab:'));
- const context={esc:String,escAttr:String};
- vm.runInNewContext(source,context);
- const role={role_id:1,kind:'coordinator',name:'coord',board_unread:0};
- assert.match(context.renderHeraRole({...role,board_unavailable:true}),/Board unavailable/);
- assert.doesNotMatch(context.renderHeraRole(role),/Board unavailable/);
-});
-
 test('the service worker bypasses Decide and uses the new shell cache',async()=>{
  const source=readFileSync(new URL('../../internal/api/static/sw.js',import.meta.url),'utf8');
  const handlers=new Map(),origin='https://argus.test';
