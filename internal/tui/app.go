@@ -1047,6 +1047,13 @@ func (a *App) buildUI() {
 
 	a.gitPanel = gitpanel.NewGitPanel()
 	a.gitPanel.OnBranchChange = func() { a.forceRedraw("agent git panel branch changed") }
+	// Git takes no keyboard focus, so clicking it from the board or checklist
+	// hands the keyboard back to the terminal.
+	a.gitPanel.OnClick = func() {
+		if a.agentFocus == focusBoard || a.agentFocus == focusChecklist {
+			a.leaveTaskBoardFocus(focusTerminal)
+		}
+	}
 	a.filePanel = gitpanel.NewFilePanel()
 	a.filePanel.OnFilterChange = func() { a.refreshWorkspaceFilter(false) }
 	a.agentPane = terminal.NewTerminalPane()
@@ -4944,13 +4951,18 @@ func (a *App) handleCrossTabArrow(event *tcell.EventKey) bool {
 	return false
 }
 
-// updateFocusIndicators syncs border styles with the current focus state.
+// updateFocusIndicators syncs border styles with the current focus state. It
+// is the only writer of the agent panels' focused flags, so call it after every
+// change to agentFocus or to or from the task list. While the task list has the
+// keyboard no agent panel is focused. It only sets fields, so it is safe during
+// Draw.
 func (a *App) updateFocusIndicators() {
-	a.agentPane.SetFocused(a.agentFocus == focusTerminal)
-	a.filePanel.SetFocused(a.agentFocus == focusFiles)
+	inPanes := a.mode != modeTaskList
+	a.agentPane.SetFocused(inPanes && a.agentFocus == focusTerminal)
+	a.filePanel.SetFocused(inPanes && a.agentFocus == focusFiles)
 	if a.taskBoard.panel != nil {
-		a.taskBoard.panel.Focused = a.agentFocus == focusBoard
-		a.checklist.panel.focused = a.agentFocus == focusChecklist
+		a.taskBoard.panel.Focused = inPanes && a.agentFocus == focusBoard
+		a.checklist.panel.focused = inPanes && a.agentFocus == focusChecklist
 	}
 }
 
@@ -6066,12 +6078,11 @@ func (a *App) enterPendingAgentView(task *model.Task) {
 	a.agentPane.ResetVT()
 	a.agentPane.SetSession(nil)
 	a.agentPane.SetPending(true)
-	a.agentPane.SetFocused(true)
 	a.gitPanel.Clear()
 	a.filePanel.Clear()
 	a.workspaceGit = nil
 	a.workspaceArtifacts = nil
-	a.filePanel.SetFocused(false)
+	a.updateFocusIndicators()
 
 	// Hide the tab header in agent view — only the agent header is shown.
 	a.root.ResizeItem(a.header, 0, 0)
@@ -6158,8 +6169,7 @@ func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
 		a.agentPane.SetSession(nil)
 	}
 
-	a.agentPane.SetFocused(focus)
-	a.filePanel.SetFocused(false)
+	a.updateFocusIndicators()
 
 	// Hide the tab header in agent view — only the agent header is shown.
 	a.root.ResizeItem(a.header, 0, 0)
@@ -9995,13 +10005,13 @@ func (a *App) exitAgentView() {
 	}
 	uxlog.Log("[tui] exiting agent view")
 	a.workspaceGit = nil
-	a.filePanel.SetFocused(false)
 	a.workspaceArtifacts = nil
 	a.mu.Lock()
 	a.mode = modeTaskList
 	a.agentFocus = focusTerminal
 	exitTaskID := a.agentState.TaskID
 	a.mu.Unlock()
+	a.updateFocusIndicators()
 	if a.focusTracker != nil && exitTaskID != "" {
 		a.focusTracker.SetFocused(exitTaskID, false)
 	}
@@ -10010,7 +10020,6 @@ func (a *App) exitAgentView() {
 	// re-asserts this on entry anyway.
 	a.applyDefaultAgentZen()
 	a.agentPane.SetSession(nil)
-	a.agentPane.SetFocused(false)
 	a.agentPane.ExitDiffMode()
 	a.agentPane.ResetVT()
 	a.worktreeDir = ""

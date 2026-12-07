@@ -1,0 +1,4 @@
+- [x] Smoke test every way focus leaves the board, failing first
+- [x] Route all focus transitions through `updateFocusIndicators`
+- [x] Return the keyboard to the terminal on a Git panel click
+- [x] Record the gotcha

@@ -73,11 +73,11 @@ func (a *App) focusTasksRail() {
 	changed := a.mode == modeAgent
 	a.mu.Lock()
 	a.mode = modeTaskList
+	a.agentFocus = focusTerminal
 	a.mu.Unlock()
 	a.tasklist.SetFocused(true)
 	a.tasklist.SetCursorDimmed(false)
-	a.agentPane.SetFocused(false)
-	a.filePanel.SetFocused(false)
+	a.updateFocusIndicators()
 	if changed {
 		if a.focusTracker != nil && a.agentState.TaskID != "" {
 			a.focusTracker.SetFocused(a.agentState.TaskID, false)
@@ -144,7 +144,7 @@ func (a *App) enterTasksRailTerminal() {
 	a.mu.Unlock()
 	a.tasklist.SetFocused(false)
 	a.tasklist.SetCursorDimmed(false)
-	a.agentPane.SetFocused(true)
+	a.updateFocusIndicators()
 	delete(a.idleUnvisited, task.ID)
 	a.viewedWhileAgent[task.ID] = true
 	a.syncIdleUnvisited()
