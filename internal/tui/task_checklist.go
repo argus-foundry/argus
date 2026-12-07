@@ -134,22 +134,26 @@ func (a *App) taskPanelsInFront() bool {
 }
 
 func (a *App) checklistFits(boardOpen bool, width, height int) bool {
-	c, b := &a.checklist, &a.taskBoard
-	override, explicit := b.override[b.owner.taskID]
-	rail := boardOpen || (!a.agentZen && (!b.enabled || !explicit || override))
+	c := &a.checklist
+	rail := boardOpen || !a.agentZen
 	return c.enabled.Load() && len(c.panel.steps) > 0 && rail && width >= 76 &&
-		height >= 5+checklistRailReserve(a.agentZen, boardOpen)
+		checklistRoom(a.agentZen, boardOpen, height) >= 5
 }
 
-func checklistRailReserve(zoom, boardOpen bool) int {
-	reserve := 0
-	if !zoom {
-		reserve += checklistGitHeight + checklistFilesHeight
+// checklistRoom is the height the checklist may take in the right rail. In the
+// split layout with a board, the checklist shares the bottom half with it and
+// the board keeps its minimum; without a board it sits under Git and Workspace.
+func checklistRoom(zoom, boardOpen bool, height int) int {
+	switch {
+	case zoom && boardOpen:
+		return height - checklistBoardMin
+	case zoom:
+		return height
+	case boardOpen:
+		return height - height/2 - checklistBoardMin
+	default:
+		return height - checklistGitHeight - checklistFilesHeight
 	}
-	if boardOpen {
-		reserve += checklistBoardMin
-	}
-	return reserve
 }
 
 func (a *App) checklistChip() (string, bool) {
@@ -160,7 +164,7 @@ func (a *App) checklistChip() (string, bool) {
 	// Flex defers the focused page's draw until after the status bar.
 	// Evaluate the current preference even if layout has yet to apply it.
 	_, _, w, h := a.agentPanels.GetRect()
-	if a.checklistFits(a.taskBoard.wantsRail(a.agentZen), w, h) {
+	if a.checklistFits(a.taskBoard.wantsRail(), w, h) {
 		return "", false
 	}
 	_, current, _ := c.panel.counts()
