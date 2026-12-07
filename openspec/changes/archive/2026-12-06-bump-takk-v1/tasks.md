@@ -1,6 +1,6 @@
 ## 1. Upgrade
 
-- [x] 1.1 Bump the pin with `make takk-bump VERSION=v1.2.1`
+- [x] 1.1 Bump the pin with `make takk-bump VERSION=v1.2.2`
 - [x] 1.2 Open a store seeded by v0.11.0 with the new build and read its board and item
 
 ## 2. Host behavior (tests first)
