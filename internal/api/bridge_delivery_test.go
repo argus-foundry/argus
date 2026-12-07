@@ -222,7 +222,7 @@ func TestBridgeSettingsOffUsePTY(t *testing.T) {
 			testutil.Contains(t, w.Body.String(), `"submitted"`)
 			testutil.Equal(t, len(sess.writes), 3)
 			testutil.Equal(t, string(sess.writes[0]), "\x15")
-			testutil.Equal(t, string(sess.writes[1]), "notice")
+			testutil.Equal(t, string(sess.writes[1]), "[argus] notice")
 			testutil.Equal(t, string(sess.writes[2]), "\r")
 		})
 	}

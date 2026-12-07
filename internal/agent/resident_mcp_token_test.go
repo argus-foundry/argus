@@ -191,7 +191,7 @@ func TestBuildCmd_PlainTaskKeepsInlineUnboundMCP(t *testing.T) {
 		t.Cleanup(cleanup)
 	}
 	argv := strings.Join(cmd.Args, " ")
-	testutil.Contains(t, argv, `"url":"http://localhost:7742/mcp"`)
+	testutil.Contains(t, argv, `"url":"http://localhost:7742/mcp?agent=p1"`)
 	for _, absent := range []string{"caller=", "headers", ResidentMCPTokenHeader} {
 		if strings.Contains(argv, absent) {
 			t.Fatalf("plain task argv carries %q: %s", absent, argv)

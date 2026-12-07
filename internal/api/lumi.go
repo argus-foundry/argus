@@ -13,6 +13,7 @@ import (
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/app/agentview"
 	"github.com/argus-foundry/argus/internal/bridge"
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/lumi"
 	"github.com/argus-foundry/argus/internal/mcp"
 	"github.com/argus-foundry/argus/internal/model"
@@ -293,7 +294,7 @@ func (a apiLumi) write(ctx context.Context, sess agent.SessionHandle, data strin
 	return sess.WriteInput([]byte(data), agentview.OriginUser)
 }
 
-func (a apiLumi) Send(ctx context.Context, id, text string, enter bool) (bool, error) {
+func (a apiLumi) Send(ctx context.Context, id, text string, enter bool, fromTask string) (bool, error) {
 	sess := a.s.runner.Get(id)
 	if sess == nil {
 		return false, errors.New("no live session")
@@ -305,10 +306,33 @@ func (a apiLumi) Send(ctx context.Context, id, text string, enter bool) (bool, e
 	if enter && text == "" {
 		text = "\r"
 	}
-	if err := a.voice.Send(ctx, id, text); err != nil {
+	origin, onSent := agentview.OriginUser, func() {}
+	if fromTask != "" {
+		origin = agentview.OriginSystem
+		if text != "\r" {
+			text, onSent = a.agentInput(id, fromTask, text, queued)
+		}
+	}
+	if err := a.voice.send(ctx, id, text, origin); err != nil {
 		return false, err
 	}
+	onSent()
 	return queued, nil
+}
+
+// agentInput marks text another agent typed, so the recipient does not take it
+// for the person, and attaches the board hint when it starts a turn.
+func (a apiLumi) agentInput(id, fromTask, text string, queued bool) (string, func()) {
+	from := fromTask
+	if t, err := a.s.db.Get(fromTask); err == nil && t != nil && t.Name != "" {
+		from = t.Name
+	}
+	text = lastexchange.SystemTurnPrefix + "from task " + strings.Join(strings.Fields(from), " ") + ": " + text
+	uxlog.Log("[lumi] input from agent task=%s from=%s", id, fromTask)
+	if queued {
+		return text, func() {}
+	}
+	return a.s.boardHint(id, text)
 }
 
 // ghPR is the slice of `gh pr view --json` the voice surface reads.

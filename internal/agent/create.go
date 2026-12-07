@@ -13,6 +13,7 @@ import (
 	"github.com/argus-foundry/argus/internal/backendtier"
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -565,7 +566,8 @@ func CreateAndStart(database *db.DB, runner SessionProvider, input CreateInput) 
 	// race-guarded — if the user manually renames before the model returns,
 	// the rename is skipped.
 	if input.AutoName && task.Name == displayName {
-		go runAutoRenameForTask(database, *task, input.Prompt, cfg)
+		// Without the marker: it would leak into the generated name.
+		go runAutoRenameForTask(database, *task, strings.TrimPrefix(input.Prompt, lastexchange.SystemTurnPrefix), cfg)
 	}
 
 	return task, sess, nil

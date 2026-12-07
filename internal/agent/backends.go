@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/backendkind"
+	"github.com/argus-foundry/argus/internal/boardhint"
 	"github.com/argus-foundry/argus/internal/config"
 	injectantigravity "github.com/argus-foundry/argus/internal/inject/antigravity"
 	injectcursor "github.com/argus-foundry/argus/internal/inject/cursor"
@@ -163,6 +164,15 @@ type Family struct {
 	// read-only and bounded. UsageProvider and UsageSource label responses.
 	UsageReader                func(task *model.Task, cfg config.Config) (UsageReading, bool, error)
 	UsageProvider, UsageSource string
+	// HintHistory reads what the board hint needs from the CLI's own session
+	// record, for families whose hint Argus appends to the text it delivers
+	// (finish-board-hint). Nil means no such hint: Claude gets it from the
+	// argus-hint mod instead.
+	HintHistory func(task *model.Task, cfg config.Config) (boardhint.History, error)
+	// MCPAgentTag: MCPFlag's URL is per launch, so BuildCmd appends
+	// `?agent=<task id>` and the MCP server can tell this agent's calls from a
+	// person's relay (task_send_input).
+	MCPAgentTag bool
 	// ChecklistReader tails the task's local plan when supported.
 	ChecklistReader checklistReader
 
@@ -817,6 +827,7 @@ var families = []*Family{
 		SkillDelivery:        SkillsAddDir,
 		RoutingDelivery:      RoutingSystemPromptFile,
 		MCPFlag:              claudeMCPFlag,
+		MCPAgentTag:          true,
 		MCPConfigFile:        claudeMCPConfig,
 		MCPConfigFileFlag:    claudeMCPConfigFileFlag,
 		PermissionFlags:      config.PermissionModeFlags,
@@ -864,12 +875,14 @@ var families = []*Family{
 		UsageProvider:   ContextProviderOpenAI,
 		UsageSource:     ContextSourceCodex,
 		ChecklistReader: readCodexChecklist,
+		HintHistory:     readCodexHintHistory,
 		// Keep this list synced with the Codex CLI's own `/model` picker and
 		// the seed diligence profiles' archetype.*.models.codex entries.
 		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra"},
 		ModelDelivery: ModelFlag,
 		SkillDelivery: SkillsCodexHome,
 		MCPFlag:       codexMCPFlag,
+		MCPAgentTag:   true,
 		SandboxGrants: []SandboxGrant{
 			{HomeRel: "/.codex", Comment: "Codex auth, session DB (state_5.sqlite), history, sessions."},
 			{HomeRel: "/.local/share/argus/codex-home", Comment: "Argus-only CODEX_HOME overlay carrying builtin skills."},

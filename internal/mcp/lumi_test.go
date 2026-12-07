@@ -29,6 +29,7 @@ type fakeLumi struct {
 	projects  []string
 
 	sent       []string
+	sentFrom   string
 	answered   []lumi.Answer
 	answeredID string
 	merged     string
@@ -52,7 +53,8 @@ func (f *fakeLumi) Answer(_ context.Context, _, pid string, a lumi.Answer) (Lumi
 	f.answered, f.answeredID = append(f.answered, a), pid
 	return f.answer, f.answerErr
 }
-func (f *fakeLumi) Send(_ context.Context, _, text string, enter bool) (bool, error) {
+func (f *fakeLumi) Send(_ context.Context, _, text string, enter bool, fromTask string) (bool, error) {
+	f.sentFrom = fromTask
 	f.sent = append(f.sent, text)
 	if enter {
 		f.sent = append(f.sent, "<enter>")
@@ -431,4 +433,35 @@ func TestSpokenDurationAndStates(t *testing.T) {
 	}
 	testutil.Equal(t, sessionState(LumiSession{Status: "complete"}), "complete")
 	_ = model.StatusComplete
+}
+
+func TestLumiSendTagsAgentCallers(t *testing.T) {
+	s := testServer()
+	f := &fakeLumi{sessions: []LumiSession{{ID: "abc123", Name: "fix-login", Live: true}}}
+	s.SetLumi(f, LumiSkillDirs{})
+	send := func(query string) string {
+		t.Helper()
+		f.sentFrom = "unset"
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_send_input","arguments":{"id":"abc123","text":"go"}}}`
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7742/mcp"+query, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(httptest.NewRecorder(), req)
+		return f.sentFrom
+	}
+	testutil.Equal(t, send("?agent=task9"), "task9")
+	// A caller with no tag relays the person (voice).
+	testutil.Equal(t, send(""), "")
+}
+
+func TestTaskCreateMarksAgentWrittenPrompts(t *testing.T) {
+	for query, want := range map[string]string{"?agent=task9": "[argus] build it", "": "build it"} {
+		s, tasks, _ := testServerWithTasks()
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_create","arguments":{"name":"n","project":"p","prompt":"build it"}}}`
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7742/mcp"+query, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(httptest.NewRecorder(), req)
+		created := tasks.tasks[len(tasks.tasks)-1]
+		testutil.Equal(t, created.Prompt, want)
+		testutil.Equal(t, created.Name, "n")
+	}
 }

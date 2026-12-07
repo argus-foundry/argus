@@ -23,6 +23,7 @@ import (
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hera"
 	"github.com/argus-foundry/argus/internal/kb"
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/mergesafety"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/sandboxprop"
@@ -543,6 +544,10 @@ func (s *Server) handlePOST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.caller = s.verifiedCaller(r)
+	req.agentTask = req.caller
+	if req.agentTask == "" {
+		req.agentTask = r.URL.Query().Get(agent.MCPAgentParam)
+	}
 	req.voiceAuth = r.Header.Get("Authorization")
 	req.voiceLocal = localVoiceRequest(r)
 
@@ -1288,7 +1293,7 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 	case "task_move_account":
 		return s.toolTaskMoveAccount(req.ID, params.Arguments)
 	case "task_create":
-		return s.toolTaskCreate(req.ID, params.Arguments)
+		return s.toolTaskCreate(req.ID, params.Arguments, req.agentTask)
 	case "task_list":
 		return s.toolTaskList(req.ID, params.Arguments)
 	case "task_get":
@@ -1917,7 +1922,9 @@ func (s *Server) toolKBIngest(id interface{}, args json.RawMessage) *Response {
 
 // --- task tools ---
 
-func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response {
+// toolTaskCreate creates a task. fromTask is the calling agent's task, empty
+// when the caller is not a tagged agent.
+func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage, fromTask string) *Response {
 	if !s.taskMgmtEnabled() {
 		return toolError(id, "task management not configured")
 	}
@@ -2022,6 +2029,11 @@ func (s *Server) toolTaskCreate(id interface{}, args json.RawMessage) *Response 
 
 	backend := strings.TrimSpace(p.Backend)
 	log.Printf("[mcp] task_create name=%q project=%q auto=%v base=%q backend=%q use_default_backend=%t sandbox_override=%q sandbox_caller=%q", name, p.Project, autoName, p.BaseBranch, backend, p.UseDefaultBackend, sandboxOverride, sandboxCaller)
+	// An agent wrote this prompt, so the new session must not read it as the
+	// user's. Marked after naming so the name does not carry the marker.
+	if fromTask != "" {
+		p.Prompt = lastexchange.MarkSystemTurn(p.Prompt)
+	}
 	task, err := s.createTask(TaskCreateInput{
 		Name:             name,
 		Prompt:           p.Prompt,

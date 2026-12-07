@@ -16,6 +16,7 @@ import (
 	"github.com/argus-foundry/argus/internal/bridge"
 	"github.com/argus-foundry/argus/internal/claudesession"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/notify"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -193,7 +194,7 @@ func (s *Server) handleBridgeBudget(w http.ResponseWriter, r *http.Request) {
 				}
 				if meta[db.HeraMetaKeyPendingRecycle] != "true" {
 					deliveryID := fmt.Sprintf("budget:%s:%s:%d", route.Generation, route.Session, req.Size)
-					s.notifier.ReliableNotify(id, req.Text, deliveryID, notify.NotifyOpts{})
+					s.notifier.ReliableNotify(id, lastexchange.MarkSystemTurn(req.Text), deliveryID, notify.NotifyOpts{})
 					queued = true
 					uxlog.Log("[bridge] budget nudge queued task=%s size=%d", id, req.Size)
 					//nolint:gosec // G706: DB task id is encoded as a structured attribute.

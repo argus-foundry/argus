@@ -337,7 +337,9 @@ const (
 	// inline settings (add-chrome-redirect-hook).
 	// 76: Claude launches load the argus-hint mod beside argus-bridge and every
 	// task launch exports ARGUS_BOARD_HINT (add-board-hint).
-	SupervisorSpawnSurface = 76
+	// 77: Claude and Codex launches tag their MCP URL with ?agent=<task id>
+	// (finish-board-hint).
+	SupervisorSpawnSurface = 77
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -703,7 +705,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "d09ac056cef689a2d70aa9ed3740e8845e09f29039a78688083a67d0ef174e16"
+	SpawnSurfaceDigest  = "5b5d6b3dd281b164a55f27b20a1e2c2989cc9c69a48b9232f057ef0965df136c"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 

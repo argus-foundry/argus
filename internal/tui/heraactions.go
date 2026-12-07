@@ -15,6 +15,7 @@ import (
 	"github.com/argus-foundry/argus/internal/daemon"
 	"github.com/argus-foundry/argus/internal/db"
 	herasvc "github.com/argus-foundry/argus/internal/hera"
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/hera"
 	"github.com/argus-foundry/argus/internal/tui/modal"
@@ -1445,7 +1446,7 @@ func (a *App) heraOpenBounceWorker(sel hera.Selection) {
 // heraBounceInstruction is the system-input instruction sent to a role's live
 // session on confirm. It never mentions "coordinator" — the same wording
 // applies to a worker or freelance role (design.md D7).
-const heraBounceInstruction = "You've been asked to bounce (fresh session, same task/worktree/branch). " +
+const heraBounceInstruction = lastexchange.SystemTurnPrefix + "You've been asked to bounce (fresh session, same task/worktree/branch). " +
 	"Please wrap up: call hera_status with handoff_note summarizing what's done, the current state, and what's next — plus an \"Open with the user\" section (the user's last unresolved question or request, your latest answer or thinking on it, any decision the user still owes, or \"none\") — and request_recycle=true, so your session restarts fresh once you go idle."
 
 // heraDoBounceWorker sends heraBounceInstruction to role's live session via

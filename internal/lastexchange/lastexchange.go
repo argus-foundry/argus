@@ -44,6 +44,18 @@ const (
 // widen-last-exchange-delivery-tags).
 const SystemTurnPrefix = "[argus] "
 
+// MarkSystemTurn prefixes text Argus originates with SystemTurnPrefix, so no
+// reader (the board hint, last-exchange extraction) takes it for the user's.
+// Text already marked, a Hera doorbell, and slash or "!" commands, which a
+// prefix would break, are returned unchanged.
+func MarkSystemTurn(text string) string {
+	t := strings.TrimSpace(text)
+	if t == "" || isSystemText(t) || strings.HasPrefix(t, "[hera from ") || strings.HasPrefix(t, "/") || strings.HasPrefix(t, "!") {
+		return text
+	}
+	return SystemTurnPrefix + text
+}
+
 // RelayDirective is appended to a recycle seed prompt so the fresh session
 // surfaces anything still open with the human before doing other work.
 const RelayDirective = "\n## Open with the user — relay first\n" +
@@ -332,6 +344,7 @@ type Handoff struct {
 // Prompt renders the seed prompt for the new session.
 func (h Handoff) Prompt() string {
 	var b strings.Builder
+	b.WriteString(SystemTurnPrefix)
 	b.WriteString("You are a fresh session on a task that was moved from " + h.From + " to " + h.To + ". ")
 	b.WriteString("The prior conversation did NOT carry over: you have none of its context, only what is below and what is in the worktree. ")
 	b.WriteString("Do not pretend to remember earlier work; verify the current state in the worktree before continuing.\n")

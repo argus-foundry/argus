@@ -35,6 +35,7 @@ import (
 	"github.com/argus-foundry/argus/internal/inject"
 	injectcodex "github.com/argus-foundry/argus/internal/inject/codex"
 	"github.com/argus-foundry/argus/internal/kb"
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/mcp"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/notify"
@@ -736,13 +737,15 @@ func (d *Daemon) heraSpawnWorker(in mcp.HeraSpawnInput) (*mcp.HeraSpawnResult, e
 		Account:        in.Account,
 		OrchestratorID: in.OrchestratorID,
 		BaseName:       in.BaseName,
-		TaskPrompt:     in.TaskPrompt,
-		RolePrompt:     in.RolePrompt,
-		Project:        in.Project,
-		Branch:         in.Branch,
-		Backend:        in.Backend,
-		Model:          in.Model,
-		Archetype:      in.Archetype,
+		// These three spawns are agent-driven (the TUI calls the agent package
+		// itself), so the launch prompt is not the user's.
+		TaskPrompt: lastexchange.MarkSystemTurn(in.TaskPrompt),
+		RolePrompt: in.RolePrompt,
+		Project:    in.Project,
+		Branch:     in.Branch,
+		Backend:    in.Backend,
+		Model:      in.Model,
+		Archetype:  in.Archetype,
 	})
 	if err != nil {
 		return nil, err
@@ -775,7 +778,7 @@ func (d *Daemon) heraReviveRole(in mcp.HeraReviveInput) (string, error) {
 func (d *Daemon) heraGaterMaterialize(role *db.HeraRole, taskPrompt, project, branch, backend, model string) error {
 	_, err := agent.MaterializeHeraWorker(d.db, d.runner, agent.HeraMaterializeInput{
 		Role:       role,
-		TaskPrompt: taskPrompt,
+		TaskPrompt: lastexchange.MarkSystemTurn(taskPrompt),
 		Project:    project,
 		Branch:     branch,
 		Backend:    backend,
@@ -793,7 +796,7 @@ func (d *Daemon) heraGaterMaterialize(role *db.HeraRole, taskPrompt, project, br
 func (d *Daemon) heraGaterMaterializeSubCoord(role *db.HeraRole, taskPrompt, project, branch, backend, model string) error {
 	_, err := agent.MaterializeHeraSubCoordinator(d.db, d.runner, agent.HeraMaterializeInput{
 		Role:       role,
-		TaskPrompt: taskPrompt,
+		TaskPrompt: lastexchange.MarkSystemTurn(taskPrompt),
 		Project:    project,
 		Branch:     branch,
 		Backend:    backend,
@@ -1740,8 +1743,9 @@ func (d *Daemon) Serve(sockPath string) error {
 		// override (sched.Model); empty strings fall back to the configured
 		// defaults inside agent.CreateAndStart.
 		return HeadlessCreateTask(d.db, d.runner, HeadlessInput{
-			Name:    name,
-			Prompt:  prompt,
+			Name: name,
+			// Nobody is typing when a schedule fires.
+			Prompt:  lastexchange.MarkSystemTurn(prompt),
 			Project: project,
 			Backend: backend,
 			Model:   taskModel,

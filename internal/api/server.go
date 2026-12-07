@@ -243,6 +243,7 @@ func (s *Server) SetNotifier(n *notify.Notifier) {
 	s.notifier = n
 	if n != nil {
 		n.SetBridgeRoute(s.bridgeDeliveryRoute, s.bridgeDeliveryEvidence)
+		n.SetDecorator(s.boardHint)
 	}
 }
 

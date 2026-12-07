@@ -71,7 +71,9 @@ type LumiBackend interface {
 	Pending(ctx context.Context, id string) (*lumi.Prompt, error)
 	Answer(ctx context.Context, id, promptID string, a lumi.Answer) (LumiAnswerResult, error)
 	// Send writes into a live session. enter with empty text presses Enter.
-	Send(ctx context.Context, id, text string, enter bool) (queued bool, err error)
+	// fromTask names the calling agent's task; empty means the caller relays
+	// the person.
+	Send(ctx context.Context, id, text string, enter bool, fromTask string) (queued bool, err error)
 	PRStatus(ctx context.Context, id string) (LumiPR, error)
 	PROpen(ctx context.Context, id string, o LumiPROpen) (LumiPR, error)
 	PRMerge(ctx context.Context, id, method string) (LumiPR, error)
@@ -248,7 +250,7 @@ func (s *Server) toolLumi(call *Request, name string, args json.RawMessage) *Res
 	case "argus_projects":
 		return s.lumiProjects(ctx, id, b)
 	case "task_start":
-		return s.lumiStart(ctx, id, b, p)
+		return s.lumiStart(ctx, id, b, p, call.agentTask)
 	case "skill_list":
 		return lumiSkillList(id, skills, p.Query)
 	case "skill_read":
@@ -268,7 +270,7 @@ func (s *Server) toolLumi(call *Request, name string, args json.RawMessage) *Res
 	case "task_changes":
 		return lumiChanges(ctx, id, b, sess)
 	case "task_send_input":
-		return lumiSend(ctx, id, b, sess, p)
+		return lumiSend(ctx, id, b, sess, p, call.agentTask)
 	case "task_pending_prompts":
 		return lumiOnePrompt(ctx, id, b, sess)
 	case "task_answer_prompt":
@@ -520,7 +522,7 @@ func lumiChanges(ctx context.Context, id interface{}, b LumiBackend, sess LumiSe
 
 const maxLumiText = 8 * 1024
 
-func lumiSend(ctx context.Context, id interface{}, b LumiBackend, sess LumiSession, p lumiArgs) *Response {
+func lumiSend(ctx context.Context, id interface{}, b LumiBackend, sess LumiSession, p lumiArgs, fromTask string) *Response {
 	switch {
 	case p.Text == "" && p.Key == "":
 		return lumiFail(id, "missing_text", "What should I type?", nil)
@@ -541,7 +543,7 @@ func lumiSend(ctx context.Context, id interface{}, b LumiBackend, sess LumiSessi
 	if sess.NeedsInput {
 		return lumiFail(id, "blocked_on_prompt", sess.Name+" is waiting on a prompt. Answer it instead.", lumiOut{"task_id": sess.ID})
 	}
-	queued, err := b.Send(ctx, sess.ID, p.Text, p.Key == "enter")
+	queued, err := b.Send(ctx, sess.ID, p.Text, p.Key == "enter", fromTask)
 	if err != nil {
 		return lumiFail(id, "send_failed", "I couldn't confirm delivery to "+sess.Name+".", lumiOut{"task_id": sess.ID})
 	}

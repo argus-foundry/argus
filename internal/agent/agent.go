@@ -901,6 +901,11 @@ func NeedsSessionRecapture(task *model.Task, cfg config.Config) bool {
 // ResidentEnvMarker is exported (=1) into the resident's agent process only.
 const ResidentEnvMarker = "ARGUS_RESIDENT"
 
+// MCPAgentParam is the MCP URL query naming the task whose agent holds the
+// connection. It classifies the caller's text as automated; it is not
+// authentication.
+const MCPAgentParam = "agent"
+
 // BuildCmd constructs the exec.Cmd for running an agent on a task.
 // If the task has a SessionID, the command uses --resume to reconnect.
 // If resume is false and SessionID is set, it uses --session-id for a new session with a known ID.
@@ -1005,6 +1010,9 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 			}
 			mcpFlag = flag
 		} else {
+			if fam.MCPAgentTag {
+				mcpURL += "?" + MCPAgentParam + "=" + url.QueryEscape(task.ID)
+			}
 			mcpFlag = fam.MCPFlag(mcpURL)
 		}
 		uxlog.Log("[mcp] configured task=%s family=%s client_timeout=%ds", task.ID, fam.Kind, mcplimits.ClientTimeoutSeconds)
