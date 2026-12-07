@@ -23,7 +23,12 @@ func TestSPAJSReferencesResolve(t *testing.T) {
 	if js == "" {
 		t.Fatal("expected an inline <script> block in static/index.html")
 	}
-	code := stripJSStringsAndComments(js)
+	// vendor/projects.js shares the page's global scope: calls cross both ways.
+	projects, err := os.ReadFile("static/vendor/projects.js")
+	if err != nil {
+		t.Fatalf("read static/vendor/projects.js: %v", err)
+	}
+	code := stripJSStringsAndComments(js + "\n" + string(projects))
 
 	defs := collectJSDefinitions(code)
 	calls := collectJSCalls(code)
@@ -592,7 +597,7 @@ var jsGlobalsAllowlist = map[string]bool{
 
 	// Web APIs
 	"AbortController": true, "AbortSignal": true, "Blob": true, "File": true,
-	"FileList": true, "FileReader": true, "FormData": true,
+	"FileList": true, "FileReader": true, "FormData": true, "Option": true,
 	"Headers": true, "Request": true, "Response": true, "URL": true,
 	"URLSearchParams": true, "EventSource": true, "WebSocket": true,
 	"XMLHttpRequest": true, "MessageChannel": true, "BroadcastChannel": true,

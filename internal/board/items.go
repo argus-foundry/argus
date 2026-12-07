@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
+	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/argus-foundry/takk/client"
 )
@@ -247,7 +248,7 @@ func (s *takkStore) boardUnread(ctx context.Context, roleID int64) (int, string,
 		return 0, "", err
 	}
 	count, subject := attentionItems(items)
-	s.cacheAttention(roleID, count, subject)
+	s.cacheAttention(roleID, count, subject, attentionLevel(items))
 	return count, subject, nil
 }
 
@@ -267,6 +268,14 @@ func attentionItems(items []*db.HeraBoardItem) (int, string) {
 		return 0, ""
 	}
 	return count, first.Subject
+}
+
+func attentionLevel(items []*db.HeraBoardItem) heramodel.BoardLevel {
+	level := heramodel.BoardLevelNone
+	for _, i := range items {
+		level = max(level, heramodel.BoardItemLevel(i))
+	}
+	return level
 }
 
 func unreadBefore(a, b *db.HeraBoardItem) bool {

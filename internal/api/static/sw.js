@@ -7,7 +7,7 @@
 //
 // Increment SW_VERSION on any shell change to bust the cache.
 
-const SW_VERSION = 'argus-shell-v141';
+const SW_VERSION = 'argus-shell-v142';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -16,6 +16,8 @@ const SHELL_ASSETS = [
   '/vendor/xterm-addon-fit.js',
   '/vendor/local-paths.js',
   '/vendor/local-paths.css',
+  '/vendor/projects.js',
+  '/vendor/projects.css',
   '/icon-192.png',
   '/icon-512.png',
   '/apple-touch-icon.png',
