@@ -204,6 +204,28 @@ func TestLaunchPreparationDoesNotFallThrough(t *testing.T) {
 	testutil.Contains(t, err.Error(), "no custom prompt flag")
 }
 
+func TestLaunchAuthWarmsAdvisorySettings(t *testing.T) {
+	d, _, cfg, _ := launchFixture(t)
+	testutil.NoError(t, d.PutLaunchTelemetry(fixtureTelemetry(time.Now(), 20, 79, 100)))
+	r := NewLaunchRouter(d)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	r.RefreshLaunchAuth(canceled, cfg)
+	rows := LaunchPolicyStatuses(d, cfg, time.Now())
+	testutil.Equal(t, len(rows), 1)
+	testutil.Contains(t, rows[0].Message, "OAuth not checked")
+	r.RefreshLaunchAuth(t.Context(), cfg)
+	rows = LaunchPolicyStatuses(d, cfg, time.Now())
+	testutil.Equal(t, len(rows), 1)
+	testutil.Contains(t, rows[0].Message, launchSonnet)
+	testutil.Contains(t, strings.Join(rows[0].Windows, "\n"), "claude weekly 79%")
+	cfg.LaunchRouting.Policies = append(cfg.LaunchRouting.Policies, cfg.LaunchRouting.Policies[0])
+	r.RefreshLaunchAuth(t.Context(), cfg)
+	rows = LaunchPolicyStatuses(d, cfg, time.Now())
+	testutil.Equal(t, len(rows), 1)
+	testutil.Contains(t, rows[0].Message, "multiple policies")
+}
+
 func TestPiStockProviderAndAuthMetadata(t *testing.T) {
 	dir := t.TempDir()
 	testutil.Equal(t, piStockProviders(dir)["anthropic"], true)
