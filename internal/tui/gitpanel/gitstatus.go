@@ -17,8 +17,11 @@ type GitPanel struct {
 	branchLines []string
 	loaded      bool
 	focused     bool
-	PRLabel     string
-	PRIcons     bool
+
+	// OnClick is called when the user clicks inside the panel.
+	OnClick func()
+	PRLabel string
+	PRIcons bool
 
 	// OnBranchChange fires when Draw() will paint a different rendering
 	// branch than the previous frame: the !loaded "Loading..." placeholder
@@ -49,8 +52,13 @@ func (gp *GitPanel) SetFocused(f bool) {
 	gp.focused = f
 }
 
+// MouseHandler never takes tview focus; it only reports a click to OnClick.
 func (gp *GitPanel) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
-	return gp.WrapMouseHandler(func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	return gp.WrapMouseHandler(func(action tview.MouseAction, event *tcell.EventMouse, _ func(tview.Primitive)) (bool, tview.Primitive) {
+		if action == tview.MouseLeftDown && gp.OnClick != nil && gp.InRect(event.Position()) {
+			gp.OnClick()
+			return true, nil
+		}
 		return false, nil
 	})
 }
