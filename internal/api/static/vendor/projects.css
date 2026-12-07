@@ -1,0 +1,120 @@
+/* Projects tab. The --tui-* values are the TUI theme (internal/tui/theme),
+   xterm-256 indexes resolved to hex; they are defined only here. */
+:root {
+  --tui-title: #5fffff;      /* 87  */
+  --tui-selected: #ff87d7;   /* 212 */
+  --tui-normal: #d0d0d0;     /* 252 */
+  --tui-dim: #585858;        /* 240 */
+  --tui-progress: #ffaf00;   /* 214 */
+  --tui-review: #5fd7ff;     /* 81  */
+  --tui-complete: #5fd787;   /* 78  */
+  --tui-error: #ff5f5f;      /* 203 */
+  --tui-border: #444444;     /* 238 */
+  --tui-highlight: #303030;  /* 236 */
+  --tui-needs-input: #faa378;
+  --tui-ctx-warm: #d6c15a;
+  --tui-ctx-hot: #dd7a35;
+  --tui-ctx-critical: #e2665c;
+}
+
+/* The tab owns the rest of the viewport; only the tree scrolls. */
+#hera-view { display: none; position: relative; }
+body.pj-tab #hera-view {
+  display: flex !important;
+  height: calc(var(--app-height, 100dvh) - var(--pj-top, 100px));
+  overflow: hidden;
+}
+.pj-rail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+body.pj-wide .pj-rail { flex: 0 0 28%; border-right: 1px solid var(--border); }
+#pj-pane { display: none; }
+body.pj-wide #pj-pane { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+
+.pj-bar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.pj-bar input { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 16px; }
+.pj-bar button { white-space: nowrap; padding: 8px 11px; font-size: 13px; font-weight: 600; }
+.pj-bar .pj-jump { color: var(--tui-needs-input); border-color: var(--tui-needs-input); }
+.hera-status:empty { display: none; }
+.hera-status { font-size: 12px; color: var(--text-dim); padding: 6px 12px; }
+.hera-status.error { color: var(--tui-error); }
+#pj-tree { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+
+#pj-tree button { background: none; border: none; }
+.pj-sec { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 14px 6px; border-radius: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--tui-title); text-align: left; }
+#pj-tree .pj-sec { border-top: 1px solid var(--tui-border); color: var(--tui-title); }
+#pj-tree .pj-sec:first-child { border-top: none; }
+.pj-row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 6px 4px calc(14px + var(--pj-depth, 0) * 16px); cursor: pointer; }
+.pj-row:hover, .pj-row.sel { background: var(--tui-highlight); }
+.pj-name { flex: 1; min-width: 0; font-size: 14px; color: var(--tui-normal); }
+.pj-name > span, .pj-name small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pj-name small { font-size: 11px; color: var(--text-dim); font-weight: 400; }
+.pj-row.coord .pj-name > span { color: var(--tui-title); font-weight: 600; }
+.pj-row.sel .pj-name > span { color: var(--tui-selected); font-weight: 700; }
+.pj-row.dim .pj-name > span, .pj-row.dim .pj-name small, .pj-row.dim .pj-pr { color: var(--tui-dim); }
+
+.pj-ico { width: 18px; flex: none; text-align: center; font-weight: 700; font-size: 14px; }
+.pj-ico.needs { color: var(--tui-needs-input); }
+.pj-ico.run { color: var(--tui-progress); font-family: ui-monospace, Menlo, monospace; }
+.pj-ico.accepted, .pj-ico.ready, .pj-ico.done { color: var(--tui-complete); }
+.pj-ico.done { font-weight: 400; }
+.pj-ico.fail { color: var(--tui-error); }
+.pj-ico.idle { color: var(--tui-review); }
+.pj-ico.off { color: var(--tui-dim); }
+
+#pj-tree .pj-chev { width: 22px; height: 36px; flex: none; padding: 0; color: var(--text-dim); font-size: 15px; }
+#pj-tree .pj-more { width: 30px; height: 36px; flex: none; padding: 0; color: var(--text-dim); font-size: 17px; }
+#pj-tree .pj-join, .pj-join { flex: none; border: 1px solid var(--accent); color: var(--accent); border-radius: 8px; padding: 0 10px; min-height: 32px; font-size: 12px; font-weight: 700; background: none; }
+.pj-env { flex: none; font-size: 11px; font-weight: 700; border: 1px solid; border-radius: 8px; padding: 1px 6px; }
+.pj-env.critical { color: var(--tui-error); }
+.pj-env.warn { color: var(--tui-progress); }
+.pj-env.info { color: var(--tui-review); }
+.pj-env.off { color: var(--tui-dim); }
+.pj-env.needs { color: var(--tui-needs-input); }
+.pj-pr { flex: none; font-size: 10px; font-weight: 700; color: var(--tui-review); }
+.pj-ctx { width: 8px; flex: none; text-align: center; font-weight: 800; }
+.pj-ctx.warm { color: var(--tui-ctx-warm); }
+.pj-ctx.hot { color: var(--tui-ctx-hot); }
+.pj-ctx.critical { color: var(--tui-ctx-critical); }
+.pj-crumb { padding: 6px 14px 0 40px; font-size: 11px; color: var(--tui-dim); }
+#pj-tree .pj-fold { display: block; width: 100%; text-align: left; padding: 8px 14px 8px calc(14px + var(--pj-depth, 0) * 16px); font-size: 12px; color: var(--tui-dim); }
+.pj-empty { padding: 4px 14px 10px calc(34px + var(--pj-depth, 0) * 16px); font-size: 12px; color: var(--text-dim); font-style: italic; }
+.pj-blank { padding: 30px 20px; text-align: center; }
+
+/* The 28% rail is narrow: Join moves to the pane header. */
+body.pj-wide #pj-tree .pj-join, body.pj-wide .pj-out { display: none; }
+body.pj-wide .pj-row { gap: 5px; padding-right: 2px; padding-left: calc(6px + var(--pj-depth, 0) * 12px); }
+body.pj-wide #pj-tree .pj-more { width: 22px; }
+body.pj-wide .pj-bar { gap: 5px; padding: 8px; }
+body.pj-wide .pj-bar button { padding: 7px 8px; }
+
+.pj-phead { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.pj-phead .pj-name { font-weight: 700; }
+.pj-board { flex: 1; min-height: 0; display: flex; }
+.pj-board iframe { flex: 1; border: 0; width: 100%; height: 100%; }
+.pj-linkout { flex: 1; margin: 12px; border: 1px dashed var(--border); border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; font-size: 13px; color: var(--text-dim); }
+.pj-linkout b { color: var(--text); font-size: 15px; }
+.pj-linkout button { font-size: 15px; padding: 12px 20px; }
+
+/* A joined session covers the board pane only; the tree stays usable. */
+body.pj-wide #detail-view.open {
+  left: var(--pj-pane-left, 28%);
+  top: var(--pj-pane-top, 0px);
+  height: calc(var(--app-height, 100dvh) - var(--pj-pane-top, 0px));
+}
+
+#hera-sheet { position: fixed; inset: 0; z-index: 200; display: none; background: rgba(0,0,0,0.6); }
+#hera-sheet.open { display: flex; align-items: flex-end; justify-content: center; }
+#hera-sheet .sheet { width: 100%; max-width: 520px; max-height: 94%; overflow: auto; background: var(--surface); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; padding: 8px 12px calc(14px + env(safe-area-inset-bottom)); }
+#hera-sheet .sheet-title { font-size: 13px; font-weight: 600; color: var(--text-dim); padding: 8px 4px; }
+#hera-sheet .sheet > button { display: block; width: 100%; text-align: left; background: transparent; border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 12px 4px; font-size: 15px; min-height: 44px; }
+#hera-sheet .sheet > button.danger { color: var(--red); }
+.pj-seg { display: flex; gap: 4px; margin: 4px 0 8px; }
+.pj-seg button { flex: 1; padding: 8px 0; font-size: 12px; text-transform: capitalize; }
+.pj-seg button.on { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 700; }
+#pj-new label { display: block; font-size: 12px; color: var(--text-dim); margin: 10px 4px 4px; }
+#pj-new select, #pj-new input, #pj-new textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: inherit; font-size: 16px; }
+#pj-new textarea { min-height: 110px; resize: vertical; }
+#pj-new summary { margin: 12px 4px 0; font-size: 13px; color: var(--accent); cursor: pointer; }
+.pj-hint { font-size: 12px; color: var(--text-dim); padding: 0 4px; }
+.pj-err { color: var(--red); font-size: 12px; margin-top: 8px; }
+.pj-formbtns { display: flex; gap: 8px; margin-top: 12px; }
+.pj-formbtns button { flex: 1; min-height: 44px; font-weight: 600; }

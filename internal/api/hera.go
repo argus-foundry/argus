@@ -64,6 +64,16 @@ type heraRoleJSON struct {
 	// Context is the last observed context size against the kind's denominator;
 	// null when no valid observation exists (never a fabricated zero).
 	Context *roleContextJSON `json:"context"`
+	// Project-tree fields (web-projects-tab): the signals the TUI rail reads.
+	Pinned          bool   `json:"pinned"`
+	Planned         bool   `json:"planned"`
+	Cancelled       bool   `json:"cancelled"`
+	ArgusProject    string `json:"argus_project"`
+	Active          bool   `json:"active"`            // producing output now
+	SessionRunning  bool   `json:"session_running"`   // bound task has a live process
+	ShowsNeedsInput bool   `json:"shows_needs_input"` // needs input or self-reported blocked
+	PRState         string `json:"pr_state"`          // "" when no PR is known
+	BoardLevel      string `json:"board_level"`       // coordinator only: "" | info | warn | critical
 }
 
 type modelResolutionJSON struct {
@@ -156,6 +166,10 @@ type heraOrchJSON struct {
 	// heramodel.OrchView.SubtreeNeedsInput (BuildModel's own rollup pass), not
 	// recomputed here.
 	SubtreeNeedsInput bool `json:"subtree_needs_input"`
+	// AgentCount and TotalCostUSD roll up bridged sub-teams exactly as the TUI
+	// rail header does (SubtreeCostUSD above stays this-orchestrator-only).
+	AgentCount   int     `json:"agent_count"`
+	TotalCostUSD float64 `json:"total_cost_usd,omitempty"`
 }
 
 // heraJSON is the full read-only snapshot the webapp Hera tab renders. The SPA
@@ -200,6 +214,15 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 	// orchestrator's subtree_cost_usd, even though the role itself renders in
 	// the top-level Freelance list — preserves this endpoint's pre-existing
 	// behavior).
+	prMeta, prErr := s.db.ListMetaByNamespace("pr")
+	if prErr != nil {
+		uxlog.Log("[api] hera roster: PR meta unavailable: %v", prErr)
+	}
+	levels, _ := s.board.(interface {
+		HeraBoardRailLevel(int64) heramodel.BoardLevel
+	})
+	boardAuto := tierCfg.UI.CoordinatorBoard
+
 	freelanceByOrch := make(map[int64][]heramodel.RoleView)
 	for _, rv := range m.Freelance {
 		freelanceByOrch[rv.OrchID] = append(freelanceByOrch[rv.OrchID], rv)
@@ -229,8 +252,12 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 						uxlog.Log("[board] rail unread unavailable role=%d: %v", rv.RoleID, err)
 					} else {
 						rj.BoardUnread = count
+						if boardAuto && levels != nil {
+							rj.BoardLevel = boardLevelName(levels.HeraBoardRailLevel(rv.RoleID))
+						}
 					}
 				}
+				rj.PRState = prMeta[rv.TaskID]["state"]
 				applyRoleTiering(&rj, rv, resolver, tierCfg)
 				if tokErr == nil {
 					if t, ok := tokensByRole[rv.RoleID]; ok {
@@ -245,6 +272,7 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, rv := range freelanceByOrch[o.ID] {
 				rj := heraRoleJSONFrom(rv)
+				rj.PRState = prMeta[rv.TaskID]["state"]
 				applyRoleTiering(&rj, rv, resolver, tierCfg)
 				if tokErr == nil {
 					if t, ok := tokensByRole[rv.RoleID]; ok {
@@ -269,6 +297,18 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func boardLevelName(l heramodel.BoardLevel) string {
+	switch l {
+	case heramodel.BoardLevelCritical:
+		return "critical"
+	case heramodel.BoardLevelWarn:
+		return "warn"
+	case heramodel.BoardLevelInfo:
+		return "info"
+	}
+	return ""
+}
+
 // buildHeraOrchJSON projects one heramodel.OrchView into a heraOrchJSON,
 // including its already-priced subtree_cost_usd (own roles + nuked siblings,
 // no recursion — see the field's doc comment) and its bridge-parent/
@@ -283,7 +323,9 @@ func buildHeraOrchJSON(m *heramodel.Model, o heramodel.OrchView) heraOrchJSON {
 		Roles:             []heraRoleJSON{},
 		SubtreeCostUSD:    o.NukedRolesCostUSD,
 		SubtreeNeedsInput: o.SubtreeNeedsInput,
+		AgentCount:        m.SubtreeAgentCount(o.ID),
 	}
+	oj.TotalCostUSD, _ = m.SubtreeCostUSD(o.ID)
 	for _, rv := range o.Roles {
 		oj.SubtreeCostUSD += rv.CostUSDAccrued
 	}
@@ -318,6 +360,14 @@ func heraRoleJSONFrom(rv heramodel.RoleView) heraRoleJSON {
 		ReadyToClose: rv.ReadyToClose,
 		Archived:     rv.Archived,
 		NeedsInput:   rv.NeedsInput,
+
+		Pinned:          rv.Pinned,
+		Planned:         rv.Planned,
+		Cancelled:       rv.Cancelled,
+		ArgusProject:    rv.ArgusProject,
+		Active:          rv.IsActive(),
+		SessionRunning:  rv.SessionRunning,
+		ShowsNeedsInput: rv.ShowsNeedsInput(),
 	}
 	if rv.CostUSDAccrued != 0 {
 		rj.CostUSD = rv.CostUSDAccrued

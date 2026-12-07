@@ -51,6 +51,7 @@ func (s *Server) routes() *http.ServeMux {
 	// Hera orchestration roster — orchestrators → roles (coordinator/worker)
 	// plus freelance roles. Read-only; feeds the webapp's Hera tab.
 	mux.HandleFunc("GET /api/hera", s.handleHera)
+	mux.HandleFunc("POST /api/hera/orchestrators", s.handleHeraCreateOrch)
 	mux.HandleFunc("GET /api/hera/roles/{id}/board", s.handleHeraBoard)
 	mux.HandleFunc("PUT /api/hera/roles/{role_id}/board/{item_id}/read-state", s.handleHeraBoardReadState)
 	mux.HandleFunc("PUT /api/hera/roles/{role_id}/board/{item_id}/defer", s.handleHeraBoardDefer)

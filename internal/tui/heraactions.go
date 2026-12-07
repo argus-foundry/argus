@@ -218,7 +218,6 @@ func (a *App) heraDoNewCoordinator(name string, task *model.Task) {
 		res, err := spawn(d, a.runner, agent.HeraCoordinatorSpawnInput{
 			OrchestratorBaseName: base,
 			CoordRoleName:        "coord",
-			TaskPrompt:           agent.HeraCoordinatorOrientation(base) + "\n\n---\n\n" + prompt,
 			RolePrompt:           prompt,
 			Project:              task.Project,
 			Branch:               task.Branch,

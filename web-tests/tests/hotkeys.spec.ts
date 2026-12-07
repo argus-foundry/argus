@@ -30,7 +30,7 @@ test.describe('hotkeys', () => {
     await expect(page.locator('#hera-view')).toBeVisible();
     // Roster status bar renders (populated by the seeded orchestrator); the
     // roster content itself is asserted in hera.spec.ts.
-    await expect(page.locator('#hera-status')).toContainText('orchestrator');
+    await expect(page.locator('#pj-tree')).toContainText('demo-orch');
   });
 
   test('/ focuses the task search input', async ({ page }) => {
