@@ -76,10 +76,10 @@ func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client, hum
 		switch {
 		case managedInSettings(err):
 			// Takk >= v0.10.0 refuses a host kind whose key the human created in
-			// Settings > Kinds. Say so plainly; the board stays unavailable
+			// Settings > Item types. Say so plainly; the board stays unavailable
 			// instead of retrying, and Argus keeps running.
-			uxlog.Log("[board] Takk refused to publish %s: a kind with that key was created in Takk Settings > Kinds. Delete it there, then restart the daemon: %v", TaskKind, err)
-			return nil, unavailable("publish Task kind (the key "+TaskKind+" is managed in Takk Settings > Kinds; delete it there)", err)
+			uxlog.Log("[board] Takk refused to publish %s: a kind with that key was created in Takk Settings > Item types. Delete it there, then restart the daemon: %v", TaskKind, err)
+			return nil, unavailable("publish Task kind (the key "+TaskKind+" is managed in Takk Settings > Item types; delete it there)", err)
 		case !apiCode(err, "conflict"): // a conflict otherwise means this version is already published
 			return nil, unavailable("publish Task kind", err)
 		}
