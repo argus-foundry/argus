@@ -72,6 +72,8 @@ func TestCleanupTaskGit_RemoteDeadline(t *testing.T) {
 	script := "#!/bin/sh\nif [ \"$1\" = ls-remote ]; then\n touch '" + entered + "'\n while [ ! -f '" + release + "' ]; do sleep 0.1; done\nfi\nexec '" + realGit + "' \"$@\"\n"
 	testutil.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Pay macOS's slow first exec of a new script outside the deadline.
+	testutil.NoError(t, exec.Command("git", "--version").Run())
 	done := make(chan GitCleanupResult, 1)
 	go func() { done <- CleanupTaskGit("", "argus/stall", repo) }()
 	select {

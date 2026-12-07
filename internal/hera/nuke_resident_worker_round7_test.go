@@ -356,6 +356,8 @@ exec "$ARGUS_TEST_REAL_GIT" "$@"
 	t.Setenv("ARGUS_TEST_REAL_GIT", git)
 	t.Setenv("ARGUS_TEST_LEASE_MARKER", marker)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Pay macOS's slow first exec of a new script outside the deadline.
+	testutil.NoError(t, exec.Command("git", "--version").Run())
 	result := make(chan error, 1)
 	go func() {
 		result <- residentRemoteBranchDeleteOwned(context.Background(), d, ResidentDeleteOptions{RemoteBranchTimeout: 3 * time.Second}, "worker",
