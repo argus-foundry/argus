@@ -63,7 +63,7 @@ func taskBrief(t *model.Task) map[string]interface{} {
 	}
 }
 
-func (s *Server) lumiStart(ctx context.Context, id interface{}, b LumiBackend, p lumiArgs) *Response {
+func (s *Server) lumiStart(ctx context.Context, id interface{}, b LumiBackend, p lumiArgs, fromTask string) *Response {
 	if !s.taskMgmtEnabled() {
 		return lumiFail(id, "unavailable", "Task creation isn't available.", nil)
 	}
@@ -93,7 +93,7 @@ func (s *Server) lumiStart(ctx context.Context, id interface{}, b LumiBackend, p
 	}
 	modelName, known := lumi.ResolveModel(p.Model)
 	args, _ := json.Marshal(map[string]interface{}{"name": name, "prompt": p.Prompt, "project": project, "model": modelName})
-	text, isErr := respText(s.toolTaskCreate(id, args))
+	text, isErr := respText(s.toolTaskCreate(id, args, fromTask))
 	if isErr {
 		return lumiFail(id, "create_failed", "I couldn't create that task.", lumiOut{"detail": text})
 	}

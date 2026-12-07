@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/lastexchange"
 	"github.com/argus-foundry/argus/internal/notify"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
@@ -88,7 +89,9 @@ func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = s.notifier.ReliableNotify(taskID, req.Text, req.DeliveryID, notify.NotifyOpts{
+	// /notify is the injected-text path (never a person's keystrokes), so the
+	// recipient must not read it as the user speaking.
+	_ = s.notifier.ReliableNotify(taskID, lastexchange.MarkSystemTurn(req.Text), req.DeliveryID, notify.NotifyOpts{
 		DeadlineMS: req.DeadlineMS,
 	})
 	// caller cancels via DELETE /notify/{delivery_id}; the cancel func is not stored here.

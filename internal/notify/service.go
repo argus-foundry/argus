@@ -51,7 +51,17 @@ type Notifier struct {
 	waitForConsume func(SessionHandleIface, string, time.Duration) bool
 	bridgeRoute    func(string) BridgeRoute
 	bridgeEvidence func(BridgeClaim) BridgeEvidence
+	decorate       Decorator
 }
+
+// Decorator may extend a delivery's text as it is about to be typed. The result
+// must start with the original text. submitted, when non-nil, is called once
+// the delivery is acknowledged.
+type Decorator func(taskID, text string) (out string, submitted func())
+
+// SetDecorator wires the PTY-path decorator before serving. Bridge deliveries
+// are not decorated: a mod can attach context itself.
+func (n *Notifier) SetDecorator(d Decorator) { n.decorate = d }
 
 // New creates a Notifier. runner and focus must be non-nil.
 func New(runner RunnerIface, focus FocusReader) *Notifier {
@@ -243,6 +253,19 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 		return
 	}
 
+	// Resolved before the composer is read, so a slow decorator cannot widen
+	// the gap in which the person starts typing and Ctrl+U erases it.
+	text, onSubmitted := d.text, func() {}
+	if n.decorate != nil {
+		out, submitted := n.decorate(taskID, d.text)
+		if strings.HasPrefix(out, d.text) {
+			text = out
+			if submitted != nil {
+				onSubmitted = submitted
+			}
+		}
+	}
+
 	clearDraft, verifyClear, composerKnown, payload, restoreDraft, safe := n.deliveryInput(taskID, d, sess, now)
 	if !safe {
 		return
@@ -302,6 +325,7 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 			restoreDraft = ""
 		}
 	}
+	payload = strings.Replace(payload, d.text, text, 1)
 	textBaseline := sess.TotalWritten()
 	if _, err := sess.WriteInput([]byte(payload), agentview.OriginSystem); err != nil {
 		logDelivery(slog.LevelWarn, "delivery write failed", taskID, d.deliveryID, "phase", "text", "error", err)
@@ -317,7 +341,7 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 	submittedDraft := ""
 	composerAckable := !composerKnown
 	if composerKnown {
-		if draft, known := n.composerDraft(sess); known && composerContainsText(draft, d.text) {
+		if draft, known := n.composerDraft(sess); known && composerContainsText(draft, text) {
 			submittedDraft = draft
 			composerAckable = true
 		} else {
@@ -355,6 +379,7 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 		}
 		if acknowledged {
 			logDelivery(slog.LevelInfo, "delivery submitted", taskID, d.deliveryID, "attempt", attempt)
+			onSubmitted()
 			n.restoreCapturedDraft(taskID, d, sess, restoreDraft)
 			n.removeAndAdvance(taskID, d.deliveryID, true)
 			return

@@ -211,17 +211,17 @@ func TestLumiSend(t *testing.T) {
 	f := newLumiFixture(t)
 	ctx := context.Background()
 	f.sess.idle = true
-	queued, err := f.be.Send(ctx, f.task.ID, "continue", false)
+	queued, err := f.be.Send(ctx, f.task.ID, "continue", false, "")
 	testutil.NoError(t, err)
 	testutil.False(t, queued)
 	testutil.DeepEqual(t, f.sess.writes, []string{"continue\r"})
 	f.sess.idle = false
-	queued, err = f.be.Send(ctx, f.task.ID, "", true)
+	queued, err = f.be.Send(ctx, f.task.ID, "", true, "")
 	testutil.NoError(t, err)
 	testutil.True(t, queued)
 	testutil.Equal(t, f.sess.writes[1], "\r")
 	f.run.sess = nil
-	_, err = f.be.Send(ctx, f.task.ID, "x", false)
+	_, err = f.be.Send(ctx, f.task.ID, "x", false, "")
 	testutil.Error(t, err)
 }
 
@@ -480,12 +480,12 @@ func TestLumiPendingParallelCallsUseWorstRisk(t *testing.T) {
 func TestLumiSendRefusedWhenPromptAppearsAfterSnapshot(t *testing.T) {
 	f := newLumiFixture(t)
 	f.run.needs = []string{f.task.ID}
-	_, err := f.be.Send(context.Background(), f.task.ID, "1", false)
+	_, err := f.be.Send(context.Background(), f.task.ID, "1", false, "")
 	testutil.Error(t, err)
 	testutil.Equal(t, len(f.sess.writes), 0)
 	f.run.needs = nil
 	f.sess.tail = []byte("Do you want to proceed?\n❯ 1. Yes\n  2. No\n")
-	_, err = f.be.Send(context.Background(), f.task.ID, "1", true)
+	_, err = f.be.Send(context.Background(), f.task.ID, "1", true, "")
 	testutil.Error(t, err)
 }
 
@@ -507,4 +507,43 @@ func TestLumiMergeRequiresPassingReviewedPinnedPR(t *testing.T) {
 	ghStub(t, map[string]ghResp{"pr view": {out: expected}})
 	pr, _ := f.be.PRStatus(context.Background(), f.task.ID)
 	testutil.Equal(t, pr.CI, "pending")
+}
+
+func TestLumiSendFromAgentIsMarked(t *testing.T) {
+	f := newLumiFixture(t)
+	ctx := context.Background()
+	f.sess.idle = true
+	coord := &model.Task{Name: "coord\nname", Project: "myapp"}
+	testutil.NoError(t, f.d.Add(coord))
+
+	_, err := f.be.Send(ctx, f.task.ID, "continue", false, coord.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, f.sess.writes[0], "[argus] from task coord name: continue\r")
+	testutil.Equal(t, f.sess.origin, agentview.OriginSystem)
+
+	_, err = f.be.Send(ctx, f.task.ID, "", true, "gone")
+	testutil.NoError(t, err)
+	testutil.Equal(t, f.sess.writes[1], "\r")
+	testutil.Equal(t, f.sess.origin, agentview.OriginSystem)
+
+	f.sess.idle = false
+	_, err = f.be.Send(ctx, f.task.ID, "go", false, "gone")
+	testutil.NoError(t, err)
+	testutil.Equal(t, f.sess.writes[2], "[argus] from task gone: go\r")
+
+	_, err = f.be.Send(ctx, f.task.ID, "my words", false, "")
+	testutil.NoError(t, err)
+	testutil.Equal(t, f.sess.writes[3], "my words\r")
+	testutil.Equal(t, f.sess.origin, agentview.OriginUser)
+}
+
+// The daemon wires the notifier to the same decorator; with a Claude task or
+// an unknown one it must leave text alone.
+func TestBoardHintDecoratorLeavesOthersAlone(t *testing.T) {
+	f := newLumiFixture(t)
+	for _, id := range []string{f.task.ID, "missing"} {
+		out, submitted := f.srv.boardHint(id, "[argus] x")
+		testutil.Equal(t, out, "[argus] x")
+		submitted()
+	}
 }
