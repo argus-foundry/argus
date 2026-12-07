@@ -253,13 +253,8 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 		return
 	}
 
-	clearDraft, verifyClear, composerKnown, payload, restoreDraft, safe := n.deliveryInput(taskID, d, sess, now)
-	if !safe {
-		return
-	}
-
-	// Resolved before the first write so no file read separates Ctrl+U from
-	// the text.
+	// Resolved before the composer is read, so a slow decorator cannot widen
+	// the gap in which the person starts typing and Ctrl+U erases it.
 	text, onSubmitted := d.text, func() {}
 	if n.decorate != nil {
 		out, submitted := n.decorate(taskID, d.text)
@@ -269,6 +264,11 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 				onSubmitted = submitted
 			}
 		}
+	}
+
+	clearDraft, verifyClear, composerKnown, payload, restoreDraft, safe := n.deliveryInput(taskID, d, sess, now)
+	if !safe {
+		return
 	}
 
 	// All gates passed: submit. Every write uses system origin: it advances the
@@ -341,7 +341,7 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 	submittedDraft := ""
 	composerAckable := !composerKnown
 	if composerKnown {
-		if draft, known := n.composerDraft(sess); known && composerContainsText(draft, d.text) {
+		if draft, known := n.composerDraft(sess); known && composerContainsText(draft, text) {
 			submittedDraft = draft
 			composerAckable = true
 		} else {
