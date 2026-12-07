@@ -52,7 +52,12 @@ func TestBoardAttentionAndWorkTransitions(t *testing.T) {
 	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 	_, err = MergeBoardWorkMetadata("decision", nil, HeraBoardMetadataPatch{Trigger: &trigger})
 	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
-	_, err = MergeBoardWorkMetadata("action", nil, HeraBoardMetadataPatch{Blocking: new(true), Trigger: &trigger})
+	// On a blocking action the trigger only describes it: stored, never pending.
+	stuck, err := MergeBoardWorkMetadata("action", nil, HeraBoardMetadataPatch{Blocking: new(true), Trigger: &trigger})
+	testutil.NoError(t, err)
+	testutil.False(t, stuck.TriggerPending)
+	testutil.Equal(t, stuck.Trigger, trigger)
+	_, err = MergeBoardWorkMetadata("action", nil, HeraBoardMetadataPatch{Blocking: new(true), Trigger: &trigger, TriggerPending: new(true)})
 	testutil.ErrorIs(t, err, ErrHeraBoardInvalid)
 	for _, tc := range []struct {
 		name      string

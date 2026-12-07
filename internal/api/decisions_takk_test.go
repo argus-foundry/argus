@@ -492,4 +492,8 @@ func TestTakkDecidePageLoadsThroughProxy(t *testing.T) {
 		testutil.Equal(t, get(http.MethodGet, path).Code, http.StatusNotFound)
 	}
 	testutil.Equal(t, get(http.MethodDelete, "/api/v1/settings/themes/x").Code, http.StatusNotFound)
+	// Argus owns board visibility, so Takk's archive routes stay closed.
+	for _, path := range []string{"/api/v1/boards/1/archive", "/api/v1/boards/1/unarchive"} {
+		testutil.Equal(t, get(http.MethodPost, path).Code, http.StatusNotFound)
+	}
 }

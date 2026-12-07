@@ -138,7 +138,7 @@ func RenderKindsSection(kinds []Kind) string {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // managedInSettings reports Takk's refusal to publish a host kind over a kind
-// the owner created in Settings > Kinds.
+// the owner created in Settings > Item types.
 func managedInSettings(err error) bool {
 	var response *client.Error
 	return errors.As(err, &response) && response.Code == "conflict" && strings.Contains(response.Message, "managed in Settings")

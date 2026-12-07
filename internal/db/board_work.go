@@ -58,8 +58,10 @@ func MergeBoardWorkMetadata(kind string, before *HeraBoardItem, p HeraBoardMetad
 	}
 	if p.Trigger != nil {
 		m.Trigger = *p.Trigger
+		// On a blocking action the work is stuck now, so the trigger only
+		// describes it. This matches Takk's own rule.
 		if before == nil {
-			m.TriggerPending = m.Trigger != ""
+			m.TriggerPending = m.Trigger != "" && !m.Blocking
 		}
 	}
 	if p.TriggerPending != nil {

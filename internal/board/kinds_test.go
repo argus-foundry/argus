@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/db"
@@ -48,10 +47,10 @@ func TestValidCustomKindKey(t *testing.T) {
 }
 
 func TestItemErrorPassesReasonVerbatim(t *testing.T) {
-	off := &client.Error{StatusCode: 400, Code: "invalid", Message: "invalid: kind local/review is turned off in Settings > Kinds; the owner can turn it on there"}
+	off := &client.Error{StatusCode: 400, Code: "invalid", Message: "invalid: kind local/review is turned off in Settings > Item types; the owner can turn it on there"}
 	err := itemError("post item", off)
 	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
-	testutil.Contains(t, err.Error(), "turned off in Settings > Kinds")
+	testutil.Contains(t, err.Error(), "turned off in Settings > Item types")
 	other := &client.Error{StatusCode: 400, Code: "invalid", Message: "invalid: body too long"}
 	err = itemError("post item", other)
 	testutil.ErrorIs(t, err, db.ErrHeraBoardInvalid)
@@ -83,7 +82,7 @@ func TestPublishKindManagedInSettingsIsAClearError(t *testing.T) {
 	_, err = NewTakkStore(t.Context(), database, conn, "argus-human")
 	testutil.True(t, err != nil)
 	testutil.ErrorIs(t, err, ErrBoardUnavailable)
-	testutil.True(t, strings.Contains(err.Error(), "Settings > Kinds"))
+	testutil.Contains(t, err.Error(), "Settings > Item types")
 
 	// A plain version conflict still means "already published": not an error.
 	conflict = "conflict"
