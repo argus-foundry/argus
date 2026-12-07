@@ -740,7 +740,7 @@ type HeraCoordinatorSpawnInput struct {
 	OrchestratorBaseName string // base orchestrator name; de-collided to a fresh active name
 	CoordRoleName        string // coordinator role name (defaults to "coord")
 	TaskName             string // argus task name (defaults to the unique orchestrator name)
-	TaskPrompt           string // orientation-prefixed prompt delivered to the session
+	TaskPrompt           string // prompt delivered to the session; empty = coordinator orientation + RolePrompt
 	RolePrompt           string // verbatim user prompt, stored on the coordinator role row
 	Project              string // resolved argus project
 	Branch               string // optional base branch
@@ -790,6 +790,11 @@ func SpawnHeraCoordinator(database *db.DB, runner SessionProvider, in HeraCoordi
 	orch, err := database.CreateHeraOrchestrator(orchName, "")
 	if err != nil {
 		return nil, err
+	}
+	// Built here, after de-collision, so the orientation names the orchestrator
+	// that actually exists. The TUI and REST share this wrapping.
+	if in.TaskPrompt == "" {
+		in.TaskPrompt = HeraCoordinatorOrientation(orchName) + "\n\n---\n\n" + in.RolePrompt
 	}
 	coordName := in.CoordRoleName
 	if coordName == "" {
@@ -879,7 +884,8 @@ func SpawnHeraCoordinator(database *db.DB, runner SessionProvider, in HeraCoordi
 // sub-team (multi-project / multi-phase, whose workers — not the coordinator —
 // do the work), obtained via a new session (preferably a kind=subcoord plan node;
 // worker-promotion only with backend="claude"). Also points at the coordination tools + the iris PR convention.
-// Shared by the native Hera view's `n` key.
+// Shared by the native Hera view's `n` key and POST /api/hera/orchestrators
+// (both through SpawnHeraCoordinator).
 //
 // It also carries the five context-discipline habits from
 // add-coordinator-context-management D4: a coordinator is long-lived and

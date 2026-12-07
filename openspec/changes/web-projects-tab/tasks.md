@@ -1,8 +1,8 @@
 ## 1. Daemon
 
-- [ ] 1.1 Move coordinator prompt wrapping and name derivation into `internal/agent`; TUI calls it
-- [ ] 1.2 `POST /api/hera/orchestrators` with tests
-- [ ] 1.3 Roster fields and cached board level with tests
+- [x] 1.1 Move coordinator prompt wrapping and name derivation into `internal/agent`; TUI calls it
+- [x] 1.2 `POST /api/hera/orchestrators` with tests
+- [x] 1.3 Roster fields and cached board level with tests
 
 ## 2. Web
 
