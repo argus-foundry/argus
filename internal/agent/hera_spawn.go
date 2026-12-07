@@ -781,7 +781,7 @@ func SpawnHeraCoordinator(database *db.DB, runner SessionProvider, in HeraCoordi
 	}
 	backend := resolveCoordinatorBackend(in.Backend, in.Project, cfg, in.Account)
 	if backend == "" {
-		return nil, fmt.Errorf("no Claude-capable backend supports account %q", in.Account)
+		return nil, fmt.Errorf("%w: no Claude-capable backend supports account %q", ErrAccount, in.Account)
 	}
 	orchName, err := database.UniqueHeraOrchestratorName(in.OrchestratorBaseName)
 	if err != nil {

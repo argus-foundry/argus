@@ -6,7 +6,7 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../../internal/api/static/vendor/projects.js',import.meta.url),'utf8');
 const context={esc:String,escAttr:String,window:{matchMedia:()=>({matches:false})},URL};
-vm.runInNewContext(source+'\nglobalThis.t={pjRows,pjTargets,pjGlyph,pjContext,pjFramable,pjRowHTML};',context);
+vm.runInNewContext(source+'\nglobalThis.t={pjRows,pjTargets,pjGlyph,pjContext,pjFramable,pjRowHTML,spin:n=>{pj.spin=n;}};',context);
 const {pjRows,pjTargets,pjGlyph,pjContext,pjFramable,pjRowHTML}=context.t;
 
 let next=1;
@@ -47,7 +47,7 @@ test('one status group is open at a time',()=>{
 });
 
 test('a closed group reports how many are waiting inside it',()=>{
-  const section=pjRows(roster(),view({group:null})).find(r=>r.key==='g:active');
+  const section=pjRows(roster(),view({group:'backlog'})).find(r=>r.key==='g:active');
   assert.equal(section.waiting,2);
 });
 
@@ -104,4 +104,36 @@ test('board attention shows on the project row',()=>{
   assert.match(html({board_level:'critical',board_unread:3}),/pj-env critical[^>]*>✉ 3/);
   assert.match(html({board_unavailable:true}),/Board unavailable/);
   assert.doesNotMatch(html({board_unread:0}),/pj-env/);
+});
+
+test('a promoted sub-coordinator waits once, on its bridging row',()=>{
+  next=1;
+  const sub=role('sub',{shows_needs_input:true,task_id:'shared'});
+  const top=orch(1,'top',[sub]);
+  const child=orch(2,'sub-team',[],{bridge_parent_orch_id:1,bridge_parent_role_id:sub.role_id});
+  Object.assign(child.roles[0],{shows_needs_input:true,task_id:'shared'});
+  const data={orchestrators:[top,child]};
+  assert.equal(JSON.stringify(Array.from(pjTargets(data),t=>t.key)),JSON.stringify(['r:'+sub.role_id]));
+  assert.equal(pjRows(data,view({group:null})).filter(r=>r.type==='role').length,1);
+});
+
+test('a detached role is grey but keeps its glyph',()=>{
+  const g=pjGlyph({live:true,session_running:false,shows_needs_input:true});
+  assert.equal(g.cls+g.ch,'off?');
+  assert.equal(pjGlyph({live:true,session_running:false,task_status:'complete',kind:'worker'}).cls,'accepted');
+  assert.equal(pjGlyph({live:true,session_running:true}).cls,'idle');
+});
+
+test('some status group is always open',()=>{
+  for(const group of [null,'done']){
+    const rows=pjRows(roster(),view({group}));
+    assert.deepEqual(Array.from(rows).filter(r=>String(r.key).startsWith('g:')&&r.open).map(r=>r.key),['g:active']);
+  }
+});
+
+test('working markup does not change between spinner frames',()=>{
+  const row={type:'role',key:'r:1',role:{role_id:1,name:'w',kind:'worker',active:true},child:null,depth:0};
+  const first=pjRowHTML(row);
+  context.t.spin(3);
+  assert.equal(pjRowHTML(row),first);
 });

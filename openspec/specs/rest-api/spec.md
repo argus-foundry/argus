@@ -1709,7 +1709,7 @@ Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a
 
 ### Requirement: Hera coordinator creation endpoint
 
-The API SHALL provide `POST /api/hera/orchestrators` accepting `{project, prompt, name?, backend?, model?, account?, branch?}`. It SHALL create a new orchestrator, coordinator role `coord`, binding and task through the same spawn primitive and the same coordinator orientation the TUI uses, and return `201` with `{orchestrator_id, role_id, task_id, name}`. The name SHALL be derived from the prompt when omitted, normalized to a slug, and de-collided; the orientation SHALL name the final orchestrator name. A missing project or prompt, an unknown project, backend or account, or a disallowed model SHALL return `400` and create nothing. The request SHALL require a master or device token.
+The API SHALL provide `POST /api/hera/orchestrators` accepting `{project, prompt, name?, backend?, model?, account?, branch?}`. It SHALL create a new orchestrator, coordinator role `coord`, binding and task through the same spawn primitive and the same coordinator orientation the TUI uses, and return `201` with `{orchestrator_id, role_id, task_id, name}`. The name SHALL be derived from the prompt when omitted, normalized to a slug, and de-collided; the orientation SHALL name the final orchestrator name. A missing project or prompt, an unknown project, backend or account, or an account no Claude-capable backend supports SHALL return `400`, and a disallowed model SHALL return `422` as task creation does; each creates nothing. The request SHALL require a master or device token.
 
 #### Scenario: Start a coordinator
 - **WHEN** a client posts a known project and a prompt

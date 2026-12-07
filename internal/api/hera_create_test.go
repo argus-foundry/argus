@@ -103,6 +103,7 @@ func TestHandleHeraCreateOrch_Rejects(t *testing.T) {
 		{"no project", masterReq("POST", "/api/hera/orchestrators", `{"prompt":"x"}`), http.StatusBadRequest},
 		{"unknown project", masterReq("POST", "/api/hera/orchestrators", `{"project":"nope","prompt":"x"}`), http.StatusBadRequest},
 		{"unknown backend", masterReq("POST", "/api/hera/orchestrators", `{"project":"proj","prompt":"x","backend":"nope"}`), http.StatusBadRequest},
+		{"disallowed model", masterReq("POST", "/api/hera/orchestrators", `{"project":"proj","prompt":"x","model":"nope"}`), http.StatusUnprocessableEntity},
 		{"unknown account", masterReq("POST", "/api/hera/orchestrators", `{"project":"proj","prompt":"x","account":"nope"}`), http.StatusBadRequest},
 	}
 	for _, tc := range cases {

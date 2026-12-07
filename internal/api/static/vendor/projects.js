@@ -16,6 +16,7 @@ function pjIndex(data) {
   const x = {
     orchs, freelance: (data && data.freelance) || [],
     orch: new Map(), role: new Map(), childOfRole: new Map(), spawned: new Map(), parent: new Map(),
+    mirrored: new Set(),
   };
   for (const o of orchs) {
     x.orch.set(o.id, o);
@@ -35,6 +36,10 @@ function pjIndex(data) {
       x.spawned.get(parent.id).push(o);
     } else {
       x.childOfRole.set(via.role_id, o);
+      // The promoted worker and its team's coordinator share one task, so the
+      // coordinator's needs-input is the bridging row's: count it once.
+      const c = pjCoord(o);
+      if (c && c.task_id && c.task_id === via.task_id) x.mirrored.add(c.role_id);
     }
   }
   return x;
@@ -51,7 +56,7 @@ function pjWaiting(x, o, seen = new Set()) {
   let n = 0;
   for (const r of o.roles || []) {
     if (r.archived) continue;
-    if (r.shows_needs_input) n++;
+    if (r.shows_needs_input && !x.mirrored.has(r.role_id)) n++;
     const c = x.childOfRole.get(r.role_id);
     if (c && !c.archived) n += pjWaiting(x, c, seen);
   }
@@ -75,7 +80,9 @@ function pjGlyph(r, dim) {
   else if (r.status === 'idle') g = { cls: 'idle', ch: '☾', label: 'idle' };
   else if (r.live) g = { cls: 'idle', ch: '☾', label: 'live' };
   else g = { cls: 'off', ch: '☾', label: 'not running' };
-  if (dim) g.cls = 'off';
+  // Detached (bound, but its session is gone) greys the glyph, as in the TUI.
+  const detached = r && r.live && r.session_running === false && r.task_status !== 'complete';
+  if (dim || detached) g.cls = 'off';
   return g;
 }
 
@@ -192,6 +199,7 @@ function pjRows(data, state) {
   }
 
   const isRoot = o => !x.parent.has(o.id);
+  const groups = [];
   for (const g of PJ_GROUPS) {
     const saved = rows;
     rows = [];
@@ -203,8 +211,12 @@ function pjRows(data, state) {
     }
     const members = rows;
     rows = saved;
-    if (!count) continue;
-    const open = !!q || state.group === g;
+    if (count) groups.push({ g, count, waiting, members });
+  }
+  // As in the TUI, a group is always open: the chosen one, else the first.
+  const focus = groups.some(e => e.g === state.group) ? state.group : groups.length && groups[0].g;
+  for (const { g, count, waiting, members } of groups) {
+    const open = !!q || focus === g;
     rows.push({ type: 'section', key: 'g:' + g, label: g + ' (' + count + ')', open, waiting: open ? 0 : waiting });
     if (open) rows.push(...members);
   }
@@ -238,7 +250,7 @@ function pjTargets(data) {
     for (const r of o.roles || []) {
       if (r.archived) continue;
       const c = x.childOfRole.get(r.role_id);
-      if (r.shows_needs_input) {
+      if (r.shows_needs_input && !x.mirrored.has(r.role_id)) {
         const own = r.kind === 'coordinator';
         out.push({ key: own ? 'o:' + o.id : 'r:' + r.role_id, open: own ? path : here, root });
       }
@@ -414,7 +426,7 @@ function pjRender() {
 }
 
 const pjIcon = g => '<span class="pj-ico ' + g.cls + '" title="' + g.label + '" aria-label="' + g.label + '">' +
-  (g.cls === 'run' ? PJ_SPINNER[pj.spin] : g.ch) + '</span>';
+  g.ch + '</span>'; // a fixed frame: the timer animates it in place
 
 function pjEnvelope(coord) {
   if (!coord) return '';
@@ -492,7 +504,7 @@ function pjClick(e) {
     const k = el.dataset.k;
     if (k === 'free') pj.free = !pj.free;
     else if (k === 'arch') pj.arch = !pj.arch;
-    else { const g = k.slice(2); pj.group = pj.group === g ? null : g; }
+    else pj.group = k.slice(2);
   } else if (a === 'board') return pjSelectBoard(o);
   else if (a === 'join') return pjJoin(r);
   else if (a === 'orchmenu') return openHeraMenu('orch', o);
