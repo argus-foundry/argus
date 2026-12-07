@@ -231,7 +231,7 @@ A coordinator SHALL list its open items first and update an existing item that a
 
 ### Requirement: Structured board decisions
 
-A `decision` board item MAY carry structured decision data: two to four options, each with a lowercase-kebab id (at most 40 characters, unique within the item, never `other`), a label (required, at most 80 characters), and a summary, upside and downside (each at most 400 characters); an optional `recommended` option id naming one of the options; and an optional `reason` (at most 400 characters). The item's `body` SHALL serve as the situation text. Structured data SHALL be stored on the item, serialized to at most 16 KiB, and SHALL be rejected on `fyi` items, on resident-approval items, and when any rule above is violated. An item with no structured data SHALL behave exactly as before.
+A `decision` board item MAY carry structured decision data: two to four options, each with an id of ASCII letters, digits and hyphens starting with a letter or digit (at most 40 characters, unique within the item by exact match, never `other` in any letter case), a label (required, at most 80 characters), and a summary, upside and downside (each at most 400 characters); an optional `recommended` option id naming one of the options; and an optional `reason` (at most 400 characters). The item's `body` SHALL serve as the situation text. Structured data SHALL be stored on the item, serialized to at most 16 KiB, and SHALL be rejected on `fyi` items, on resident-approval items, and when any rule above is violated. An item with no structured data SHALL behave exactly as before.
 
 `hera_board_post` and `hera_board_update` SHALL accept `options`, `recommended` and `reason`. `hera_board_update` SHALL keep the stored structured data when `options` is omitted and SHALL clear it when `options` is an empty array. A change to the structured data SHALL be a material edit: it marks the item unread and bumps `updated_at`; an identical resubmission SHALL preserve read state and `updated_at`. `hera_board_list`, the roster board REST route and the TUI SHALL return the structured data and, for resolved items, the recorded `resolution_choice`.
 
@@ -247,7 +247,7 @@ A `decision` board item MAY carry structured decision data: two to four options,
 
 #### Scenario: Invalid structure rejected
 
-- **WHEN** a post supplies one option, five options, a duplicate id, the id `other`, a `recommended` id that names no option, or options on a `fyi` item
+- **WHEN** a post supplies one option, five options, a duplicate id, the id `other` in any letter case, a `recommended` id that names no option, or options on a `fyi` item
 - **THEN** the call is rejected and no item is created or changed
 
 #### Scenario: Body-only update keeps options
@@ -264,6 +264,11 @@ A `decision` board item MAY carry structured decision data: two to four options,
 
 - **WHEN** a coordinator changes only an option's downside text on a read item
 - **THEN** the item becomes unread and its `updated_at` advances
+
+#### Scenario: Uppercase option ids
+
+- **WHEN** a coordinator posts a `decision` with the option ids `A` and `B` and `recommended` `A`
+- **THEN** Argus accepts the ids and sends them to Takk unchanged, and a Takk that refuses them has its reason returned to the caller
 
 ### Requirement: Structured decision rendering in the TUI board
 
@@ -363,7 +368,7 @@ Annotation-bearing answers and all decision comments SHALL have durable receipts
 
 ### Requirement: Typed board action and todo metadata
 
-Board items SHALL accept kind `action` for a step only Aaron can perform and kind `todo` for an Aaron-owned follow-up, including a choice he can revisit later. Decisions and FYIs SHALL retain their behavior. Top-level fields SHALL be `blocking` (boolean), `trigger` (text up to 1024 UTF-8 bytes), `trigger_pending` (boolean) and `command` (exact copyable text up to 16 KiB). Blocking and command SHALL be action-only; trigger and trigger_pending SHALL be action/todo-only. Decision structure SHALL remain decision-only. Action posts SHALL explicitly specify blocking. Pending triggers SHALL require nonempty trigger text and SHALL NOT be blocking. Empty strings SHALL clear optional text; nonempty whitespace-only text SHALL be invalid. Omitted update fields SHALL preserve values, except values incompatible with a changed kind SHALL clear. A trigger on post SHALL default to pending unless readiness is explicitly supplied; without a trigger it SHALL default ready. Material metadata edits SHALL mark unread and identical edits SHALL preserve read state. A readiness-only trigger_pending update SHALL mark unread and emit the normal update event without advancing updated_at, because it does not change authored response content. Authored kind, subject, body, structure, blocking, trigger text and command changes SHALL advance the response revision. Read acknowledgment and listing/reordering SHALL leave revisions stable. Agent post/update/list tools SHALL advertise and decode all fields consistently, list SHALL accept an optional kind filter, and REST SHALL expose the same stored metadata. Only existing coordinator authorization SHALL permit agent mutations.
+Board items SHALL accept kind `action` for a step only Aaron can perform and kind `todo` for an Aaron-owned follow-up, including a choice he can revisit later. Decisions and FYIs SHALL retain their behavior. Top-level fields SHALL be `blocking` (boolean), `trigger` (text up to 1024 UTF-8 bytes), `trigger_pending` (boolean) and `command` (exact copyable text up to 16 KiB). Blocking and command SHALL be action-only; trigger and trigger_pending SHALL be action/todo-only. Decision structure SHALL remain decision-only. Action posts SHALL explicitly specify blocking. Pending triggers SHALL require nonempty trigger text and SHALL NOT be blocking. Empty strings SHALL clear optional text; nonempty whitespace-only text SHALL be invalid. Omitted update fields SHALL preserve values, except values incompatible with a changed kind SHALL clear. A trigger on post SHALL default to pending unless readiness is explicitly supplied, except on a blocking action, where the trigger is a description and the item SHALL default ready; without a trigger it SHALL default ready. Material metadata edits SHALL mark unread and identical edits SHALL preserve read state. A readiness-only trigger_pending update SHALL mark unread and emit the normal update event without advancing updated_at, because it does not change authored response content. Authored kind, subject, body, structure, blocking, trigger text and command changes SHALL advance the response revision. Read acknowledgment and listing/reordering SHALL leave revisions stable. Agent post/update/list tools SHALL advertise and decode all fields consistently, list SHALL accept an optional kind filter, and REST SHALL expose the same stored metadata. Only existing coordinator authorization SHALL permit agent mutations.
 
 #### Scenario: Blocking command
 
@@ -389,6 +394,11 @@ Board items SHALL accept kind `action` for a step only Aaron can perform and kin
 
 - **WHEN** only trigger_pending changes after Aaron queues Done on an action or todo
 - **THEN** the item becomes unread and its update is published, its authored revision remains stable, and Done plus identical receipt replay are accepted; an authored step edit still conflicts
+
+#### Scenario: Trigger on a blocking action
+
+- **WHEN** a coordinator posts an action with blocking true, a trigger and no readiness override
+- **THEN** it is stored ready with the trigger text and asks for attention immediately
 
 ### Requirement: Quiet deferred work and blocking priority
 
@@ -852,3 +862,21 @@ A task whose only live Hera binding belongs to its own solo task board SHALL NOT
 - **WHEN** a task with a solo board is promoted to coordinate a team
 - **THEN** the existing Hera-managed rules apply to it
 
+### Requirement: Board validation errors name their cause
+
+When Argus rejects a board request as invalid, the error returned to an agent tool SHALL name the offending field or condition and the rule it broke, and SHALL still identify as the board's invalid-request error. When Takk rejects a request as invalid and gives a message, Argus SHALL include that message whatever it is about. REST board routes SHALL keep their existing coded responses.
+
+#### Scenario: Argus rejects an option id
+
+- **WHEN** a coordinator posts a decision with the option id `not ok`
+- **THEN** the error names the option id, the value and the allowed form
+
+#### Scenario: Takk rejects for a reason unrelated to kinds
+
+- **WHEN** Takk answers a board write with code `invalid` and a message about the body
+- **THEN** the agent receives that message
+
+#### Scenario: Takk gives no reason
+
+- **WHEN** Takk answers a board write with code `invalid` and an empty message
+- **THEN** the error names the operation Takk refused

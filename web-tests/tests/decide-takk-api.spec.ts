@@ -30,7 +30,12 @@ test('answers a decision through the Argus proxy and reopens it in history', asy
   expect(navigation.headers()['cache-control']).toBe('no-store');
   const card = page.locator('#decision-' + item_id);
   await expect(card).toContainText('Approve the release');
+  // Takk folds the header tools into a menu at 720px and below.
+  const menu = page.locator('#header-menu-btn');
+  const folded = page.viewportSize()!.width <= 720;
+  if (folded) await menu.click();
   await expect(page.getByRole('link', { name: 'Back to Argus' })).toHaveAttribute('href', origin + '/');
+  if (folded) await menu.click();
   await expect(page).not.toHaveURL(/ticket=/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     await page.evaluate(() => window.innerWidth),

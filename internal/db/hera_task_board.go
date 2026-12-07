@@ -153,7 +153,7 @@ func createTaskBoard(tx *sql.Tx, taskID string) (*HeraBinding, error) {
  WHERE b.ended_at IS NULL AND o.solo_task_id IS NULL AND
        (b.argus_task_id=t.id OR (t.worktree<>'' AND b.worktree_path=t.worktree)))`, taskID).Scan(&project, &worktree)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: task %q: cannot own a task board (missing, archived, resident or already on a Hera team)", ErrHeraBoardInvalid, taskID)
 	}
 	if err != nil {
 		return nil, err

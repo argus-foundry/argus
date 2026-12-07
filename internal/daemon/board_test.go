@@ -94,6 +94,32 @@ func TestEmbeddedBoardLifecycle(t *testing.T) {
 	testutil.Equal(t, stored.ID, board.ID)
 }
 
+// Argus owns board visibility through the Hera rail, so the embedded board
+// must not let anyone archive a role or task board in Takk.
+func TestEmbeddedBoardRefusesArchivingArgusBoards(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg := config.DefaultConfig().Board
+	cfg.Port = 0
+	host, err := startBoard(t.Context(), cfg, takkconn.DataDir())
+	testutil.NoError(t, err)
+	t.Cleanup(host.stop)
+	admin, err := takkconn.Open(cfg)
+	testutil.NoError(t, err)
+	for _, key := range []string{"argus:role:1", "argus:task:2"} {
+		t.Run(key, func(t *testing.T) {
+			created, err := admin.CreateBoard(t.Context(), client.CreateBoardRequest{Name: key[6:7] + "-board", ExternalKey: key})
+			testutil.NoError(t, err)
+			_, err = admin.ArchiveBoard(t.Context(), created.ID)
+			var refused *client.Error
+			testutil.True(t, errors.As(err, &refused))
+			testutil.Equal(t, refused.StatusCode, http.StatusForbidden)
+			stored, err := admin.GetBoard(t.Context(), created.ID)
+			testutil.NoError(t, err)
+			testutil.False(t, stored.Archived)
+		})
+	}
+}
+
 func TestExternalBoardSkipsHosting(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	dir := takkconn.DataDir()

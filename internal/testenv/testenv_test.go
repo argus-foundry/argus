@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,11 +40,48 @@ func TestScrub_NoopWhenClean(t *testing.T) {
 	testutil.Equal(t, len(Scrub()), 0)
 }
 
+// A host that signs every commit through both the global config and the
+// environment must not reach a fixture repo.
+func TestScrub_FixtureCommitsNeverSign(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	testutil.NoError(t, os.WriteFile(global, []byte("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/signer\n"), 0o600))
+	for name, value := range map[string]string{
+		"GIT_CONFIG_GLOBAL":     global,
+		"GIT_CONFIG_NOSYSTEM":   "0",
+		"GIT_CONFIG_COUNT":      "1",
+		"GIT_CONFIG_KEY_0":      "commit.gpgsign",
+		"GIT_CONFIG_VALUE_0":    "true",
+		"GIT_CONFIG_PARAMETERS": "'tag.gpgsign'='true'",
+		"GIT_CONFIG":            global,
+	} {
+		t.Setenv(name, value)
+	}
+	removed := Scrub()
+	for _, name := range []string{"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS"} {
+		testutil.Equal(t, slices.Contains(removed, name), true)
+	}
+	AssertScrubbed(t)
+
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "fixture"},
+		{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "tag", "-m", "fixture", "v1"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("fixture git %v: %v: %s", args, err, out)
+		}
+	}
+}
+
 func TestNames_CoversWorkerEnvironment(t *testing.T) {
 	names := Names()
 	for _, want := range []string{
 		"ARGUS_TASK_ID", "ARGUS_ARCHETYPE", "ARGUS_MODEL", "ARGUS_PROFILE",
 		"CODEX_HOME", "CODEX_SQLITE_HOME", "CLAUDE_CONFIG_DIR",
+		"TAKK_PLUGIN_DISABLED",
 		claudeenv.ForcePersistenceVar,
 	} {
 		if !slices.Contains(names, want) {

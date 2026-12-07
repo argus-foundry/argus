@@ -95,7 +95,13 @@ func TestSupRerender(t *testing.T) {
 	cfg := database.Config()
 	sess, err := c.Start(task, cfg, 24, 80, false)
 	testutil.NoError(t, err)
-	t.Cleanup(func() { _ = c.Stop(task.ID) })
+	t.Cleanup(func() {
+		_ = c.Stop(task.ID)
+		// Stop returns before the exit finishes writing under the temp HOME.
+		for end := time.Now().Add(10 * time.Second); sc.HasSession(task.ID) && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
 	pid := sess.PID()
 	testutil.ErrorIs(t, c.KickWidthRerenderForPID(task, cfg, 30, 98, pid+1), agent.ErrSessionNotFound)
 	testutil.False(t, c.HasPendingRestart(task.ID))

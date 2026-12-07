@@ -59,11 +59,13 @@ type ArchiveRecord struct {
 	CreatedAt   time.Time
 	SettledAt   time.Time // zero while unsettled
 	SettleNote  string
+	// Branch is copied from the task at archive time so it outlives the row.
+	Branch string
 }
 
 func insertArchiveRecord(tx *sql.Tx, r ArchiveRecord) error {
-	_, err := tx.Exec(`INSERT INTO hera_archive_records(role_id,task_id,kind,reason,pr_url,tip_sha,actor_role_id,created_at)
-		VALUES(?,?,?,?,?,?,?,?)`, r.RoleID, r.TaskID, string(r.Kind), r.Reason, r.PRURL, r.TipSHA, r.ActorRoleID, formatTime(time.Now()))
+	_, err := tx.Exec(`INSERT INTO hera_archive_records(role_id,task_id,kind,reason,pr_url,tip_sha,actor_role_id,created_at,branch)
+		VALUES(?,?,?,?,?,?,?,?,COALESCE((SELECT branch FROM tasks WHERE id=?),''))`, r.RoleID, r.TaskID, string(r.Kind), r.Reason, r.PRURL, r.TipSHA, r.ActorRoleID, formatTime(time.Now()), r.TaskID)
 	if err != nil {
 		return fmt.Errorf("insert archive record: %w", err)
 	}
@@ -74,7 +76,7 @@ func scanArchiveRecord(s rowScanner) (*ArchiveRecord, error) {
 	var r ArchiveRecord
 	var kind, created string
 	var settled sql.NullString
-	if err := s.Scan(&r.ID, &r.RoleID, &r.TaskID, &kind, &r.Reason, &r.PRURL, &r.TipSHA, &r.ActorRoleID, &created, &settled, &r.SettleNote); err != nil {
+	if err := s.Scan(&r.ID, &r.RoleID, &r.TaskID, &kind, &r.Reason, &r.PRURL, &r.TipSHA, &r.ActorRoleID, &created, &settled, &r.SettleNote, &r.Branch); err != nil {
 		return nil, err
 	}
 	r.Kind = ArchiveKind(kind)
@@ -85,7 +87,7 @@ func scanArchiveRecord(s rowScanner) (*ArchiveRecord, error) {
 	return &r, nil
 }
 
-const archiveRecordColumns = `id, role_id, task_id, kind, reason, pr_url, tip_sha, actor_role_id, created_at, settled_at, settle_note`
+const archiveRecordColumns = `id, role_id, task_id, kind, reason, pr_url, tip_sha, actor_role_id, created_at, settled_at, settle_note, branch`
 
 // ArchiveRecordsForRole returns a role's archive history, newest first.
 func (d *DB) ArchiveRecordsForRole(roleID int64) ([]ArchiveRecord, error) {
@@ -150,6 +152,30 @@ func (d *DB) OpenHandoffRecords() (map[string]ArchiveRecord, error) {
 	return out, rows.Err()
 }
 
+// handoffOpenSQL selects the tasks whose handed-off PR is still being watched.
+const handoffOpenSQL = `SELECT task_id FROM hera_archive_records WHERE kind='handed_off' AND settled_at IS NULL`
+
+// HandoffHoldsBranch reports whether a task's latest archive record is a
+// handoff whose PR has not merged, so its branch must stay on the remote.
+func (d *DB) HandoffHoldsBranch(branch string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var held bool
+	err := d.conn.QueryRow(`SELECT EXISTS (SELECT 1 FROM hera_archive_records a
+		WHERE a.branch=? AND a.kind='handed_off' AND a.settle_note<>?
+		  AND a.id=(SELECT MAX(id) FROM hera_archive_records WHERE task_id=a.task_id))`, branch, string(HandoffMerged)).Scan(&held)
+	return held, err
+}
+
+// HandoffOpen reports whether taskID has an unsettled handoff.
+func (d *DB) HandoffOpen(taskID string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var open bool
+	err := d.conn.QueryRow(`SELECT ? IN (`+handoffOpenSQL+`)`, taskID).Scan(&open)
+	return open, err
+}
+
 // coordinatorForOrch returns the orchestrator's first visible coordinator role
 // (name order, matching archivePushFyiUp), or 0 when none.
 func coordinatorForOrch(tx *sql.Tx, orchID int64) (int64, error) {
@@ -166,8 +192,8 @@ type BoardPost struct{ Kind, Subject, Body string }
 
 func enqueueBoardPost(tx *sql.Tx, roleID int64, p BoardPost) error {
 	p.Subject = TruncateUTF8(strings.ReplaceAll(p.Subject, "\n", " "), 240)
-	if !ValidBoardContent(p.Kind, p.Subject, p.Body) {
-		return ErrHeraBoardInvalid
+	if err := CheckBoardContent(p.Kind, p.Subject, p.Body); err != nil {
+		return err
 	}
 	return enqueueBoardJob(tx, BoardJob{Op: "post", RoleID: roleID, Kind: p.Kind, Subject: p.Subject, Body: p.Body})
 }
@@ -331,7 +357,8 @@ func (d *DB) SettleHandoff(taskID string, outcome HandoffOutcome, prURL string) 
 				return err
 			}
 			var statusStr, startedStr, endedStr string
-			if err := tx.QueryRow(`SELECT status, started_at, ended_at FROM tasks WHERE id=?`, taskID).Scan(&statusStr, &startedStr, &endedStr); err != nil {
+			// A deleted task still settles; there is just no status to advance.
+			if err := tx.QueryRow(`SELECT status, started_at, ended_at FROM tasks WHERE id=?`, taskID).Scan(&statusStr, &startedStr, &endedStr); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if statusStr == model.StatusInReview.String() {
@@ -420,7 +447,7 @@ func (d *DB) settleClosedBoardOnly(taskID, prURL string, cause error) (bool, err
 		err = enqueueBoardPost(tx, coord, BoardPost{Kind: "decision",
 			Subject: "[" + name + "] handed-off PR closed without merging",
 			Body: "The PR for handed-off role " + name + " was closed WITHOUT merging (" + prURL + "). " +
-				"Automatically reviving the role failed (" + cause.Error() + "); the role is still archived. Decide what happens to the work."})
+				"Automatically reviving the role failed (" + cause.Error() + "); the role is still archived. Argus has not deleted its branch. Decide what happens to the work."})
 
 		return err
 	})

@@ -138,7 +138,7 @@ func RenderKindsSection(kinds []Kind) string {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // managedInSettings reports Takk's refusal to publish a host kind over a kind
-// the owner created in Settings > Kinds.
+// the owner created in Settings > Item types.
 func managedInSettings(err error) bool {
 	var response *client.Error
 	return errors.As(err, &response) && response.Code == "conflict" && strings.Contains(response.Message, "managed in Settings")
@@ -163,7 +163,10 @@ func validKindPart(p string) bool {
 	return true
 }
 
-// validContent accepts built-in kinds and human-created custom kinds.
-func validContent(kind, subject, body string) bool {
-	return db.ValidBoardContent(kind, subject, body) || ValidCustomKindKey(kind) && db.ValidBoardText(subject, body)
+// checkContent accepts built-in kinds and human-created custom kinds.
+func checkContent(kind, subject, body string) error {
+	if ValidCustomKindKey(kind) {
+		return db.CheckBoardText(subject, body)
+	}
+	return db.CheckBoardContent(kind, subject, body)
 }

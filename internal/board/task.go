@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -131,7 +132,7 @@ func (s *takkStore) ListOpenHeraBoardTasks() ([]*db.HeraBoardItem, error) {
 
 func (s *takkStore) UpdateHeraBoardTaskEvidence(expected *db.HeraBoardItem, sample db.HeraBoardTaskObservation) (bool, error) {
 	if expected == nil || expected.Task == nil || expected.Kind != db.HeraBoardKindTask {
-		return false, db.ErrHeraBoardInvalid
+		return false, fmt.Errorf("%w: evidence: needs an existing task item", db.ErrHeraBoardInvalid)
 	}
 	ctx, cancel := boardContext(context.Background())
 	defer cancel()

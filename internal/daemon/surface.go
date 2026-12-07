@@ -333,7 +333,9 @@ const (
 	// 73: spawned sessions export TAKK_PLUGIN_DISABLED=1 and Claude launches disable the standalone Takk plugin through inline enabledPlugins settings.
 	// 74: spawn-time routing skips signed-out and duplicate-login Claude
 	// accounts and ranks unreadable ones last (fix-unreadable-account-routing).
-	SupervisorSpawnSurface = 74
+	// 75: Claude launches carry the Chrome redirect PreToolUse hook in their
+	// inline settings (add-chrome-redirect-hook).
+	SupervisorSpawnSurface = 75
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -616,6 +618,8 @@ var SupervisorSpawnPaths = []string{
 	"internal/agent/codexaccount.go",              // per-task Codex home, env hygiene, sandbox grant
 	"internal/config/accounts.go",                 // account → config dir resolution BuildCmd reads
 	"internal/config/resident.go",                 // resident allow/ask/deny defaults BuildCmd turns into --settings
+	"internal/agent/chrome_hook.go",               // Chrome redirect PreToolUse hook BuildCmd injects
+	"internal/config/chrome.go",                   // [chrome] redirect switch BuildCmd reads
 	"internal/db/resident.go",                     // ResidentWorkDir BuildCmd checks for the resident
 	"internal/model/task.go",                      // Task.IsResident, the gate on every resident spawn flag
 	"internal/agent/nonclaude_context.go",         // OpenCode child-only skills config content
@@ -692,7 +696,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "2fc4199a42eff0459c6577521a4275dc572b73728fb443b5b23daaa3eea2c4dd"
+	SpawnSurfaceDigest  = "c3e6b39e072d852ccfa967595e22304ed9e1ca53a3c622e1422349b18bb0c2bd"
 	StreamSurfaceDigest = "237fcdf7dd9876af6c277570bcda179a8d5c47d40c7f5e11a0ecd54b66394908"
 )
 

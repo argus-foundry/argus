@@ -354,7 +354,7 @@ func (d *DB) RequestResidentApprovalWithBoard(call ApprovalCall, now time.Time, 
 		}
 		subject := "Approve call: " + call.Tool
 		body := approvalBoardBody(call, input)
-		if !ValidBoardContent("decision", subject, body) {
+		if CheckBoardContent("decision", subject, body) != nil {
 			return ErrResidentApproval
 		}
 		if newItem == nil {

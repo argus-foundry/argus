@@ -78,7 +78,7 @@ func RenderBoardDecisionSummary(roleID int64, feedback []BoardDecisionFeedback, 
 			}
 			limit := budget - len(marker)
 			if limit < 0 {
-				return "", "", ErrHeraBoardInvalid
+				return "", "", fmt.Errorf("%w: summary: no room for a shortened note on item %d", ErrHeraBoardInvalid, feedback[n].Item.ID)
 			}
 			for limit > 0 && !utf8.ValidString(note[:limit]) {
 				limit--

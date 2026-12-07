@@ -41,25 +41,27 @@ func MergeBoardWorkMetadata(kind string, before *HeraBoardItem, p HeraBoardMetad
 	if kind != "action" {
 		m.Blocking, m.Command = false, ""
 		if p.Blocking != nil || p.Command != nil {
-			return m, ErrHeraBoardInvalid
+			return m, fmt.Errorf("%w: blocking and command: only an action takes them, not kind %q", ErrHeraBoardInvalid, kind)
 		}
 	}
 	if kind != "action" && kind != "todo" {
 		m.Trigger, m.TriggerPending = "", false
 		if p.Trigger != nil || p.TriggerPending != nil {
-			return m, ErrHeraBoardInvalid
+			return m, fmt.Errorf("%w: trigger and trigger_pending: only an action or todo takes them, not kind %q", ErrHeraBoardInvalid, kind)
 		}
 	}
 	if kind == "action" && (before == nil || before.Kind != "action") && p.Blocking == nil {
-		return m, ErrHeraBoardInvalid
+		return m, fmt.Errorf("%w: blocking: required on a new action", ErrHeraBoardInvalid)
 	}
 	if p.Blocking != nil {
 		m.Blocking = *p.Blocking
 	}
 	if p.Trigger != nil {
 		m.Trigger = *p.Trigger
+		// On a blocking action the work is stuck now, so the trigger only
+		// describes it. This matches Takk's own rule.
 		if before == nil {
-			m.TriggerPending = m.Trigger != ""
+			m.TriggerPending = m.Trigger != "" && !m.Blocking
 		}
 	}
 	if p.TriggerPending != nil {
@@ -68,8 +70,15 @@ func MergeBoardWorkMetadata(kind string, before *HeraBoardItem, p HeraBoardMetad
 	if p.Command != nil {
 		m.Command = *p.Command
 	}
-	if !utf8.ValidString(m.Trigger) || !utf8.ValidString(m.Command) || len(m.Trigger) > 1024 || len(m.Command) > 16*1024 || (m.Trigger != "" && strings.TrimSpace(m.Trigger) == "") || (m.Command != "" && strings.TrimSpace(m.Command) == "") || (m.TriggerPending && (m.Trigger == "" || m.Blocking)) {
-		return m, ErrHeraBoardInvalid
+	switch {
+	case !utf8.ValidString(m.Trigger) || len(m.Trigger) > 1024 || (m.Trigger != "" && strings.TrimSpace(m.Trigger) == ""):
+		return m, fmt.Errorf("%w: trigger: at most 1024 bytes of non-blank UTF-8", ErrHeraBoardInvalid)
+	case !utf8.ValidString(m.Command) || len(m.Command) > 16*1024 || (m.Command != "" && strings.TrimSpace(m.Command) == ""):
+		return m, fmt.Errorf("%w: command: at most 16 KiB of non-blank UTF-8", ErrHeraBoardInvalid)
+	case m.TriggerPending && m.Trigger == "":
+		return m, fmt.Errorf("%w: trigger_pending: needs a trigger", ErrHeraBoardInvalid)
+	case m.TriggerPending && m.Blocking:
+		return m, fmt.Errorf("%w: trigger_pending: a blocking action cannot wait on a trigger", ErrHeraBoardInvalid)
 	}
 	return m, nil
 }

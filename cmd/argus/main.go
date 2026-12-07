@@ -99,6 +99,9 @@ func main() {
 		case "coord-hook":
 			runCoordHookCommand()
 			return
+		case "chrome-hook":
+			runChromeHookCommand()
+			return
 		case agent.CodexSessionHookArg:
 			runCodexSessionHookCommand()
 			return

@@ -181,6 +181,6 @@ func TestBoardTaskReadinessAndOrdering(t *testing.T) {
 		ids = append(ids, row.ID)
 	}
 	testutil.DeepEqual(t, ids, []int64{9, 5, 3, 2, 4, 1, 6, 7})
-	testutil.False(t, ValidBoardTaskContent(strings.Repeat("x", 241), "", HeraBoardMetadataPatch{}, nil))
-	testutil.True(t, ValidBoardTaskContent("Release", "", HeraBoardMetadataPatch{}, nil))
+	testutil.ErrorIs(t, CheckBoardTaskContent(strings.Repeat("x", 241), "", HeraBoardMetadataPatch{}, nil), ErrHeraBoardInvalid)
+	testutil.NoError(t, CheckBoardTaskContent("Release", "", HeraBoardMetadataPatch{}, nil))
 }

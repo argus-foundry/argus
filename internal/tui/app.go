@@ -817,6 +817,12 @@ func (a *App) SetFocusTracker(ft focusTrackerIface) {
 // know the agent finished cleanly; the authoritative Complete comes only from an
 // observed clean exit via transitionTaskOnExit / handleSessionExitUI).
 func New(database store.Store, runner agent.SessionProvider, daemonConnected bool) *App {
+	// This process runs its own git cleanup on a local store; a remote store
+	// leaves it to the daemon.
+	if local, ok := database.(*db.DB); ok {
+		agent.SetRemoteBranchKeeper(local.HandoffHoldsBranch)
+	}
+
 	// Use the terminal's default background instead of tview's hard-coded black.
 	tview.Styles.PrimitiveBackgroundColor = tcell.ColorDefault
 

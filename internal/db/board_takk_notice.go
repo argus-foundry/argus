@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func (d *DB) HasTakkBoardNotice(noticeID int64) (bool, error) {
 // is acknowledged. The first row identifies the whole transaction on replay.
 func (d *DB) InsertTakkBoardNotice(roleID, noticeID int64, sentAt time.Time, messages []HeraMessage) error {
 	if noticeID <= 0 || len(messages) == 0 {
-		return ErrHeraBoardInvalid
+		return fmt.Errorf("%w: notice: needs a positive id and at least one message", ErrHeraBoardInvalid)
 	}
 	return d.WithTx(func(tx *sql.Tx) error {
 		for n, m := range messages {

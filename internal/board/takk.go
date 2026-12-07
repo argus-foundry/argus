@@ -76,10 +76,10 @@ func NewTakkStore(ctx context.Context, database *db.DB, conn *client.Client, hum
 		switch {
 		case managedInSettings(err):
 			// Takk >= v0.10.0 refuses a host kind whose key the human created in
-			// Settings > Kinds. Say so plainly; the board stays unavailable
+			// Settings > Item types. Say so plainly; the board stays unavailable
 			// instead of retrying, and Argus keeps running.
-			uxlog.Log("[board] Takk refused to publish %s: a kind with that key was created in Takk Settings > Kinds. Delete it there, then restart the daemon: %v", TaskKind, err)
-			return nil, unavailable("publish Task kind (the key "+TaskKind+" is managed in Takk Settings > Kinds; delete it there)", err)
+			uxlog.Log("[board] Takk refused to publish %s: a kind with that key was created in Takk Settings > Item types. Delete it there, then restart the daemon: %v", TaskKind, err)
+			return nil, unavailable("publish Task kind (the key "+TaskKind+" is managed in Takk Settings > Item types; delete it there)", err)
 		case !apiCode(err, "conflict"): // a conflict otherwise means this version is already published
 			return nil, unavailable("publish Task kind", err)
 		}
@@ -121,13 +121,11 @@ func itemError(operation string, err error) error {
 	case apiCode(err, "closed"):
 		return db.ErrHeraBoardResolved
 	case apiCode(err, "invalid"):
-		// Takk explains an unknown, turned-off or deleted kind; pass that on
-		// verbatim instead of the generic invalid-item error.
 		var response *client.Error
-		if errors.As(err, &response) && strings.Contains(response.Message, "kind") {
+		if errors.As(err, &response) && response.Message != "" {
 			return fmt.Errorf("%w: %s", db.ErrHeraBoardInvalid, response.Message)
 		}
-		return db.ErrHeraBoardInvalid
+		return fmt.Errorf("%w: Takk refused %s without a reason", db.ErrHeraBoardInvalid, operation)
 	default:
 		return unavailable(operation, err)
 	}
@@ -324,7 +322,7 @@ func (s *takkStore) roleBoard(ctx context.Context, roleID int64, create bool) (c
 	defer unlock()
 	role, err := s.database.HeraRole(roleID)
 	if errors.Is(err, db.ErrHeraNotFound) || (err == nil && (role.Kind != db.HeraKindCoordinator || role.ArchivedAt != nil)) {
-		return client.Board{}, db.ErrHeraBoardInvalid
+		return client.Board{}, fmt.Errorf("%w: role %d: not an active coordinator, so it has no board", db.ErrHeraBoardInvalid, roleID)
 	}
 	if err != nil {
 		return client.Board{}, err

@@ -237,7 +237,7 @@ func mergeBoardTaskEvidence(t *HeraBoardTask, sample HeraBoardTaskObservation, r
 		if sample.DerivedPRURL != "" {
 			observed.DerivedPRURL, err = gitutil.ParsePRURL(sample.DerivedPRURL)
 			if err != nil {
-				return t.observation, "", ErrHeraBoardInvalid
+				return t.observation, "", fmt.Errorf("%w: evidence derived_pr_url: %w", ErrHeraBoardInvalid, err)
 			}
 		}
 		if recorded != "" && !strings.EqualFold(recorded, observed.DerivedPRURL) {
@@ -252,7 +252,7 @@ func mergeBoardTaskEvidence(t *HeraBoardTask, sample HeraBoardTaskObservation, r
 		p := *sample.PR
 		p.URL, err = gitutil.ParsePRURL(p.URL)
 		if err != nil || !strings.EqualFold(p.URL, tracked) || p.ObservedAt.IsZero() {
-			return t.observation, "", ErrHeraBoardInvalid
+			return t.observation, "", fmt.Errorf("%w: evidence pr: needs the tracked PR URL and an observation time", ErrHeraBoardInvalid)
 		}
 		p.ObservedAt = p.ObservedAt.UTC()
 		if !observed.PR.confirmedMerge(tracked) && p.ObservedAt.After(observed.PR.ObservedAt) {

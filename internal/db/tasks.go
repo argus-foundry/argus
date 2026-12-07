@@ -982,7 +982,9 @@ func (d *DB) pruneTasksLocked(ids []string, reclaim bool) (pruned []*model.Task,
 	inClause := `kind='' AND id IN (` + strings.Join(placeholders, ",") + `)`
 	// A pending graduate is also kept: deleting it would drop the restart intent
 	// (see graduationPendingGuard).
-	notLiveHeraBound := `hera_reclaim_pid=0 AND id NOT IN (SELECT argus_task_id FROM hera_bindings WHERE ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)) AND id NOT IN (SELECT task_id FROM task_meta WHERE namespace='hera' AND key='` + HeraMetaKeyGraduationPendingRestart + `')`
+	notLiveHeraBound := `hera_reclaim_pid=0 AND id NOT IN (SELECT argus_task_id FROM hera_bindings WHERE ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM hera_orchestrators solo WHERE solo.id=hera_bindings.orchestrator_id AND solo.solo_task_id IS NOT NULL)) AND id NOT IN (SELECT task_id FROM task_meta WHERE namespace='hera' AND key='` + HeraMetaKeyGraduationPendingRestart + `')` +
+		// The PR poller watches a handed-off task until its PR settles.
+		` AND id NOT IN (` + handoffOpenSQL + `)`
 	if !reclaim {
 		notLiveHeraBound += ` AND NOT ` + heraReclaimOwnsTaskSQL
 	}

@@ -47,13 +47,19 @@ func (s *takkStore) postWithMetadata(ctx context.Context, roleID int64, kind, su
 
 func (s *takkStore) authoredFields(role int64, kind, subject, body string, before *db.HeraBoardItem, p db.HeraBoardMetadataPatch, structures []*db.HeraBoardStructure) (fields, error) {
 	if kind != db.HeraBoardKindTask {
-		if !validContent(kind, subject, body) || (before != nil && before.Task != nil) {
-			return nil, db.ErrHeraBoardInvalid
+		if before != nil && before.Task != nil {
+			return nil, fmt.Errorf("%w: kind %q: a task cannot change kind", db.ErrHeraBoardInvalid, kind)
+		}
+		if err := checkContent(kind, subject, body); err != nil {
+			return nil, err
 		}
 		return presetFields(kind, before, p, structures)
 	}
-	if !db.ValidBoardTaskContent(subject, body, p, structures) || (before != nil && before.Task == nil) {
-		return nil, db.ErrHeraBoardInvalid
+	if before != nil && before.Task == nil {
+		return nil, fmt.Errorf("%w: kind \"task\": a %s item cannot become a task", db.ErrHeraBoardInvalid, before.Kind)
+	}
+	if err := db.CheckBoardTaskContent(subject, body, p, structures); err != nil {
+		return nil, err
 	}
 	var task *db.HeraBoardTask
 	if before != nil {
@@ -67,8 +73,8 @@ func (s *takkStore) authoredFields(role int64, kind, subject, body string, befor
 }
 
 func (s *takkStore) PostOrRefreshHeraBoardItem(roleID int64, kind, subject, body string) (*db.HeraBoardItem, error) {
-	if !validContent(kind, subject, body) {
-		return nil, db.ErrHeraBoardInvalid
+	if err := checkContent(kind, subject, body); err != nil {
+		return nil, err
 	}
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
@@ -103,7 +109,7 @@ func (s *takkStore) UpdateHeraBoardItem(roleID, id int64, kind, subject, body st
 
 func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subject, body string, p db.HeraBoardMetadataPatch, structure ...*db.HeraBoardStructure) (*db.HeraBoardItem, error) {
 	if id <= 0 {
-		return nil, db.ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: item_id: must be positive, got %d", db.ErrHeraBoardInvalid, id)
 	}
 	ctx, cancel := boardContext(context.Background())
 	defer cancel()
@@ -125,7 +131,7 @@ func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subj
 		return nil, db.ErrResidentApproval
 	}
 	if kind != prior.Kind && prior.StartedAt != nil {
-		return nil, db.ErrHeraBoardInvalid
+		return nil, fmt.Errorf("%w: kind %q: a started todo cannot change kind", db.ErrHeraBoardInvalid, kind)
 	}
 	f, err := s.authoredFields(roleID, kind, subject, body, prior, p, structure)
 	if err != nil {
@@ -161,12 +167,12 @@ func (s *takkStore) updateItem(ctx context.Context, roleID int64, item client.It
 
 func (s *takkStore) PostHeraTaskBoardItem(taskID, kind, subject, body string, p db.HeraBoardMetadataPatch, structures ...*db.HeraBoardStructure) (*db.HeraBoardItem, error) {
 	if kind == db.HeraBoardKindTask {
-		if !db.ValidBoardTaskContent(subject, body, p, structures) {
-			return nil, db.ErrHeraBoardInvalid
+		if err := db.CheckBoardTaskContent(subject, body, p, structures); err != nil {
+			return nil, err
 		}
 	} else {
-		if !validContent(kind, subject, body) {
-			return nil, db.ErrHeraBoardInvalid
+		if err := checkContent(kind, subject, body); err != nil {
+			return nil, err
 		}
 		if _, err := presetFields(kind, nil, p, structures); err != nil {
 			return nil, err
