@@ -51,18 +51,28 @@ type HeraBoardKindCounts struct {
 
 func ValidBoardActionID(id string) bool { return boardFYIActionID.MatchString(id) }
 
-func ValidFYIEnvelope(actions []HeraBoardFYIAction) bool {
+// CheckFYIEnvelope bounds a batch of human FYI actions.
+func CheckFYIEnvelope(actions []HeraBoardFYIAction) error {
 	if len(actions) == 0 || len(actions) > 16 {
-		return false
+		return fmt.Errorf("%w: actions: need 1 to 16, got %d", ErrHeraBoardInvalid, len(actions))
 	}
 	ids, items := map[string]bool{}, map[int64]bool{}
 	for _, a := range actions {
-		if !ValidBoardActionID(a.ActionID) || ids[a.ActionID] || items[a.ItemID] || len(a.Note) > 4096 || !utf8.ValidString(a.Note) || (a.Action == "dismiss" && a.Note != "") {
-			return false
+		switch {
+		case !ValidBoardActionID(a.ActionID):
+			return fmt.Errorf("%w: action_id %q: not a valid action id", ErrHeraBoardInvalid, a.ActionID)
+		case ids[a.ActionID]:
+			return fmt.Errorf("%w: action_id %q: repeated in the batch", ErrHeraBoardInvalid, a.ActionID)
+		case items[a.ItemID]:
+			return fmt.Errorf("%w: item_id %d: repeated in the batch", ErrHeraBoardInvalid, a.ItemID)
+		case len(a.Note) > 4096 || !utf8.ValidString(a.Note):
+			return fmt.Errorf("%w: note: at most 4096 bytes of UTF-8", ErrHeraBoardInvalid)
+		case a.Action == "dismiss" && a.Note != "":
+			return fmt.Errorf("%w: note: not allowed with dismiss", ErrHeraBoardInvalid)
 		}
 		ids[a.ActionID], items[a.ItemID] = true, true
 	}
-	return true
+	return nil
 }
 
 // RenderBoardFYISummary formats committed FYI feedback.
@@ -83,7 +93,7 @@ func RenderBoardFYISummary(roleID int64, comments []*HeraBoardFYIActionReceipt, 
 	}
 	budget := (64*1024 - len(head) - len(tail) - len(strings.Join(sections, "\n\n"))) / len(comments)
 	if budget < 0 {
-		return "", "", ErrHeraBoardInvalid
+		return "", "", fmt.Errorf("%w: summary: %d comments do not fit in one 64 KiB message", ErrHeraBoardInvalid, len(comments))
 	}
 	for n, c := range comments {
 		note := c.Note
@@ -99,7 +109,7 @@ func RenderBoardFYISummary(roleID int64, comments []*HeraBoardFYIActionReceipt, 
 			marker := fmt.Sprintf("… [truncated — full comment: authenticated GET /api/hera/roles/%d/board/fyi-actions/%s; role %d action %s]", roleID, c.ActionID, roleID, c.ActionID)
 			limit := budget - len(marker)
 			if limit < 0 {
-				return "", "", ErrHeraBoardInvalid
+				return "", "", fmt.Errorf("%w: summary: no room for a shortened comment on item %d", ErrHeraBoardInvalid, c.ItemID)
 			}
 			for limit > 0 && !utf8.ValidString(note[:limit]) {
 				limit--

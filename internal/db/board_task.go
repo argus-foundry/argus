@@ -111,21 +111,28 @@ func mergeBoardTaskState(next boardTaskRecord, p *HeraBoardTaskPatch) (boardTask
 	switch next.State {
 	case HeraBoardTaskBlocked:
 		if !validBoardTaskBlocker(next.Blocker) {
-			return next, ErrHeraBoardInvalid
+			return next, fmt.Errorf("%w: task.blocker: a blocked task needs a kind (aaron, external, waiting_turn or stuck) and a one-line detail of at most 240 bytes", ErrHeraBoardInvalid)
 		}
 	case HeraBoardTaskPending, HeraBoardTaskInProgress, HeraBoardTaskReadyToRelease, HeraBoardTaskDeferred:
 		if p.Blocker.Set && next.Blocker != nil {
-			return next, ErrHeraBoardInvalid
+			return next, fmt.Errorf("%w: task.blocker: only a blocked task takes a blocker, not state %q", ErrHeraBoardInvalid, next.State)
 		}
 		next.Blocker = nil
 	default:
-		return next, ErrHeraBoardInvalid
+		return next, fmt.Errorf("%w: task.state %q: must be pending, in_progress, blocked, ready_to_release or deferred", ErrHeraBoardInvalid, next.State)
 	}
 	return next, nil
 }
 
-func ValidBoardTaskContent(subject, body string, p HeraBoardMetadataPatch, structure []*HeraBoardStructure) bool {
-	return ValidBoardText(subject, body) && len(structure) == 0 && p.Blocking == nil && p.Trigger == nil && p.TriggerPending == nil && p.Command == nil
+// CheckBoardTaskContent rejects authored fields a task does not take.
+func CheckBoardTaskContent(subject, body string, p HeraBoardMetadataPatch, structure []*HeraBoardStructure) error {
+	if len(structure) != 0 {
+		return fmt.Errorf("%w: options: not allowed on a task", ErrHeraBoardInvalid)
+	}
+	if p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil {
+		return fmt.Errorf("%w: blocking, trigger, trigger_pending and command: not allowed on a task", ErrHeraBoardInvalid)
+	}
+	return CheckBoardText(subject, body)
 }
 
 func mergeBoardTask(tx *sql.Tx, roleID int64, before *HeraBoardTask, p *HeraBoardTaskPatch, now time.Time) (boardTaskRecord, boardTaskObservation, error) {
@@ -216,7 +223,7 @@ func validateBoardTaskWork(tx *sql.Tx, roleID int64, link *HeraBoardTaskWorkLink
 		return nil
 	}
 	if link.ID <= 0 || (link.Kind != HeraBoardTaskLinkRole && link.Kind != HeraBoardTaskLinkPlanNode) {
-		return ErrHeraBoardInvalid
+		return fmt.Errorf("%w: task.work_link: needs a positive id and kind role or plan_node", ErrHeraBoardInvalid)
 	}
 	// Plan nodes are durable worker role IDs, retained on materialization.
 	var scoped bool
@@ -235,7 +242,7 @@ func boardTaskOwner(tx *sql.Tx, roleID int64) error {
 		WHERE r.id=? AND r.kind='coordinator' AND r.archived_at IS NULL AND r.nuked_at IS NULL
 		AND o.archived_at IS NULL AND o.nuked_at IS NULL)`, roleID).Scan(&active)
 	if err == nil && !active {
-		return ErrHeraBoardInvalid
+		return fmt.Errorf("%w: role %d: not an active coordinator, so it cannot own a task", ErrHeraBoardInvalid, roleID)
 	}
 	return err
 }

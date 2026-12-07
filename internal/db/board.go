@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -46,12 +47,27 @@ type HeraBoardItem struct {
 	ApprovalState string `json:"approval_state,omitempty"`
 }
 
-func ValidBoardContent(kind, subject, body string) bool {
-	return (kind == "decision" || kind == "fyi" || kind == "action" || kind == "todo") && ValidBoardText(subject, body)
+// CheckBoardContent validates a built-in kind and its authored text.
+func CheckBoardContent(kind, subject, body string) error {
+	if kind != "decision" && kind != "fyi" && kind != "action" && kind != "todo" {
+		return fmt.Errorf("%w: kind %q: must be decision, fyi, action, todo, task or a namespace/name kind", ErrHeraBoardInvalid, kind)
+	}
+	return CheckBoardText(subject, body)
 }
 
-func ValidBoardText(subject, body string) bool {
-	return strings.TrimSpace(subject) != "" && len(subject) <= 240 && !strings.ContainsFunc(subject, unicode.IsControl) && len(body) <= 64*1024
+// CheckBoardText validates the subject and body every board item carries.
+func CheckBoardText(subject, body string) error {
+	switch {
+	case strings.TrimSpace(subject) == "":
+		return fmt.Errorf("%w: subject: required", ErrHeraBoardInvalid)
+	case len(subject) > 240:
+		return fmt.Errorf("%w: subject: at most 240 bytes, got %d", ErrHeraBoardInvalid, len(subject))
+	case strings.ContainsFunc(subject, unicode.IsControl):
+		return fmt.Errorf("%w: subject: control characters, including newlines, are not allowed", ErrHeraBoardInvalid)
+	case len(body) > 64*1024:
+		return fmt.Errorf("%w: body: at most 64 KiB, got %d bytes", ErrHeraBoardInvalid, len(body))
+	}
+	return nil
 }
 
 // PublishHeraBoardChanged emits the Argus event after a board change.

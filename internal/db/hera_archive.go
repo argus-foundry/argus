@@ -21,7 +21,7 @@ func archiveRefuse(format string, a ...any) error {
 	return &ArchiveRefusedError{Reason: fmt.Sprintf(format, a...)}
 }
 
-// maxFyiBody mirrors ValidBoardContent's body cap (64 KiB).
+// maxFyiBody mirrors CheckBoardText's body cap (64 KiB).
 const maxFyiBody = 64 * 1024
 
 // archiveUnitStepHook is a test seam: it runs after each named write step
