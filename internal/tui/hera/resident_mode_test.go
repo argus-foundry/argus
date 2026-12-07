@@ -457,3 +457,28 @@ func TestResidentMode_TeamAlwaysExpandedAndFirstRunCollapseKept(t *testing.T) {
 	rows = joinRows(railScreen(t, f.p.Rail(), 40, 12))
 	testutil.False(t, containsAll(rows, "alpha")) // Projects rail honours its own first-run collapse
 }
+
+// Entering the resident view while the Projects rail is focused on a non-Active
+// kanban group must still show the standing team and bind its coordinator: the
+// rail is shared, so the Projects view's group focus used to fold the team's
+// Active group to a bare header with nothing selectable.
+func TestResidentMode_TeamShownWhenProjectsFocusedOnBacklog(t *testing.T) {
+	for _, status := range []db.HeraKanbanStatus{db.HeraKanbanBacklog, db.HeraKanbanBlocked, db.HeraKanbanDone} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newResidentFixture(t)
+			proj, err := f.d.HeraOrchestratorByName("proj")
+			testutil.NoError(t, err)
+			testutil.NoError(t, f.d.SetHeraOrchestratorKanbanStatus(proj.ID, status))
+			f.p.Refresh()
+			testutil.True(t, f.p.JumpToTask("task-proj-c"))
+			testutil.Equal(t, f.p.Rail().FocusedKanban(), status)
+
+			f.enter(t)
+			rows := joinRows(railScreen(t, f.p.Rail(), 40, 12))
+			testutil.Contains(t, rows, "alpha")
+			testutil.Contains(t, rows, "beta")
+			sel := f.p.SelectionContext()
+			testutil.True(t, sel.CoordTaskID() != "")
+		})
+	}
+}
