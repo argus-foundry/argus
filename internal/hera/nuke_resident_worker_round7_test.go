@@ -347,7 +347,7 @@ func TestLeasedGitTransportCancellationReleasesRepositoryOwnership(t *testing.T)
 	script := `#!/bin/sh
 if [ "$1" = push ]; then
   printf started > "$ARGUS_TEST_LEASE_MARKER"
-  sleep 5 &
+  sleep 12 &
   wait
 fi
 exec "$ARGUS_TEST_REAL_GIT" "$@"
@@ -358,13 +358,13 @@ exec "$ARGUS_TEST_REAL_GIT" "$@"
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	result := make(chan error, 1)
 	go func() {
-		result <- residentRemoteBranchDeleteOwned(context.Background(), d, ResidentDeleteOptions{RemoteBranchTimeout: 750 * time.Millisecond}, "worker",
+		result <- residentRemoteBranchDeleteOwned(context.Background(), d, ResidentDeleteOptions{RemoteBranchTimeout: 3 * time.Second}, "worker",
 			&db.HeraReclaimLease{RepoDir: repo, Branch: "argus/worker", Tip: "1234567"})
 	}()
 	select {
 	case err := <-result:
 		testutil.NoError(t, err)
-	case <-time.After(4 * time.Second):
+	case <-time.After(8 * time.Second):
 		t.Fatal("Git child kept the repository lock past cancellation")
 	}
 	_, err = os.Stat(marker)

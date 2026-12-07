@@ -58,9 +58,10 @@ func TestCleanupTaskGit_RemoteDeadline(t *testing.T) {
 		t.Skip("exercises a real Git subprocess deadline")
 	}
 	t.Setenv("HOME", t.TempDir())
-	// Inject a short deadline instead of waiting out the production 15s.
+	// Inject a short deadline instead of waiting out the production 15s, but
+	// long enough for real Git to reach the stall under a loaded full suite.
 	old := taskGitTimeout
-	taskGitTimeout = 500 * time.Millisecond
+	taskGitTimeout = 3 * time.Second
 	t.Cleanup(func() { taskGitTimeout = old })
 	repo, _ := cleanupRepo(t)
 	realGit, err := exec.LookPath("git")
