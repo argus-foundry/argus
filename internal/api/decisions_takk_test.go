@@ -496,4 +496,11 @@ func TestTakkDecidePageLoadsThroughProxy(t *testing.T) {
 	for _, path := range []string{"/api/v1/boards/1/archive", "/api/v1/boards/1/unarchive"} {
 		testutil.Equal(t, get(http.MethodPost, path).Code, http.StatusNotFound)
 	}
+	// Decide asks for a Takk release notice on every open. Argus owns the
+	// embedded version, so neither the proxy nor the embedded server serves one.
+	testutil.Equal(t, get(http.MethodGet, "/api/v1/release").Code, http.StatusNotFound)
+	direct, err := upstream.Client().Get(upstream.URL + "/api/v1/release")
+	testutil.NoError(t, err)
+	testutil.NoError(t, direct.Body.Close())
+	testutil.Equal(t, direct.StatusCode, http.StatusNotFound)
 }

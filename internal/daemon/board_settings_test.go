@@ -176,6 +176,11 @@ func TestEmbeddedBoardSettingsPage(t *testing.T) {
 			found = true
 			testutil.Equal(t, field.RequiresRestart, true)
 		}
+		// Takk's standalone-only controls would do nothing here: Argus owns the
+		// embedded version and has its own [board.hint] thresholds.
+		if field.Key == "update_check" || strings.HasPrefix(field.Key, "hint.") {
+			t.Fatalf("embedded settings expose standalone field %s", field.Key)
+		}
 	}
 	if !found {
 		t.Fatalf("%s missing from %d fields", boardPortKey, len(view.Fields))
