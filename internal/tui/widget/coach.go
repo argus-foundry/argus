@@ -116,7 +116,7 @@ func drawWrapped(screen tcell.Screen, x, y, w, maxRows int, ws []styled) int {
 
 // Draw renders the panel.
 func (c *CoachPanel) Draw(screen tcell.Screen) {
-	c.Box.DrawForSubclass(screen, c)
+	c.DrawForSubclass(screen, c)
 	x, y, w, h := c.GetRect()
 	if !c.have || w < 4 || h < 4 {
 		return
