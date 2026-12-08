@@ -1,16 +1,16 @@
 ## Why
 
-The Settings tab shows only the settings someone remembered to hand-wire, with no defaults and no explanations. Many settings exist only in `config.toml`, so users find them by reading the README. Once `add-settings-catalog` lands, the Settings tab can render every catalogued setting the same way: current value, default, a detailed explanation, and an edit control. The web Settings page can render the same rows from `GET /api/settings/catalog`.
+The Settings tab shows only the settings someone remembered to hand-wire, with no defaults and no explanations. Many settings exist only in `config.toml`, so users find them by reading the README. Once `add-settings-catalog` lands, the Settings tab can render the common settings (about 20) the same way: current value, default, a detailed explanation, and an edit control. Every other setting is listed read-only with its explanation and the config.toml key to edit, so nothing is hidden but the screen stays short. This follows Aaron's Settings scope decision: catalog everything, show only common settings as editable. The web Settings page renders the same split from `GET /api/settings/catalog`.
 
 ## What Changes
 
-- TUI Settings renders catalog-driven rows in every category, after that category's existing bespoke rows (accounts, tiers, projects, backends, plugins and usage stay as they are).
+- TUI Settings renders editable rows for `common` catalog entries in every category, after that category's existing bespoke rows (accounts, tiers, projects, backends, plugins and usage stay as they are).
 - Each catalog row shows: label, current value, a dim `default: X` suffix when the value differs from the default, and a `toml` badge when config.toml supplies the value (read-only).
+- A new Advanced category, before Logs, lists every `advanced` entry read-only, grouped by catalog category, with its value and default. Its details strip names the config.toml table and key to edit. Enter and reset do nothing there except repeat that location.
 - A details strip at the bottom of the pane shows the focused row's summary, details, allowed values, and "restart required" when it applies.
 - Editing follows the value type: bool toggles, enum cycles with Left/Right or opens a picker on Enter, and int, string, path and duration use inline edit with validation errors shown in the details strip. Every write goes through `catalog.Set`.
-- New rebindable Settings actions: `settings.reset_default` (key `D`) resets the focused row to its default, and `settings.search` (key `/`) filters rows across all categories with the fuzzy matcher shared with `redo-command-palette`. Both are added to the keymap, help overlay and README Reference.
-- The web SPA Settings page gains an "All settings" section rendered generically from the catalog endpoint, with the same value, default, details and edit behavior. Writes go through `PUT /api/settings`, which validates through the catalog.
-- If Aaron narrows scope, only entries with editability `settings` are editable; the rest show read-only with their explanation.
+- New rebindable Settings actions: `settings.reset_default` (key `D`) resets the focused row to its default, and `settings.search` (key `/`) filters rows across all categories and both tiers with the fuzzy matcher shared with `redo-command-palette`. Both are added to the keymap, help overlay and README Reference.
+- The web SPA Settings page gains a "Common settings" section (editable) and an "Advanced settings" section (read-only, with config.toml locations), both rendered from the catalog endpoint. Writes go through `PUT /api/settings`, which validates through the catalog and refuses advanced keys.
 
 ## Capabilities
 
@@ -20,7 +20,7 @@ None.
 
 ### Modified Capabilities
 
-- `settings-view`: adds catalog rows, details strip, reset to default, cross-category search, and the web "All settings" section.
+- `settings-view`: adds editable rows for common settings, a read-only Advanced category, the details strip, reset to default, cross-category search, and the web Common and Advanced sections.
 - `keybindings`: adds the `settings.reset_default` and `settings.search` actions.
 
 ## Impact

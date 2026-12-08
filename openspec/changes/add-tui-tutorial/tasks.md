@@ -20,7 +20,7 @@
 ## 4. Jobs
 
 - [ ] 4.1 `tutorial=1` tagging at creation; final cleanup through the normal delete path
-- [ ] 4.2 `CheapModel` family field (Claude `haiku`); first-screen model choice
+- [ ] 4.2 Tutorial creation passes no model override (test: default backend and model are used); coordinator-lesson cost notice step with continue and skip
 - [ ] 4.3 Fallback "post a sample decision" through the daemon task-board path
 
 ## 5. Wrap-up

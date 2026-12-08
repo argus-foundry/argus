@@ -60,14 +60,24 @@ The tutorial SHALL create tasks and coordinators only in the playground project,
 - **WHEN** the user accepts cleanup at the end
 - **THEN** every tutorial-tagged task, worktree, and branch is removed, and no other task is touched
 
-### Requirement: Tutorial model choice
+### Requirement: Tutorial jobs use the user's default model
 
-Tasks created by the tutorial SHALL use the default backend's designated cheapest model when the backend family declares one, unless the user chose "use my default model" on the tutorial's first screen.
+Tasks and coordinators created by the tutorial SHALL run on the user's configured default backend and model, with no tutorial-specific model override and no model choice in the tutorial. Before the coordinator lesson starts any agent, the coach strip SHALL show a cost notice saying the lesson runs three agents (one coordinator and two workers) on the user's default model, and the lesson SHALL wait for the user to continue or skip.
 
-#### Scenario: Claude tutorial task
+#### Scenario: Tutorial task uses the default model
 
-- **WHEN** a tutorial task is created on the Claude backend with the default choice
-- **THEN** the task runs with model `haiku`
+- **WHEN** the default backend is Claude with default model `opus` and a lesson creates a task
+- **THEN** the task runs on Claude with model `opus`
+
+#### Scenario: Cost notice before the coordinator lesson
+
+- **WHEN** the user reaches the coordinator lesson
+- **THEN** the coach strip shows the three-agent cost notice and no coordinator is created until the user continues
+
+#### Scenario: Skipping the coordinator lesson
+
+- **WHEN** the user chooses skip at the cost notice
+- **THEN** no agent is started and the tutorial moves to the next lesson
 
 ### Requirement: Board lesson fallback
 

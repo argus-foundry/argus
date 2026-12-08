@@ -24,10 +24,10 @@ The App already routes every key through `keymap.Resolve` and already observes t
 - **D4: prefilled prompts tell the agent to cooperate with the lesson.** For example, lesson 3's prompt includes "Before finishing, post one decision to your board asking whether to name the flag --loud or --shout, then wait for the answer". The board lesson needs a decision to exist, and an explicit instruction makes that reliable.
 - **D5: fallback when a goal never happens.** If the agent fails to post a decision within 3 minutes, the hint offers "post a sample decision for me". The daemon then posts one on the task's board through the task-board path, so the lesson can continue.
 - **D6: tagging.** `task_meta tutorial=1` is set at creation through the existing creation path. The final cleanup lists tagged tasks and deletes them through the normal delete path, after confirmation.
-- **D7: model choice.** A per-task model override already exists in task creation. The tutorial passes the backend family's cheapest known model, a new optional `CheapModel` field on the family registry (Claude `haiku`; others unset, meaning no override).
+- **D7: default model, no override (Aaron's tutorial model decision).** Tutorial tasks go through the ordinary creation path with no model argument, so they resolve backend and model exactly as a user-created task would. No family-registry field is added. The coordinator lesson opens with a cost notice step ("This lesson starts three agents on your default model; continue or skip") whose goal is the user's continue or skip choice from the palette or coach strip.
 
 ## Risks / Trade-offs
 
 - [The agent goes off-script] → Prompts are narrow, D5 provides a fallback, and every step can be skipped.
-- [Coordinator lesson cost and time] → Two tiny jobs on the cheapest model. The lesson says roughly how long it takes up front.
+- [Coordinator lesson cost and time on the default model, possibly a large one] → Two tiny `TOUR.md` jobs, a cost notice with a skip option before any agent starts, and a rough time estimate up front.
 - [The coach strip takes rows on small terminals] → It collapses to one line under 30 rows high, and hides with "pause" from the palette.

@@ -1,6 +1,7 @@
 ## 1. TUI rows
 
-- [ ] 1.1 Map catalog entries to rail categories; add the Advanced category; test no key renders twice
+- [ ] 1.1 Map `common` entries to rail categories; test no key renders twice and no `advanced` entry renders outside Advanced
+- [ ] 1.1a Advanced category: every `advanced` entry read-only, grouped by catalog category; details strip shows the config.toml location; Enter and reset are no-ops; render and key tests
 - [ ] 1.2 Row rendering: value, default suffix, toml badge; render tests
 - [ ] 1.3 Details strip (fixed 4 lines); render test
 - [ ] 1.4 Type-specific editing through `catalog.Set`; validation error display; tests per type
@@ -13,8 +14,8 @@
 
 ## 3. Web
 
-- [ ] 3.1 `PUT /api/settings` validates through the catalog; tests
-- [ ] 3.2 SPA "All settings" section from `/api/settings/catalog`; bump `SW_VERSION`; workspace or SPA test
+- [ ] 3.1 `PUT /api/settings` validates through the catalog and refuses advanced keys; tests
+- [ ] 3.2 SPA "Common settings" (editable) and "Advanced settings" (read-only) sections from `/api/settings/catalog`; bump `SW_VERSION`; workspace or SPA test
 
 ## 4. Wrap-up
 

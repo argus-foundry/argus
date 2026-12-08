@@ -16,7 +16,7 @@ Getting started with Argus today means reading the README's Getting Started sect
   6. Safety: permission mode and sandbox.
   7. Auto-start the daemon at login.
   8. First project: playground, a directory scan, or skip.
-  9. Settings walkthrough: essential, all, or skip.
+  9. Settings walkthrough: the common settings (about 20), or skip; it ends by pointing at where advanced settings live.
   10. Finish, offering to start the tutorial.
 - Wizard state is stored under DB config keys `onboarding.completed_version` and `onboarding.backends`. Re-running is always safe: every step is idempotent.
 - The empty task list gives useful guidance. With no projects it shows "No projects yet: [p] add a project · [t] take the tour · [ctrl+k] all commands". With projects but no tasks it shows the existing create hint. New rebindable task-list actions: `tasklist.add_project` (`p`, opens the existing quick-add/manual project dialog without going to Settings) and `tasklist.tour` (`t`, starts the tutorial once `add-tui-tutorial` lands; until then it opens the setup flow).

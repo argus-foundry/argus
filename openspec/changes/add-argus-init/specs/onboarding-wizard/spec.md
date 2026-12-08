@@ -16,7 +16,7 @@ The system SHALL implement onboarding as one ordered list of idempotent steps ru
 
 ### Requirement: CLI flags
 
-`argus init` SHALL accept `--check`, which runs only the prerequisite checks non-interactively and exits 1 if any check fails; `--yes`, which accepts every recommended choice without prompting (Claude only, playground project, install auto-start, essential settings unchanged); and `--step <id>`, which runs one step by its ID.
+`argus init` SHALL accept `--check`, which runs only the prerequisite checks non-interactively and exits 1 if any check fails; `--yes`, which accepts every recommended choice without prompting (Claude only, playground project, install auto-start, common settings unchanged); and `--step <id>`, which runs one step by its ID.
 
 #### Scenario: Non-interactive check
 
@@ -85,12 +85,17 @@ The `project.first` step SHALL offer three choices: create the playground projec
 
 ### Requirement: Settings walkthrough
 
-The `settings.walkthrough` step SHALL present catalog entries in tier order: all `essential` entries, then, on request, `recommended` entries, then, on request, `advanced` entries. Each entry SHALL show its label, current value, default, and details, and let the user keep or change the value. Every change SHALL be written through the settings catalog. Entries owned by config.toml SHALL be shown as fixed.
+The `settings.walkthrough` step SHALL step through the `common` settings-catalog entries only. Each entry SHALL show its label, current value, default, and details, and let the user keep or change the value. Every change SHALL be written through the settings catalog. Entries owned by config.toml SHALL be shown as fixed. The step SHALL end by saying how many advanced settings exist and where they live: the read-only Advanced category in Settings, `~/.argus/config.toml`, and the README configuration reference.
 
 #### Scenario: Keep by default
 
 - **WHEN** the user presses Enter on an entry without changing it
 - **THEN** the stored value is unchanged
+
+#### Scenario: Advanced settings are not stepped through
+
+- **WHEN** the walkthrough runs
+- **THEN** no `advanced` entry is presented, and the final screen names the Advanced category in Settings and `~/.argus/config.toml` as where advanced settings are changed
 
 ### Requirement: Completion, blocking rules, and state
 

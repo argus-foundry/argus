@@ -11,7 +11,7 @@
 - [ ] 2.4 `identity` (prefilled from the derived name) and `safety` (permission mode and sandbox through `catalog.Set`)
 - [ ] 2.5 `daemon.autostart` (install the LaunchAgent with the computed PATH, then run the `launchd.path.*` checks)
 - [ ] 2.6 `project.first` (playground / scan a directory with the existing quick-add scanner / skip)
-- [ ] 2.7 `settings.walkthrough` (tiered and catalog-driven)
+- [ ] 2.7 `settings.walkthrough` over `common` catalog entries only, ending with where advanced settings live
 - [ ] 2.8 `finish` (summary of warnings and fixes; write the completed version; offer the tutorial)
 
 ## 3. Renderers and entry points

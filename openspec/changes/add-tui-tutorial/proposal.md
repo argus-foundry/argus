@@ -16,14 +16,14 @@ Argus is keyboard-driven, and its power (tasks, boards, coordinators that spawn 
   6. **Jumping around**: the jump switcher and jump-to-next-needs-input.
   7. **Settings and help**: search settings, reset one to its default, and find any action in the palette.
 - Tutorial jobs run only in the playground project. Starting the tutorial without a playground offers to create one. Every task the tutorial creates is tagged (`task_meta` `tutorial=1`), and the final step offers to clean all of them up.
-- Tutorial tasks use the cheapest model the default backend knows (Claude: `haiku`) unless the user picks "use my default model" on the first screen. This follows the recommendation sent to Aaron (Q1).
+- Tutorial jobs run on the user's configured default backend and model, so the practice matches real use (Aaron's tutorial model decision). There is no cheap-model override and no model toggle. Before the coordinator lesson, which runs three agents, a short cost notice lets the user continue or skip.
 - Progress is stored (`tutorial.progress`), so the tutorial resumes after a restart. It can be started from the task-list tour action (`t`), the palette ("Start tutorial"), and the setup wizard's finish step.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `tui-tutorial`: the lesson engine, coach strip, goal detection, lesson content contract, playground-only rule, tagging and cleanup, model choice, and persistence.
+- `tui-tutorial`: the lesson engine, coach strip, goal detection, lesson content contract, playground-only rule, tagging and cleanup, default-model jobs with the coordinator cost notice, and persistence.
 
 ### Modified Capabilities
 
