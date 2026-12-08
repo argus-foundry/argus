@@ -47,6 +47,11 @@ const (
 	// tab (unconditional global dispatch); 0 selects the tab directly.
 	ActGlobalResident    Action = "global.resident"
 	ActGlobalTabResident Action = "global.tab_resident"
+	// ActGlobalCoach (add-tui-tutorial) hides or shows the docked tutorial
+	// coach panel. A ctrl chord, so it can never be typed text; it also never
+	// fires while a filter, inline edit or live pane holds the keyboard, never
+	// in the agent view, and falls through untouched when no tutorial is active.
+	ActGlobalCoach Action = "global.coach"
 
 	// Task list
 	ActTaskNew       Action = "tasklist.new"
@@ -214,7 +219,7 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActGlobalOpenRepo: "ctrl+o", ActGlobalOpenPR: "ctrl+p", ActGlobalPrune: "ctrl+r",
 		ActGlobalPalette: "ctrl+k", ActGlobalJumpNeedsInput: "ctrl+g",
 		ActGlobalRestoreRail: "ctrl+b", ActGlobalSwitcher: "ctrl+j",
-		ActGlobalResident: `ctrl+\`, ActGlobalTabResident: "0",
+		ActGlobalResident: `ctrl+\`, ActGlobalTabResident: "0", ActGlobalCoach: "ctrl+t",
 	},
 	CtxTaskList: {
 		ActTaskNew: "n", ActTaskStatusAdv: "s", ActTaskStatusRev: "S",
@@ -277,6 +282,7 @@ var actionLabels = map[Action]string{
 	ActGlobalSwitcher:    "jump switcher (tasks + projects)",
 	ActGlobalResident:    "toggle resident agent",
 	ActGlobalTabResident: "switch to Resident tab",
+	ActGlobalCoach:       "hide/show tutorial coach",
 
 	ActTaskNew: "new task", ActTaskStatusAdv: "advance status", ActTaskStatusRev: "revert status",
 	ActTaskArchive: "toggle archive", ActTaskPin: "toggle pin", ActTaskRename: "rename",
@@ -392,7 +398,7 @@ var contextOrder = map[Context][]Action{
 	CtxGlobal: {ActGlobalQuit, ActGlobalHelp, ActGlobalTabTasks, ActGlobalTabHera, ActGlobalTabSettings,
 		ActGlobalRefresh, ActGlobalDestroy, ActGlobalFork, ActGlobalOpenRepo, ActGlobalOpenPR, ActGlobalPrune,
 		ActGlobalPalette, ActGlobalSwitcher, ActGlobalJumpNeedsInput, ActGlobalRestoreRail,
-		ActGlobalResident, ActGlobalTabResident},
+		ActGlobalResident, ActGlobalTabResident, ActGlobalCoach},
 	CtxTaskList: {ActTaskNew, ActTaskDown, ActTaskUp, ActTaskStatusAdv, ActTaskStatusRev, ActTaskArchive,
 		ActTaskPin, ActTaskRename, ActTaskCopy, ActTaskExpandAll, ActTaskFilter, ActTaskHera, ActTaskInbox, ActTaskArtifacts, ActTaskMoveAccount},
 	CtxAgent: {ActAgentLinks, ActAgentArtifacts, ActAgentSession, ActAgentOpenPR, ActAgentZoom, ActAgentCopy, ActAgentRerender,

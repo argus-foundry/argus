@@ -143,6 +143,16 @@ func TestHelpModal_Draw(t *testing.T) {
 		}
 	}
 	testutil.Equal(t, residentRows, 2)
+	// Tutorial coach toggle (add-tui-tutorial): generated from the keymap.
+	coachRows := 0
+	for _, sec := range SectionsFromKeymap(keymap.DefaultKeymap()) {
+		for _, b := range sec.Bindings {
+			if b.Key == "ctrl+t" && b.Action == "hide/show tutorial coach" {
+				coachRows++
+			}
+		}
+	}
+	testutil.Equal(t, coachRows, 1)
 	// ctrl+g global jump-to-next-needs-input (add-hera-jump-question): a new
 	// CtxGlobal action generated straight from the keymap, same as the
 	// palette above — fail the build if it silently regresses.
