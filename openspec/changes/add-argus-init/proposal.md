@@ -9,15 +9,18 @@ Getting started with Argus today means reading the README's Getting Started sect
 - **TUI first-launch flow**: when the wizard has never completed and the database has no projects and no tasks, the TUI opens a Welcome modal offering "Set up Argus (recommended)", "Skip for now" and "Don't ask again". The same flow can be re-run from the command palette ("Run setup") and from a Settings → System row.
 - Wizard steps:
   1. Platform and toolchain checks.
-  2. Choose LLMs: multi-select over every built-in backend, showing installed and signed-in status, with Claude pre-selected and the guidance "Starting with just Claude is the fastest way in; add others any time in Settings → Backends".
+  2. Choose LLMs: multi-select over every built-in backend, showing installed and signed-in status, with Claude pre-selected and the guidance "Starting with just Claude is the fastest way in; add others any time in Settings → Backends". Then agent selection: **Automatic** (Argus picks the agent and account with the most available usage per task, using the existing `dynamic` backend and routing tiers with the `headroom` strategy; coordinators already stay on Claude-capable backends) or **Fixed** (one default backend).
   3. Check the selected backends, with fix commands and a re-check loop.
   4. Connect agents to Argus: register the Claude Stop hook with consent and a backup, and confirm that skills and MCP are delivered per launch so nothing else needs installing.
   5. Your name on the board.
   6. Safety: permission mode and sandbox.
   7. Auto-start the daemon at login.
-  8. First project: playground, a directory scan, or skip.
-  9. Settings walkthrough: the common settings (about 20), or skip; it ends by pointing at where advanced settings live.
-  10. Finish, offering to start the tutorial.
+  8. Practice project (`argus-tour`), or skip.
+  9. Optional repository scan: off unless enabled; pick a root directory (prefilled with an existing `~/code`, `~/Development` and so on), multi-select the git repos found under it.
+  Repositories added in 8 and 9 default to Automatic; any repo can pin a backend, model and account (written as the project backend override, a new project model override, and `project_accounts`), with "apply to all selected".
+  10. Settings walkthrough: the common settings (about 20), or skip; it ends by pointing at where advanced settings live.
+  11. Finish, offering to start the tutorial.
+- Every wizard screen, in both renderers, shows a one-line key legend generated from that screen's own bindings (for example `j/k or ↑/↓ move · space select · enter continue · esc back · q quit`).
 - Wizard state is stored under DB config keys `onboarding.completed_version` and `onboarding.backends`. Re-running is always safe: every step is idempotent.
 - The empty task list gives useful guidance. With no projects it shows "No projects yet: [p] add a project · [t] take the tour · [ctrl+k] all commands". With projects but no tasks it shows the existing create hint. New rebindable task-list actions: `tasklist.add_project` (`p`, opens the existing quick-add/manual project dialog without going to Settings) and `tasklist.tour` (`t`, starts the tutorial once `add-tui-tutorial` lands; until then it opens the setup flow).
 - README: move a 4-line Quick start (`go install …`, `argus init`, `argus`) to directly under the hero, and point Getting Started at `argus init`.
@@ -32,6 +35,7 @@ Getting started with Argus today means reading the README's Getting Started sect
 
 - `task-list-view`: the empty-state banner distinguishes "no projects" from "no tasks" and offers add-project and tour actions.
 - `keybindings`: adds `tasklist.add_project` and `tasklist.tour`.
+- `config-management`: a per-project model override, and the routing strategy becomes a DB-settable key (config.toml still wins).
 
 ## Impact
 

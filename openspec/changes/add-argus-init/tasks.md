@@ -5,16 +5,21 @@
 
 ## 2. Steps (each test-first with the fake UI)
 
-- [ ] 2.1 `platform` and `backends.choose` (multi-select, Claude pre-selected, guidance text, sets `defaults.backend`, asking which to use when several are chosen)
+- [ ] 2.1 `platform` and `backends.choose` (multi-select, Claude pre-selected, guidance text; then Automatic writes `defaults.backend = dynamic`, strategy `headroom` and generated tiers, or Fixed writes one backend)
 - [ ] 2.2 `backends.check` with re-check loop and fix display; CLI renderer offers to run the sign-in command in the same terminal
 - [ ] 2.3 `agents.connect`: Stop-hook registrar (parse/merge/backup/idempotent; abort on bad JSON); per-backend "delivered per launch" report; optional global injection pre-run
 - [ ] 2.4 `identity` (prefilled from the derived name) and `safety` (permission mode and sandbox through `catalog.Set`)
 - [ ] 2.5 `daemon.autostart` (install the LaunchAgent with the computed PATH, then run the `launchd.path.*` checks)
-- [ ] 2.6 `project.first` (playground / scan a directory with the existing quick-add scanner / skip)
+- [ ] 2.6 `projects.practice` (create argus-tour or skip)
+- [ ] 2.6a `projects.scan` (off by default; root prefilled from existing common dirs; scanner limited to the root; multi-select)
+- [ ] 2.6b Per-repo Automatic or pinned backend/model/account; "apply to all selected"; writes project backend, project model and `project_accounts`
+- [ ] 2.6c config-management: `[projects.<name>] model` applied at task creation; routing strategy DB key with config.toml precedence; tests
 - [ ] 2.7 `settings.walkthrough` over `common` catalog entries only, ending with where advanced settings live
 - [ ] 2.8 `finish` (summary of warnings and fixes; write the completed version; offer the tutorial)
 
 ## 3. Renderers and entry points
+
+- [ ] 3.0 Key legend generated from each UI primitive's declared bindings; test that every legend entry is handled and every handled key is listed
 
 - [ ] 3.1 CLI renderer and `argus init` with `--check`, `--yes` and `--step`; tests drive it with stdin and stdout pipes
 - [ ] 3.2 TUI renderer as a modal; Welcome modal and first-launch trigger rule; SimulationScreen smoke tests for open, skip and don't-ask-again

@@ -15,7 +15,7 @@ New users arrive in one of two ways: they ran `go install` and read the README, 
 - Installing LLM CLIs for the user. The wizard shows install commands and re-checks.
 - A web or macOS wizard (named follow-ups in the proposal).
 - Homebrew or release binaries. The README notes them as a later install option.
-- Board seeding (added as step 11 by `add-onboarding-board`) and the tutorial itself (`add-tui-tutorial`).
+- Board seeding (added as a step before `finish` by `add-onboarding-board`) and the tutorial itself (`add-tui-tutorial`).
 
 ## Decisions
 
@@ -31,7 +31,11 @@ New users arrive in one of two ways: they ran `go install` and read the README, 
 - **D4: the first-launch trigger is strict.** It fires only when `onboarding.completed_version` is unset and there are no projects and no tasks, so existing users are never interrupted. "Don't ask again" sets the completed version without running anything.
 - **D5: the walkthrough covers common settings only (Aaron's Settings scope decision).** It steps through the `common` catalog entries in catalog order. Each entry shows the label, current value, default and details. Enter keeps the current value; the type-specific control changes it. Every write goes through `catalog.Set`, so config.toml-owned keys show as fixed. The last screen says "N advanced settings are listed read-only in Settings → Advanced; change them in ~/.argus/config.toml (see the README configuration reference)".
 - **D6: what blocks.** Only three conditions block finishing: `platform.macos` failing, `git.version` failing, or no selected backend whose binary check passes. Everything else can be finished with warnings, and the summary lists the failing check IDs and their fixes.
-- **D7: step IDs** are `platform`, `backends.choose`, `backends.check`, `agents.connect`, `identity`, `safety`, `daemon.autostart`, `project.first`, `settings.walkthrough` and `finish`. `--step` accepts these IDs.
+- **D7: step IDs** are `platform`, `backends.choose`, `backends.check`, `agents.connect`, `identity`, `safety`, `daemon.autostart`, `projects.practice`, `projects.scan`, `settings.walkthrough` and `finish`.
+- **D8: key legends are generated, not written.** Each UI primitive (select, multi-select, confirm, text input, results) declares its key bindings once; the renderer draws the legend from that list and the key handler dispatches from it, so they cannot drift. A test walks every primitive.
+- **D9: Automatic reuses routing that already exists.** `defaults.backend = "dynamic"` with `[[backend_routing.tier]]` entries and `strategy = "headroom"` already picks the backend and account with the most usage per task; coordinator creation already filters tiers to Claude-capable backends. So "Prefer Claude for coordinators" is not a new setting: the wizard states it as fixed behavior. Two gaps are filled: the strategy is config.toml-only today, so it becomes a DB key the wizard can write; and the wizard generates tiers from the chosen backends and accounts (probe `claude_usage` or `codex_usage`, otherwise `none`).
+- **D10: per-repo pins reuse existing project fields.** Backend goes to the project's backend override and account to `project_accounts`. A project model override does not exist yet, so `[projects.<name>] model` is added (applied only when the task resolves to the project's own backend, so a model is never sent to the wrong CLI).
+- **D11: the repo scan is constrained and opt-in.** It reuses the existing quick-add scanner, limited to the chosen root, so it never walks the whole home directory. `--step` accepts these IDs.
 
 ## Risks / Trade-offs
 

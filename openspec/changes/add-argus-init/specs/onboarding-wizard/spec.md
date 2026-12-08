@@ -7,12 +7,26 @@ The system SHALL implement onboarding as one ordered list of idempotent steps ru
 #### Scenario: Same steps in both renderers
 
 - **WHEN** the step list is run by the CLI renderer and by the TUI renderer
-- **THEN** both present the steps `platform`, `backends.choose`, `backends.check`, `agents.connect`, `identity`, `safety`, `daemon.autostart`, `project.first`, `settings.walkthrough` and `finish` in that relative order, with `finish` last (other capabilities may register additional steps before `finish`)
+- **THEN** both present the steps `platform`, `backends.choose`, `backends.check`, `agents.connect`, `identity`, `safety`, `daemon.autostart`, `projects.practice`, `projects.scan`, `settings.walkthrough` and `finish` in that relative order, with `finish` last (other capabilities may register additional steps before `finish`)
 
 #### Scenario: Re-running changes nothing already done
 
 - **WHEN** `argus init` is run a second time and every choice is accepted unchanged
 - **THEN** no file, setting, project, or launchd job changes
+
+### Requirement: Key legend on every screen
+
+Every wizard screen, in both renderers, SHALL show a one-line key legend listing that screen's own bindings, for example `j/k or ↑/↓ move · space select · enter continue · esc back · q quit`. The legend SHALL be generated from the bindings the screen's widget actually handles, so a screen never shows a key it ignores or omits one it handles.
+
+#### Scenario: Multi-select screen legend
+
+- **WHEN** the `backends.choose` multi-select is shown
+- **THEN** its legend includes move, `space select`, `enter continue`, `esc back` and `q quit`
+
+#### Scenario: Legend matches handled keys
+
+- **WHEN** the legend test renders every screen type
+- **THEN** each legend entry is handled by that screen, and each handled key appears in the legend
 
 ### Requirement: CLI flags
 
@@ -30,17 +44,22 @@ The system SHALL implement onboarding as one ordered list of idempotent steps ru
 
 ### Requirement: Choosing LLM backends
 
-The `backends.choose` step SHALL present every built-in backend as a multi-select, showing for each whether its CLI is installed and signed in, with Claude pre-selected and the guidance that starting with only Claude is the fastest way in and that others can be added later in Settings. When more than one backend is chosen, the step SHALL ask which is the default. The choice SHALL be stored and SHALL set `defaults.backend`.
+The `backends.choose` step SHALL present every built-in backend as a multi-select, showing for each whether its CLI is installed and signed in, with Claude pre-selected and the guidance that starting with only Claude is the fastest way in and that others can be added later in Settings. After the multi-select, the step SHALL offer agent selection: **Automatic** (recommended when more than one backend or account is available), where Argus picks the agent and account with the most available usage for each task, or **Fixed**, where one chosen backend is the default. Automatic SHALL set `defaults.backend` to `dynamic`, set the routing strategy to `headroom`, and write a routing tier list built from the chosen backends and their accounts with the matching usage probes. Fixed SHALL ask which backend and set `defaults.backend` to it. Under Automatic, the step SHALL state that coordinators always run on a Claude-capable backend, because coordinator creation already filters routing to Claude-capable tiers; it SHALL NOT add a separate coordinator setting.
 
 #### Scenario: Default selection
 
 - **WHEN** the step opens on a fresh install
 - **THEN** only Claude is selected and the guidance text is shown
 
-#### Scenario: Several chosen
+#### Scenario: Automatic selection
 
-- **WHEN** the user selects Claude and Codex
-- **THEN** the step asks which to use as the default and stores that as `defaults.backend`
+- **WHEN** the user selects Claude and Codex and chooses Automatic
+- **THEN** `defaults.backend` is `dynamic`, the routing strategy is `headroom`, and the tier list holds a Claude tier with probe `claude_usage` and a Codex tier with probe `codex_usage`
+
+#### Scenario: Fixed selection
+
+- **WHEN** the user selects Claude and Codex, chooses Fixed, and picks Codex
+- **THEN** `defaults.backend` is `codex` and the tier list is unchanged
 
 ### Requirement: Checking chosen backends
 
@@ -74,14 +93,42 @@ The `identity` step SHALL ask for the name shown on boards, prefilled with the d
 - **WHEN** the user installs auto-start and the chosen backend resolves only through the login-shell PATH
 - **THEN** the LaunchAgent is installed with that directory in its PATH and `launchd.path.<backend>` passes
 
-### Requirement: First project step
+### Requirement: Practice project step
 
-The `project.first` step SHALL offer three choices: create the playground project (recommended when the user wants the tutorial), scan a directory for git repositories and register the selected ones, or skip.
+The `projects.practice` step SHALL offer to create the practice project (the playground, `argus-tour`), recommended when the user wants the tutorial, or skip.
 
-#### Scenario: Playground chosen
+#### Scenario: Practice project chosen
 
-- **WHEN** the user chooses the playground
+- **WHEN** the user accepts the practice project
 - **THEN** the playground project exists and is registered when the step completes
+
+### Requirement: Optional repository scan step
+
+The `projects.scan` step SHALL be off unless the user turns it on. When on, it SHALL ask for a root directory to constrain the scan, prefilled with the first existing of `~/code`, `~/Development`, `~/src` and `~/projects` and editable, then list the git repositories found under that root, and let the user multi-select which to register. Only selected repositories SHALL be registered.
+
+#### Scenario: Scan off by default
+
+- **WHEN** the user presses Enter on the step's first screen without enabling it
+- **THEN** no directory is scanned and no project is registered
+
+#### Scenario: Scan constrained to the chosen root
+
+- **WHEN** the user enables the scan and enters root `~/Development/work`
+- **THEN** only git repositories under `~/Development/work` are listed, and only the selected ones are registered
+
+### Requirement: Per-repository agent choice
+
+When the practice project or scanned repositories are added, each repository SHALL default to Automatic, which writes no per-project override. For any repository the user MAY instead pin a backend, model and account, which SHALL be written as the project's backend override, the project's model override, and its `project_accounts` entry. An "apply to all selected" action SHALL copy the focused repository's choice to every selected repository. Pinning SHALL NOT be offered for a backend that was not chosen in `backends.choose`.
+
+#### Scenario: Automatic writes no override
+
+- **WHEN** a repository is added with the default choice
+- **THEN** its project has no backend or model override and no `project_accounts` entry
+
+#### Scenario: Pin applied to all selected
+
+- **WHEN** the user pins backend `claude`, model `sonnet` and account `work` on one repository and chooses "apply to all selected" with three repositories selected
+- **THEN** all three projects have backend `claude`, model `sonnet`, and `project_accounts` entry `work`
 
 ### Requirement: Settings walkthrough
 
