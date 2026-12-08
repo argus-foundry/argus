@@ -51,6 +51,7 @@ import (
 	"github.com/argus-foundry/argus/internal/tui/taskview"
 	"github.com/argus-foundry/argus/internal/tui/terminal"
 	"github.com/argus-foundry/argus/internal/tui/widget"
+	"github.com/argus-foundry/argus/internal/tutorial"
 	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
@@ -366,6 +367,7 @@ type App struct {
 
 	// Layout containers
 	root             *tview.Flex
+	tut              *tutorialState // add-tui-tutorial: docked coach panel + lesson session
 	taskPage         *taskview.TaskPage
 	tasksRailPage    *taskview.RailPage
 	tasksRailEnabled bool
@@ -1307,10 +1309,15 @@ func (a *App) buildUI() {
 	// don't have to remember. See gotchas/ui-threading.md.
 	a.pages.SetChangedFunc(func() { a.forceRedraw("pages changed") })
 
+	// The tutorial coach is docked between the pages and the status bar. It is
+	// zero rows until a tutorial runs, never takes focus, and never sees keys.
+	a.initTutorial()
 	a.root = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.header, 1, 0, false).
 		AddItem(a.pages, 0, 1, true).
+		AddItem(a.tut.panel, 0, 0, false).
 		AddItem(a.statusbar, 1, 0, false)
+	a.syncTutorial()
 
 	// SetAfterDrawFunc is registered for two things: detect terminal resize
 	// and emit one Sync per resize event (see afterDraw doc), and reconcile
@@ -1959,6 +1966,7 @@ func (a *App) onTick() {
 		// a db.Config() read. Runs on the tview goroutine (this is inside the
 		// QueueUpdateDraw closure), matching the keymap cache's threading.
 		a.refreshKeymap()
+		a.tutorialTick()
 		a.refreshTickConfig() // live ui.auto_rerender_on_resize flips + config.toml rejection warning (one db.Config() per tick, never per Draw)
 		if (boardErr == nil || board.unavailable) && taskID == boardTaskID {
 			a.applyTaskBoard(board)
@@ -4748,6 +4756,13 @@ func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 					a.openHelp()
 					return nil
 				}
+			case keymap.ActGlobalCoach:
+				// Hide/show the tutorial coach. Only while a tutorial runs and
+				// only from the plain task-list mode; otherwise the key falls
+				// through to the real UI untouched.
+				if a.mode == modeTaskList && a.toggleTutorialCoach() {
+					return nil
+				}
 			case keymap.ActGlobalRefresh:
 				// Manual refresh — force a full screen re-emit to wipe ghost cells
 				// the diff-based Show() failed to overwrite. Only outside agent view
@@ -5775,6 +5790,7 @@ func (a *App) persistLastTab(t widget.Tab) {
 
 // switchTab changes the active top-level tab.
 func (a *App) switchTab(t widget.Tab) {
+	defer a.tutorialTabChanged()
 	if a.onSwitchTab != nil {
 		a.onSwitchTab(t)
 	}
@@ -8830,6 +8846,7 @@ func (a *App) openHelp() {
 	a.pages.AddPage("help", a.helpModal, true, true)
 	a.pages.SwitchToPage("help")
 	a.tapp.SetFocus(a.helpModal)
+	a.tutorialObserve(tutorial.Event{Kind: tutorial.EventHelpOpened})
 }
 
 // handleHelpKey processes keys in the help overlay.
@@ -8852,6 +8869,7 @@ func (a *App) closeHelp() {
 		prev = ""
 	}
 	a.restorePageFocus(prev)
+	a.tutorialObserve(tutorial.Event{Kind: tutorial.EventHelpClosed})
 }
 
 // restorePageFocus switches back to prev (default "tasks") after an overlay

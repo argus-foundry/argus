@@ -521,3 +521,22 @@ func TestResidentRejectsBareRuneBinding(t *testing.T) {
 		testutil.Equal(t, len(warns), 0)
 	})
 }
+
+func TestCoachActionDefaultAndRebind(t *testing.T) {
+	km := DefaultKeymap()
+	b, ok := km.BindingFor(CtxGlobal, ActGlobalCoach)
+	testutil.True(t, ok)
+	testutil.Equal(t, b.String(), "T")
+	testutil.Equal(t, km.ActionLabel(ActGlobalCoach), "hide/show tutorial coach")
+	got, ok := km.Resolve(CtxGlobal, tcell.NewEventKey(tcell.KeyRune, 'T', 0))
+	testutil.True(t, ok)
+	testutil.Equal(t, got, ActGlobalCoach)
+	// No other global or task-list action may share the default key.
+	for _, ctx := range []Context{CtxGlobal, CtxTaskList, CtxHeraRail, CtxHeraBoard, CtxSettings} {
+		for act, bind := range km.Bindings(ctx) {
+			if act != ActGlobalCoach && bind.String() == "T" {
+				t.Errorf("%s/%s also bound to T", ctx, act)
+			}
+		}
+	}
+}

@@ -44,6 +44,7 @@ Non-obvious invariants and gotchas, split by topic. Read the relevant file when 
 
 | [gotchas/web-remote.md](gotchas/web-remote.md), [gotchas/messaging.md](gotchas/messaging.md), [gotchas/hera-view.md](gotchas/hera-view.md) | Takk Decide visibility and scoped review cookies, multi-board queued responses, durable FYI receipts/outbox, HTTP-origin retry IDs and live snapshot fencing | 5 |
 | [gotchas/messaging.md](gotchas/messaging.md), [gotchas/hera-view.md](gotchas/hera-view.md), [gotchas/web-remote.md](gotchas/web-remote.md) | Coordinator board Tasks, quiet attention and archive guards, evidence revision and expiry, scoped finished launch and history | 7 |
+| [gotchas/keybindings.md](gotchas/keybindings.md) | Tutorial coach (add-tui-tutorial): observer-only panel, one key `global.coach` (`T`), skip/quit as palette rows, closed goal-kind enum with event taps, click-swallowing MouseHandler, time-derived hint/flash, local-only JSON progress | 1 |
 
 ## Cross-cutting Rules
 

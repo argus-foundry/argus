@@ -5,6 +5,7 @@ import (
 	"github.com/argus-foundry/argus/internal/tui/hera"
 	"github.com/argus-foundry/argus/internal/tui/keymap"
 	"github.com/argus-foundry/argus/internal/tui/widget"
+	"github.com/argus-foundry/argus/internal/tutorial"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -389,13 +390,14 @@ func (a *App) paletteApplicableActions() []paletteRow {
 // mode/focus is currently active and opens the palette modal. Dispatched
 // unconditionally from handleGlobalKey's ActGlobalPalette case.
 func (a *App) openCommandPalette() {
-	rows := a.paletteApplicableActions()
+	rows := append(a.paletteApplicableActions(), a.tutorialPaletteRows()...)
 	a.commandPaletteModal = NewCommandPaletteModal(rows)
 	a.commandPaletteReturnMode = a.mode
 	a.mode = modeCommandPalette
 	a.pages.AddPage("commandpalette", a.commandPaletteModal, true, true)
 	a.tapp.SetFocus(a.commandPaletteModal)
 	uxlog.Log("[tui] command palette: %d applicable action(s)", len(rows))
+	a.tutorialObserve(tutorial.Event{Kind: tutorial.EventPaletteOpened})
 }
 
 // handleCommandPaletteKey processes keys in the command palette modal.
@@ -435,4 +437,5 @@ func (a *App) closeCommandPaletteModal() {
 	default:
 		a.tapp.SetFocus(a.tasklist)
 	}
+	a.tutorialObserve(tutorial.Event{Kind: tutorial.EventPaletteClosed})
 }
