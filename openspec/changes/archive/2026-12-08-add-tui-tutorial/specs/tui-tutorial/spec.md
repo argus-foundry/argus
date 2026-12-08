@@ -21,7 +21,7 @@ While a tutorial is running and not hidden, the TUI SHALL show a coach panel of 
 
 ### Requirement: Hide and show the coach
 
-A rebindable global action `global.coach`, default `T`, SHALL hide or show the coach while a tutorial is running. It SHALL NOT fire while a text field or live pane holds the keyboard or outside the plain task-list mode, and SHALL pass through untouched when no tutorial is running. A hidden coach SHALL keep observing events so progress continues.
+A rebindable global action `global.coach`, default `ctrl+t`, SHALL hide or show the coach while a tutorial is running. It SHALL NOT fire while a text field or live pane holds the keyboard or outside the plain task-list mode, and SHALL pass through untouched when no tutorial is running. A hidden coach SHALL keep observing events so progress continues.
 
 #### Scenario: Hide and show
 

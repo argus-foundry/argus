@@ -6,7 +6,7 @@
 
 ## 2. TUI integration
 
-- [x] 2.1 `global.coach` keymap action (default `T`), help row, README row, conflict-audit test
+- [x] 2.1 `global.coach` keymap action (default `ctrl+t`), help row, README row, conflict-audit test
 - [x] 2.2 Docked `CoachPanel` widget, root-flex item sized 0 or 10 rows, click-swallowing `MouseHandler`
 - [x] 2.3 Event taps: tab switched, help opened and closed, palette opened and closed
 - [x] 2.4 Palette rows: Start or Restart tutorial; Hide or Show coach, Skip step, Quit tutorial while running

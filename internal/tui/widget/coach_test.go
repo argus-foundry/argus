@@ -40,9 +40,9 @@ func TestCoachPanelDrawsContent(t *testing.T) {
 		Segments: []tutorial.Segment{{Text: "Press "}, {Text: "1", Key: true}, {Text: " to come back to the Tasks tab."}},
 		Hint:     []tutorial.Segment{{Text: "Try "}, {Text: "1", Key: true}, {Text: "."}},
 	}
-	legend := []tutorial.Segment{{Text: "T", Key: true}, {Text: " hide/show"}}
+	legend := []tutorial.Segment{{Text: "ctrl+t", Key: true}, {Text: " hide/show"}}
 	out := coachScreen(t, 60, CoachHeight, v, legend)
-	for _, want := range []string{"Tutorial · Getting around · step 2 of 7", "✓ Switched to Projects", "Press 1 to come back to the Tasks tab.", "Hint: Try 1.", "T hide/show"} {
+	for _, want := range []string{"Tutorial · Getting around · step 2 of 7", "✓ Switched to Projects", "Press 1 to come back to the Tasks tab.", "Hint: Try 1.", "ctrl+t hide/show"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

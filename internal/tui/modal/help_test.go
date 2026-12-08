@@ -147,7 +147,7 @@ func TestHelpModal_Draw(t *testing.T) {
 	coachRows := 0
 	for _, sec := range SectionsFromKeymap(keymap.DefaultKeymap()) {
 		for _, b := range sec.Bindings {
-			if b.Key == "T" && b.Action == "hide/show tutorial coach" {
+			if b.Key == "ctrl+t" && b.Action == "hide/show tutorial coach" {
 				coachRows++
 			}
 		}

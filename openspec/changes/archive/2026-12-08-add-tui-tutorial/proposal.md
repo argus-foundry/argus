@@ -8,7 +8,7 @@ This change is slice 2 of the onboarding work: the coach panel plus one lesson, 
 
 - New `internal/tutorial` package: a pure lesson engine. A lesson is an ordered list of steps. Each step has an instruction whose key references (`{key:global.palette}`) resolve through the live keymap, a goal predicate over observed events, a hint after 45 seconds without progress, and skip.
 - A coach panel docked at the bottom of the TUI, about 10 rows. The rest of the TUI shrinks to fit. It never takes keyboard focus and never consumes a key: every key goes to the real UI and the coach only watches. It shows the lesson title, step N of M, the current instruction with real keys highlighted, a one-line key legend, and a brief "done" confirmation as each step completes.
-- A new rebindable keymap action `global.coach` (default `T`) hides or shows the coach. Skip step and Quit tutorial are command palette rows that exist while a tutorial runs; the palette also gains a "Start tutorial" row.
+- A new rebindable keymap action `global.coach` (default `ctrl+t`) hides or shows the coach. Skip step and Quit tutorial are command palette rows that exist while a tutorial runs; the palette also gains a "Start tutorial" row.
 - Event taps for this lesson: tab switched, help overlay opened and closed, command palette opened and closed.
 - Lesson 1, "Getting around": switch to Projects, switch back to Tasks, open help and close it, open the palette and close it, then a closing step that says the lesson is done and what comes next.
 - Progress (lesson, step, active, hidden) is stored under the `tutorial.progress` config key and resumes after a TUI restart.

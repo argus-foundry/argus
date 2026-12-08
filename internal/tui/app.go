@@ -4717,11 +4717,11 @@ func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 	// rune is input — don't run any global rune shortcut. ctrl-keyed actions
 	// (refresh/destroy/fork/…) are unaffected, matching the historical dispatch.
 	// Tab switching is 1/2/3 only (Left/Right fall through to the focused view).
-	suppressRune := event.Key() == tcell.KeyRune &&
-		((a.mode == modeTaskList && a.tasklist.Filtering()) ||
-			(a.mode == modeTaskList && a.settings.IsEditing()) ||
-			a.heraPaneFocused() ||
-			(a.mode == modeTaskList && a.heraViewActive() && a.heraPage.RailFiltering()))
+	textOwned := (a.mode == modeTaskList && a.tasklist.Filtering()) ||
+		(a.mode == modeTaskList && a.settings.IsEditing()) ||
+		a.heraPaneFocused() ||
+		(a.mode == modeTaskList && a.heraViewActive() && a.heraPage.RailFiltering())
+	suppressRune := event.Key() == tcell.KeyRune && textOwned
 
 	if !suppressRune {
 		if act, ok := a.activeKeymap().Resolve(keymap.CtxGlobal, event); ok {
@@ -4757,10 +4757,12 @@ func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 					return nil
 				}
 			case keymap.ActGlobalCoach:
-				// Hide/show the tutorial coach. Only while a tutorial runs and
-				// only from the plain task-list mode; otherwise the key falls
+				// Hide/show the tutorial coach. Only while a tutorial runs, only
+				// from the plain task-list mode, and never while a filter, inline
+				// edit or live pane owns the keyboard (the chord would otherwise
+				// be stolen from a focused Claude pane); otherwise the key falls
 				// through to the real UI untouched.
-				if a.mode == modeTaskList && a.toggleTutorialCoach() {
+				if a.mode == modeTaskList && !textOwned && a.toggleTutorialCoach() {
 					return nil
 				}
 			case keymap.ActGlobalRefresh:

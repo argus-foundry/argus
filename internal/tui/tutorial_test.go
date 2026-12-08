@@ -3,8 +3,11 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/agent"
+	"github.com/argus-foundry/argus/internal/config"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/tui/widget"
 	"github.com/argus-foundry/argus/internal/tutorial"
 	"github.com/gdamore/tcell/v2"
@@ -65,14 +68,14 @@ func TestSmoke_CoachDockedLayoutAndHide(t *testing.T) {
 		t.Errorf("pages rows %d..%d (h=%d), want h=%d ending at the coach", pagesY, pagesY+pagesH-1, pagesH, rootH-2-widget.CoachHeight)
 	}
 	text := screenText(sim, 80, 24)
-	for _, want := range []string{"Tutorial · Getting around · step 1 of 7", "Press 2 to switch to the Projects tab", "T hide/show"} {
+	for _, want := range []string{"Tutorial · Getting around · step 1 of 7", "Press 2 to switch to the Projects tab", "ctrl+t hide/show"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("screen missing %q:\n%s", want, text)
 		}
 	}
 
-	// T hides, T shows; the key is consumed only while a tutorial runs.
-	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	// ctrl+t hides, ctrl+t shows; the key is consumed only while a tutorial runs.
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
 	syncUI(t, app.tapp)
 	if _, h := coachRows(t, app); h != 0 {
 		t.Errorf("hidden coach height = %d, want 0", h)
@@ -80,7 +83,7 @@ func TestSmoke_CoachDockedLayoutAndHide(t *testing.T) {
 	if strings.Contains(screenText(sim, 80, 24), "Tutorial ·") {
 		t.Error("hidden coach is still drawn")
 	}
-	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
 	syncUI(t, app.tapp)
 	if _, h := coachRows(t, app); h != widget.CoachHeight {
 		t.Errorf("re-shown coach height = %d", h)
@@ -89,10 +92,10 @@ func TestSmoke_CoachDockedLayoutAndHide(t *testing.T) {
 
 func TestSmoke_CoachToggleKeyInertWithoutTutorial(t *testing.T) {
 	app, sim := tutApp(t)
-	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
 	syncUI(t, app.tapp)
 	if _, h := coachRows(t, app); h != 0 {
-		t.Errorf("T with no tutorial changed layout: height %d", h)
+		t.Errorf("ctrl+t with no tutorial changed layout: height %d", h)
 	}
 }
 
@@ -149,7 +152,7 @@ func TestSmoke_CoachLessonAdvancesThroughRealKeys(t *testing.T) {
 func TestSmoke_CoachHiddenStillObservesAndKeysPass(t *testing.T) {
 	app, sim := tutApp(t)
 	startTut(t, app)
-	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
 	sim.InjectKey(tcell.KeyRune, '2', 0)
 	syncUI(t, app.tapp)
 	step, hidden := tutStep(t, app)
@@ -232,7 +235,7 @@ func TestSmoke_CoachProgressResumesAfterRestart(t *testing.T) {
 	readUI(t, app.tapp, func() { app.startTutorial() })
 	sim.InjectKey(tcell.KeyRune, '2', 0)
 	sim.InjectKey(tcell.KeyRune, '1', 0)
-	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
 	syncUI(t, app.tapp)
 	stop()
 
@@ -256,5 +259,96 @@ func TestTutorialResolverFollowsKeymap(t *testing.T) {
 	}
 	if _, ok := r("global.nonexistent"); ok {
 		t.Error("unknown action should not resolve")
+	}
+}
+
+func coachHidden(t *testing.T, app *App) bool {
+	t.Helper()
+	var hidden bool
+	readUI(t, app.tapp, func() { hidden = app.tut.hidden })
+	return hidden
+}
+
+// Typing safety: the coach key must never fire while text is being entered.
+func TestSmoke_CoachKeyNeverFiresWhileTyping(t *testing.T) {
+	d := testDB(t)
+	_ = d.SetProject("test", config.Project{Path: t.TempDir()})
+	app := New(d, agent.NewRunner(nil), false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+	startTut(t, app)
+
+	// New-task form: typed capital T and ctrl+t go to the form, not the coach.
+	sim.InjectKey(tcell.KeyRune, 'n', 0)
+	syncUI(t, app.tapp)
+	var formOpen bool
+	readUI(t, app.tapp, func() { formOpen = app.newTaskForm != nil })
+	if !formOpen {
+		t.Fatal("new task form should be open")
+	}
+	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	syncUI(t, app.tapp)
+	if coachHidden(t, app) {
+		t.Error("coach toggled while the new-task form was open")
+	}
+	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	syncUI(t, app.tapp)
+
+	// Task-list filter: typed T is filter text; ctrl+t is not the coach either.
+	sim.InjectKey(tcell.KeyRune, '/', 0)
+	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	syncUI(t, app.tapp)
+	var filtering bool
+	readUI(t, app.tapp, func() { filtering = app.tasklist.Filtering() })
+	if !filtering || coachHidden(t, app) {
+		t.Errorf("filter typing: filtering=%v hidden=%v, want filtering and coach untouched", filtering, coachHidden(t, app))
+	}
+	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	syncUI(t, app.tapp)
+
+	// Command palette search field and help modal swallow it.
+	sim.InjectKey(tcell.KeyCtrlK, 0, tcell.ModCtrl)
+	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	syncUI(t, app.tapp)
+	if coachHidden(t, app) {
+		t.Error("coach toggled from inside the palette")
+	}
+	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	sim.InjectKey(tcell.KeyRune, '?', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	syncUI(t, app.tapp)
+	if coachHidden(t, app) {
+		t.Error("coach toggled from inside the help modal")
+	}
+	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	syncUI(t, app.tapp)
+}
+
+func TestSmoke_CoachKeyNeverFiresInAgentView(t *testing.T) {
+	d := testDB(t)
+	app := New(d, agent.NewRunner(nil), false)
+	if err := d.Add(&model.Task{ID: "tut-1", Name: "t", Status: model.StatusPending, Project: "p", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	app.refreshTasks()
+	sim, stop := wireApp(t, app)
+	defer stop()
+	startTut(t, app)
+
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	syncUI(t, app.tapp)
+	var mode viewMode
+	readUI(t, app.tapp, func() { mode = app.mode })
+	if mode != modeAgent {
+		t.Fatalf("mode = %v, want agent view", mode)
+	}
+	sim.InjectKey(tcell.KeyRune, 'T', 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	syncUI(t, app.tapp)
+	if coachHidden(t, app) {
+		t.Error("coach toggled in the agent view; keys there belong to the terminal")
 	}
 }

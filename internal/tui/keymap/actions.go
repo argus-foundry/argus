@@ -48,9 +48,9 @@ const (
 	ActGlobalResident    Action = "global.resident"
 	ActGlobalTabResident Action = "global.tab_resident"
 	// ActGlobalCoach (add-tui-tutorial) hides or shows the docked tutorial
-	// coach panel. Plain rune guarded like the tab keys: it never fires while a
-	// text field or live pane holds the keyboard, never in the agent view, and
-	// falls through untouched when no tutorial is active.
+	// coach panel. A ctrl chord, so it can never be typed text; it also never
+	// fires while a filter, inline edit or live pane holds the keyboard, never
+	// in the agent view, and falls through untouched when no tutorial is active.
 	ActGlobalCoach Action = "global.coach"
 
 	// Task list
@@ -219,7 +219,7 @@ var defaultSpecs = map[Context]map[Action]string{
 		ActGlobalOpenRepo: "ctrl+o", ActGlobalOpenPR: "ctrl+p", ActGlobalPrune: "ctrl+r",
 		ActGlobalPalette: "ctrl+k", ActGlobalJumpNeedsInput: "ctrl+g",
 		ActGlobalRestoreRail: "ctrl+b", ActGlobalSwitcher: "ctrl+j",
-		ActGlobalResident: `ctrl+\`, ActGlobalTabResident: "0", ActGlobalCoach: "T",
+		ActGlobalResident: `ctrl+\`, ActGlobalTabResident: "0", ActGlobalCoach: "ctrl+t",
 	},
 	CtxTaskList: {
 		ActTaskNew: "n", ActTaskStatusAdv: "s", ActTaskStatusRev: "S",
