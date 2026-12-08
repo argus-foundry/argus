@@ -100,6 +100,10 @@ type SandboxGrant struct {
 type Family struct {
 	backendkind.Spec
 
+	// Prereq feeds `argus doctor` prerequisite checks (install/login fixes and
+	// the sign-in probe). Zero value = generic message, sign-in unknown.
+	Prereq PrereqHints
+
 	// TrustWorktree prepares persisted folder trust before a fresh task starts.
 	// Nil means this family does not need folder-trust preparation.
 	TrustWorktree func(task *model.Task, cfg config.Config) error
@@ -802,6 +806,7 @@ func injectAntigravityGlobal(port int, launching bool) error {
 var families = []*Family{
 	{
 		Spec:          mustSpec(backendkind.Claude),
+		Prereq:        PrereqHints{InstallFix: "npm install -g @anthropic-ai/claude-code", LoginFix: "claude auth login", Auth: claudeAuthProbe},
 		TrustWorktree: trustClaudeWorktree,
 		Naming:        &llm.NamingBackend{Binary: "claude"},
 		NamingAccount: func(t *model.Task, c config.Config) (string, []string, error) {
@@ -854,6 +859,7 @@ var families = []*Family{
 	},
 	{
 		Spec:                 mustSpec(backendkind.Codex),
+		Prereq:               PrereqHints{InstallFix: "npm install -g @openai/codex", LoginFix: "codex login", Auth: codexAuthProbe},
 		WorktreeTrustFlag:    codexWorktreeTrustFlag,
 		SessionStartHookFlag: codexSessionStartHookFlag,
 		Naming:               &llm.NamingBackend{Binary: "codex", Args: llm.CodexNameArgs, JSONEvents: true, Prepare: llm.PrepareCodexNaming},
@@ -911,6 +917,7 @@ var families = []*Family{
 	},
 	{
 		Spec:            mustSpec(backendkind.Opencode),
+		Prereq:          PrereqHints{InstallFix: "npm install -g opencode-ai", LoginFix: "opencode auth login", Auth: opencodeAuthProbe},
 		ResumeFlag:      "--session",
 		Capture:         captureOpencode,
 		ModelDelivery:   ModelInlineConfig,
@@ -948,6 +955,7 @@ var families = []*Family{
 	},
 	{
 		Spec:          mustSpec(backendkind.Cursor),
+		Prereq:        PrereqHints{InstallFix: "curl https://cursor.com/install -fsS | bash"},
 		ResumeFlag:    "--resume",
 		Capture:       captureCursor,
 		ModelDelivery: ModelFlag,

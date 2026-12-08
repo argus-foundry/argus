@@ -37,10 +37,29 @@ import (
 // resolves symlinks, shells out to `go env`, and dials the daemon's socket for a
 // read-only BootInfo (Connect, never AutoStart — auto-start would spawn a
 // daemon). Every gather step is best-effort; a failure degrades that one row to
-// "unknown" rather than aborting the command. Exits 0 when healthy, 1 otherwise.
-func runDoctor() {
-	actors := gatherActors()
+// "unknown" rather than aborting the command. Exits 0 when healthy, 1 otherwise
+// (including any prerequisite check reporting `fail`). The Prerequisites section
+// prints first; `--prereqs` prints only it, `--json` emits it as JSON.
+func runDoctor(args []string) {
+	opts, err := parseDoctorFlags(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	cfg := gatherAccountsConfig()
+	prereqFailed, err := runPrereqs(context.Background(), os.Stdout, realPrereqProbes(), prereqSelection(cfg), opts.json)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "doctor:", err)
+		os.Exit(2)
+	}
+	if opts.prereqsOnly {
+		if prereqFailed {
+			os.Exit(1)
+		}
+		return
+	}
+	fmt.Println()
+	actors := gatherActors()
 	fmt.Print(doctor.Render(actors))
 	fmt.Print(doctor.RenderStopHook(gatherStopHookStatus()))
 	fmt.Print(renderClaudeAccounts(cfg, claudeaccount.AuthStatus))
@@ -52,7 +71,7 @@ func runDoctor() {
 	fmt.Print(doctor.RenderFinishedStacks(gatherFinishedStacks()))
 	fmt.Print(doctor.RenderHostSleep(gatherHostSleep()))
 	fmt.Print(doctor.CheckBoard(context.Background(), cfg.Board))
-	if doctor.Diagnose(actors).Verdict != doctor.Healthy {
+	if prereqFailed || doctor.Diagnose(actors).Verdict != doctor.Healthy {
 		os.Exit(1)
 	}
 }

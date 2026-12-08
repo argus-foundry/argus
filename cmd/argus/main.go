@@ -109,7 +109,7 @@ func main() {
 			runResidentPermissionHook(os.Args[2:])
 			return
 		case "doctor":
-			runDoctor()
+			runDoctor(os.Args[2:])
 			return
 		case "artifact":
 			runArtifactCommand(os.Args[2:])
