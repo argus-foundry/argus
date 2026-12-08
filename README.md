@@ -619,6 +619,17 @@ It reports `session.start` (session id, model, cwd — re-sent after `/clear` or
 
 **Phase 2 uses the bridge as truth:** a report is live for 45s only when its launch generation matches the currently running Claude process. Daemon, TUI, web and macOS retain its busy state throughout permission intervals; only uncertain permission needs-input requires scraper corroboration. Exact dialogs use bridge state directly. Stale/missing bridges, other backends and the in-process TUI keep scraping. Source transitions log `[bridge] source` only when liveness changes; the scraper comparison remains at `GET /api/bridge/shadow`. Measurements supply context and cumulative cost, and fresh account-matched weekly rate limits precede the default-account hidden probe. Named accounts without a fresh bridge reading stay unknown. Disable with `[bridge] enabled = false`.
 
+### Checking prerequisites (`argus doctor --prereqs`)
+
+`argus doctor` opens with a **Prerequisites** section: macOS, git 2.38+, Go (warn only), `sandbox-exec`, each configured backend's CLI (found, `--version` runs, signed in), whether the daemon is reachable, and optional `gh` and `tailscale`. Every row that isn't `ok` prints the exact fix command.
+
+```bash
+argus doctor --prereqs          # only the Prerequisites section
+argus doctor --prereqs --json   # [{"id","status","detail","fix"}, ...]
+```
+
+Statuses are `ok`, `warn`, `fail`, `skip` and `unknown` (a sign-in that can't be checked). The command exits 1 when any check is `fail`. The default backend (`defaults.backend`) is required; other configured backends only `warn` when missing. Sign-in checks use each CLI's own status command and never read credential files. Checks only observe; nothing is installed or changed.
+
 ### Diagnosing binary skew (`argus doctor`)
 
 `go install` can update one argus binary while the others keep running — the TUI on a new build, the daemon and/or supervisor on the old bytes — which silently breaks the keys that need the TUI↔daemon round-trip (Enter to attach, Ctrl+Q to detach) while local keys keep working.

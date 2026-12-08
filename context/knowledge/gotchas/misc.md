@@ -464,3 +464,10 @@
 - **The hook rides argv, not a `--plugin-dir` under `~/.argus/cache`, and the grant is config.toml-only.** The cache is writable by every sandboxed agent, and any REST/MCP/Settings write path for `allow_tasks` would let an agent grant itself. Grants match task ids, never names (agents can `task_rename`).
 - **A grant emits no output rather than `allow`,** so the user's own permission rules still apply. `onFailure: "block"` makes an unrunnable hook binary block Chrome calls (verified with claude 2.1.337).
 
+
+## Prerequisite checks (`argus doctor --prereqs`)
+
+- **Sign-in probes run with the parent-session markers stripped and a 5s timeout, and never read credential files.** `cmd/argus/doctor_prereq.go` scrubs `claudeenv.ParentSessionMarkers`, otherwise a probe launched from inside a Claude session reports that session's login instead of the user's.
+- **`unknown` never fails the run, and a probe timeout is `unknown`, not signed-out.** Codex's probe reads only the exit code of `codex login status`; opencode's reads the `N credentials` count and treats unrecognized output as `unknown`. Claude's output is parsed even on a non-zero exit, since signed-out still prints JSON.
+- **Only the default backend (`defaults.backend`) can `fail` on a missing CLI.** `DefaultConfig` lists all seven families, so failing every configured backend would fail a healthy Claude-only machine; non-default ones downgrade to `warn`.
+- **The family registry owns install/login fixes and the probe (`Family.Prereq`).** Don't branch on backend identity in `internal/prereq` or `cmd/argus`.
