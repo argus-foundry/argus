@@ -630,6 +630,17 @@ argus doctor --prereqs --json   # [{"id","status","detail","fix"}, ...]
 
 Statuses are `ok`, `warn`, `fail`, `skip` and `unknown` (a sign-in that can't be checked). The command exits 1 when any check is `fail`. The default backend (`defaults.backend`) is required; other configured backends only `warn` when missing. Sign-in checks use each CLI's own status command and never read credential files. Checks only observe; nothing is installed or changed.
 
+### Setup wizard (`argus init`)
+
+`argus init` opens a full-screen setup wizard in the Argus theme: **Welcome**, **Prerequisites**, **Finish**. The Prerequisites step runs the same checks as `argus doctor --prereqs`, shows each as pass, warning or failure with its fix command, and re-runs them on `r`. A failing required check hides the Next key until it is fixed; you can quit and come back. Every screen's bottom line lists exactly the keys that screen handles (for example `enter next · esc back · r re-check · q quit`). The wizard only observes: Finish writes one config key, `onboarding.completed_version`, and nothing else; quitting early writes nothing.
+
+```bash
+argus init            # interactive wizard (needs a terminal)
+argus init --check    # print the checks, no prompts; exit 1 on a required failure
+```
+
+This is the first slice of a larger guided setup; agent choice, repo scan, Stop hook, auto-start and the first-launch trigger land in later slices.
+
 ### Diagnosing binary skew (`argus doctor`)
 
 `go install` can update one argus binary while the others keep running — the TUI on a new build, the daemon and/or supervisor on the old bytes — which silently breaks the keys that need the TUI↔daemon round-trip (Enter to attach, Ctrl+Q to detach) while local keys keep working.
