@@ -338,6 +338,16 @@ func TestParseLatestRateLimits(t *testing.T) {
 		testutil.Equal(t, got.ResetAt, time.Unix(2000, 0))
 	})
 
+	t.Run("measurement time comes from the event, not the file", func(t *testing.T) {
+		measured := time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC)
+		line := rateLimitsLine(10, 60, 1000, 2000)
+		line = strings.Replace(line, "2026-09-22T00:00:00Z", measured.Format(time.RFC3339), 1)
+		path := writeRolloutFile(t, t.TempDir(), "rollout.jsonl", measured.Add(time.Hour), []string{line, `{}`})
+		got, ok := parseLatestRateLimits(path)
+		testutil.Equal(t, ok, true)
+		testutil.Equal(t, got.MeasuredAt.Equal(measured), true)
+	})
+
 	t.Run("last matching record wins over earlier ones", func(t *testing.T) {
 		dir := t.TempDir()
 		path := writeRolloutFile(t, dir, "rollout.jsonl", time.Now(), []string{

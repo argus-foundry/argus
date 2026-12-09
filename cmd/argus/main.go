@@ -292,11 +292,13 @@ func runTUI() {
 		} else if n > 0 {
 			uxlog.Log("reconciled %d stale in_progress task(s) → in_review", n)
 		}
-		runner = agent.NewRunner(func(taskID string, exitErr error, stopped bool, lastOutput []byte) {
+		localRunner := agent.NewRunner(func(taskID string, exitErr error, stopped bool, lastOutput []byte) {
 			if appRef != nil {
 				appRef.NotifySessionExit(taskID, exitErr, stopped, lastOutput)
 			}
 		}, database.IsResidentWorker)
+		localRunner.SetLaunchRouter(agent.NewResumeOnlyLaunchRouter(database))
+		runner = localRunner
 	} else {
 		uxlog.Log("connected to daemon at %s", sockPath)
 		daemonConnected = true
@@ -729,6 +731,7 @@ func runSupervisor() {
 	defer database.Close() //nolint:errcheck // process is exiting; close error is non-actionable
 
 	s := daemon.NewSupervisor(database.Config, database.IsResidentWorker)
+	s.SetLaunchRoutingStore(database)
 	if err := s.Serve(daemon.DefaultSupervisorSocketPath()); err != nil {
 		if errors.Is(err, daemon.ErrDaemonAlreadyRunning) {
 			// Lost the singleton race — another supervisor is already serving.

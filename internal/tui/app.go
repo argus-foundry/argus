@@ -5838,6 +5838,7 @@ func (a *App) switchTab(t widget.Tab) {
 	case widget.TabSettings:
 		a.mode = modeTaskList
 		a.settings.Refresh()
+		a.refreshLaunchPolicySettings()
 		a.pages.SwitchToPage("settings")
 		a.tapp.SetFocus(a.settingsPage)
 	}
@@ -6105,6 +6106,9 @@ func (a *App) onTaskSelect(task *model.Task, autoStart bool) {
 		a.tasklist.SelectByID(task.ID)
 	}
 	a.bindTaskAgent(task, autoStart, true)
+	if !autoStart {
+		a.showTaskLaunchRoute(task)
+	}
 }
 
 func (a *App) bindTaskAgent(task *model.Task, autoStart, focus bool) {
@@ -7520,6 +7524,7 @@ func (a *App) openHeraNewTaskForm(title, defaultProject string, hideArchetype bo
 	a.pages.AddPage("newtask", a.newTaskForm, true, true)
 	a.pages.SwitchToPage("newtask")
 	a.tapp.SetFocus(a.newTaskForm)
+	a.refreshLaunchPreview(a.newTaskForm)
 }
 
 // handleNewTaskKey processes keys in the new task form mode.
@@ -7532,6 +7537,9 @@ func (a *App) handleNewTaskKey(event *tcell.EventKey) {
 		return
 	}
 
+	if !a.newTaskForm.Done() {
+		a.refreshLaunchPreview(a.newTaskForm)
+	}
 	if a.newTaskForm.Done() {
 		task := a.newTaskForm.Task()
 		if task.Name == "" {

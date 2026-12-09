@@ -67,6 +67,18 @@ func TestResolveChoiceIsPure(t *testing.T) {
 	testutil.Equal(t, recentSpawns("claude", "personal", time.Time{}), 0)
 }
 
+func TestPreviewCountsLiveReservationsWithoutPruning(t *testing.T) {
+	now := resetLedger(t)
+	cfg := burstCfg(t, 40, 38)
+	RecordSpawn("claude", "personal")
+	testutil.Equal(t, ResolveChoicePreview(cfg, "claude", "").Account, "default")
+	*now = now.Add(SpawnPenaltyWindow + time.Second)
+	testutil.Equal(t, ResolveChoicePreview(cfg, "claude", "").Account, "personal")
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	testutil.Equal(t, len(ledger.spawns[ledgerKey("claude", "personal")]), 1)
+}
+
 func TestUnreadTiersRotateByFewestSpawns(t *testing.T) {
 	resetLedger(t)
 	withCachedPct(t, unknown(), unknown())

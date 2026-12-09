@@ -7,6 +7,7 @@ struct InfoTab: View {
 
     @Environment(AppState.self) private var app
     @State private var links: [ArgusKit.Link] = []
+    @State private var route: LaunchRoute?
 
     var body: some View {
         Form {
@@ -22,6 +23,10 @@ struct InfoTab: View {
                 }
                 if let backend = nonEmpty(task.backend) {
                     LabeledContent("Backend", value: backend)
+                }
+                if let route, route.state == "applied", let message = route.message {
+                    LabeledContent("Launched with", value: message)
+                    LabeledContent("Observed model", value: route.observedModel ?? "Not available")
                 }
                 if let elapsed = nonEmpty(task.elapsed) {
                     LabeledContent("Elapsed", value: elapsed)
@@ -55,6 +60,11 @@ struct InfoTab: View {
         .formStyle(.grouped)
         .task(id: task.id) {
             links = await app.fetchLinks(taskID: task.id)
+        }
+        .task(id: task.id) {
+            route = nil
+            let candidate = await app.taskLaunchRoute(taskID: task.id)
+            if !_Concurrency.Task.isCancelled { route = candidate }
         }
     }
 
