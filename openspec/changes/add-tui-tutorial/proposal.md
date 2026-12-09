@@ -1,3 +1,5 @@
+> **Status: parked (Aaron, 2026-12-08).** The tutorial coach is deferred; do not build it until Aaron reopens it. The setup wizard (`add-argus-init`) no longer depends on it: its finish step shows no tutorial offer, and the `t` task-list key opens setup while the tutorial is parked. Kept as a scope record, not deleted.
+
 ## Why
 
 Argus is keyboard-driven, and its power (tasks, boards, coordinators that spawn workers, cleanup) is invisible until someone shows you the keys. The help overlay lists about 100 bindings with no order or purpose. People learn tools like this fastest by doing real work with a coach watching. Aaron's brief asks for hotkey-oriented lessons using REAL jobs, run somewhere that cannot harm the user's code.

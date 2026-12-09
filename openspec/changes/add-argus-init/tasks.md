@@ -1,3 +1,5 @@
+Slice order is W1 to W6 (design.md, Delivery slices).
+
 ## 1. Engine
 
 - [ ] 1.1 `internal/onboarding`: `Step`, `UI`, `Deps`, `Run(ctx, steps, ui, deps)`; scripted fake UI for tests
@@ -14,8 +16,12 @@
 - [ ] 2.6a `projects.scan` (off by default; root prefilled from existing common dirs; scanner limited to the root; multi-select)
 - [ ] 2.6b Per-repo Automatic or pinned backend/model/account; "apply to all selected"; writes project backend, project model and `project_accounts`
 - [ ] 2.6c config-management: `[projects.<name>] model` applied at task creation; routing strategy DB key with config.toml precedence; tests
-- [ ] 2.7 `settings.walkthrough` over `common` catalog entries only, ending with where advanced settings live
-- [ ] 2.8 `finish` (summary of warnings and fixes; write the completed version; offer the tutorial)
+- [ ] 2.7 `settings.walkthrough` over `ui` catalog entries only, ending with where config-file settings live
+- [ ] 2.7a `config.optional`: checklist of catalog optional-configuration groups with explanation and default; nothing checked means no side effects
+- [ ] 2.7b "argus setup" task (Claude; practice project or `~/argus-setup` scratch project; reuse if present) and one `config.<group-id>` board todo per checked group, deduplicated by key
+- [ ] 2.7c Setup task prompt: one interview for all open `config.*` todos; one script; never write `~/.argus`; give the run command
+- [ ] 2.7d Script contract in the prompt (idempotent, timestamped backups, printed diff, no secrets); resolve todos only after the catalog reads back the intended values; tests with a fake board and catalog
+- [ ] 2.8 `finish` (summary of warnings and fixes; write the completed version; tutorial offer parked with `add-tui-tutorial`)
 
 ## 3. Renderers and entry points
 

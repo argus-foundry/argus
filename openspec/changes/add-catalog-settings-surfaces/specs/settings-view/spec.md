@@ -2,17 +2,17 @@
 
 ### Requirement: Catalog-driven setting rows
 
-Each Settings category SHALL render an editable row for every `common` settings-catalog entry assigned to it, after the category's bespoke rows, except entries the category already renders as a bespoke row. `common` entries with no matching category SHALL appear at the top of the Advanced category. Each catalog row SHALL show the label and current value, a dim `default: <value>` suffix when the value differs from the default, and a `toml` badge when the value comes from config.toml.
+Each Settings category SHALL render an editable row for every `ui` settings-catalog entry assigned to it, after the category's bespoke rows, except entries the category already renders as a bespoke row. `ui` entries with no matching category SHALL appear at the top of the Config file category. Each catalog row SHALL show the label and current value, a dim `default: <value>` suffix when the value differs from the default, and a `toml` badge when the value comes from config.toml.
 
 #### Scenario: Non-default value shows its default
 
 - **WHEN** `ui.spinner_style` is set to `dots` and its default is `progress`
 - **THEN** its row shows `dots` followed by `default: progress`
 
-#### Scenario: Advanced entries are not rendered in their categories
+#### Scenario: Config-file entries are not rendered in their categories
 
 - **WHEN** the Appearance category is rendered
-- **THEN** it shows rows only for `common` catalog entries and its bespoke rows, and no `advanced` entry
+- **THEN** it shows rows only for `ui` catalog entries and its bespoke rows, and no `config_file` entry
 
 #### Scenario: No duplicate rows
 
@@ -24,18 +24,18 @@ Each Settings category SHALL render an editable row for every `common` settings-
 - **WHEN** the focused row's value comes from config.toml and the user presses Enter
 - **THEN** the value is unchanged and the details strip says the value is set in config.toml
 
-### Requirement: Advanced settings are listed read-only
+### Requirement: Config-file settings are listed read-only
 
-The Settings view SHALL include an Advanced category, placed before Logs, that lists every `advanced` catalog entry grouped by catalog category. Each row SHALL show the label, current value and default, and SHALL NOT be editable on screen. For a focused advanced row, the details strip SHALL show the entry's summary, details, allowed values, and the config.toml table and key where it is changed. No Settings surface SHALL require every catalogued setting to be editable on screen.
+The Settings view SHALL include a Config file category, placed before Logs, that lists every `config_file` catalog entry grouped by catalog category. Each row SHALL show the label, current value and default, and SHALL NOT be editable on screen. For a focused config-file row, the details strip SHALL show the entry's summary, details, allowed values, and where it is changed: the config.toml table and key, or for a profile-file entry the profile file and section. No Settings surface SHALL require every catalogued setting to be editable on screen.
 
-#### Scenario: Advanced row shows where to change it
+#### Scenario: Config-file row shows where to change it
 
-- **WHEN** the cursor is on the advanced row for `ui.spinner_style` 
+- **WHEN** the cursor is on the config-file row for `ui.spinner_style` 
 - **THEN** the details strip names table `[ui]`, key `spinner_style`, in `~/.argus/config.toml`
 
-#### Scenario: Enter on an advanced row changes nothing
+#### Scenario: Enter on a config-file row changes nothing
 
-- **WHEN** the user presses Enter or the reset-to-default key on an advanced row
+- **WHEN** the user presses Enter or the reset-to-default key on a config-file row
 - **THEN** the stored value is unchanged and the details strip repeats the config.toml location
 
 ### Requirement: Setting details strip
@@ -58,7 +58,7 @@ Editing a catalog row SHALL follow its type: bool rows toggle, enum rows cycle w
 
 ### Requirement: Reset a setting to its default
 
-The Settings pane SHALL provide a rebindable reset-to-default action that writes the focused `common` catalog row's default value, unless the row is read-only (an advanced row or a config.toml-owned value).
+The Settings pane SHALL provide a rebindable reset-to-default action that writes the focused `ui` catalog row's default value, unless the row is read-only (a config-file row or a config.toml-owned value).
 
 #### Scenario: Reset restores default
 
@@ -67,7 +67,7 @@ The Settings pane SHALL provide a rebindable reset-to-default action that writes
 
 ### Requirement: Search across all settings
 
-The Settings view SHALL provide a rebindable search action that filters catalog rows from every category, `common` and `advanced` alike, by fuzzy match on key, label, summary and keywords, shown under a "Search" pseudo-category. Escape SHALL restore the previously active category and cursor.
+The Settings view SHALL provide a rebindable search action that filters catalog rows from every category, `ui` and `config_file` alike, by fuzzy match on key, label, summary and keywords, shown under a "Search" pseudo-category. Escape SHALL restore the previously active category and cursor.
 
 #### Scenario: Find a setting by meaning
 
@@ -76,14 +76,14 @@ The Settings view SHALL provide a rebindable search action that filters catalog 
 
 ### Requirement: Web Settings renders the catalog by tier
 
-The web Settings page SHALL include a "Common settings" section rendered from `GET /api/settings/catalog` that shows each `common` entry's value, default, source and details and edits it through `PUT /api/settings`, and an "Advanced settings" section that lists each `advanced` entry read-only with its description, value, default and config.toml location. `PUT /api/settings` SHALL validate through the catalog and reject invalid values, config.toml-owned keys and `advanced` keys.
+The web Settings page SHALL include an "Editable settings" section rendered from `GET /api/settings/catalog` that shows each `ui` entry's value, default, source and details and edits it through `PUT /api/settings`, and a "Config-file settings" section that lists each `config_file` entry read-only with its description, value, default and config.toml location. `PUT /api/settings` SHALL validate through the catalog and reject invalid values, config.toml-owned keys and `config_file` keys.
 
 #### Scenario: Web edit validated
 
 - **WHEN** the web client submits an invalid enum value
 - **THEN** `PUT /api/settings` responds 400 with the allowed values and nothing is stored
 
-#### Scenario: Web write to an advanced key refused
+#### Scenario: Web write to a config-file key refused
 
-- **WHEN** the web client submits a value for an `advanced` key
+- **WHEN** the web client submits a value for a `config_file` key
 - **THEN** `PUT /api/settings` responds 400 naming the config.toml table and key, and nothing is stored

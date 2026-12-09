@@ -7,7 +7,7 @@ The system SHALL implement onboarding as one ordered list of idempotent steps ru
 #### Scenario: Same steps in both renderers
 
 - **WHEN** the step list is run by the CLI renderer and by the TUI renderer
-- **THEN** both present the steps `platform`, `backends.choose`, `backends.check`, `agents.connect`, `identity`, `safety`, `daemon.autostart`, `projects.practice`, `projects.scan`, `settings.walkthrough` and `finish` in that relative order, with `finish` last (other capabilities may register additional steps before `finish`)
+- **THEN** both present the steps `platform`, `backends.choose`, `backends.check`, `agents.connect`, `identity`, `safety`, `daemon.autostart`, `projects.practice`, `projects.scan`, `settings.walkthrough`, `config.optional` and `finish` in that relative order, with `finish` last (other capabilities may register additional steps before `finish`)
 
 #### Scenario: Re-running changes nothing already done
 
@@ -30,7 +30,7 @@ Every wizard screen, in both renderers, SHALL show a one-line key legend listing
 
 ### Requirement: CLI flags
 
-`argus init` SHALL accept `--check`, which runs only the prerequisite checks non-interactively and exits 1 if any check fails; `--yes`, which accepts every recommended choice without prompting (Claude only, playground project, install auto-start, common settings unchanged); and `--step <id>`, which runs one step by its ID.
+`argus init` SHALL accept `--check`, which runs only the prerequisite checks non-interactively and exits 1 if any check fails; `--yes`, which accepts every recommended choice without prompting (Claude only, playground project, install auto-start, UI-tier settings unchanged); and `--step <id>`, which runs one step by its ID.
 
 #### Scenario: Non-interactive check
 
@@ -132,21 +132,21 @@ When the practice project or scanned repositories are added, each repository SHA
 
 ### Requirement: Settings walkthrough
 
-The `settings.walkthrough` step SHALL step through the `common` settings-catalog entries only. Each entry SHALL show its label, current value, default, and details, and let the user keep or change the value. Every change SHALL be written through the settings catalog. Entries owned by config.toml SHALL be shown as fixed. The step SHALL end by saying how many advanced settings exist and where they live: the read-only Advanced category in Settings, `~/.argus/config.toml`, and the README configuration reference.
+The `settings.walkthrough` step SHALL step through the `ui` settings-catalog entries only. Each entry SHALL show its label, current value, default, and details, and let the user keep or change the value. Every change SHALL be written through the settings catalog. Entries owned by config.toml SHALL be shown as fixed. The step SHALL end by saying how many config-file settings exist and where they live: the read-only Config file category in Settings, `~/.argus/config.toml`, and the README configuration reference.
 
 #### Scenario: Keep by default
 
 - **WHEN** the user presses Enter on an entry without changing it
 - **THEN** the stored value is unchanged
 
-#### Scenario: Advanced settings are not stepped through
+#### Scenario: Config-file settings are not stepped through
 
 - **WHEN** the walkthrough runs
-- **THEN** no `advanced` entry is presented, and the final screen names the Advanced category in Settings and `~/.argus/config.toml` as where advanced settings are changed
+- **THEN** no `config_file` entry is presented, and the final screen names the Config file category in Settings and `~/.argus/config.toml` as where config-file settings are changed
 
 ### Requirement: Completion, blocking rules, and state
 
-The wizard SHALL refuse to finish only when `platform.macos` fails, `git.version` fails, or no chosen backend passes its binary check. Otherwise the `finish` step SHALL summarize remaining warnings with their fixes, record the wizard version in `onboarding.completed_version`, and offer to start the tutorial.
+The wizard SHALL refuse to finish only when `platform.macos` fails, `git.version` fails, or no chosen backend passes its binary check. Otherwise the `finish` step SHALL summarize remaining warnings with their fixes, record the wizard version in `onboarding.completed_version`, and offer to start the tutorial once a tutorial is available (`add-tui-tutorial` is parked, so no offer is shown until it lands).
 
 #### Scenario: Finish with warnings
 
@@ -166,3 +166,84 @@ The TUI SHALL open the Welcome modal on start-up only when `onboarding.completed
 
 - **WHEN** the user chooses "Don't ask again"
 - **THEN** the completed version is recorded and the modal does not appear on later launches
+
+### Requirement: Optional configurations step
+
+The wizard SHALL include a `config.optional` step, titled "Optional configurations", after `settings.walkthrough` and as the last step this change defines before `finish`. It SHALL list every optional-configuration group from the settings catalog, which together cover every `config_file` entry. Each group SHALL show its title, one-line explanation and default summary. Every item SHALL start unchecked, and none SHALL be required: continuing with nothing checked SHALL finish the step with no side effects. `--yes` SHALL leave every item unchecked.
+
+#### Scenario: Items show their defaults
+
+- **WHEN** the step opens
+- **THEN** each listed group shows its title, one-line explanation and default summary, and nothing is checked
+
+#### Scenario: Nothing checked
+
+- **WHEN** the user continues without checking any item
+- **THEN** no task, board item or file is created
+
+### Requirement: Checked items become setup todos
+
+When at least one item is checked, the `config.optional` step SHALL create one task named "argus setup" on the Claude backend, or reuse it if it already exists. The task SHALL be in the practice project if `projects.practice` created one, otherwise in a scratch git repository at `~/argus-setup` registered as a project. The step SHALL add one todo per checked group to that task's board, each keyed `config.<group-id>` and stating the group's explanation and default. Re-running the step SHALL NOT duplicate a todo whose key already exists on the board in any state.
+
+#### Scenario: Two items checked with a practice project
+
+- **WHEN** the user checks "Model per archetype" and "Backend routing tiers and thresholds" and a practice project exists
+- **THEN** one "argus setup" task exists in the practice project, and its board holds exactly two todos, keyed `config.archetype_models` and `config.routing_tiers`
+
+#### Scenario: No practice project
+
+- **WHEN** the user skipped `projects.practice` and checks one item
+- **THEN** the "argus setup" task is created in the `~/argus-setup` scratch project
+
+#### Scenario: Re-run does not duplicate
+
+- **WHEN** the step runs again with the same item checked
+- **THEN** the board still holds one todo for that item
+
+### Requirement: Setup agent interview handoff
+
+The "argus setup" task's prompt SHALL instruct its agent to interview the user about every open `config.*` todo on its board in one conversation, then author one setup script covering all of them. The agent SHALL NOT write `~/.argus` itself. It SHALL give the user the script's path and the command to run it outside the sandbox.
+
+#### Scenario: One interview for all checked items
+
+- **WHEN** the setup task starts with two open `config.*` todos
+- **THEN** the agent asks about both items and produces a single script, not one per item
+
+### Requirement: Setup script contract
+
+The setup script SHALL be a shell script in the setup task's worktree that changes only `~/.argus/config.toml` and diligence profile files. It SHALL:
+
+- be idempotent, so a second run changes nothing;
+- copy every file it changes to a timestamped backup before writing;
+- print a unified diff of every file it changes;
+- contain no secret values, referring to secrets only by environment variable name or `op://` reference.
+
+#### Scenario: Second run is a no-op
+
+- **WHEN** the script is run twice
+- **THEN** the second run writes nothing, makes no new backup, and prints no diff
+
+#### Scenario: Backup and diff
+
+- **WHEN** the script changes `~/.argus/config.toml`
+- **THEN** a timestamped copy of the previous file exists beside it, and the diff of the change was printed
+
+#### Scenario: Secrets are refused
+
+- **WHEN** the user gives a credential value during the interview
+- **THEN** the script refers to it by environment variable name or `op://` reference and never contains the value
+
+### Requirement: Setup todos resolve on verification
+
+After the user reports running the script, the setup agent SHALL re-read the effective configuration through the settings catalog and SHALL resolve each `config.*` todo only when every setting the script changed for that group reads back with the intended value. A todo whose values do not match SHALL stay open with a note naming the mismatched keys.
+
+#### Scenario: Verified todo resolves
+
+- **WHEN** the user ran the script and the catalog reads back the intended values for one group
+- **THEN** that group's todo is resolved
+
+#### Scenario: Mismatch keeps the todo open
+
+- **WHEN** a key the script was meant to change still reads its old value
+- **THEN** the todo stays open and its note names that key
+

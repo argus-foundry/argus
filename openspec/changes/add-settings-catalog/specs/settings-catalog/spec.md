@@ -2,7 +2,7 @@
 
 ### Requirement: Every setting has one catalog entry
 
-The system SHALL maintain a settings catalog with one entry per configuration key. Each entry SHALL record the dotted key, the config.toml table and key that set it, category, value type, allowed values or range where applicable, summary, details, restart-required flag, and tier (`common` or `advanced`). Map-valued collections (backends, projects, accounts, keybindings, project accounts, tier lists) SHALL each be a single entry that names its dedicated editor. The catalog SHALL mark no more than 25 entries `common`.
+The system SHALL maintain a settings catalog with one entry per configuration key. Each entry SHALL record the dotted key, its location (the config.toml table and key, or for profile-file settings the profile file and section), category, value type, allowed values or range where applicable, summary, details, restart-required flag, and tier. The tier SHALL be `ui` (the setting has a Settings-tab or wizard screen) or `config_file` (the setting lives only in config.toml or a profile file, has a good default, and has no editing screen). Map-valued collections (backends, projects, accounts, keybindings, project accounts, tier lists) SHALL each be a single entry that names its dedicated editor. The catalog SHALL mark no more than 25 entries `ui`.
 
 #### Scenario: Uncatalogued config field fails the build
 
@@ -12,17 +12,36 @@ The system SHALL maintain a settings catalog with one entry per configuration ke
 #### Scenario: Every entry is fully described
 
 - **WHEN** the catalog is loaded
-- **THEN** every entry, `common` or `advanced`, has a non-empty summary of at most 80 characters and non-empty details
+- **THEN** every entry, `ui` or `config_file`, has a non-empty summary of at most 80 characters and non-empty details
 
-#### Scenario: Common tier stays small
+#### Scenario: UI tier stays small
 
-- **WHEN** a change marks a 26th entry `common`
+- **WHEN** a change marks a 26th entry `ui`
 - **THEN** the catalog tier test fails, naming the limit
 
 #### Scenario: config.toml location is derived from the key
 
 - **WHEN** the catalog is loaded
 - **THEN** the entry for `ui.spinner_style` names table `[ui]` and key `spinner_style`
+
+#### Scenario: Profile-file settings are catalogued as config-file entries
+
+- **WHEN** the catalog is loaded
+- **THEN** the per-archetype model settings and the review panel of the diligence profiles each have a `config_file` entry whose location names `~/.argus/profiles/<profile>.toml` and the section that sets them
+
+### Requirement: Optional configuration groups
+
+Every `config_file` entry SHALL belong to exactly one optional-configuration group. Each group SHALL have a title, a one-line explanation of at most 80 characters, and a default summary: one line stating what Argus does when the group is left untouched. Map-collection entries with a dedicated editor SHALL NOT belong to a group.
+
+#### Scenario: Entry without a group fails the build
+
+- **WHEN** a `config_file` entry is added with no group
+- **THEN** the catalog group test fails, naming the entry's key
+
+#### Scenario: Group examples
+
+- **WHEN** the groups are listed
+- **THEN** they include at least "Diligence profiles", "Model per archetype", and "Backend routing tiers and thresholds", each with its explanation and default summary
 
 ### Requirement: Defaults come from the default configuration
 
@@ -44,16 +63,16 @@ The catalog SHALL resolve, for each entry, the effective value, the default, and
 
 ### Requirement: Validated writes
 
-Writing a setting through the catalog SHALL validate the raw value against the entry's type and allowed values and SHALL reject invalid values with a message naming the allowed values. A write to a key whose effective source is `config.toml` SHALL be refused with a message naming the file. A write to an `advanced` entry, or to an entry with a dedicated editor, SHALL be refused with a message naming the config.toml table and key (or the editor) where it is changed.
+Writing a setting through the catalog SHALL validate the raw value against the entry's type and allowed values and SHALL reject invalid values with a message naming the allowed values. A write to a key whose effective source is `config.toml` SHALL be refused with a message naming the file. A write to a `config_file` entry, or to an entry with a dedicated editor, SHALL be refused with a message naming the config.toml table and key (or the editor) where it is changed.
 
 #### Scenario: Invalid enum value
 
 - **WHEN** a write sets `ui.spinner_style` to `bogus`
 - **THEN** the write is rejected and the message lists the valid spinner styles
 
-#### Scenario: Advanced entry is not writable through the catalog
+#### Scenario: Config-file entry is not writable through the catalog
 
-- **WHEN** a write targets an `advanced` entry
+- **WHEN** a write targets a `config_file` entry
 - **THEN** the write is refused, the stored value is unchanged, and the message names the entry's config.toml table and key
 
 #### Scenario: config.toml wins
@@ -63,7 +82,7 @@ Writing a setting through the catalog SHALL validate the raw value against the e
 
 ### Requirement: Generated configuration reference
 
-The README Reference configuration table SHALL be generated from the full catalog, `common` and `advanced` entries alike, between fixed markers, and a test SHALL fail when the README block differs from freshly generated output.
+The README Reference configuration table SHALL be generated from the full catalog, `ui` and `config_file` entries alike, between fixed markers, and a test SHALL fail when the README block differs from freshly generated output.
 
 #### Scenario: Stale README detected
 
@@ -77,4 +96,4 @@ The REST API SHALL serve `GET /api/settings/catalog`, returning every entry with
 #### Scenario: Client reads the catalog
 
 - **WHEN** an authenticated client calls `GET /api/settings/catalog`
-- **THEN** the response lists every catalog entry with `key`, `category`, `type`, `summary`, `details`, `default`, `value`, `source`, `tier`, `toml_location`, `editor` (empty unless the entry has a dedicated editor), and `restart_required`
+- **THEN** the response lists every catalog entry with `key`, `category`, `type`, `summary`, `details`, `default`, `value`, `source`, `tier`, `toml_location` (or the profile file and section), `group` (empty unless a `config_file` entry), `editor` (empty unless the entry has a dedicated editor), and `restart_required`

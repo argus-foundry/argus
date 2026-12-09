@@ -18,8 +18,9 @@ Getting started with Argus today means reading the README's Getting Started sect
   8. Practice project (`argus-tour`), or skip.
   9. Optional repository scan: off unless enabled; pick a root directory (prefilled with an existing `~/code`, `~/Development` and so on), multi-select the git repos found under it.
   Repositories added in 8 and 9 default to Automatic; any repo can pin a backend, model and account (written as the project backend override, a new project model override, and `project_accounts`), with "apply to all selected".
-  10. Settings walkthrough: the common settings (about 20), or skip; it ends by pointing at where advanced settings live.
-  11. Finish, offering to start the tutorial.
+  10. Settings walkthrough: the UI-tier settings (about 20), or skip; it ends by pointing at where config-file settings live.
+  11. Optional configurations: a checklist of the config-file settings groups (diligence profiles, model per archetype, routing tiers and thresholds, and so on), each with a one-line explanation and its default. Nothing is required. Each checked group becomes a todo on the board of one "argus setup" task (Claude, in the practice project or a `~/argus-setup` scratch project). That task's agent interviews the user about every checked group and writes one reviewable, idempotent shell script that the user runs outside the sandbox. The script backs up each file, prints a diff and contains no secrets. The agent resolves each todo after re-reading the configuration confirms it.
+  12. Finish. (The tutorial offer is parked with `add-tui-tutorial`.)
 - Every wizard screen, in both renderers, shows a one-line key legend generated from that screen's own bindings (for example `j/k or ↑/↓ move · space select · enter continue · esc back · q quit`).
 - Wizard state is stored under DB config keys `onboarding.completed_version` and `onboarding.backends`. Re-running is always safe: every step is idempotent.
 - The empty task list gives useful guidance. With no projects it shows "No projects yet: [p] add a project · [t] take the tour · [ctrl+k] all commands". With projects but no tasks it shows the existing create hint. New rebindable task-list actions: `tasklist.add_project` (`p`, opens the existing quick-add/manual project dialog without going to Settings) and `tasklist.tour` (`t`, starts the tutorial once `add-tui-tutorial` lands; until then it opens the setup flow).
@@ -40,5 +41,5 @@ Getting started with Argus today means reading the README's Getting Started sect
 ## Impact
 
 - New `internal/onboarding`, `cmd/argus/init.go`, a TUI welcome modal and wizard renderer, empty-state changes, keymap additions, README.
-- Depends on `add-prerequisite-checks` (steps 1, 3, 7), `add-settings-catalog` (steps 6, 9), `add-playground-project` (step 8) and `neutralize-personal-defaults` (step 5 derivation). `decouple-mcp-from-kb` must land before the wizard can promise that coordinators work.
+- Depends on `add-prerequisite-checks` (steps 1, 3, 7), `add-settings-catalog` (steps 6, 10, 11), `add-playground-project` (step 8) and `neutralize-personal-defaults` (step 5 derivation). `decouple-mcp-from-kb` must land before the wizard can promise that coordinators work.
 - Frontend parity: the wizard is TUI and CLI only. The web PWA and macOS app assume a host that is already set up. Named follow-ups: `web-onboarding-status` (show "setup incomplete" with the failing prereq IDs from `/api/prereqs`) and `mac-onboarding-status`.
