@@ -233,6 +233,7 @@
 
 ## Link Extraction
 
+- **Strip literal `\n` and `\r\n` suffixes after validating raw candidates but before checking truncation, deduplicating, or flagging PRs.** Otherwise a serialized copy can appear as a second, unflagged URL or hide a trailing ellipsis. Never unescape percent-encoded URL data here.
 - **Validate explicit link destinations before scanning for bare URLs.** An invalid OSC 8 target must not be expanded into plain text, and the bare scan must skip recognized Markdown destinations even when rejected; otherwise a target with literal whitespace reappears as a clickable prefix.
 - **`tui/widget.AnsiRe`, `links/ansiRe`, and `sanitize/ansiRe` must all handle ST-terminated OSC (`\x1b\\`).** Claude Code uses ST (not BEL) for OSC 8 hyperlinks. Missing ST support causes URLs to splice with display text. The three regexes are intentionally separate: widget strips for display, links preserves OSC 8 URLs for extraction, sanitize strips for clean text.
 - **Link extraction is shared between TUI and HTTP API.** `internal/links` exports `Link` + `Extract`; `internal/tui/links.go` adds the modal + `openURL` helper, and `internal/api/handlers.go:handleGetLinks` reuses the same extractor over the live ring buffer (or session log tail, capped at 1MB). Don't re-implement extraction in either client — both must produce identical results so users moving between TUI `ctrl+l` and the web "Open link" overflow item see the same set.

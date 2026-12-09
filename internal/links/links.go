@@ -122,6 +122,19 @@ func cleanURL(u string) string {
 	return u
 }
 
+// stripEscapedLineEndings removes literal LF and CRLF markers left by
+// serialized output without decoding any URL data.
+func stripEscapedLineEndings(raw string) string {
+	for strings.HasSuffix(raw, `\n`) {
+		if before, ok := strings.CutSuffix(raw, `\r\n`); ok {
+			raw = before
+		} else {
+			raw = raw[:len(raw)-2]
+		}
+	}
+	return raw
+}
+
 // isTruncatedURL returns true if the URL contains a truncation marker.
 // Unicode ellipsis (…) can appear anywhere; ASCII "..." is only checked as a
 // suffix to avoid false-positives on legitimate URLs (e.g. GitHub compare ranges).
@@ -195,7 +208,11 @@ func Extract(content string) []Link {
 	var out []Link
 
 	add := func(raw, label string) {
-		if !validURLText(raw) || isTruncatedURL(raw) {
+		if !validURLText(raw) {
+			return
+		}
+		raw = stripEscapedLineEndings(raw)
+		if isTruncatedURL(raw) {
 			return
 		}
 		u := cleanURL(raw)
