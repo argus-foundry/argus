@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/db"
@@ -92,4 +96,21 @@ func TestLazyStore_OpensDatabaseOnlyOnFirstWrite(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, v, onboarding.Version)
 	testutil.True(t, filepath.IsAbs(db.DefaultPath()))
+}
+
+func TestRoutePackageLogs(t *testing.T) {
+	prevSlog, prevLog, prevW := slog.Default(), log.Writer(), log.Flags()
+	defer func() { slog.SetDefault(prevSlog); log.SetOutput(prevLog); log.SetFlags(prevW) }()
+
+	var buf bytes.Buffer
+	routePackageLogs(&buf)
+	slog.Info("argus config: applied config.toml overrides", "path", "/x")
+	log.Print("stdlib line")
+	testutil.Contains(t, buf.String(), "applied config.toml overrides")
+	testutil.Contains(t, buf.String(), "stdlib line")
+
+	// Discarding leaves nothing for the terminal.
+	routePackageLogs(io.Discard)
+	slog.Info("dropped")
+	testutil.Equal(t, strings.Count(buf.String(), "dropped"), 0)
 }
