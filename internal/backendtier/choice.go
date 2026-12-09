@@ -115,7 +115,7 @@ func resolveChoice(cfg config.Config, backend, account string, remember bool) Ch
 			}
 		}
 		if known {
-			adj, n := penalized(tier.Backend, selected, pct, at.probed)
+			adj, n := penalized(tier.Backend, selected, pct, at.probed, remember)
 			if n > 0 {
 				uxlog.Log("[routing] burst penalty backend=%q account=%q spawns=%d usage=%.2f->%.2f", tier.Backend, selected, n, pct, adj)
 				pct = adj
@@ -124,7 +124,7 @@ func resolveChoice(cfg config.Config, backend, account string, remember bool) Ch
 		choice.Reason = fmt.Sprintf("strategy=%s probe=%s known=%t usage=%.2f threshold=%d", strategy, tier.Probe, known, pct, tier.ThresholdPct)
 		pending := 0
 		if headroomStrategy && !known {
-			pending = recentSpawns(tier.Backend, selected, time.Time{})
+			pending = countRecentSpawns(tier.Backend, selected, time.Time{}, remember)
 		}
 		unreadable := headroomStrategy && !known && health == usagebudget.HealthUnreadable
 		if unreadable {

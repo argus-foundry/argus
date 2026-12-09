@@ -54,6 +54,9 @@ type Reading struct {
 	Percentage   float64
 	ResetAt      time.Time
 	LastProbedAt time.Time
+	// MeasuredAt is the rollout event time (or file mtime for old records),
+	// or the time a live PTY probe measured it. Re-reading does not refresh it.
+	MeasuredAt time.Time
 	// HeldFrom anchors the NoResetHold window for a reading with no ResetAt;
 	// zero means LastProbedAt. A depleted rollout sets it to the file's mtime
 	// so re-probing the same file can't extend the hold.
@@ -169,6 +172,9 @@ func Probe(ctx context.Context) error {
 	}
 
 	reading.LastProbedAt = probedAt
+	if reading.MeasuredAt.IsZero() {
+		reading.MeasuredAt = probedAt
+	}
 	storeCodexReading(reading)
 	logCodex(slog.LevelInfo, "[backendtier] codex probe updated: percentage=%.2f reset_at=%s", reading.Percentage, reading.ResetAt.Format(time.RFC3339))
 	return nil
@@ -241,6 +247,9 @@ func rolloutReading() (Reading, bool) {
 	if !ok {
 		return Reading{}, false
 	}
+	if reading.MeasuredAt.IsZero() {
+		reading.MeasuredAt = modTime
+	}
 	if reading.ResetAt.IsZero() {
 		reading.HeldFrom = modTime
 	}
@@ -305,7 +314,8 @@ func latestRolloutFile() (string, time.Time, error) {
 // codexRolloutRecord is the minimal shape of one Codex rollout JSONL line
 // needed to reach its rate_limits object; every other field is ignored.
 type codexRolloutRecord struct {
-	Payload struct {
+	Timestamp string `json:"timestamp"`
+	Payload   struct {
 		RateLimits *codexRateLimits `json:"rate_limits"`
 	} `json:"payload"`
 }
@@ -383,6 +393,7 @@ func parseLatestRateLimits(path string) (Reading, bool) {
 		if !ok {
 			continue
 		}
+		r.MeasuredAt, _ = time.Parse(time.RFC3339Nano, rec.Timestamp)
 		reading, found = r, true
 	}
 	if err := scanner.Err(); err != nil {

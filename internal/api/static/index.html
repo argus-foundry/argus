@@ -5671,6 +5671,7 @@ async function loadProjects() {
     }
     if (sel.value) loadSkillsForProject(sel.value);
     projectsLoaded = true;
+    loadCreateLaunchPreview();
   } catch(e) {}
 }
 
@@ -5726,6 +5727,7 @@ async function loadBackends() {
     sel.onchange = () => { rebuildCreateModelOptions(); updateCreateAccountVisibility(); };
     rebuildCreateModelOptions();
     backendsLoaded = true;
+    updateCreateAccountVisibility();
     loadAccounts();
   } catch(e) {}
 }
@@ -5817,9 +5819,10 @@ function updateCreateAccountVisibility() {
     sel.appendChild(opt);
   }
   sel.value = pickCreateAccount(usable, createAccountPicked);
-  sel.onchange = () => { createAccountPicked = sel.value; loadCreateSkills(); };
+  sel.onchange = () => { createAccountPicked = sel.value; loadCreateSkills(); loadCreateLaunchPreview(); };
   grp.style.display = usable.length > 1 ? '' : 'none';
   loadCreateSkills();
+  loadCreateLaunchPreview();
 }
 
 function createAccountValue() {
@@ -5880,6 +5883,7 @@ function onCreateModelSelectChange() {
   } else {
     custom.style.display = 'none';
   }
+  loadCreateLaunchPreview();
 }
 
 // createModelValue resolves the submitted model: the trimmed custom text when
@@ -5998,7 +6002,12 @@ function renderCreateFilesList() {
 })();
 
 let createLaunchPreviewSeq = 0;
+function createLaunchPreviewVisible() {
+  return document.getElementById('create-view').style.display === 'block';
+}
+
 async function loadCreateLaunchPreview() {
+  if (!createLaunchPreviewVisible()) return;
   const seq = ++createLaunchPreviewSeq, el = document.getElementById('create-launch-preview');
   el.hidden = true;
   const project = document.getElementById('create-project').value;
@@ -6008,7 +6017,7 @@ async function loadCreateLaunchPreview() {
     const r = await api('/api/launch-routing?' + q);
     if (!r.ok) return;
     const p = await r.json();
-    if (seq !== createLaunchPreviewSeq || !p.message) return;
+    if (seq !== createLaunchPreviewSeq || !createLaunchPreviewVisible() || !p.message) return;
     el.textContent = 'Would launch: ' + p.message;
     el.hidden = false;
   } catch (e) { console.debug('[launch-routing] preview unavailable'); }
@@ -7626,6 +7635,7 @@ function createSkillAutocomplete({ input, dropdown, getContext, getTrigger = () 
 function onCreateProjectChanged(project) {
   createAccountPicked = '';
   loadSkillsForProject(project);
+  loadCreateLaunchPreview();
   loadAccounts();
 }
 
@@ -7641,9 +7651,7 @@ const createAC = createSkillAutocomplete({
     ? skillTriggerFor(document.getElementById('create-backend').value, createBackendsCache) : '',
 });
 document.getElementById('create-backend').addEventListener('change', () => createAC.close());
-for (const id of ['create-project', 'create-backend', 'create-account', 'create-model', 'create-model-custom']) {
-  document.getElementById(id)?.addEventListener('change', loadCreateLaunchPreview);
-}
+document.getElementById('create-model-custom').addEventListener('change', loadCreateLaunchPreview);
 
 const composeAC = createSkillAutocomplete({
   input: document.getElementById('compose-input'),

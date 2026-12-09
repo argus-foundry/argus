@@ -195,7 +195,7 @@ func (c *Client) checkAccountSupported(task *model.Task) error {
 // SetLaunchRefresh is installed on the daemon-to-supervisor connection only.
 func (c *Client) SetLaunchRefresh(refresh func()) { c.launchRefresh = refresh }
 
-func (c *Client) prepareLaunchPolicy(task *model.Task, cfg config.Config) error {
+func (c *Client) prepareLaunchPolicy(task *model.Task, cfg config.Config, freshen bool) error {
 	if !agent.UsesLaunchPolicy(task, cfg) || task.Model != "" {
 		return nil
 	}
@@ -210,7 +210,7 @@ func (c *Client) prepareLaunchPolicy(task *model.Task, cfg config.Config) error 
 	} else if peer < daemon.LaunchRoutingProtocolVersion {
 		return fmt.Errorf("session supervisor cannot enforce launch routing; restart the supervisor and retry")
 	}
-	if c.launchRefresh != nil {
+	if freshen && c.launchRefresh != nil {
 		c.launchRefresh()
 	}
 	return nil
@@ -358,8 +358,9 @@ func (c *Client) Start(task *model.Task, cfg config.Config, rows, cols uint16, r
 	if err := c.checkResidentWorkerSupported(task, cfg); err != nil {
 		return nil, err
 	}
-	if !resume {
-		if err := c.prepareLaunchPolicy(task, cfg); err != nil {
+	// A non-resume-only request can become a fresh launch at the PTY owner.
+	if !resume || !task.ResumeOnly {
+		if err := c.prepareLaunchPolicy(task, cfg, !resume); err != nil {
 			return nil, err
 		}
 	}
@@ -905,7 +906,7 @@ func (c *Client) kickRerender(task *model.Task, rows, cols uint16, revive bool, 
 // no-ops — unlike a kick-rerender, a failed recycle must not look like
 // success to the coordinator waiting on it.
 func (c *Client) Recycle(task *model.Task, cfg config.Config, rows, cols uint16) error {
-	if err := c.prepareLaunchPolicy(task, cfg); err != nil {
+	if err := c.prepareLaunchPolicy(task, cfg, true); err != nil {
 		return err
 	}
 	if err := c.checkResidentWorkerSupported(task, cfg); err != nil {

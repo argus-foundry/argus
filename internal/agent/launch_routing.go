@@ -178,11 +178,8 @@ func (r *LaunchRouter) prepare(ctx context.Context, task *model.Task, cfg config
 		}
 		return nil, noop, err
 	}
-	if FamilyOf(cfg.Backends[backendName].Command).Kind != backendkind.Pi && err == nil {
-		if resume {
-			return nil, noop, nil
-		}
-		return nil, r.trackNativeOrClear(task, cfg, false), nil
+	if resume && FamilyOf(cfg.Backends[backendName].Command).Kind != backendkind.Pi {
+		return nil, noop, nil
 	}
 	previous, readErr := r.database.LaunchDecision(task.ID)
 	if readErr != nil && (p != nil || UsesLaunchPolicy(task, cfg)) {

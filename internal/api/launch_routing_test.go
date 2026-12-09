@@ -7,12 +7,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/backendtier"
 	"github.com/argus-foundry/argus/internal/launchrouting"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
 const testLaunchPolicy = `
+[[backend_routing.tier]]
+backend = "pi"
+probe = "none"
+
 [[launch_routing.policy]]
 backend = "pi"
 [[launch_routing.policy.target]]
@@ -24,6 +29,8 @@ allow_unknown_usage = true
 
 func TestLaunchRoutingREST(t *testing.T) {
 	srv, d := accountsServer(t, testLaunchPolicy)
+	probeCalls := 0
+	defer backendtier.SetFreshener(func() { probeCalls++ })()
 	clock := time.Now().Add(-time.Second)
 	target := launchrouting.Target{Backend: "pi", Model: "openai-codex/gpt-6.2-sol", Quota: launchrouting.QuotaKey{Domain: "codex", Account: "default"}}
 	testutil.NoError(t, d.PutLaunchAuth("pi", launchrouting.AuthSnapshot{CheckedAt: clock, Ready: []launchrouting.Target{target}}))
@@ -52,6 +59,7 @@ func TestLaunchRoutingREST(t *testing.T) {
 	var settings struct{ Policies []launchrouting.PolicyStatus }
 	get("/api/launch-routing/policies", &settings)
 	testutil.Equal(t, len(settings.Policies), 1)
+	testutil.Equal(t, probeCalls, 0)
 	var applied launchrouting.Projection
 	path := "/api/tasks/" + task.ID + "/launch-route"
 	get(path, &applied)

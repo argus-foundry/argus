@@ -50,6 +50,8 @@ esac
 	c.mu.Unlock()
 	_, err = c.Start(task, cfg, 24, 80, false)
 	testutil.Contains(t, err.Error(), "cannot enforce launch routing")
+	_, err = c.Start(task, cfg, 24, 80, true)
+	testutil.Contains(t, err.Error(), "cannot enforce launch routing") // resume may fall back to fresh
 	_, err = c.Hello()
 	testutil.NoError(t, err)
 	sess, err := c.Start(task, cfg, 24, 80, false)

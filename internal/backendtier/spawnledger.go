@@ -55,25 +55,31 @@ func ledgerNow() time.Time {
 // (the account's latest reading time; zero = unknown) by less than SpawnSettle, pruning window-expired
 // entries as it goes.
 func recentSpawns(backend, account string, since time.Time) int {
+	return countRecentSpawns(backend, account, since, true)
+}
+
+func countRecentSpawns(backend, account string, since time.Time, prune bool) int {
 	ledger.mu.Lock()
 	defer ledger.mu.Unlock()
 	key := ledgerKey(backend, account)
 	cutoff := ledgerNow().Add(-SpawnPenaltyWindow)
 	kept := ledger.spawns[key][:0]
-	for _, t := range ledger.spawns[key] {
-		if t.After(cutoff) {
-			kept = append(kept, t)
+	n := 0
+	for _, at := range ledger.spawns[key] {
+		if at.After(cutoff) {
+			if prune {
+				kept = append(kept, at)
+			}
+			if since.Before(at.Add(SpawnSettle)) {
+				n++
+			}
 		}
 	}
-	if len(kept) == 0 {
-		delete(ledger.spawns, key)
-		return 0
-	}
-	ledger.spawns[key] = kept
-	n := 0
-	for _, t := range kept {
-		if since.Before(t.Add(SpawnSettle)) {
-			n++
+	if prune {
+		if len(kept) == 0 {
+			delete(ledger.spawns, key)
+		} else {
+			ledger.spawns[key] = kept
 		}
 	}
 	return n
@@ -125,8 +131,8 @@ func WithReservation(resolve func() Choice) Choice {
 }
 
 // penalized returns pct plus the recent-spawn penalty and the spawn count.
-func penalized(backend, account string, pct float64, readingAt time.Time) (float64, int) {
-	n := recentSpawns(backend, account, readingAt)
+func penalized(backend, account string, pct float64, readingAt time.Time, prune bool) (float64, int) {
+	n := countRecentSpawns(backend, account, readingAt, prune)
 	return pct + float64(n)*SpawnPenaltyPct, n
 }
 

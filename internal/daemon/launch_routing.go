@@ -64,7 +64,16 @@ func collectLaunchTelemetry(now time.Time, env []string) launchrouting.Telemetry
 		out.Quotas = append(out.Quotas, launchrouting.QuotaReading{Key: launchrouting.QuotaKey{Domain: "claude", Account: config.DefaultAccountName}, Windows: windows})
 	}
 	if r, ok := backendtier.LatestReading(); ok {
+		measured := r.MeasuredAt
+		if measured.IsZero() {
+			measured = r.LastProbedAt
+		}
 		until := r.ResetAt
+		if !until.IsZero() && r.Percentage < 100 {
+			// A known exhausted window stays exhausted until reset. Older
+			// non-depleted data must not imply the account still has room.
+			until = measured.Add(backendtier.NoResetHold)
+		}
 		if until.IsZero() {
 			anchor := r.HeldFrom
 			if anchor.IsZero() {
@@ -73,7 +82,7 @@ func collectLaunchTelemetry(now time.Time, env []string) launchrouting.Telemetry
 			until = anchor.Add(backendtier.NoResetHold)
 		}
 		out.Quotas = append(out.Quotas, launchrouting.QuotaReading{Key: launchrouting.QuotaKey{Domain: "codex", Account: config.DefaultAccountName}, Windows: map[launchrouting.Window]launchrouting.Observation{
-			launchrouting.Weekly: {Percent: r.Percentage, ObservedAt: r.LastProbedAt, ResetAt: r.ResetAt, ValidUntil: until, Source: "codex_usage"},
+			launchrouting.Weekly: {Percent: r.Percentage, ObservedAt: measured, ResetAt: r.ResetAt, ValidUntil: until, Source: "codex_usage"},
 		}})
 	}
 	return out

@@ -204,6 +204,30 @@ func TestLaunchPreparationDoesNotFallThrough(t *testing.T) {
 	testutil.Contains(t, err.Error(), "no custom prompt flag")
 }
 
+func TestNativeReplacementClearsEarlierPiDecisionOnlyOnSuccess(t *testing.T) {
+	d, task, cfg, _ := launchFixture(t)
+	route := launchrouting.Projection{State: "applied", Decision: launchrouting.Decision{Target: launchrouting.Target{Backend: "pi", Model: launchSonnet}}}
+	testutil.NoError(t, d.PutLaunchDecision(task.ID, route))
+	cfg.Backends["codex"] = config.Backend{Command: "codex"}
+	task.Backend = "codex"
+	r := NewLaunchRouter(d)
+	for _, tc := range []struct {
+		name    string
+		success bool
+		state   string
+	}{{"failed", false, "applied"}, {"succeeded", true, ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, finish, err := r.prepare(t.Context(), task, cfg, false)
+			testutil.NoError(t, err)
+			testutil.Nil(t, p)
+			finish(tc.success)
+			got, err := d.LaunchDecision(task.ID)
+			testutil.NoError(t, err)
+			testutil.Equal(t, got.State, tc.state)
+		})
+	}
+}
+
 func TestLaunchAuthWarmsAdvisorySettings(t *testing.T) {
 	d, _, cfg, _ := launchFixture(t)
 	testutil.NoError(t, d.PutLaunchTelemetry(fixtureTelemetry(time.Now(), 20, 79, 100)))
