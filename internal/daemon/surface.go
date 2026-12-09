@@ -340,7 +340,8 @@ const (
 	// 77: Claude and Codex launches tag their MCP URL with ?agent=<task id>
 	// (finish-board-hint).
 	// 78: PTY-owner Pi quota routing and transcript-owned resume models.
-	SupervisorSpawnSurface = 78
+	// 79: launch reuses the agent signing public key with a background refresh.
+	SupervisorSpawnSurface = 79
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -712,7 +713,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "2f27db355f489714762adbdb8762f10054ddafe762a5e1e4937ffbaa5c7c9128"
+	SpawnSurfaceDigest  = "f4155b493673ceb048c3f5c0ea6e4f5c84fac5c4a19cfc4064f298e8c8478ecb"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 

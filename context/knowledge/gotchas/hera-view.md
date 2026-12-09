@@ -529,3 +529,7 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 - **Include the published Takk snapshot revision in the rail's SQLite change gate.** Forced refresh, ProjectsModel, board selection, Ctrl+G and the jump switcher all read the same memory snapshot. The Takk poll owns HTTP, including recovery and evidence expiry. A snapshot change invalidates an in-flight rail build, and the rail refreshes even while the Tasks tab is visible so Ctrl+G sees new attention.
 
 - **`HeraPage.BoardInFocus` is no longer wired to a config value.** It used to follow `ui.task_board_display == "all"`; that preference is gone and the field now stays at its zero value (the coordinator board is not shown in fullscreen coord focus), which was the old default. Changing the Hera page's board placement is a named non-goal of `make-task-board-always-on`.
+
+## Unconfirmed coordinator start (fix-coordinator-slow-start)
+
+- **`SpawnHeraCoordinator` must keep the orchestrator on `ErrStartAmbiguous` and return `StartPending`, never delete it.** `CreateAndStart` already keeps the task, worktree and AfterPersist role/binding on an ambiguous start because the daemon may still launch the session; the old unconditional `DeleteHeraOrchestrator` cascaded the role and binding away, so every slow launch left a live session as a plain, teamless task. Definitive start errors still unwind everything. The task row stays `pending` after such a start (the pre-existing fix-ambiguous-start-timeout-unwind gap).

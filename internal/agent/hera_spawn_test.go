@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -244,6 +245,35 @@ func TestSpawnHeraCoordinator_StartFailureUnwinds(t *testing.T) {
 	live, err := d.ListHeraLiveBindings()
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(live), 0)
+}
+
+// An ambiguous start (the client's Start wait timed out; the daemon may still
+// launch the session) keeps the whole team instead of stranding the live
+// session as a plain task (fix-coordinator-slow-start).
+func TestSpawnHeraCoordinator_AmbiguousStartKeepsTeam(t *testing.T) {
+	repo := initGitRepo(t)
+	d := createTestDB(t, repo)
+	fr := &fakeRunner{startErr: fmt.Errorf("%w: %w", ErrStartAmbiguous, errors.New("daemon RPC call timed out"))}
+
+	res, err := SpawnHeraCoordinator(d, fr, HeraCoordinatorSpawnInput{
+		OrchestratorBaseName: "slow", TaskPrompt: "b", Project: "proj",
+	})
+	testutil.NoError(t, err)
+	testutil.Equal(t, res.StartPending, true)
+	testutil.Equal(t, res.Orchestrator.Name, "slow")
+	testutil.Equal(t, res.Role.Name, "coord")
+
+	orch, err := d.HeraOrchestrator(res.Orchestrator.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, orch.Name, "slow")
+	live, err := d.ListHeraLiveBindings()
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(live), 1)
+	testutil.Equal(t, live[0].ArgusTaskID, res.Task.ID)
+	task, err := d.Get(res.Task.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, task.Name, res.Task.Name)
+	testutil.Equal(t, task.Worktree != "", true)
 }
 
 // TestSpawnHeraCoordinator_FirstWorkerDoesNotCollideWithCoordinatorBranch is
