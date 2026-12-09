@@ -821,11 +821,12 @@ func TestHandleGetLinks(t *testing.T) {
 		testutil.NoError(t, d.Add(task))
 
 		// Write a synthetic log with a bogus Markdown label and two OSC 8
-		// targets, one duplicated with an escaped line ending and one invalid.
+		// targets, one comment permalink and one invalid target. The PR URL also
+		// appears with an escaped line ending.
 		logPath := agent.SessionLogPath(task.ID)
 		testutil.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 		content := "[terminal transcript\r\n\x1b[8Ctools.edit output](\x1b[34mhttps://example.com/page\x1b[0m)\n" +
-			"\x1b]8;;https://github.com/org/repo/pull/42\x1b\\PR\x1b]8;;\x1b\\\n" +
+			"\x1b]8;;https://github.com/org/repo/pull/42#issuecomment-123\x1b\\PR\x1b]8;;\x1b\\\n" +
 			"https://github.com/org/repo/pull/42\\n\n" +
 			"\x1b]8;;https://example.com/not a URL\x07bad target\x1b]8;;\x07"
 		testutil.NoError(t, os.WriteFile(logPath, []byte(content), 0o600))
