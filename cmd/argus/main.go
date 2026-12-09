@@ -111,6 +111,8 @@ func main() {
 		case "doctor":
 			runDoctor(os.Args[2:])
 			return
+		case "init":
+			os.Exit(runInitCommand(os.Args[2:]))
 		case "artifact":
 			runArtifactCommand(os.Args[2:])
 			return

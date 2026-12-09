@@ -97,10 +97,7 @@ func prereqSelection(cfg config.Config) prereq.Selection {
 // runPrereqs evaluates the catalog and writes it (text or JSON) to w,
 // returning whether any check failed.
 func runPrereqs(ctx context.Context, w io.Writer, p prereq.Probes, sel prereq.Selection, asJSON bool) (failed bool, err error) {
-	rs := prereq.Run(ctx, p, sel)
-	for _, r := range rs {
-		uxlog.Log("[prereq] check %s %s", r.ID, r.Status)
-	}
+	rs := runPrereqChecks(ctx, p, sel)
 	if asJSON {
 		b, jerr := prereq.JSON(rs)
 		if jerr != nil {
@@ -111,4 +108,14 @@ func runPrereqs(ctx context.Context, w io.Writer, p prereq.Probes, sel prereq.Se
 	}
 	_, err = fmt.Fprint(w, prereq.Render(rs))
 	return prereq.HasFail(rs), err
+}
+
+// runPrereqChecks evaluates the catalog and logs each outcome. Shared by
+// `argus doctor` and the `argus init` wizard.
+func runPrereqChecks(ctx context.Context, p prereq.Probes, sel prereq.Selection) []prereq.Result {
+	rs := prereq.Run(ctx, p, sel)
+	for _, r := range rs {
+		uxlog.Log("[prereq] check %s %s", r.ID, r.Status)
+	}
+	return rs
 }
