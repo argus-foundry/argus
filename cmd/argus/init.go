@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"os"
 	"sync"
 
@@ -46,6 +48,9 @@ func runInitCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	// config loading logs an INFO line through slog to stderr; init prints only
+	// its own output (and the full-screen wizard must never see stray writes).
+	routePackageLogs(io.Discard)
 	cfg := gatherAccountsConfig()
 	probes, sel := realPrereqProbes(), prereqSelection(cfg)
 
@@ -60,6 +65,7 @@ func runInitCommand(args []string) int {
 	// Best effort and silent: on a fresh machine ~/.argus does not exist yet,
 	// and init must not create it just to log.
 	_ = uxlog.Init(uxlog.Path(db.DataDir()))
+	routePackageLogs(uxlog.Writer())
 	defer uxlog.Close()
 	uxlog.Log("=== argus init starting ===")
 
@@ -69,6 +75,12 @@ func runInitCommand(args []string) int {
 		Check: func(ctx context.Context) []prereq.Result { return runPrereqChecks(ctx, probes, sel) },
 		Store: store,
 	})
+}
+
+// routePackageLogs sends slog and stdlib log output to w instead of the terminal.
+func routePackageLogs(w io.Writer) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(w, nil)))
+	log.SetOutput(w)
 }
 
 // initCheck is `argus init --check`: print the checks, exit 1 on a required
