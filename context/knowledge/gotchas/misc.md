@@ -471,3 +471,12 @@
 - **`unknown` never fails the run, and a probe timeout is `unknown`, not signed-out.** Codex's probe reads only the exit code of `codex login status`; opencode's reads the `N credentials` count and treats unrecognized output as `unknown`. Claude's output is parsed even on a non-zero exit, since signed-out still prints JSON.
 - **Only the default backend (`defaults.backend`) can `fail` on a missing CLI.** `DefaultConfig` lists all seven families, so failing every configured backend would fail a healthy Claude-only machine; non-default ones downgrade to `warn`.
 - **The family registry owns install/login fixes and the probe (`Family.Prereq`).** Don't branch on backend identity in `internal/prereq` or `cmd/argus`.
+
+## Setup wizard (`argus init`, `internal/onboarding`, `internal/tui/wizard`)
+
+- **Legend and key dispatch must read the same binding list.** A screen's `[]Binding` drives both; aliases (`ctrl+c` on quit) live inside a listed binding, and the renderer appends its own `↑/↓ scroll` binding only when the page overflows. `TestLegendMatchesHandledKeys` probes ~20 keys per screen type, so a new screen type needs a case in `captureScreens`.
+- **A blocked Prerequisites screen omits `enter next` instead of ignoring it.** Showing a dead key breaks the legend contract; `FakeUI` also rejects any scripted action that is not on the screen's bindings.
+- **tview's `QueueUpdate` blocks forever once `app.Run` has returned, and `app.Stop()` panics on a screen that never started** (tcell `finish` closes a nil channel). `/dev/tty` failing to open (EPERM in an agent sandbox, ENXIO with no tty) ends `app.Run` before the engine shows anything, so every UI call goes through `tviewUI.queue`, which gives up when the app has stopped.
+- **Read a SimulationScreen only from `Options.AfterDraw`, and call `Show()` first.** `GetContents` shares the draw buffer (race detector fires from a test goroutine), and tview calls `AfterDraw` before `Show`, so the front buffer lags one draw behind.
+- **The database opens lazily, on Finish's one write.** Quitting early leaves `~/.argus` untouched; `uxlog.Init` failure is silent because a fresh machine has no `~/.argus` yet.
+- **A real-terminal run cannot be tested from an agent sandbox** (`open /dev/tty: operation not permitted`); the SimulationScreen smoke tests cover the renderer and the try-it recipe in the PR covers the tty.
