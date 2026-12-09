@@ -14,11 +14,12 @@ else
     [ -n "$bin" ] || bin="$(go env GOPATH)/bin"
 fi
 
+source_dir=$(CDPATH= cd -P "$(dirname "$0")/../macos/AppleNaming" && pwd)
 mkdir -p "$bin"
 tmpdir=$(mktemp -d "$bin/.argus-apple-naming.XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
 trap 'exit 1' HUP INT TERM
 xcrun --sdk macosx swiftc -target arm64-apple-macosx26.0 -parse-as-library -O \
-    macos/AppleNaming/main.swift -o "$tmpdir/argus-apple-naming"
+    "$source_dir/main.swift" -o "$tmpdir/argus-apple-naming"
 mv -f "$tmpdir/argus-apple-naming" "$bin/argus-apple-naming"
 echo "Installed $bin/argus-apple-naming"

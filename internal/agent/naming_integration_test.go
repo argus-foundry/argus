@@ -48,6 +48,7 @@ func TestRunAutoRenameForTask(t *testing.T) {
 			calls := 0
 			namingGenerateFn = func(ctx context.Context, prompt string, backend llm.NamingBackend) (string, error) {
 				calls++
+				testutil.NoError(t, ctx.Err())
 				_, deadline := ctx.Deadline()
 				testutil.Equal(t, deadline, true)
 				testutil.Equal(t, prompt, "actual task prompt")

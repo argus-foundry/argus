@@ -54,8 +54,20 @@ func TestAppleNamingHelperDeadline(t *testing.T) {
 	}
 	helper := filepath.Join(t.TempDir(), "helper")
 	testutil.NoError(t, os.WriteFile(helper, []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0700))
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	_, err := runAppleNamingHelper(ctx, helper, "a description")
-	testutil.ErrorIs(t, err, context.DeadlineExceeded)
+	t.Run("caller expires first", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, err := runAppleNamingHelper(ctx, helper, "a description")
+		testutil.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+	t.Run("local timeout leaves caller alive", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("exercises the actual five-second helper timeout")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		_, err := runAppleNamingHelper(ctx, helper, "a description")
+		testutil.ErrorIs(t, err, context.DeadlineExceeded)
+		testutil.NoError(t, ctx.Err())
+	})
 }
