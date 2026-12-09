@@ -53,7 +53,7 @@ func runInitCommand(args []string) int {
 		return initCheck(os.Stdout, os.Stderr, probes, sel)
 	}
 
-	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) { //nolint:gosec // fds are small ints
 		fmt.Fprintln(os.Stderr, "argus init needs an interactive terminal. For scripts, run `argus init --check`.")
 		return 2
 	}
@@ -77,7 +77,7 @@ func initCheck(stdout, stderr io.Writer, p prereq.Probes, sel prereq.Selection) 
 	failed, err := runPrereqs(context.Background(), stdout, p, sel, false)
 	switch {
 	case err != nil:
-		fmt.Fprintln(stderr, "init:", err)
+		_, _ = fmt.Fprintln(stderr, "init:", err)
 		return 2
 	case failed:
 		return 1
@@ -90,12 +90,12 @@ func runWizard(stdout, stderr io.Writer, d onboarding.Deps) int {
 	res, err := wizard.Run(context.Background(), onboarding.Steps(), d, wizard.Options{})
 	switch {
 	case err != nil && !errors.Is(err, context.Canceled):
-		fmt.Fprintln(stderr, "init:", err)
+		_, _ = fmt.Fprintln(stderr, "init:", err)
 		return 1
 	case res.Completed:
-		fmt.Fprintln(stdout, "Setup complete. Next: run `argus`.")
+		_, _ = fmt.Fprintln(stdout, "Setup complete. Next: run `argus`.")
 	default:
-		fmt.Fprintln(stdout, "Setup not finished. Run `argus init` again to pick up where you left off.")
+		_, _ = fmt.Fprintln(stdout, "Setup not finished. Run `argus init` again to pick up where you left off.")
 	}
 	return 0
 }

@@ -259,7 +259,7 @@ func put(screen tcell.Screen, x, y, maxX int, text string, st tcell.Style) int {
 
 // Draw renders the page, filling its whole rect.
 func (v *view) Draw(screen tcell.Screen) {
-	v.Box.DrawForSubclass(screen, v)
+	v.DrawForSubclass(screen, v)
 	x, y, w, h := v.GetInnerRect()
 	if w <= 0 || h <= 0 {
 		return

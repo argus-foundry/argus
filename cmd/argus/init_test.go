@@ -87,7 +87,7 @@ func TestLazyStore_OpensDatabaseOnlyOnFirstWrite(t *testing.T) {
 
 	d, err := db.Open(db.DefaultPath())
 	testutil.NoError(t, err)
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	v, err := d.GetConfigValue(onboarding.CompletedVersionKey)
 	testutil.NoError(t, err)
 	testutil.Equal(t, v, onboarding.Version)
