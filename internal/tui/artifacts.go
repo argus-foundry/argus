@@ -108,10 +108,8 @@ func (a *App) openArtifactsAt(task *model.Task, filename string) {
 	a.artifactBrowser = b
 	a.artifactTaskID = task.ID
 	a.artifactPrevPage, _ = a.pages.GetFrontPage()
-	a.mu.Lock()
 	a.artifactPrevMode = a.mode
 	a.mode = modeArtifacts
-	a.mu.Unlock()
 	b.OnClose = a.closeArtifacts
 	b.OnRefresh = a.loadArtifacts
 	b.OnPreview = a.previewArtifact
@@ -174,9 +172,7 @@ func (a *App) closeArtifacts() {
 	a.artifactBrowser = nil
 	a.artifactTaskID = ""
 	a.pages.RemovePage("artifacts")
-	a.mu.Lock()
 	a.mode = a.artifactPrevMode
-	a.mu.Unlock()
 	if a.artifactPrevPage == "agent" {
 		a.pages.SwitchToPage("agent")
 		if a.agentFocus == focusFiles {

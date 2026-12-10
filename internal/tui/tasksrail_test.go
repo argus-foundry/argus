@@ -240,6 +240,7 @@ func TestSmoke_TasksRailPasteAfterArtifacts(t *testing.T) {
 	d := testDB(t)
 	testutil.NoError(t, d.SetConfigValue("ui.tasks_rail", "true"))
 	testutil.NoError(t, d.Add(&model.Task{ID: "input", Name: "input", Project: "A", Status: model.StatusComplete}))
+	testutil.NoError(t, d.Add(&model.Task{ID: "other", Name: "other", Project: "B", Status: model.StatusComplete}))
 	sess := &recordingWriteSession{fakeKickSession: &fakeKickSession{alive: true}}
 	runner := &fakeInputRunner{Runner: agent.NewRunner(nil), sessions: map[string]agent.SessionHandle{"input": sess}}
 	app := New(d, runner, false)
@@ -279,6 +280,11 @@ func TestSmoke_TasksRailPasteAfterArtifacts(t *testing.T) {
 	syncUI(t, app.tapp)
 	readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeArtifacts) })
 	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, app.agentState.TaskID, "other")
+	})
 	sim.InjectKey(tcell.KeyRune, '/', 0)
 	syncUI(t, app.tapp)
 	paste("input")
