@@ -165,9 +165,10 @@ type Rail struct {
 	residentName string
 	// unread is the resident view's per-task unread-mail count (SetUnread).
 	unread map[string]int
-	// neverCollapse keeps every orchestrator expanded (the resident view's team
-	// is the only content, so a folded rail would hide it); it also leaves the
-	// one-shot first-run collapse for the Projects view.
+	// neverCollapse keeps every orchestrator and every kanban group expanded
+	// (the resident view's team is the only content, so a folded rail would
+	// hide it); it also leaves the one-shot first-run collapse for the
+	// Projects view.
 	neverCollapse bool
 
 	model  heramodel.Model
@@ -1384,7 +1385,10 @@ func (r *Rail) buildRows() {
 			label:       fmt.Sprintf("%s (%d)", g.label, n),
 			kanbanGroup: g.status,
 		})
-		if g.status == r.focusedKanban {
+		// The resident view's team is its only content and shares this rail
+		// with Projects, whose focused group may be Backlog/Blocked/Done; never
+		// fold it away there (fix-resident-rail-kanban-fold).
+		if g.status == r.focusedKanban || r.neverCollapse {
 			r.rows = append(r.rows, members...)
 		}
 	}
