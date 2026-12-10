@@ -171,7 +171,8 @@ The extractor SHALL remove trailing literal line-ending markers (`\n` or `\r\n`,
 
 #### Scenario: Encoded line-ending bytes are part of a destination
 
-- **WHEN** a non-PR URL ends with percent-encoded bytes such as `%0A` or `%5Cn`
+- **WHEN** a URL outside GitHub PR normalization ends with percent-encoded
+  bytes such as `%0A` or `%5Cn`
 - **THEN** those bytes remain in the extracted destination
 
 #### Scenario: Escaped line ending does not hide truncation

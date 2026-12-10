@@ -88,6 +88,17 @@ func TestExtract(t *testing.T) {
 			want: []Link{{Label: "Review", URL: "https://github.com/Org/Repo/pull/42", IsPR: true}},
 		},
 		{
+			name: "valid markdown PR label replaces the fallback in place",
+			content: "[ ](https://github.com/org/repo/pull/42#issuecomment-1) " +
+				"[Other PR](https://github.com/org/repo/pull/43) " +
+				"[Review notes](https://github.com/org/repo/pull/42#issuecomment-2) " +
+				"[Later](https://github.com/org/repo/pull/42#issuecomment-3)",
+			want: []Link{
+				{Label: "Review notes", URL: "https://github.com/org/repo/pull/42", IsPR: true},
+				{Label: "Other PR", URL: "https://github.com/org/repo/pull/43", IsPR: true},
+			},
+		},
+		{
 			name: "repositories and non-PR fragments stay distinct",
 			content: "https://github.com/org/repo/issues/42#issuecomment-1 " +
 				"https://github.com/org/repo/pull/42#issuecomment-1 " +
@@ -106,6 +117,11 @@ func TestExtract(t *testing.T) {
 			name:    "explicit port retains its destination",
 			content: "https://github.com:8443/org/repo/pull/42#issuecomment-1",
 			want:    []Link{{Label: "https://github.com:8443/org/repo/pull/42#issuecomment-1", URL: "https://github.com:8443/org/repo/pull/42#issuecomment-1", IsPR: true}},
+		},
+		{
+			name:    "PR-shaped URL with user information retains its destination",
+			content: "https://reviewer@github.com/org/repo/pull/42#issuecomment-1",
+			want:    []Link{{Label: "https://reviewer@github.com/org/repo/pull/42#issuecomment-1", URL: "https://reviewer@github.com/org/repo/pull/42#issuecomment-1", IsPR: true}},
 		},
 		{
 			name:    "URL with ANSI escape sequences",
@@ -288,6 +304,21 @@ func TestExtract(t *testing.T) {
 				testutil.Equal(t, got[i].URL, tt.want[i].URL)
 				testutil.Equal(t, got[i].IsPR, tt.want[i].IsPR)
 			}
+		})
+	}
+}
+
+func TestExtractPreservesAmbiguousPRPaths(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{
+		"/org/repo/pull/42/../../issues/9",
+		"/org/repo/pull/42/%2e%2e/%2E./issues/9",
+		"/org/repo/pull/42/%5c../issues/9",
+		"/org%2Frepo/pull/42/files",
+	} {
+		t.Run(path, func(t *testing.T) {
+			raw := "https://github.com" + path
+			testutil.DeepEqual(t, Extract(raw), []Link{{Label: raw, URL: raw, IsPR: true}})
 		})
 	}
 }

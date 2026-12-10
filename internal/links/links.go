@@ -52,6 +52,20 @@ func githubPRPath(u *url.URL) string {
 	return match[1] + match[2]
 }
 
+// hasAmbiguousPRPath detects segments and separators whose interpretation can
+// change the destination when a browser opens the URL.
+func hasAmbiguousPRPath(u *url.URL) bool {
+	if strings.ContainsRune(u.Path, '\\') || strings.Count(u.EscapedPath(), "/") != strings.Count(u.Path, "/") {
+		return true
+	}
+	for segment := range strings.SplitSeq(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // mdLinkRe locates explicit [text](url) candidates, including malformed
 // targets with whitespace. Those targets must not reach the bare URL scan.
 var mdLinkRe = regexp.MustCompile(`\[([^\[\]]*)\]\(([\p{Z}\p{Cc}]*https?://[^()]*(?:\([^()]*\)[^()]*)*)\)`)
@@ -200,7 +214,11 @@ func Extract(content string) []Link {
 	// Strip ANSI escape sequences so terminal formatting doesn't pollute URLs.
 	content = stripANSI(content)
 
-	seen := make(map[string]bool)
+	type linkPosition struct {
+		index    int
+		hasLabel bool
+	}
+	seen := make(map[string]linkPosition)
 	var out []Link
 
 	add := func(raw, label string) {
@@ -218,15 +236,22 @@ func Extract(content string) []Link {
 		}
 		key := destination
 		prPath := githubPRPath(parsed)
-		if prPath != "" && parsed.User == nil && strings.EqualFold(parsed.Host, "github.com") {
+		normalizePR := prPath != "" && parsed.User == nil &&
+			strings.EqualFold(parsed.Host, "github.com") && !hasAmbiguousPRPath(parsed)
+		if normalizePR {
 			base := url.URL{Scheme: "https", Host: "github.com", Path: prPath}
 			destination = base.String()
 			key = strings.ToLower(destination)
 		}
-		if seen[key] {
+		if position, ok := seen[key]; ok {
+			if normalizePR && !position.hasLabel && label != "" {
+				out[position.index].Label = label
+				position.hasLabel = true
+				seen[key] = position
+			}
 			return
 		}
-		seen[key] = true
+		seen[key] = linkPosition{index: len(out), hasLabel: label != ""}
 		if label == "" {
 			label = destination
 		}
