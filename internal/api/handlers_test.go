@@ -821,12 +821,13 @@ func TestHandleGetLinks(t *testing.T) {
 		testutil.NoError(t, d.Add(task))
 
 		// Write a synthetic log with a bogus Markdown label and two OSC 8
-		// targets, one duplicated with an escaped line ending and one invalid.
+		// targets, one comment permalink and one invalid target. A different
+		// PR URL appears with an escaped line ending.
 		logPath := agent.SessionLogPath(task.ID)
 		testutil.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 		content := "[terminal transcript\r\n\x1b[8Ctools.edit output](\x1b[34mhttps://example.com/page\x1b[0m)\n" +
-			"\x1b]8;;https://github.com/org/repo/pull/42\x1b\\PR\x1b]8;;\x1b\\\n" +
-			"https://github.com/org/repo/pull/42\\n\n" +
+			"\x1b]8;;https://github.com/org/repo/pull/42#issuecomment-123\x1b\\PR\x1b]8;;\x1b\\\n" +
+			"https://github.com/org/repo/pull/43\\n\n" +
 			"\x1b]8;;https://example.com/not a URL\x07bad target\x1b]8;;\x07"
 		testutil.NoError(t, os.WriteFile(logPath, []byte(content), 0o600))
 
@@ -843,16 +844,19 @@ func TestHandleGetLinks(t *testing.T) {
 			} `json:"links"`
 		}
 		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		testutil.Equal(t, len(resp.Links), 2)
+		testutil.Equal(t, len(resp.Links), 3)
 		// PR links lead the list even though the PR was printed after the bare
 		// URL in the log. PR URLs are flagged so the web client can mark them
 		// without re-deriving.
 		testutil.Equal(t, resp.Links[0].URL, "https://github.com/org/repo/pull/42")
 		testutil.Equal(t, resp.Links[0].Label, resp.Links[0].URL)
 		testutil.Equal(t, resp.Links[0].IsPR, true)
-		testutil.Equal(t, resp.Links[1].URL, "https://example.com/page")
-		testutil.Equal(t, resp.Links[1].Label, "https://example.com/page")
-		testutil.Equal(t, resp.Links[1].IsPR, false)
+		testutil.Equal(t, resp.Links[1].URL, "https://github.com/org/repo/pull/43")
+		testutil.Equal(t, resp.Links[1].Label, resp.Links[1].URL)
+		testutil.Equal(t, resp.Links[1].IsPR, true)
+		testutil.Equal(t, resp.Links[2].URL, "https://example.com/page")
+		testutil.Equal(t, resp.Links[2].Label, "https://example.com/page")
+		testutil.Equal(t, resp.Links[2].IsPR, false)
 	})
 }
 

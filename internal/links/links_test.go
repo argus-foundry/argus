@@ -65,6 +65,65 @@ func TestExtract(t *testing.T) {
 			want:    []Link{{Label: "https://github.com/org/repo/pull/123", URL: "https://github.com/org/repo/pull/123", IsPR: true}},
 		},
 		{
+			name: "PR and its comment links share one row",
+			content: "https://github.com/org/repo/pull/1510 " +
+				"https://github.com/org/repo/pull/1510#issuecomment-1 " +
+				"https://github.com/org/repo/pull/1510#issuecomment-2 " +
+				"https://github.com/org/repo/pull/151",
+			want: []Link{
+				{Label: "https://github.com/org/repo/pull/1510", URL: "https://github.com/org/repo/pull/1510", IsPR: true},
+				{Label: "https://github.com/org/repo/pull/151", URL: "https://github.com/org/repo/pull/151", IsPR: true},
+			},
+		},
+		{
+			name:    "bare comment link opens the PR",
+			content: "https://github.com/org/repo/pull/42#issuecomment-1",
+			want:    []Link{{Label: "https://github.com/org/repo/pull/42", URL: "https://github.com/org/repo/pull/42", IsPR: true}},
+		},
+		{
+			name: "markdown PR label wins across URL variants",
+			content: "https://github.com/org/repo/pull/42 " +
+				"[Review](http://GitHub.com/Org/Repo/pull/042/files?diff=split#discussion_r1) " +
+				"[Comment](https://github.com/org/repo/pull/42#issuecomment-2)",
+			want: []Link{{Label: "Review", URL: "https://github.com/Org/Repo/pull/42", IsPR: true}},
+		},
+		{
+			name: "valid markdown PR label replaces the fallback in place",
+			content: "[ ](https://github.com/org/repo/pull/42#issuecomment-1) " +
+				"[Other PR](https://github.com/org/repo/pull/43) " +
+				"[Review notes](https://github.com/org/repo/pull/42#issuecomment-2) " +
+				"[Later](https://github.com/org/repo/pull/42#issuecomment-3)",
+			want: []Link{
+				{Label: "Review notes", URL: "https://github.com/org/repo/pull/42", IsPR: true},
+				{Label: "Other PR", URL: "https://github.com/org/repo/pull/43", IsPR: true},
+			},
+		},
+		{
+			name: "repositories and non-PR fragments stay distinct",
+			content: "https://github.com/org/repo/issues/42#issuecomment-1 " +
+				"https://github.com/org/repo/pull/42#issuecomment-1 " +
+				"https://github.com/org/other/pull/42#issuecomment-1 " +
+				"https://github.com/org/repo/issues/42#issuecomment-2 " +
+				"https://github.example.com/org/repo/pull/42#issuecomment-1",
+			want: []Link{
+				{Label: "https://github.com/org/repo/pull/42", URL: "https://github.com/org/repo/pull/42", IsPR: true},
+				{Label: "https://github.com/org/other/pull/42", URL: "https://github.com/org/other/pull/42", IsPR: true},
+				{Label: "https://github.com/org/repo/issues/42#issuecomment-1", URL: "https://github.com/org/repo/issues/42#issuecomment-1"},
+				{Label: "https://github.com/org/repo/issues/42#issuecomment-2", URL: "https://github.com/org/repo/issues/42#issuecomment-2"},
+				{Label: "https://github.example.com/org/repo/pull/42#issuecomment-1", URL: "https://github.example.com/org/repo/pull/42#issuecomment-1"},
+			},
+		},
+		{
+			name:    "explicit port retains its destination",
+			content: "https://github.com:8443/org/repo/pull/42#issuecomment-1",
+			want:    []Link{{Label: "https://github.com:8443/org/repo/pull/42#issuecomment-1", URL: "https://github.com:8443/org/repo/pull/42#issuecomment-1", IsPR: true}},
+		},
+		{
+			name:    "PR-shaped URL with user information retains its destination",
+			content: "https://reviewer@github.com/org/repo/pull/42#issuecomment-1",
+			want:    []Link{{Label: "https://reviewer@github.com/org/repo/pull/42#issuecomment-1", URL: "https://reviewer@github.com/org/repo/pull/42#issuecomment-1", IsPR: true}},
+		},
+		{
 			name:    "URL with ANSI escape sequences",
 			content: "see \x1b[34mhttps://example.com/page\x1b[0m for info",
 			want:    []Link{{Label: "https://example.com/page", URL: "https://example.com/page"}},
@@ -249,6 +308,21 @@ func TestExtract(t *testing.T) {
 	}
 }
 
+func TestExtractPreservesAmbiguousPRPaths(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{
+		"/org/repo/pull/42/../../issues/9",
+		"/org/repo/pull/42/%2e%2e/%2E./issues/9",
+		"/org/repo/pull/42/%5c../issues/9",
+		"/org%2Frepo/pull/42/files",
+	} {
+		t.Run(path, func(t *testing.T) {
+			raw := "https://github.com" + path
+			testutil.DeepEqual(t, Extract(raw), []Link{{Label: raw, URL: raw, IsPR: true}})
+		})
+	}
+}
+
 func TestExtractPickerHygiene(t *testing.T) {
 	t.Parallel()
 
@@ -308,6 +382,7 @@ func TestExtractEscapedLineEndings(t *testing.T) {
 	t.Parallel()
 
 	const pr = "https://github.com/thanx/connex/pull/343"
+	const encodedURL = "https://example.com/search?q=%0A%5Cn"
 	plain := Link{Label: pr, URL: pr, IsPR: true}
 
 	for _, tt := range []struct {
@@ -320,7 +395,8 @@ func TestExtractEscapedLineEndings(t *testing.T) {
 		{"Markdown CRLF keeps label", "[PR details](" + pr + `\r\n) ` + pr, []Link{{Label: "PR details", URL: pr, IsPR: true}}},
 		{"OSC with escaped LF", "\x1b]8;;" + pr + `\n` + "\x1b\\PR\x1b]8;;\x1b\\", []Link{plain}},
 		{"truncated URL is still rejected", pr + `...\n`, nil},
-		{"percent escapes are preserved", pr + "?q=%0A%5Cn", []Link{{Label: pr + "?q=%0A%5Cn", URL: pr + "?q=%0A%5Cn", IsPR: true}}},
+		{"percent escapes are preserved", encodedURL, []Link{{Label: encodedURL, URL: encodedURL}}},
+		{"PR query is removed without decoding its escapes", pr + "?q=%0A%5Cn", []Link{plain}},
 		{"oversized raw candidate is still rejected", pr + "/" + strings.Repeat("a", maxURLBytes-len(pr)-1) + `\n`, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
