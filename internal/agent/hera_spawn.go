@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
@@ -756,6 +757,11 @@ type HeraCoordinatorSpawnResult struct {
 	Task         *model.Task
 	Role         *db.HeraRole
 	Binding      *db.HeraBinding
+	// StartPending is true when the session start was ambiguous (the start
+	// RPC timed out or lost its reply): the daemon may still be starting it.
+	// The orchestrator, role, binding, task and worktree are kept, and the
+	// task row is still Pending (fix-coordinator-slow-start).
+	StartPending bool
 }
 
 // SpawnHeraCoordinator creates a NEW top-level orchestrator + coordinator role
@@ -860,6 +866,20 @@ func SpawnHeraCoordinator(database *db.DB, runner SessionProvider, in HeraCoordi
 			return cleanup, nil
 		},
 	})
+	if err != nil && errors.Is(err, ErrStartAmbiguous) && role != nil && binding != nil {
+		// The daemon may still finish starting this session (CreateAndStart
+		// kept the task, worktree and AfterPersist role/binding). Deleting
+		// the orchestrator here used to strand that live session as a plain,
+		// teamless task whenever a launch took longer than the client's
+		// Start budget (fix-coordinator-slow-start).
+		slog.Warn("[hera] coordinator spawn: start unconfirmed, keeping orchestrator", "orch", orch.Name, "role_id", role.ID, "err", err)
+		pending, gErr := database.Get(binding.ArgusTaskID)
+		if gErr != nil || pending == nil {
+			slog.Warn("[hera] coordinator spawn: load pending task failed", "task", binding.ArgusTaskID, "err", gErr)
+			pending = &model.Task{ID: binding.ArgusTaskID, Name: taskName, Project: in.Project}
+		}
+		return &HeraCoordinatorSpawnResult{Orchestrator: orch, Task: pending, Role: role, Binding: binding, StartPending: true}, nil
+	}
 	if err != nil {
 		// The orchestrator was created before CreateAndStart; remove it so a
 		// failed spawn never leaks an empty orchestrator. DeleteHeraOrchestrator

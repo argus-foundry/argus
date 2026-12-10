@@ -17,8 +17,8 @@ export class NewTaskView {
     this.name = this.field('Name (optional)', 'new-task-name', 'input'); this.name.placeholder = 'Let Argus name this task';
     this.backend = this.field('Backend (optional)', 'new-task-backend', 'select'); this.backend.append(node('option','','Daemon default')); this.backend.firstChild.value='';
     this.account = this.field('Account', 'new-task-account', 'select'); this.account.hidden=true;this.account.previousElementSibling.hidden=true;this.accounts=[];this.backends=[];
-    this.account.addEventListener('change',()=>{this.accountPicked=this.account.value;this.capture();});
-    this.backend.addEventListener('input',()=>{delete this.restoredModel;this.model.value='';this.renderModels();this.renderAccounts();});
+    this.account.addEventListener('change',()=>{this.accountPicked=this.account.value;this.capture();this.previewRoute();});
+    this.backend.addEventListener('input',()=>{delete this.restoredModel;this.model.value='';this.renderAccounts();this.renderModels();});
     this.model = this.field('Model', 'new-task-model', 'input');
     this.sandbox = this.field('Sandbox', 'new-task-sandbox', 'select');
     for (const [value, label] of [['', 'Project default'], ['enabled', 'Enabled'], ['disabled', 'Disabled']]) {
@@ -28,7 +28,9 @@ export class NewTaskView {
     for (const field of [this.model, this.sandbox]) {
       const group = node('div'); group.append(field.previousElementSibling, field); choices.append(group);
     }
-    this.form.append(choices);
+    this.routePreview = node('p', 'tool-note'); this.routePreview.hidden = true;
+    this.routePreview.setAttribute('role', 'status');
+    this.form.append(choices, this.routePreview);
     this.prompt = this.field('Prompt', 'new-task-prompt', 'textarea'); this.prompt.rows = 7; this.prompt.placeholder = 'What should the agent work on?';
     this.error = node('p', 'error-text'); this.error.id = 'new-task-error'; this.error.setAttribute('role', 'alert'); this.error.hidden = true;
     this.cancel = button('Cancel', () => this.close(), ''); this.cancel.setAttribute('aria-label', 'Cancel new task');
@@ -71,7 +73,7 @@ export class NewTaskView {
     this.panel.hidden = false; $('main').classList.add('creating-task');
     this.background = [...$('main').children].filter(child => child !== this.panel).map(child => [child, child.inert]);
     for (const [child] of this.background) child.inert = true;
-    this.render(); this.onVisibility(true); this.prompt.focus({ preventScroll: true });
+    this.render(); this.previewRoute(); this.onVisibility(true); this.prompt.focus({ preventScroll: true });
     log('new-task', 'opened', { status: true });
   }
   async loadBackends(selected) {
@@ -93,7 +95,7 @@ export class NewTaskView {
       }
       this.renderAccounts(); this.renderModels();
       if (creationBackend(this.backends, this.backend.value)) delete this.restoredModel;
-      this.render();restore();
+      this.render();this.previewRoute();restore();
       for(const result of results)if(result.status==='rejected')log('new-task','optional choice read failed');
       log('new-task','choices loaded',{count:this.backends.length});
     }catch(error){if(!abort.signal.aborted)log('new-task','choices failed');}
@@ -116,8 +118,31 @@ export class NewTaskView {
       }
     } else { field.placeholder = label; field.autocomplete = 'off'; }
     this.model.replaceWith(field); this.model = field; this.model.value = value;
-    this.model.addEventListener('input', () => { delete this.restoredModel; this.capture(); this.render(); });
+    this.model.addEventListener('input', () => { delete this.restoredModel; this.capture(); this.render(); this.previewRoute(); });
+    this.previewRoute();
     this.render();
+  }
+
+  async previewRoute() {
+    if (!this.active) return;
+    const q = new URLSearchParams({project: this.project, backend: this.backend.value, model: this.restoredModel ?? this.model.value, account: this.account.value});
+    const key = q.toString();
+    if (key === this.routeKey) return;
+    this.routeKey = key;
+    this.routeAbort?.abort();
+    this.routePreview.hidden = true;
+    if (q.get('model')) return;
+    const abort = this.routeAbort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]);
+    try {
+      const result = await this.api.json('/api/launch-routing?' + key, {signal});
+      if (abort.signal.aborted || key !== this.routeKey || !this.active || !result.message) return;
+      this.routePreview.textContent = 'Would launch: ' + result.message;
+      this.routePreview.hidden = false;
+      log('launch-routing', 'preview loaded');
+    } catch (error) {
+      if (!abort.signal.aborted) log('launch-routing', 'preview unavailable', {status: error.status || 0});
+    }
   }
 
   capture() {
@@ -136,6 +161,7 @@ export class NewTaskView {
       this.capture();
     } else if (!this.confirmed) this.capture();
     this.generation++; this.abort?.abort();this.lifetime?.abort(); this.backendAbort?.abort(); clearTimeout(this.timer); this.pending = false; this.confirmed = false;
+    this.routeAbort?.abort(); this.routeKey = undefined;
     this.panel.hidden = true; $('main').classList.remove('creating-task');
     for (const [child, inert] of this.background) child.inert = inert;
     this.onVisibility(false);

@@ -82,6 +82,7 @@ type Config struct {
 	// or project backends restrict backend selection but still allow account
 	// routing. Coordinator creation filters tiers to Claude-capable backends.
 	BackendRouting BackendRoutingConfig `toml:"backend_routing"`
+	LaunchRouting  LaunchRoutingConfig  `toml:"launch_routing"`
 }
 
 // Probe kinds a BackendTier.Probe may name. Dispatch on these is a

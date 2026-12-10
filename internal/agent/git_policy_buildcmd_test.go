@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,7 +34,11 @@ func stubAgentSigning(t *testing.T, pub, priv string, ok bool, exe string) *[]st
 		return priv, nil
 	}
 	argusExecutable = func() (string, error) { return exe, nil }
-	t.Cleanup(func() { resolveAgentSigningPublicKey, argusExecutable = prevResolve, prevExe })
+	resetLaunchPublicKeyCache()
+	t.Cleanup(func() {
+		resolveAgentSigningPublicKey, argusExecutable = prevResolve, prevExe
+		resetLaunchPublicKeyCache()
+	})
 	return &sources
 }
 
@@ -93,7 +98,11 @@ func TestBuildCmd_AgentKeyUnresolvedStillRoutesToHelper(t *testing.T) {
 // A failed executable lookup still names a helper rather than dropping signing.
 func TestAgentSigningEnvFor_ExecutableError(t *testing.T) {
 	prevResolve, prevExe := resolveAgentSigningPublicKey, argusExecutable
-	t.Cleanup(func() { resolveAgentSigningPublicKey, argusExecutable = prevResolve, prevExe })
+	resetLaunchPublicKeyCache()
+	t.Cleanup(func() {
+		resolveAgentSigningPublicKey, argusExecutable = prevResolve, prevExe
+		resetLaunchPublicKeyCache()
+	})
 	resolveAgentSigningPublicKey = func(config.Config, string) (string, error) { return " ssh-ed25519 AAAA ", nil }
 	argusExecutable = func() (string, error) { return "", errors.New("no exe") }
 	logText := captureUXLog(t)
@@ -146,16 +155,23 @@ func TestBuildCmd_NonAgentKeyPoliciesUnchanged(t *testing.T) {
 	}
 }
 
-// The production public-key seam reads the field fresh on every spawn (never
-// the process-wide memo), so a key rotated behind the same reference reaches
-// the next session without restarting the session-supervisor.
+// The production public-key seam never uses the process-wide memo: a key
+// rotated behind the same reference reaches later sessions through the launch
+// key's background refresh, without restarting the session-supervisor
+// (fix-coordinator-slow-start).
 func TestAgentSigningEnvFor_PublicKeyUncached(t *testing.T) {
 	ResetSecretMemoCache()
+	resetLaunchPublicKeyCache()
 	t.Cleanup(ResetSecretMemoCache)
-	prevExe := argusExecutable
-	t.Cleanup(func() { argusExecutable = prevExe })
+	t.Cleanup(resetLaunchPublicKeyCache)
+	prevExe, prevNow := argusExecutable, publicKeyNow
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	publicKeyNow = func() time.Time { return now }
+	t.Cleanup(func() { argusExecutable, publicKeyNow = prevExe, prevNow })
 	argusExecutable = func() (string, error) { return "/opt/argus/bin/argus", nil }
+	var mu sync.Mutex
 	pub := "ssh-ed25519 OLD"
+	opReads := make(chan struct{}, 4)
 	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "")
 	old := signingSecretCommand
 	t.Cleanup(func() { signingSecretCommand = old })
@@ -164,6 +180,9 @@ func TestAgentSigningEnvFor_PublicKeyUncached(t *testing.T) {
 		case "security":
 			return "bootstrap", nil
 		case "op":
+			mu.Lock()
+			defer mu.Unlock()
+			opReads <- struct{}{}
 			return pub, nil
 		}
 		return "", errors.New("unexpected command")
@@ -173,8 +192,24 @@ func TestAgentSigningEnvFor_PublicKeyUncached(t *testing.T) {
 		Secrets: config.SecretsConfig{Op: config.OpConfig{BootstrapSource: "keychain://svc", BootstrapTarget: "OP_SERVICE_ACCOUNT_TOKEN"}},
 	}
 	testutil.Equal(t, agentSigningEnvFor(cfg, "t").PublicKey, "ssh-ed25519 OLD")
+	<-opReads
+	mu.Lock()
 	pub = "ssh-ed25519 NEW"
-	testutil.Equal(t, agentSigningEnvFor(cfg, "t").PublicKey, "ssh-ed25519 NEW")
+	mu.Unlock()
+	// Within the refresh interval the kept key is reused without an op read.
+	testutil.Equal(t, agentSigningEnvFor(cfg, "t").PublicKey, "ssh-ed25519 OLD")
+	testutil.Equal(t, len(opReads), 0)
+	// Past it, the launch still returns at once and refreshes in the background.
+	now = now.Add(publicKeyRefreshAfter)
+	testutil.Equal(t, agentSigningEnvFor(cfg, "t").PublicKey, "ssh-ed25519 OLD")
+	<-opReads
+	deadline := time.Now().Add(5 * time.Second)
+	for agentSigningEnvFor(cfg, "t").PublicKey != "ssh-ed25519 NEW" {
+		if time.Now().After(deadline) {
+			t.Fatal("rotated public key never reached a launch")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	secretMemoMu.Lock()
 	_, cached := secretMemo[testAgentKeyRef+"/public key"]
 	secretMemoMu.Unlock()

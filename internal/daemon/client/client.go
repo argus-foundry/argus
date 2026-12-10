@@ -138,6 +138,7 @@ type Client struct {
 	peerProtocol     int
 	peerSpawnSurface int
 	residentWorker   agent.ResidentWorkerIdentity
+	launchRefresh    func()
 }
 
 // accountProtocolVersion is the first supervisor protocol that carries
@@ -189,6 +190,30 @@ func (c *Client) checkAccountSupported(task *model.Task) error {
 	}
 	uxlog.Log("[account] refusing task=%s account=%q: supervisor protocol v%d < v%d", task.ID, task.Account, peer, accountProtocolVersion)
 	return fmt.Errorf("session supervisor is running an older Argus (protocol v%d) that cannot honor account %q; restart the supervisor (argus doctor) and retry", peer, task.Account)
+}
+
+// SetLaunchRefresh is installed on the daemon-to-supervisor connection only.
+func (c *Client) SetLaunchRefresh(refresh func()) { c.launchRefresh = refresh }
+
+func (c *Client) prepareLaunchPolicy(task *model.Task, cfg config.Config, freshen bool) error {
+	if !agent.UsesLaunchPolicy(task, cfg) || task.Model != "" {
+		return nil
+	}
+	c.mu.Lock()
+	peer := c.peerProtocol
+	c.mu.Unlock()
+	if peer == 0 {
+		var resp daemon.PongResp
+		if err := c.call("Daemon.SupportsLaunchRouting", &daemon.Empty{}, &resp); err != nil || !resp.OK {
+			return fmt.Errorf("session daemon cannot enforce launch routing; restart the daemon and retry")
+		}
+	} else if peer < daemon.LaunchRoutingProtocolVersion {
+		return fmt.Errorf("session supervisor cannot enforce launch routing; restart the supervisor and retry")
+	}
+	if freshen && c.launchRefresh != nil {
+		c.launchRefresh()
+	}
+	return nil
 }
 
 // SetMCPPort updates the listener port sent with future supervisor launches.
@@ -332,6 +357,12 @@ func (c *Client) Start(task *model.Task, cfg config.Config, rows, cols uint16, r
 	}
 	if err := c.checkResidentWorkerSupported(task, cfg); err != nil {
 		return nil, err
+	}
+	// A non-resume-only request can become a fresh launch at the PTY owner.
+	if !resume || !task.ResumeOnly {
+		if err := c.prepareLaunchPolicy(task, cfg, !resume); err != nil {
+			return nil, err
+		}
 	}
 	uxlog.Log("client.Start: task=%s session=%s resume=%v", task.ID, task.SessionID, resume)
 	if err := c.checkAccountSupported(task); err != nil {
@@ -875,6 +906,9 @@ func (c *Client) kickRerender(task *model.Task, rows, cols uint16, revive bool, 
 // no-ops — unlike a kick-rerender, a failed recycle must not look like
 // success to the coordinator waiting on it.
 func (c *Client) Recycle(task *model.Task, cfg config.Config, rows, cols uint16) error {
+	if err := c.prepareLaunchPolicy(task, cfg, true); err != nil {
+		return err
+	}
 	if err := c.checkResidentWorkerSupported(task, cfg); err != nil {
 		return err
 	}

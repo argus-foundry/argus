@@ -37,6 +37,8 @@ type pendingRestart struct {
 // Runner manages multiple agent sessions keyed by task ID.
 type Runner struct {
 	residentWorker   ResidentWorkerIdentity
+	launchRouter     *LaunchRouter
+	launchRefresh    func()
 	mu               sync.Mutex
 	mcpPort          int
 	sessions         map[string]*Session
@@ -93,6 +95,29 @@ func NewRunner(onFinish func(taskID string, err error, stopped bool, lastOutput 
 		r.residentWorker = identity[0]
 	}
 	return r
+}
+
+// SetLaunchRouter is called by the PTY owner before it serves requests.
+func (r *Runner) SetLaunchRouter(router *LaunchRouter) { r.launchRouter = router }
+
+// SetLaunchRefresh installs the daemon's bounded, debounced freshness hook.
+func (r *Runner) SetLaunchRefresh(refresh func()) { r.launchRefresh = refresh }
+
+// PollLaunchAuth warms previews on the process that actually owns the PTY.
+func (r *Runner) PollLaunchAuth(configFn func() config.Config, done <-chan struct{}) {
+	if r.launchRouter == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		r.launchRouter.RefreshLaunchAuth(r.shutdownCtx, configFn())
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // Start launches a new agent session for the given task.
@@ -156,16 +181,29 @@ func (r *Runner) start(task *model.Task, cfg config.Config, rows, cols uint16, r
 		return nil, err
 	}
 
+	if !resume && r.launchRefresh != nil && UsesLaunchPolicy(task, cfg) && task.Model == "" {
+		r.launchRefresh()
+	}
+	routed, finishRoute, err := r.launchRouter.prepare(r.shutdownCtx, task, cfg, resume)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	// Record failure before freeing the slot and record success before the
+	// exit watcher or a new launch can observe this session.
+	fail := func() { finishRoute(false); cleanup() }
 	var preflight launchPreflight
-	cmd, sandboxCleanup, err := buildCmd(task, cfg, resume, &preflight, r.residentWorker)
+	cmd, sandboxCleanup, err := buildLaunchCmd(task, cfg, resume, &preflight, routed, r.residentWorker)
 	if err != nil {
 		slog.Error("runner.Start: BuildCmd failed", "task", task.ID, "err", err)
-		cleanup()
+		fail()
 		return nil, err
 	}
 	// Run prelaunch against the exact selection used by buildCmd. Re-resolving
 	// here could warm a different model if a profile changed during startup.
-	err = ensurePrelaunchFn(r.shutdownCtx, task, cfg, preflight)
+	if routed == nil {
+		err = ensurePrelaunchFn(r.shutdownCtx, task, cfg, preflight)
+	}
 	if err == nil {
 		r.mu.Lock()
 		launchesClosed := r.launchesClosed
@@ -181,7 +219,7 @@ func (r *Runner) start(task *model.Task, cfg config.Config, rows, cols uint16, r
 		if sandboxCleanup != nil {
 			sandboxCleanup()
 		}
-		cleanup()
+		fail()
 		return nil, err
 	}
 	slog.Info("runner.Start", "cmd", cmd.Args, "dir", cmd.Dir)
@@ -192,10 +230,11 @@ func (r *Runner) start(task *model.Task, cfg config.Config, rows, cols uint16, r
 		if sandboxCleanup != nil {
 			sandboxCleanup()
 		}
-		cleanup()
+		fail()
 		return nil, err
 	}
 
+	finishRoute(true)
 	slog.Info("runner.Start: OK", "task", task.ID, "pid", sess.PID())
 
 	r.mu.Lock()

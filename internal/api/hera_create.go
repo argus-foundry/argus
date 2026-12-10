@@ -81,11 +81,12 @@ func (s *Server) handleHeraCreateOrch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, "", err)
 		return
 	}
-	uxlog.Log("[api] new coordinator ok: orch=%s role=%d task=%s", res.Orchestrator.Name, res.Role.ID, res.Task.ID)
+	uxlog.Log("[api] new coordinator ok: orch=%s role=%d task=%s start_pending=%t", res.Orchestrator.Name, res.Role.ID, res.Task.ID, res.StartPending)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"orchestrator_id": res.Orchestrator.ID,
 		"role_id":         res.Role.ID,
 		"task_id":         res.Task.ID,
 		"name":            res.Orchestrator.Name,
+		"start_pending":   res.StartPending,
 	})
 }

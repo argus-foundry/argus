@@ -916,6 +916,10 @@ func BuildCmd(task *model.Task, cfg config.Config, resume bool, identity ...Resi
 }
 
 func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launchPreflight, identity ...ResidentWorkerIdentity) (*exec.Cmd, func(), error) {
+	return buildLaunchCmd(task, cfg, resume, preflight, nil, identity...)
+}
+
+func buildLaunchCmd(task *model.Task, cfg config.Config, resume bool, preflight *launchPreflight, routed *piLaunch, identity ...ResidentWorkerIdentity) (*exec.Cmd, func(), error) {
 	unattended, err := residentWorkerPreflight(task, cfg, identity...)
 	if err != nil {
 		return nil, nil, err
@@ -930,6 +934,9 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	}
 
 	cmdStr := backend.Command
+	if routed != nil {
+		cmdStr = shellQuote(routed.executable) + " --agent-dir " + shellQuote(routed.agentDir) + " --no-approve --no-extensions"
+	}
 
 	fam := FamilyOf(backend.Command)
 	if unattended {
@@ -1063,7 +1070,9 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	resolvedModel, resolvedProfile := ResolveModel(task, backend, cfg)
 	injectModel := resolvedModel
 	var preloadModel string
-	if fam.LaunchModels != nil {
+	if routed != nil {
+		injectModel, resolvedProfile = routed.model, nil
+	} else if fam.LaunchModels != nil {
 		injectModel, preloadModel = fam.LaunchModels(&cmdStr, resolvedModel, resume && task.SessionID != "")
 	} else if hasModelFlag(backend.Command) {
 		injectModel = ""
@@ -1709,6 +1718,9 @@ func buildCmd(task *model.Task, cfg config.Config, resume bool, preflight *launc
 	}
 	if sandboxCleanup != nil {
 		cmd.Env = append(cmd.Env, "ARGUS_SANDBOXED=1")
+	}
+	if routed != nil {
+		cmd.Env = piRoutingEnv(cmd.Env)
 	}
 	uxlog.Log("[sandbox] task %q: wrapped=%t", task.ID, sandboxCleanup != nil)
 	committed = true

@@ -23,6 +23,7 @@ struct NewTaskSheet: View {
     @State private var prompt = ""
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+    @State private var route: LaunchRoute?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -52,6 +53,11 @@ struct NewTaskSheet: View {
                             set: { account = $0; accountPicked = $0 })) {
                             ForEach(usableAccounts) { Text(NewTaskAccount.pickerLabel($0)).tag($0.name) }
                         }
+                    }
+
+                    if let message = route?.message {
+                        LabeledContent("Would launch", value: message)
+                            .foregroundStyle(.secondary)
                     }
 
                     TextField("Name (optional — auto-generated if blank)", text: $name)
@@ -109,6 +115,18 @@ struct NewTaskSheet: View {
             reselectAccount()
         }
         .onChange(of: backend) { reselectAccount() }
+        .task(id: previewKey) {
+            route = nil
+            let key = previewKey
+            guard !key[0].isEmpty else { return }
+            let candidate = await app.launchPreview(project: key[0], backend: key[1], account: key[2])
+            if !_Concurrency.Task.isCancelled, previewKey == key { route = candidate }
+        }
+    }
+
+    private var previewKey: [String] {
+        [project, backend, NewTaskAccount.requestValue(selected: account, accounts: allAccounts,
+                                                       backend: effectiveBackend, kinds: app.backendKinds) ?? ""]
     }
 
     private var allAccounts: [Account] { projectAccounts ?? app.accounts }

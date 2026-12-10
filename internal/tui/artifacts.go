@@ -183,6 +183,10 @@ func (a *App) closeArtifacts() {
 		if sess := a.runner.Get(a.agentState.TaskID); sess != nil && sess.Alive() {
 			a.startAgentPTYSyncLoop(a.agentState.TaskID, sess)
 		}
+	} else if a.artifactPrevPage == "tasks-rail" {
+		a.pages.SwitchToPage("tasks-rail")
+		// The wrapper routes paste to the terminal or rail using the restored mode.
+		a.tapp.SetFocus(a.tasksRailPage)
 	} else {
 		a.restorePageFocus(a.artifactPrevPage)
 	}

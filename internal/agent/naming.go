@@ -14,6 +14,7 @@ import (
 )
 
 var namingGenerateFn = llm.GenerateNameWithBackend
+var appleNamingGenerateFn = llm.GenerateAppleName
 
 // namingBackend snapshots routing at creation; it must never route a second time.
 func namingBackend(task model.Task, cfg config.Config) (llm.NamingBackend, error) {
@@ -57,14 +58,20 @@ func namingBackend(task model.Task, cfg config.Config) (llm.NamingBackend, error
 }
 
 func runAutoRenameForTask(database *db.DB, task model.Task, prompt string, cfg config.Config) {
-	utility, err := namingBackend(task, cfg)
-	if err != nil {
-		uxlog.Log("[autoname] skipped task=%s backend=%q account=%q err=%v", task.ID, task.Backend, task.Account, err)
-		return
-	}
-	uxlog.Log("[autoname] request task=%s backend=%q account=%q", task.ID, task.Backend, task.Account)
 	runAutoRenameWith(database, task.ID, task.Name, prompt, func(ctx context.Context, prompt string) (string, error) {
-		name, err := namingGenerateFn(ctx, prompt, utility)
+		name, err := appleNamingGenerateFn(ctx, prompt)
+		if err == nil {
+			uxlog.Log("[autoname] Apple Intelligence result task=%s success=true", task.ID)
+			return name, nil
+		}
+		uxlog.Log("[autoname] Apple Intelligence unavailable or failed task=%s; trying task backend: %v", task.ID, err)
+		utility, err := namingBackend(task, cfg)
+		if err != nil {
+			uxlog.Log("[autoname] skipped task=%s backend=%q account=%q err=%v", task.ID, task.Backend, task.Account, err)
+			return "", err
+		}
+		uxlog.Log("[autoname] request task=%s backend=%q account=%q", task.ID, task.Backend, task.Account)
+		name, err = namingGenerateFn(ctx, prompt, utility)
 		uxlog.Log("[autoname] result task=%s backend=%q success=%t err=%v", task.ID, task.Backend, err == nil, err)
 		return name, err
 	})

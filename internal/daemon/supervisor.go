@@ -288,6 +288,9 @@ func (s *Supervisor) Serve(sockPath string) error {
 	}()
 
 	slog.Info("supervisor listening", "sockPath", sockPath, "pid", os.Getpid(), "protocol", ProtocolVersion)
+	if owner, ok := s.runner.(*agent.Runner); ok {
+		go owner.PollLaunchAuth(s.cfgFn, s.done)
+	}
 
 	for {
 		conn, err := ln.Accept()

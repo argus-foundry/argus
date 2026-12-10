@@ -43,6 +43,25 @@ struct ClientRequestTests {
         #expect(items["archived"] == "all")
     }
 
+    @Test("launch preview preserves advisory state and sends the selected intent")
+    func launchPreviewRequest() async throws {
+        MockURLProtocol.stubJSON(body: Data(#"{"state":"preview","message":"pi → Sol"}"#.utf8))
+        let route = try await makeClient().launchPreview(project: "test & project", backend: "pi", account: "default")
+        #expect(route.state == "preview")
+        #expect(route.observedModel == nil)
+        #expect(MockURLProtocol.lastRequest?.url?.path == "/api/launch-routing")
+        #expect(queryItems(MockURLProtocol.lastRequest)["project"] == "test & project")
+    }
+
+    @Test("task launch route decodes a different observed model without substituting it")
+    func taskLaunchRouteRequest() async throws {
+        MockURLProtocol.stubJSON(body: Data(#"{"state":"applied","message":"pi → Sol","observed_model":"anthropic/claude-sonnet-5-5"}"#.utf8))
+        let route = try await makeClient().taskLaunchRoute(taskID: "t-1")
+        #expect(route.message == "pi → Sol")
+        #expect(route.observedModel == "anthropic/claude-sonnet-5-5")
+        #expect(MockURLProtocol.lastRequest?.url?.path == "/api/tasks/t-1/launch-route")
+    }
+
     // MARK: - Body encoding
 
     @Test("sendInput posts raw octet-stream bytes")

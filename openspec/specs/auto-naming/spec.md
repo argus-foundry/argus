@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Newly created tasks start with a regex-derived slug taken from the prompt, which is often terse or awkward. Auto-naming asks the task’s resolved backend (Claude Haiku or low-cost Codex Luna) for a clearer, human-readable name and applies it to the task in the background. The process is fire-and-forget and fail-open: any failure leaves the original slug untouched, and it never clobbers a name the user changed in the meantime.
+Newly created tasks start with a regex-derived slug taken from the prompt, which is often terse or awkward. Auto-naming tries the optional on-device Apple Intelligence helper before asking the task’s resolved backend (Claude Haiku or Codex Sol) for a clearer, human-readable name. The process is fire-and-forget and fail-open: if no utility succeeds, the original slug stays untouched, and it never clobbers a name the user changed in the meantime.
 ## Requirements
 ### Requirement: Replace the auto-generated slug with an LLM-suggested name
 
@@ -25,8 +25,8 @@ The system SHALL request a task name from the LLM for the given prompt and, when
 
 ### Requirement: Fail open on any LLM error
 
-The system SHALL keep the original auto-generated slug whenever the LLM call
-fails, and SHALL NOT propagate the error to the caller. When the LLM CLI exits
+The system SHALL keep the original auto-generated slug whenever all applicable naming attempts
+fail, and SHALL NOT propagate the error to the caller. When the backend LLM CLI exits
 non-zero, the system SHALL include the CLI's emitted failure reason in the
 logged error regardless of whether the CLI wrote it to stdout or stderr, so the
 cause (e.g. budget exceeded, usage/rate limit, overload) is diagnosable rather
@@ -34,12 +34,12 @@ than a bare exit-status code.
 
 #### Scenario: LLM call returns an error
 
-- **WHEN** the LLM name request returns an error
+- **WHEN** no available naming utility returns a valid name
 - **THEN** the task's name remains the original slug and the operation completes without surfacing the error
 
 #### Scenario: LLM backend unavailable
 
-- **WHEN** the LLM backend is unavailable
+- **WHEN** both local naming and the task backend's naming utility are unavailable
 - **THEN** auto-naming is skipped and the task's name remains the original slug
 
 #### Scenario: Prompt is empty
@@ -91,7 +91,7 @@ generous deadline carries no user-facing cost.
 
 ### Requirement: Retry once on a transient LLM failure
 
-The system SHALL retry the LLM name request a single time, after a short
+The system SHALL retry the backend LLM name request a single time, after a short
 backoff, when the CLI exits non-zero — so a momentary overload, rate limit, or
 budget blip does not permanently strand the original slug. The retry SHALL NOT
 apply to the skip cases (CLI unavailable, empty prompt) or to output that ran
@@ -132,26 +132,26 @@ documented against the measured token usage, not a stale estimate. Codex naming 
 
 
 ### Requirement: Use the task's resolved backend for naming
-The system SHALL generate automatic task names using the backend family selected for the task after backend routing and default resolution, with the task's resolved account authentication context where applicable. Backend-specific naming capabilities SHALL be declared through the backend family registry. Naming SHALL NOT silently invoke Claude or another backend when the selected backend cannot generate a name.
+When local naming has not produced a valid name, the system SHALL use the backend family selected for the task after backend routing and default resolution, with the task's resolved account authentication context where applicable. Backend-specific naming capabilities SHALL be declared through the backend family registry. Naming SHALL NOT silently invoke Claude or another backend when the selected backend cannot generate a name.
 
 #### Scenario: Task uses a non-Claude backend
-- **WHEN** a task is created using a non-Claude backend that supports non-interactive naming
+- **WHEN** backend naming runs for a task created using a non-Claude backend that supports non-interactive naming
 - **THEN** its background name request uses that backend's naming invocation and does not invoke Claude
 
 #### Scenario: Backend chosen by routing
-- **WHEN** routing selects a backend different from the global default
+- **WHEN** backend naming runs and routing selects a backend different from the global default
 - **THEN** auto-naming uses the final resolved task backend, not the global default
 
 #### Scenario: Task has a resolved account
-- **WHEN** the task is assigned a named account
+- **WHEN** backend naming runs and the task is assigned a named account
 - **THEN** the naming request uses that account's backend authentication context rather than inadvertently using another account
 
 #### Scenario: Selected backend cannot generate a name
-- **WHEN** the selected backend has no naming capability or its CLI is unavailable
+- **WHEN** local naming did not produce a name and the selected backend has no naming capability or its CLI is unavailable
 - **THEN** naming is skipped, the original slug is retained, and a backend-specific skip reason is logged without invoking another backend
 
 ### Requirement: Backend-specific naming remains an isolated utility
-Naming invocations SHALL be non-interactive, bounded by the existing shared deadline and retry policy, and configured to avoid tools, MCP connections, project context, and persistent task sessions wherever the backend supports those controls. Output SHALL pass the existing name validation before persistence. Claude naming SHALL retain its lightweight model and per-call budget cap; backend-only flags SHALL NOT be passed to unrelated CLIs.
+Backend naming invocations SHALL be non-interactive, bounded by the existing shared deadline and retry policy, and configured to avoid tools, MCP connections, project context, and persistent task sessions wherever the backend supports those controls. Output SHALL pass the existing name validation before persistence. Claude naming SHALL retain its lightweight model and per-call budget cap; backend-only flags SHALL NOT be passed to unrelated CLIs.
 
 #### Scenario: Backend-specific flags
 - **WHEN** a naming request uses a non-Claude backend
@@ -160,3 +160,24 @@ Naming invocations SHALL be non-interactive, bounded by the existing shared dead
 #### Scenario: Naming failure
 - **WHEN** the selected backend fails, times out, or returns invalid output
 - **THEN** the original slug is retained, existing rename race protections remain intact, and failure diagnostics identify the selected backend
+
+### Requirement: Prefer the installed Apple Intelligence naming utility
+
+For opted-in automatic naming, Argus SHALL try the adjacent Apple Intelligence helper first on macOS when installed. Argus SHALL pass only bounded task description text and naming instructions, use a fresh on-device session without tools, and validate the result with its existing slug validator. The local attempt SHALL be asynchronous to creation, have one short deadline within the existing overall budget, and not retry.
+
+#### Scenario: The local model produces a valid name
+
+- **WHEN** Apple Intelligence returns a valid slug and the initial name is still current
+- **THEN** Argus renames the display name via the existing atomic rename and event flow without invoking the backend utility
+- **AND** this also works for tasks whose backend does not have a naming adapter
+
+#### Scenario: The helper or model cannot produce a name
+
+- **WHEN** the helper is missing, unsupported, unavailable, times out, or returns invalid output
+- **THEN** Argus tries the existing task-backend utility where supported or keeps the original slug
+- **AND** the local attempt SHALL NOT prevent normal task creation
+
+#### Scenario: A user-provided name wins
+
+- **WHEN** an explicit name is supplied at creation or a manual rename changes the initial slug while the local request runs
+- **THEN** the Apple Intelligence path SHALL NOT overwrite that name

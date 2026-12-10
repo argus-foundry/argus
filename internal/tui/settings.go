@@ -18,6 +18,7 @@ import (
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/hostsleep"
 	"github.com/argus-foundry/argus/internal/launchagent"
+	"github.com/argus-foundry/argus/internal/launchrouting"
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/spinner"
 	"github.com/argus-foundry/argus/internal/todo"
@@ -274,6 +275,7 @@ type SettingsView struct {
 	// mode; see backendTierEditable, which additionally gates on that mode.
 	backendTiers         []config.BackendTier
 	backendTiersFromToml bool
+	launchPolicies       []launchrouting.PolicyStatus
 
 	// Threshold inline edit for the selected tier. editingTierIdx is the
 	// index into backendTiers being edited, -1 when not editing — an index
@@ -1228,6 +1230,13 @@ func (sv *SettingsView) rebuildRows() {
 		} else {
 			for i, t := range sv.backendTiers {
 				sv.rows = append(sv.rows, settingsRow{kind: srBackendTier, label: sv.backendTierRowLabel(i, t), key: t.Backend})
+			}
+		}
+
+		for _, p := range sv.launchPolicies {
+			sv.rows = append(sv.rows, settingsRow{kind: srWarning, label: p.Backend + " policy (TOML): " + p.Message})
+			for _, window := range p.Windows {
+				sv.rows = append(sv.rows, settingsRow{kind: srWarning, label: "  " + window})
 			}
 		}
 

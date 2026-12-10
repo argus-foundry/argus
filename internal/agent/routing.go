@@ -25,6 +25,10 @@ func resolveTaskChoice(explicit, project string, cfg config.Config, account stri
 }
 
 func resolveTaskChoiceLocked(explicit, project string, cfg config.Config, account string) backendtier.Choice {
+	return resolveTaskChoiceWith(explicit, project, cfg, account, backendtier.ResolveChoice)
+}
+
+func resolveTaskChoiceWith(explicit, project string, cfg config.Config, account string, choose func(config.Config, string, string) backendtier.Choice) backendtier.Choice {
 	backend := explicit
 	if backend == "" {
 		backend = cfg.Projects[project].Backend
@@ -68,9 +72,9 @@ func resolveTaskChoiceLocked(explicit, project string, cfg config.Config, accoun
 			}
 		}
 	}
-	choice := backendtier.ResolveChoice(routingCfg, backend, pin)
+	choice := choose(routingCfg, backend, pin)
 	if choice.Backend == "" && pin == "" && explicit == "" && backend != "" && !dynamic {
-		if overall := backendtier.ResolveChoice(cfg, "", ""); overall.Backend != "" {
+		if overall := choose(cfg, "", ""); overall.Backend != "" {
 			overall.Step = "best-overall"
 			uxlog.Log("[routing] project backend %q has no eligible tier; best overall backend=%q account=%q", backend, overall.Backend, overall.Account)
 			return overall

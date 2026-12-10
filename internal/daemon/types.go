@@ -160,7 +160,11 @@ type BootInfoResp struct {
 // v17 adds StopTreeForPID and names the exact managed successor in ExitInfo.
 // v18 carries the managed predecessor in the owner launch observation.
 // V19 adds the supervisor-owned Git signing RPC.
-const ProtocolVersion = 19
+// v20 guarantees support for opt-in launch routing at the PTY owner.
+const ProtocolVersion = 20
+
+// LaunchRoutingProtocolVersion is the first supervisor with launch policies.
+const LaunchRoutingProtocolVersion = 20
 
 // GitSignProtocolVersion is the first supervisor protocol with GitSign.
 const GitSignProtocolVersion = 19

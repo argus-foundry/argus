@@ -120,7 +120,7 @@ Disabled by default — see **[Knowledge Base setup](docs/knowledge-base.md)** t
 - **Session resume** — `--resume` on Claude Code, `codex resume <id>` on Codex, `--session <id>` on opencode, `--conversation <id>` on Antigravity, `--resume <id>` on Cursor and Oh My Pi. Your conversation survives a daemon restart.
 - **Consistent scrollback across viewers** — switch between the TUI and the PWA at very different widths and the agent re-emits the conversation at the new size. Idle-gated so it never fires mid-tool-call; the SPA reattaches transparently.
 - **Agent forking** — duplicate a running task with full context (source info, recent output, git diff) injected into the new worktree.
-- **Smart auto-naming** — the task’s resolved backend quietly turns a free-form prompt into a kebab-case task name (Claude Haiku or Codex’s `gpt-6.2-sol`, independent of the task model). Unsupported or unavailable naming backends keep the initial regex slug; Argus never falls back to another backend.
+- **Smart auto-naming** — get a short task name from a free-form prompt. Argus can try Apple Intelligence on-device first, then falls back to the task’s own naming backend or keeps the initial slug.
 - **Scheduled tasks** — cron, descriptors, intervals, or one-shot runs. Each fire spawns a fresh task. Manage from TUI, PWA, or MCP.
 - **macOS sandbox-exec** — per-session SBPL profiles. `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.config/gcloud` blocked by default.
 - **Session-supervisor** — agent PTYs live in a long-lived out-of-process supervisor, not the daemon, so bouncing the daemon (for an upgrade or a config change) re-attaches to still-running agents instead of killing them. On by default; one flag rolls back to the legacy in-process runner.
@@ -540,6 +540,12 @@ A task's **archetype** names *what kind of job* it is. It is an optional task pr
 | `verify` | Verification / acceptance checking | `haiku` |
 | `recovery` | Recovering a stuck or failed task | `sonnet` |
 | `docs` | Documentation writing | `haiku` |
+
+#### Apple Intelligence task names
+
+On Apple silicon with macOS 26 or later and Apple Intelligence enabled, run `make install-apple-naming` from a checkout built with a macOS 26+ SDK. This installs the optional `argus-apple-naming` Swift helper next to the normal Go install location; set `ARGUS_INSTALL_BIN=/path/to/argus` for a custom location. Use an Argus build that supports the helper. Remove the helper to return to backend-only naming.
+
+For tasks without an explicit name, Argus tries the on-device model for up to five seconds in the background. If the helper or model is unavailable or cannot produce a valid name, Argus tries the selected task backend (Claude Haiku or Codex `gpt-6.2-sol`) where supported, which may send the prompt to that backend. Otherwise it keeps the initial slug. Local naming does not change where the coding task itself runs.
 
 #### Model-naming convention
 
@@ -1099,7 +1105,7 @@ Every authenticated token has the same permissions **except** a small master-onl
 | Method | Endpoint                 | Description                                                                                                                                                                                                                                                                                                                 |
 | ------ | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/api/tasks/{id}/output` | Recent output (text). Optional `bytes` and `clean=1`. Live snapshots return the cursor in `X-Output-Total` and its process in `X-Argus-Session-Pid`. |
-| `GET`  | `/api/tasks/{id}/links`  | Extract http/https URLs from terminal output. Returns `{"links":[{"label","url"}]}`. Powers the PWA's "Open link" overflow item.                                                                                                                                                                                            |
+| `GET`  | `/api/tasks/{id}/links`  | Extract http/https URLs from terminal output, with one base URL per public GitHub PR. Returns `{"links":[{"label","url","isPR"}]}`. Powers the terminal-output links in web and macOS.                                                                                                                                      |
 | `POST` | `/api/tasks/{id}/bridge/events` | Ingest [argus-bridge](#argus-bridge) events with `type`, `seq`, `boot`, `ts`, `session_id` and `generation`. Returns `{accepted,received}`; duplicates, retired boots and superseded launches are dropped. Live measurements update context and cumulative cost. Heartbeats include busy/dialog snapshots for daemon recovery. |
 | `GET`  | `/api/tasks/{id}/bridge` | The task's latest bridge-reported state (busy, needs-input, session id, model, context/cost/rate limits, `live`, `suggestion`); 404 until the mod has reported. `suggestion` is `null` or `{text,session_id,generation,recorded_at}`, the engine's suggested next prompt (≤4 KiB plain text, never written to the session); `null` when none, unsupported, cleared by a new turn/session change, or the bridge is not live. Appearing/clearing emits `task.suggestion_changed` (`{session_id,available,recorded_at}`, no text). |
 | `GET` | `/api/tasks/{id}/context` | Backend-neutral context usage `{task_id,session_id,provider,live,measured_at,source,context:{used_tokens,window_tokens,percent,categories}}`; Claude fills it from the bridge (`categories`: messages, memory, tools, agents, skills, system, compaction; unmeasured = `null`, measured zero = `0`). `context` is `null` when nothing was measured or the measurement belongs to a replaced launch; `live` tracks current bridge authority, not measurement age. Fresh heartbeats keep unchanged context live; clients can show age from `measured_at`. A session, process or account launch replacement invalidates the old context; an inactive bridge returns recorded data with `live=false`. Codex fills it from its own rollout (`provider` `openai`, `source` `codex_rollout`, latest-call context, `categories` all `null`, window/percent `null` when unrecorded). Live measurements emit `task.context_changed` (`{session_id,measured_at}`, no counts). |
@@ -1161,6 +1167,9 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `GET`    | `/api/backends`        | List with command + prompt_flag + model + models + `model_policy` (`configured`\|`curated`\|`freeform`), plus family metadata: `kind`, `label`, `skill_prefix` (`/skill:` for Pi, `$` for Codex, `/` otherwise), `session_switcher`, `account_move`                                                       |
 | `GET`    | `/api/accounts`        | List [accounts](#accounts): bare array of `{name, label, claude_config_dir, codex_home, supports: {claude, codex}, is_default, source: {label, claude_config_dir, codex_home} (each `database`, `config_file` or `builtin`), editable, logged_in, email?, org?, plan?, codex_logged_in?, usage?}` (`default` first, then configured accounts by name). Optional `?project=` makes `is_default` mark that project's default. `logged_in`/`email`/`org`/`plan` are the Claude sign-in; `codex_logged_in` is omitted when unknown. `usage` is `{five_hour_pct?, five_hour_resets_at?, weekly_pct?, weekly_resets_at?}` from the account's live sessions or background probe, omitted when no window has a current reading. Best-effort (3s); credentials are never returned. |
 | `GET`    | `/api/usage`           | Read cache-only provider usage for Settings: Claude's per-account five-hour/weekly windows and Codex's default-account weekly window. Codex reset/probe timestamps may be absent during a valid depleted hold. Claude accounts that are signed out, share another account's login, or are unreadable carry `health` (`signed_out`, `duplicate` or `unreadable`) and `health_since`; signed-out and `duplicate` ones also carry `config_dir`, and `duplicate` ones `duplicate_of` (the account whose Claude login they share). Never starts a provider probe or sign-in lookup. |
+| `GET`    | `/api/launch-routing` | Cache-only Pi launch preview. Optional query: `project`, `backend`, `account`, `model`, `profile`, `archetype`. Does not probe or reserve quota. |
+| `GET`    | `/api/launch-routing/policies` | Read-only Settings summaries for opted-in backends, including cached window freshness. |
+| `GET`    | `/api/tasks/{id}/launch-route` | Last routed launch and its reason; observed transcript model is separate and omitted if unavailable. |
 | `POST`   | `/api/accounts`        | Create a database-owned account. Body: `{"name", "label?", "claude_config_dir?", "codex_home?"}` (at least one directory, absolute or `~`-prefixed, none shared with another account). 201 with the effective account; 400 invalid, 409 duplicate. Registers directory references only: never creates a login or touches files. **Master token required.** |
 | `PATCH`  | `/api/accounts/{name}` | Update only the supplied `label` / `claude_config_dir` / `codex_home` (empty string clears one). 200 with the effective account; 404 missing, 409 if `config.toml` defines it (read-only), 400 for `default`. **Master token required.** |
 | `DELETE` | `/api/accounts/{name}` | Delete a database-owned account; 204. 409 with `{"error", "references": {tasks?, default?, projects?, artifact_projects?, resident?, tiers?}}` while any task (including resident and archived tasks), default, project mapping, artifact home, configured resident account or routing tier still names it. Never removes the credential directories. **Master token required.** |
@@ -1181,7 +1190,7 @@ With `[board] enabled = false` every board, `/decide`, `/settings` and `/api/v1/
 | Method | Endpoint    | Description                                                                                                                                                                                                                            |
 | ------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/api/hera` | Read-only orchestration roster. Returns `{orchestrators:[{id,name,pinned,archived,kanban_status,subtree_cost_usd,bridge_parent_orch_id,bridge_parent_role_id,subtree_needs_input,roles:[…]}], freelance:[…]}`. Each role carries `kind` (coordinator/worker/freelance), `status`, bound `task_id`/`task_name`/`task_status`, `live`, `ready_to_close`, `needs_input`, the project-tree signals `pinned`, `planned`, `cancelled`, `argus_project`, `active`, `session_running`, `shows_needs_input`, `pr_state` and (coordinators) `board_level` (`info`/`warn`/`critical`, empty when none or `ui.coordinator_board` is off), per-rate-class token totals (`tokens_input`/`tokens_cache_write_1h`/`tokens_cache_write_5m`/`tokens_cache_read`/`tokens_output`), and `cost_usd` — all omitted (not `0`) when never measured. Each role also carries `archetype`, `model_resolution` (`requested_model`, `effective_model` — null when the CLI picks its default —, `effort`, `source`, `basis` `current_config`/`planned_intent`, `profile`, `warning`; resolved from current config, not observed launch telemetry) and `context` (null when unmeasured, else `tokens`, `denominator_tokens`, `denominator_kind`, `percent`, `observed_at` always null today). Claude roles accrue via `argus coord-hook` and the bridge; Codex roles accrue from a daemon sweeper that prices each call in the worker's Codex rollout files (sub-agent threads included) at the `rates.toml` entry for the model Codex recorded. `subtree_cost_usd` sums the orchestrator's own roles only, not a recursive walk into nested sub-coordinators (see `internal/pricing`). `bridge_parent_orch_id`/`bridge_parent_role_id` are `null` for a top-level orchestrator, else the parent orchestrator/role it nests beneath via a worker→coordinator bridge; `subtree_needs_input` is true when any role in the orchestrator's subtree (including nested sub-orchestrators) needs input. `agent_count` and `total_cost_usd` roll up bridged sub-teams like the TUI rail. Feeds the webapp's **Projects** tab. |
-| `POST` | `/api/hera/orchestrators` | Master/device token. Start a new coordinator: `{project, prompt, name?, backend?, model?, account?, branch?}` → 201 `{orchestrator_id, role_id, task_id, name}`. Same spawn path and orientation as the TUI's new-coordinator key; the name is derived from the prompt when omitted and suffixed on collision. |
+| `POST` | `/api/hera/orchestrators` | Master/device token. Start a new coordinator: `{project, prompt, name?, backend?, model?, account?, branch?}` → 201 `{orchestrator_id, role_id, task_id, name, start_pending}` (`start_pending` is true when the session start was not confirmed in time; the team is kept and the daemon may still be starting it). Same spawn path and orientation as the TUI's new-coordinator key; the name is derived from the prompt when omitted and suffixed on collision. |
 | `GET` | `/api/hera/roles/{id}/board` | Coordinator role's open board with `items`, `unread_count`, `deferred_count` and `tasks`. Set `include_resolved=true` for history. Roster roles expose `board_unread` and report unavailable board attention with `board_unavailable: true`. |
 | `POST` | `/api/hera/roles/{role_id}/board/decision-link` | Master/device token. Optional `{focus_item_id}` selects an item on the board. Takk returns `{url}` with a single-use `/decide#ticket=…` URL scoped to visible rail boards, including empty and FYI-only boards. |
 | `GET` | `/api/hera/roles/{role_id}/board/decisions` | Master/device token for a currently visible coordinator; `{role_id,coordinator,items}` contains open decisions in id order, without acknowledging them. |
@@ -1485,6 +1494,36 @@ threshold_pct = 90
 backend = "pi"
 probe = "none"
 ```
+
+#### `[launch_routing]` — quota-aware Pi models
+
+A launch policy picks a model **inside** a selected Pi backend. It does not change which backend the task uses. For example, select Pi in the new-task form or make it the project's backend. A task model pin or a valid diligence model wins over the policy. An existing Pi conversation resumes its transcript's selection instead of rerouting, even after you remove the policy.
+
+```toml
+[[launch_routing.policy]]
+backend = "pi"
+max_unsettled = 0 # exact quota rule; omit for a one-launch-per-subscription burst guard
+
+[[launch_routing.policy.target]]
+model = "anthropic/claude-sonnet-5-5"
+oauth_account = "default"
+five_hour_below = 80
+weekly_below = 80
+
+[[launch_routing.policy.target]]
+model = "openai-codex/gpt-6.2-sol"
+oauth_account = "default"
+weekly_below = 100
+allow_unknown_usage = true
+```
+
+Targets are tried in order. Thresholds are strict (`80` fails an `80` gate). Missing, stale or reset readings are not zero; a target may opt into unknown usage without accepting a known exhausted window. No eligible target stops the launch with a reason; a qualified explicit hosted model pin bypasses the policy. The optional burst guard is separate from measured usage and counts recent unreflected native and routed starts against their shared quota identity.
+
+`oauth_account = "default"` is your attestation that Pi's login for that provider matches the default Argus quota account. Use stock Pi with its default agent directory and working OAuth for `anthropic` / `openai-codex`. Argus checks exact model availability and OAuth mode in the session owner. A different login using the same OAuth mode cannot be detected automatically; re-check the binding whenever you change logins. Policy launches use stock providers (no provider overrides in `models.json`, no Pi extensions or trusted project-local customization), a plain `pi` command without backend `env_vars`, and do not fall back to API keys. Named accounts are not supported by this policy. Do not reuse the example attestation if your Pi logins spend a different subscription.
+
+TUI, Web and macOS show cache-only previews and the applied launch choice separately from the observed transcript model. Settings shows policy and cached quota status. Editing is TOML-only. Run matching daemon and supervisor builds before enabling; the client rejects stale owners rather than silently dropping the rule. Remove the policy to roll back new launches without editing Pi's config or switching running sessions.
+
+Existing `backend_routing` remains intact. To migrate its **ranker** (not the policy syntax or saved tier data), set `[launch_routing] legacy_mode = "shadow"`, exercise normal tasks, schedules, and Hera paths, and check the `[launch-routing]` parity/divergence logs. After reviewing any divergences, set `legacy_mode = "unified"`; unexpected divergences still retain the legacy choice. Remove the setting (or set `"legacy"`) to roll back. Retiring the old tier schema and controls is a separate, post-validation change.
 
 #### Accounts (`accounts`, `default_account`, `project_accounts`)
 

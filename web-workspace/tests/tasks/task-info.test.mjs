@@ -42,6 +42,17 @@ test('Info announces unavailable identity instead of default values', async t =>
   assert.equal(elements.some(item=>['Default','default'].includes(item.textContent)),false);
 });
 
+test('Info separates chosen route, model intent and observed model', async t => {
+  const elements=dom(t);
+  const tools=Object.assign(Object.create(TaskTools.prototype),{
+    api:{async json(path){return path.endsWith('/raw') ? {launch_route:{state:'applied',message:'Pi → Sol',observed_model:'anthropic/claude-sonnet-5-5'}} : {links:[]};}},
+    task:{id:'a',backend:'pi'},tool:'status',generation:0,visible:()=>true,
+  });
+  await tools.drawStatus();
+  const texts=elements.map(el=>el.textContent);
+  for(const text of ['Default','Launched with','Pi → Sol','Observed model','anthropic/claude-sonnet-5-5']) assert.ok(texts.includes(text),text);
+});
+
 test('hidden Info defers identity reads and invalidation is scoped to the selected task', t => {
   dom(t);
   let reads=0;

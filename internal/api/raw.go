@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/db"
+	"github.com/argus-foundry/argus/internal/launchrouting"
 	"github.com/argus-foundry/argus/internal/model"
 )
 
@@ -61,7 +63,15 @@ func (s *Server) handleGetTaskRaw(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, task)
+	var route *launchrouting.Projection
+	if p, err := agent.AppliedLaunchRoute(s.db, task); err == nil && p.State == "applied" {
+		p.Message = launchrouting.Summary(p)
+		route = &p
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*model.Task
+		LaunchRoute *launchrouting.Projection `json:"launch_route,omitempty"`
+	}{task, route})
 }
 
 // handleUpdateTaskRaw applies a full model.Task overwrite. The remote TUI

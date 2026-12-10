@@ -37,6 +37,7 @@ private struct GeneralSettingsTab: View {
     @State private var serverURL = ""
     @State private var token = ""
     @State private var didLoad = false
+    @State private var policies: [LaunchPolicyStatus] = []
 
     var body: some View {
         @Bindable var app = app
@@ -78,6 +79,15 @@ private struct GeneralSettingsTab: View {
                 Text("Menu Bar")
             }
 
+            if !policies.isEmpty {
+                Section("Launch policies (TOML)") {
+                    ForEach(policies) { policy in
+                        LabeledContent(policy.backend, value: policy.message)
+                        ForEach(policy.windows ?? [], id: \.self) { Text($0).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+
             Section {
                 HStack {
                     Spacer()
@@ -90,6 +100,7 @@ private struct GeneralSettingsTab: View {
         .frame(width: 460)
         .padding()
         .onAppear(perform: loadIfNeeded)
+        .task { policies = await app.launchPolicies() }
     }
 
     private var defaultURLPlaceholder: String {

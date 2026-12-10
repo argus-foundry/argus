@@ -70,6 +70,24 @@ func CachedDisplayReadingForAccount(account string, now time.Time) (Reading, boo
 	return reading, ok
 }
 
+// LatestLaunchWindows preserves stale/reset measurements for diagnostics. A
+// fresh window always wins; no aggregate (legacy single percent) is treated as
+// evidence of either individual window.
+func LatestLaunchWindows(account string, now time.Time) (fiveHour, weekly *Window) {
+	bridge, _ := bridgeReading(account)
+	probe, _ := snapshot(account)
+	b5, b7 := LiveWindows(bridge, now)
+	p5, p7 := LiveWindows(probe, now)
+	pick := func(liveBridge, liveProbe, rawBridge, rawProbe *Window) *Window {
+		w := newestWindow(liveBridge, bridge, liveProbe, probe)
+		if w == nil {
+			w = newestWindow(rawBridge, bridge, rawProbe, probe)
+		}
+		return w
+	}
+	return pick(b5, p5, bridge.FiveHour, probe.FiveHour), pick(b7, p7, bridge.SevenDay, probe.SevenDay)
+}
+
 func newestWindow(bridge *Window, bridgeReading Reading, probe *Window, probeReading Reading) *Window {
 	if bridge == nil {
 		return probe

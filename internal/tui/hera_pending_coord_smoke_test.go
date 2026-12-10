@@ -221,3 +221,31 @@ func TestSmoke_HeraNewCoordinator_PendingRowInertToMutations(t *testing.T) {
 	close(f.release)
 	waitPendingResolved(t, f)
 }
+
+// An unconfirmed session start still resolves the pending row to the real
+// orchestrator and reports a notice, not an error (fix-coordinator-slow-start).
+func TestSmoke_HeraNewCoordinator_StartPendingKeepsTeam(t *testing.T) {
+	f := newPendingCoordFixture(t, func(d *db.DB) (*agent.HeraCoordinatorSpawnResult, error) {
+		res, err := createRealCoordinator(d)
+		if res != nil {
+			res.StartPending = true
+		}
+		return res, err
+	})
+	_, stop := wireApp(t, f.app)
+	defer stop()
+
+	f.submit(t)
+	close(f.release)
+	waitPendingResolved(t, f)
+	syncUI(t, f.app.tapp)
+
+	name, pending, _, _, _ := f.state(t)
+	testutil.Equal(t, name, "brand-new")
+	testutil.Equal(t, pending, false)
+	readUI(t, f.app.tapp, func() {
+		testutil.Equal(t, f.app.heraPage.Rail().Selection().CoordTaskID(), "tnew")
+		testutil.Equal(t, f.app.statusbar.Error(), "")
+		testutil.Equal(t, f.app.statusbar.Info(), "Coordinator created; session start not yet confirmed")
+	})
+}

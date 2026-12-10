@@ -317,7 +317,8 @@ type Daemon struct {
 
 	// usageProbeEvery is the Claude/Codex usage poll cadence; New sets
 	// usageBudgetProbeInterval. A field so tests can tick fast.
-	usageProbeEvery time.Duration
+	usageProbeEvery   time.Duration
+	launchTelemetryMu sync.Mutex
 }
 
 // SupervisorClient is the daemon's view of a live session-supervisor connection:
@@ -347,6 +348,9 @@ type SupervisorClient interface {
 // captures the client. The in-process runner created in New is left unused; its
 // onFinish never fires because it never starts a session.
 func (d *Daemon) UseSupervisorRunner(c SupervisorClient) {
+	if capable, ok := c.(interface{ SetLaunchRefresh(func()) }); ok {
+		capable.SetLaunchRefresh(d.freshenUsage)
+	}
 	if guarded, ok := c.(interface {
 		SetResidentWorkerIdentity(agent.ResidentWorkerIdentity)
 	}); ok {
@@ -456,6 +460,8 @@ func New(database *db.DB) *Daemon {
 	// and the session RPC + stream handler, all promoted onto *Daemon.
 	d.sessionCore = newSessionCore(runner, d.db.Config, d.done)
 	d.keepFinalizingInList = true
+	runner.SetLaunchRouter(agent.NewLaunchRouter(database))
+	runner.SetLaunchRefresh(d.freshenUsage)
 	runner.OnRestartStarted(func(taskID string, outgoingPID, successorPID int) {
 		d.linkRestart(taskID, outgoingPID, successorPID)
 	})
@@ -1469,6 +1475,7 @@ func (d *Daemon) probeUsageBudgetOnce(ctx context.Context) {
 	if err := d.usageBudgetProbe(ctx); err != nil {
 		uxlog.Log("[usagebudget] probe returned error: %v", err)
 	}
+	d.publishLaunchTelemetry()
 }
 
 // runHeraReclaimSweeper is the periodic hera-reclaim-sweep goroutine body. It
@@ -1613,6 +1620,7 @@ func (d *Daemon) probeCodexOnce(ctx context.Context) {
 	if err := d.codexProbe(ctx); err != nil {
 		uxlog.Log("[backendtier] codex probe returned error: %v", err)
 	}
+	d.publishLaunchTelemetry()
 }
 
 // Clipboard returns the agent-staged clipboard store. Used by the API
@@ -1829,7 +1837,13 @@ func (d *Daemon) Serve(sockPath string) error {
 	// account-wide Claude weekly usage for budget-aware Hera worker routing.
 	// Probe failures are fail-open inside internal/usagebudget; this loop only
 	// owns cadence and shutdown cancellation.
+	// Replace any previous daemon's handoff before accepting starts. In
+	// particular a restarted daemon may have different auth override flags.
+	d.publishLaunchTelemetry()
 	go d.runUsageBudgetPoller()
+	if owner, ok := d.runner.(*agent.Runner); ok {
+		go owner.PollLaunchAuth(d.cfgFn, d.done)
+	}
 
 	// Fresh read before spawn: tasks created in this process (hera, MCP, REST,
 	// schedules) probe usage first; see freshenUsage.

@@ -27,27 +27,43 @@ type Link struct {
 	IsPR  bool   `json:"isPR"` // URL points at a github.com pull request
 }
 
-// prPathRe matches the path of a github.com pull-request URL:
-// "/<owner>/<repo>/pull/<n>". The anchor and two leading segments mean only a
-// real PR path qualifies (not e.g. "/pull/<n>" at the root). The trailing
-// "(?:/|$)" keeps "/pull/123" and "/pull/123/files" matching while a stray
-// "/pull/abc" does not.
-var prPathRe = regexp.MustCompile(`^/[^/]+/[^/]+/pull/\d+(?:/|$)`)
+// prPathRe captures the PR path prefix and number without leading zeros.
+// The numeric segment must end before a slash or the end of the path.
+var prPathRe = regexp.MustCompile(`^(/[^/]+/[^/]+/pull/)0*(\d+)(?:/|$)`)
 
-// IsPR reports whether the URL points at a github.com pull request. It is the
-// single source of truth for the PR indicator shown by the TUI link pickers and
-// the web client's Open Link modal. Detection is scoped to github.com only:
-// GitHub Enterprise hosts and GitLab merge requests are intentionally NOT
-// flagged, so the indicator means exactly "a github.com/<org>/<repo>/pull/<n>".
+// IsPR reports whether the URL points at a github.com pull request using
+// the same path matching as Extract.
 func IsPR(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
 	}
-	if strings.ToLower(u.Hostname()) != "github.com" {
-		return false
+	return githubPRPath(u) != ""
+}
+
+func githubPRPath(u *url.URL) string {
+	if !strings.EqualFold(u.Hostname(), "github.com") {
+		return ""
 	}
-	return prPathRe.MatchString(u.Path)
+	match := prPathRe.FindStringSubmatch(u.Path)
+	if match == nil {
+		return ""
+	}
+	return match[1] + match[2]
+}
+
+// hasAmbiguousPRPath detects segments and separators whose interpretation can
+// change the destination when a browser opens the URL.
+func hasAmbiguousPRPath(u *url.URL) bool {
+	if strings.ContainsRune(u.Path, '\\') || strings.Count(u.EscapedPath(), "/") != strings.Count(u.Path, "/") {
+		return true
+	}
+	for segment := range strings.SplitSeq(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // mdLinkRe locates explicit [text](url) candidates, including malformed
@@ -122,6 +138,19 @@ func cleanURL(u string) string {
 	return u
 }
 
+// stripEscapedLineEndings removes literal LF and CRLF markers left by
+// serialized output without decoding any URL data.
+func stripEscapedLineEndings(raw string) string {
+	for strings.HasSuffix(raw, `\n`) {
+		if before, ok := strings.CutSuffix(raw, `\r\n`); ok {
+			raw = before
+		} else {
+			raw = raw[:len(raw)-2]
+		}
+	}
+	return raw
+}
+
 // isTruncatedURL returns true if the URL contains a truncation marker.
 // Unicode ellipsis (…) can appear anywhere; ASCII "..." is only checked as a
 // suffix to avoid false-positives on legitimate URLs (e.g. GitHub compare ranges).
@@ -134,12 +163,7 @@ func isTruncatedURL(raw string) bool {
 // (TLD) is at least 2 characters starting with a letter. This filters out
 // in-progress matches like `https://gi` that the agent is still streaming
 // — they have no TLD yet and would 404 if opened.
-func hasValidHost(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
+func hasValidHost(host string) bool {
 	if host == "" {
 		return false
 	}
@@ -184,32 +208,57 @@ func isASCIILetter(c byte) bool {
 }
 
 // Extract returns unique http/https URLs from content that may contain ANSI
-// escape sequences (e.g. raw PTY session logs). Markdown-style links
-// [text](url) are preferred; bare URLs not already captured by a markdown
-// link are added with the URL as the label.
+// escape sequences (e.g. raw PTY session logs). GitHub PR links use the base
+// PR URL. Markdown labels take precedence over bare URL labels.
 func Extract(content string) []Link {
 	// Strip ANSI escape sequences so terminal formatting doesn't pollute URLs.
 	content = stripANSI(content)
 
-	seen := make(map[string]bool)
+	type linkPosition struct {
+		index    int
+		hasLabel bool
+	}
+	seen := make(map[string]linkPosition)
 	var out []Link
 
 	add := func(raw, label string) {
-		if !validURLText(raw) || isTruncatedURL(raw) {
+		if !validURLText(raw) {
 			return
 		}
-		u := cleanURL(raw)
-		if seen[u] || !hasValidHost(u) {
+		raw = stripEscapedLineEndings(raw)
+		if isTruncatedURL(raw) {
 			return
 		}
-		seen[u] = true
+		destination := cleanURL(raw)
+		parsed, err := url.Parse(destination)
+		if err != nil || !hasValidHost(parsed.Hostname()) {
+			return
+		}
+		key := destination
+		prPath := githubPRPath(parsed)
+		normalizePR := prPath != "" && parsed.User == nil &&
+			strings.EqualFold(parsed.Host, "github.com") && !hasAmbiguousPRPath(parsed)
+		if normalizePR {
+			base := url.URL{Scheme: "https", Host: "github.com", Path: prPath}
+			destination = base.String()
+			key = strings.ToLower(destination)
+		}
+		if position, ok := seen[key]; ok {
+			if normalizePR && !position.hasLabel && label != "" {
+				out[position.index].Label = label
+				position.hasLabel = true
+				seen[key] = position
+			}
+			return
+		}
+		seen[key] = linkPosition{index: len(out), hasLabel: label != ""}
 		if label == "" {
-			label = u
+			label = destination
 		}
-		out = append(out, Link{Label: label, URL: u, IsPR: IsPR(u)})
+		out = append(out, Link{Label: label, URL: destination, IsPR: prPath != ""})
 	}
 
-	// Prefer Markdown labels over bare occurrences of the same URL.
+	// Prefer valid Markdown labels over bare URLs for the same destination.
 	markdown := mdLinkRe.FindAllStringSubmatchIndex(content, -1)
 	for _, m := range markdown {
 		add(content[m[4]:m[5]], pickerLabel(content[m[2]:m[3]]))

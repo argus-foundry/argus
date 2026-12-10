@@ -235,6 +235,66 @@ func TestSmoke_TasksRailTerminalInputAndMouse(t *testing.T) {
 	readUI(t, app.tapp, func() { testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.tasksRailPage)) })
 }
 
+func TestSmoke_TasksRailPasteAfterArtifacts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d := testDB(t)
+	testutil.NoError(t, d.SetConfigValue("ui.tasks_rail", "true"))
+	testutil.NoError(t, d.Add(&model.Task{ID: "input", Name: "input", Project: "A", Status: model.StatusComplete}))
+	testutil.NoError(t, d.Add(&model.Task{ID: "other", Name: "other", Project: "B", Status: model.StatusComplete}))
+	sess := &recordingWriteSession{fakeKickSession: &fakeKickSession{alive: true}}
+	runner := &fakeInputRunner{Runner: agent.NewRunner(nil), sessions: map[string]agent.SessionHandle{"input": sess}}
+	app := New(d, runner, false)
+	sim, stop := wireApp(t, app)
+	defer stop()
+	app.tapp.QueueUpdateDraw(func() {
+		sim.SetSize(160, 40)
+		app.tasklist.SelectByID("input")
+	})
+	syncUI(t, app.tapp)
+
+	paste := func(text string) {
+		app.tapp.QueueEvent(tcell.NewEventPaste(true))
+		for _, r := range text {
+			app.tapp.QueueEvent(tcell.NewEventKey(tcell.KeyRune, r, 0))
+		}
+		app.tapp.QueueEvent(tcell.NewEventPaste(false))
+		syncUI(t, app.tapp)
+	}
+
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	sim.InjectKey(tcell.KeyCtrlT, 0, 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeArtifacts) })
+	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	syncUI(t, app.tapp)
+	const url = "https://example.com/path?a=b&c=d#fragment"
+	paste(url)
+	wantWrites := [][]byte{[]byte("\x1b[200~" + url + "\x1b[201~")}
+	readUI(t, app.tapp, func() {
+		testutil.DeepEqual(t, sess.writes, wantWrites)
+		testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.tasksRailPage))
+	})
+
+	sim.InjectKey(tcell.KeyCtrlQ, 0, 0)
+	sim.InjectKey(tcell.KeyRune, 'v', 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() { testutil.Equal(t, app.mode, modeArtifacts) })
+	sim.InjectKey(tcell.KeyEscape, 0, 0)
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	syncUI(t, app.tapp)
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, app.agentState.TaskID, "other")
+	})
+	sim.InjectKey(tcell.KeyRune, '/', 0)
+	syncUI(t, app.tapp)
+	paste("input")
+	readUI(t, app.tapp, func() {
+		testutil.Equal(t, app.tasklist.Filter(), "input")
+		testutil.Equal(t, app.tapp.GetFocus(), tview.Primitive(app.tasksRailPage))
+		testutil.DeepEqual(t, sess.writes, wantWrites)
+	})
+}
+
 func TestSmoke_TasksRailFocusAndLayout(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d := testDB(t)
