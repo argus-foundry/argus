@@ -31,6 +31,7 @@ func TestAppleNamingHelper(t *testing.T) {
 		{name: "spaced dash", script: "echo 'dark mode - settings'", prompt: "description", want: "dark-mode-settings"},
 		{name: "multiline", script: `printf 'crash\nfix\n'`, prompt: "description", fails: true},
 		{name: "prose", script: "echo 'I cannot summarize this task.'", prompt: "description", fails: true},
+		{name: "short refusal", script: "echo 'cannot summarize this'", prompt: "description", fails: true},
 		{name: "punctuated prose", script: "echo 'No, thanks'", prompt: "description", fails: true},
 		{name: "unsupported separator", script: "echo 'dark mode / settings'", prompt: "description", fails: true},
 		{name: "repeated dash", script: "echo 'dark -- settings'", prompt: "description", fails: true},

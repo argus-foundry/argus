@@ -78,5 +78,12 @@ func normalizeAppleName(raw string) string {
 		return ""
 	}
 	words := strings.FieldsFunc(title, func(r rune) bool { return r == ' ' || r == '-' })
-	return sanitizeAndValidate(strings.Join(words, "-"))
+	name := strings.ToLower(strings.Join(words, "-"))
+	// A terse refusal can otherwise look exactly like a short task title.
+	for _, refusal := range []string{"cannot-summarize", "unable-to-summarize"} {
+		if name == refusal || strings.HasPrefix(name, refusal+"-") {
+			return ""
+		}
+	}
+	return sanitizeAndValidate(name)
 }

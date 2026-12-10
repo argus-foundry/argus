@@ -494,7 +494,7 @@ The chords listed as "while the Terminal tab has focus" are intercepted by a loc
 
 ### Self-Update
 
-From the **Settings tab** (Status section, when the daemon is connected) the **Source path** row holds the path to your local Argus checkout, and the **Update Argus** row syncs the source checkout to `origin/master`, runs `make install`, and then restarts the daemon so the new binary takes over. Active sessions reattach across the restart. The same controls are exposed in the web UI under **Settings → Argus update** (master token only).
+From the **Settings tab** (Status section, when the daemon is connected) the **Source path** row holds the path to your local Argus checkout, and the **Update Argus** row fetches and hard-resets the source checkout to `origin/master`, runs `make install`, and then restarts the daemon so the new binary takes over. Use a dedicated source checkout: the reset discards tracked changes and local commits. If the fetch fails, the local checkout must already have the `make install` target. Active sessions reattach across the restart. The same controls are exposed in the web UI under **Settings → Argus update** (master token only).
 
 ### Hera (native multi-agent coordination)
 

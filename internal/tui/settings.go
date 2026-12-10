@@ -3741,7 +3741,7 @@ func (sv *SettingsView) renderUpdateArgusDetail(screen tcell.Screen, x, y, w, h 
 			r++
 		}
 	} else if !sv.updating && r < h-1 {
-		widget.DrawText(screen, x, y+r, w, "Syncs source to origin/master and runs make install", theme.StyleDimmed)
+		widget.DrawText(screen, x, y+r, w, "Hard-resets source. Use a dedicated checkout.", theme.StyleDimmed)
 		r++
 		widget.DrawText(screen, x, y+r, w, "then restarts the daemon.", theme.StyleDimmed)
 	}

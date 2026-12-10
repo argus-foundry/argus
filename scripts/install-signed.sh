@@ -51,7 +51,11 @@ run_timeout() {
 if [ -n "${ARGUS_INSTALL_BIN:-}" ]; then
 	dest=$ARGUS_INSTALL_BIN
 else
-	bin=$(go env GOBIN); [ -n "$bin" ] || bin="$(go env GOPATH)/bin"
+	bin=$(go env GOBIN) || die "cannot resolve GOBIN"
+	if [ -z "$bin" ]; then
+		gopath=$(go env GOPATH) || die "cannot resolve GOPATH"
+		bin="${gopath%%:*}/bin"
+	fi
 	dest="$bin/argus"
 fi
 destdir=$(dirname "$dest")

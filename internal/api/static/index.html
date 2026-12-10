@@ -6517,7 +6517,7 @@ async function runUpdate() {
     showToast('Set source path first');
     return;
   }
-  if (!confirm('Run make install and restart the daemon? Active sessions will be reattached after restart.')) return;
+  if (!confirm('Hard-reset the source checkout to origin/master, run make install, and restart? Tracked changes and local commits can be discarded. Use a dedicated checkout. Active sessions will reattach.')) return;
   const btn = document.getElementById('update-btn');
   const out = document.getElementById('update-output');
   btn.disabled = true;

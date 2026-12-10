@@ -74,9 +74,12 @@ func Run(sourceDir string) (string, error) {
 	}
 
 	log.WriteString("$ make install\n")
-	out, err := runCmd(dir, "make", "install")
+	// Name the repository Makefile explicitly: an untracked GNUmakefile or
+	// makefile can survive the reset and otherwise takes precedence.
+	out, err := runCmd(dir, "make", "-f", "Makefile", "install")
 	log.WriteString(out)
 	if err != nil {
+		log.WriteString("\nSelf-update requires a source checkout with the make install target.\n")
 		uxlog.Log("[self-update] make install failed: %v", err)
 		return log.String(), fmt.Errorf("make install: %w", err)
 	}

@@ -38,7 +38,7 @@ func TestRun_NotAGoModule(t *testing.T) {
 
 func writeInstallMakefile(t *testing.T, dir string) {
 	t.Helper()
-	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("install:\n\tgo install ./...\n\t@echo 'Warning: helper installation failed'\n"), 0o600))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("install:\n\tgo install ./...\n\t@echo 'Warning: helper installation failed' >&2\n"), 0o600))
 }
 
 func TestRun_InstallFailure(t *testing.T) {
@@ -62,6 +62,16 @@ func TestRun_InstallFailure(t *testing.T) {
 	testutil.Contains(t, err.Error(), "make install:")
 	testutil.Contains(t, out, "$ make install")
 	testutil.Contains(t, out, "undefined: this_does_not_compile")
+	testutil.False(t, strings.Contains(out, "Update succeeded"))
+}
+
+func TestRun_LegacyCheckoutReportsInstallRequirement(t *testing.T) {
+	dir := t.TempDir()
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/legacy\n"), 0o600))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("build:\n\tgo build ./...\n"), 0o600))
+	out, err := Run(dir)
+	testutil.True(t, err != nil)
+	testutil.Contains(t, out, "requires a source checkout with the make install target")
 	testutil.False(t, strings.Contains(out, "Update succeeded"))
 }
 
@@ -116,6 +126,8 @@ func TestRun_GitResetsHardToOriginMaster(t *testing.T) {
 	gitInit(t, cloneDir,
 		[]string{"clone", "-q", originDir, cloneDir},
 	)
+	// Untracked makefiles survive reset. Do not let GNU Make select this one.
+	testutil.NoError(t, os.WriteFile(filepath.Join(cloneDir, "GNUmakefile"), []byte("install:\n\t@false\n"), 0o600))
 	// Diverge: replace main.go with a broken version on a non-master branch
 	// without an upstream — this reproduces the "no tracking information"
 	// scenario the user originally hit, and the broken source proves the

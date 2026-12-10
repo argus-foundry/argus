@@ -4304,7 +4304,7 @@ func TestHandleUpdateSelf_Success(t *testing.T) {
 	// Minimal module with a hello-world main package.
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/hello\n\ngo 1.21\n"), 0o600))
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600))
-	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("install:\n\tgo install ./...\n"), 0o600))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("install:\n\tgo install ./...\n\t@echo 'Warning: helper installation failed' >&2\n"), 0o600))
 
 	srv, d := testServer(t)
 	handler := authMiddleware(srv.token, d, nil, srv.routes())
@@ -4316,6 +4316,7 @@ func TestHandleUpdateSelf_Success(t *testing.T) {
 
 	var resp map[string]any
 	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	testutil.Contains(t, w.Body.String(), "Warning: helper installation failed")
 	if got, _ := resp["restart"].(bool); !got {
 		t.Errorf("expected restart=true, got %v", resp["restart"])
 	}
