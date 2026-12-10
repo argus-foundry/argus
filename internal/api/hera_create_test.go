@@ -88,6 +88,7 @@ func TestHandleHeraCreateOrch_DerivesName(t *testing.T) {
 	w := postOrch(srv, masterReq("POST", "/api/hera/orchestrators", `{"project":"proj","prompt":"Rewrite the billing exporter","backend":"test"}`))
 	testutil.Equal(t, w.Code, http.StatusCreated)
 	testutil.Contains(t, w.Body.String(), agent.DeriveHeraWorkerName("Rewrite the billing exporter"))
+	testutil.Contains(t, w.Body.String(), `"start_pending":false`)
 }
 
 func TestHandleHeraCreateOrch_Rejects(t *testing.T) {

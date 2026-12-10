@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/argus-foundry/argus/internal/config"
@@ -124,9 +126,9 @@ func gitConfigParameter(s string) string {
 }
 
 // resolveAgentSigningPublicKey resolves a secret source (always the agent
-// key's "/public key" field) for agentSigningEnvFor. A test seam; production
-// reads the field fresh on every spawn via ResolveSigningSecret (op:// through the
-// memoized service-account bootstrap), so a key rotated behind the same
+// key's "/public key" field) for agentSigningEnvFor. A test seam. Launches
+// reach it through launchPublicKey, which keeps the last good key and
+// re-resolves it in the background, so a key rotated behind the same
 // reference reaches new sessions without a session-supervisor restart.
 var resolveAgentSigningPublicKey = func(cfg config.Config, source string) (string, error) {
 	return ResolveSigningSecret(cfg.Secrets, source)
@@ -215,8 +217,7 @@ func agentSigningEnvFor(cfg config.Config, taskID string) AgentSigningEnv {
 	} else {
 		sign.Program = exe
 	}
-	pub, err := resolveAgentSigningPublicKey(cfg, gitsign.PublicKeyRef(strings.TrimSpace(cfg.Git.AgentSigningKey)))
-	pub = strings.TrimSpace(pub)
+	pub, err := launchPublicKey(cfg, gitsign.PublicKeyRef(strings.TrimSpace(cfg.Git.AgentSigningKey)))
 	if err != nil || pub == "" {
 		sign.PublicKeyError = "key field was empty"
 		if err != nil {
@@ -228,4 +229,89 @@ func agentSigningEnvFor(cfg config.Config, taskID string) AgentSigningEnv {
 	}
 	sign.PublicKey = pub
 	return sign
+}
+
+// publicKeyRefreshAfter is how old a kept launch public key may get before a
+// launch starts a background re-resolution (fix-coordinator-slow-start D1).
+// A var so tests can shrink it.
+var publicKeyRefreshAfter = time.Minute
+
+// publicKeyEntry is one kept launch public key for a reference.
+type publicKeyEntry struct {
+	key        string
+	checkedAt  time.Time // last resolve attempt that set or confirmed key
+	refreshing bool
+}
+
+var (
+	publicKeyMu    sync.Mutex
+	publicKeyCache = map[string]*publicKeyEntry{}
+	publicKeyNow   = time.Now
+)
+
+// resetLaunchPublicKeyCache clears the kept public keys. For tests.
+func resetLaunchPublicKeyCache() {
+	publicKeyMu.Lock()
+	publicKeyCache = map[string]*publicKeyEntry{}
+	publicKeyMu.Unlock()
+}
+
+// launchPublicKey returns the agent public key for source without waiting on
+// 1Password once a key has been resolved in this process. Every resolution
+// is an `op read` over the network (~2s), and before this a launch paid it
+// synchronously, which pushed Claude starts past the client's 2s Start
+// budget (fix-coordinator-slow-start). A kept key older than
+// publicKeyRefreshAfter triggers one background refresh, so a key rotated
+// behind the same reference still reaches later launches. Failures are never
+// kept, and a failed refresh leaves the previous key in place.
+func launchPublicKey(cfg config.Config, source string) (string, error) {
+	publicKeyMu.Lock()
+	if e, ok := publicKeyCache[source]; ok {
+		key := e.key
+		if !e.refreshing && publicKeyNow().Sub(e.checkedAt) >= publicKeyRefreshAfter {
+			e.refreshing = true
+			go refreshLaunchPublicKey(resolveAgentSigningPublicKey, cfg, source)
+		}
+		publicKeyMu.Unlock()
+		return key, nil
+	}
+	publicKeyMu.Unlock()
+
+	pub, err := resolveAgentSigningPublicKey(cfg, source)
+	pub = strings.TrimSpace(pub)
+	if err != nil || pub == "" {
+		return pub, err
+	}
+	publicKeyMu.Lock()
+	publicKeyCache[source] = &publicKeyEntry{key: pub, checkedAt: publicKeyNow()}
+	publicKeyMu.Unlock()
+	return pub, nil
+}
+
+// refreshLaunchPublicKey re-resolves a kept key off the launch path. A failed
+// attempt still restarts the refresh interval, so an outage costs at most one
+// background `op read` per interval rather than one per launch.
+func refreshLaunchPublicKey(resolve func(config.Config, string) (string, error), cfg config.Config, source string) {
+	pub, err := resolve(cfg, source)
+	pub = strings.TrimSpace(pub)
+	publicKeyMu.Lock()
+	defer publicKeyMu.Unlock()
+	e, ok := publicKeyCache[source]
+	if !ok {
+		return
+	}
+	e.refreshing = false
+	e.checkedAt = publicKeyNow()
+	if err != nil || pub == "" {
+		reason := "key field was empty"
+		if err != nil {
+			reason = err.Error()
+		}
+		slog.Warn("[agent-git] background public key refresh failed; keeping the previous key", "reason", reason)
+		return
+	}
+	if pub != e.key {
+		slog.Info("[agent-git] agent public key changed behind the same reference; new launches use the new key")
+	}
+	e.key = pub
 }

@@ -235,7 +235,12 @@ func (a *App) heraDoNewCoordinator(name string, task *model.Task) {
 				return
 			}
 			a.recentStarts[res.Task.ID] = a.nowFn()
-			uxlog.Log("[hera-view] new coordinator ok: orch=%s role=%s task=%s", res.Orchestrator.Name, res.Role.Name, res.Task.ID)
+			if res.StartPending {
+				uxlog.Log("[hera-view] new coordinator start unconfirmed: orch=%s role=%s task=%s", res.Orchestrator.Name, res.Role.Name, res.Task.ID)
+				a.statusbar.SetInfo("Coordinator created; session start not yet confirmed")
+			} else {
+				uxlog.Log("[hera-view] new coordinator ok: orch=%s role=%s task=%s", res.Orchestrator.Name, res.Role.Name, res.Task.ID)
+			}
 			a.invalidateTasksChangeGate()
 			a.heraPage.ResolvePendingCoordinator(pendingID, res.Orchestrator.ID)
 			a.forceRedraw("hera new coordinator done")
