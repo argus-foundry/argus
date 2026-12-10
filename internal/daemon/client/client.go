@@ -617,12 +617,12 @@ func (c *Client) Shutdown() error {
 	return nil
 }
 
-// updateSelfTimeout caps `go install ./...` runs. Generous to cover cold
+// updateSelfTimeout caps `make install` runs. Generous to cover cold
 // module downloads on a fresh GOPATH; the daemon will return sooner on
 // success or compile failure.
 const updateSelfTimeout = 10 * time.Minute
 
-// UpdateSelf runs `go install ./...` against the configured Argus source path.
+// UpdateSelf runs `make install` against the configured Argus source path.
 // Returns the combined command output and any error. The daemon is not
 // restarted by this call — callers chain restartDaemon() afterward. Uses a
 // long timeout because real builds can take 30s+; the default 2s rpcTimeout

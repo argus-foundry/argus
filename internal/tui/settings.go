@@ -446,7 +446,7 @@ type SettingsView struct {
 	argusSourcePath string
 	editingSource   bool   // true while inline-editing the source path
 	editSourceBuf   string // buffer for the source-path edit
-	updating        bool   // true while go install is running
+	updating        bool   // true while make install is running
 	updateStatus    string // last-result status line shown in detail panel
 	updateOutput    string // last go-install output (for detail panel)
 
@@ -1158,7 +1158,7 @@ func (sv *SettingsView) rebuildRows() {
 			}
 			sv.rows = append(sv.rows, settingsRow{kind: srSourcePath, label: sourceLabel, key: "_argus_source"})
 
-			updateLabel := "Update Argus (go install + restart)"
+			updateLabel := "Update Argus (install + restart)"
 			if sv.updating {
 				updateLabel = "Updating..."
 			}
@@ -2389,7 +2389,7 @@ func (sv *SettingsView) handleEnter() bool {
 	case srUpdateArgus:
 		if !sv.updating && sv.OnUpdateArgus != nil {
 			sv.updating = true
-			sv.updateStatus = "Running go install ./..."
+			sv.updateStatus = "Running make install..."
 			sv.updateOutput = ""
 			sv.rebuildRows()
 			sv.OnUpdateArgus()
@@ -3611,7 +3611,7 @@ func (sv *SettingsView) renderSourcePathDetail(screen tcell.Screen, x, y, w, h i
 	}
 	widget.DrawText(screen, x, y+r, w, "Local clone of github.com/argus-foundry/argus used by", theme.StyleDimmed)
 	r++
-	widget.DrawText(screen, x, y+r, w, "the \"Update Argus\" action to run go install.", theme.StyleDimmed)
+	widget.DrawText(screen, x, y+r, w, "the \"Update Argus\" action to run make install.", theme.StyleDimmed)
 	if h > 1 {
 		widget.DrawText(screen, x, y+h-1, w, "[enter] edit  [◀] rail", theme.StyleDimmed)
 	}
@@ -3721,7 +3721,7 @@ func (sv *SettingsView) renderUpdateArgusDetail(screen tcell.Screen, x, y, w, h 
 	widget.DrawText(screen, x, y+r, w, "Source: "+sv.argusSourcePath, theme.StyleDimmed)
 	r += 2
 	if sv.updating {
-		widget.DrawText(screen, x, y+r, w, "Running go install...", tcell.StyleDefault.Foreground(theme.ColorInProgress))
+		widget.DrawText(screen, x, y+r, w, "Running make install...", tcell.StyleDefault.Foreground(theme.ColorInProgress))
 		r++
 	} else if sv.updateStatus != "" {
 		color := theme.ColorComplete
@@ -3741,7 +3741,7 @@ func (sv *SettingsView) renderUpdateArgusDetail(screen tcell.Screen, x, y, w, h 
 			r++
 		}
 	} else if !sv.updating && r < h-1 {
-		widget.DrawText(screen, x, y+r, w, "Runs git pull --ff-only and go install ./...", theme.StyleDimmed)
+		widget.DrawText(screen, x, y+r, w, "Syncs source to origin/master and runs make install", theme.StyleDimmed)
 		r++
 		widget.DrawText(screen, x, y+r, w, "then restarts the daemon.", theme.StyleDimmed)
 	}

@@ -124,11 +124,22 @@ Disabled by default — see **[Knowledge Base setup](docs/knowledge-base.md)** t
 - **Scheduled tasks** — cron, descriptors, intervals, or one-shot runs. Each fire spawns a fresh task. Manage from TUI, PWA, or MCP.
 - **macOS sandbox-exec** — per-session SBPL profiles. `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.config/gcloud` blocked by default.
 - **Session-supervisor** — agent PTYs live in a long-lived out-of-process supervisor, not the daemon, so bouncing the daemon (for an upgrade or a config change) re-attaches to still-running agents instead of killing them. On by default; one flag rolls back to the legacy in-process runner.
-- **Self-update** — `git pull` + `go install` + daemon restart from a single Settings row. Active sessions reattach across the swap.
+- **Self-update** — source sync + `make install` + daemon restart from a single Settings row. Active sessions reattach across the swap.
 - **Auto-start at login** — install the daemon as a launchd LaunchAgent so your agents survive reboots without launching the TUI.
 - **Full PTY emulation** — `charmbracelet/x/vt` painting cells directly to `tcell`. Colors, attributes, OSC 8 hyperlinks, infinite scrollback, bracket paste.
 
 ## Install
+
+From an Argus source checkout, run:
+
+```bash
+make install
+argus
+```
+
+This installs the Go binaries and, on Apple silicon with macOS 26+ and a macOS 26+ SDK, the Apple Intelligence naming helper. Enable Apple Intelligence in System Settings to use it. Bare `make` only builds.
+
+For the Go-only install (no checkout or Make required):
 
 ```bash
 go install github.com/argus-foundry/argus/cmd/argus@latest
@@ -147,7 +158,7 @@ To open the PWA, enable **Remote API** in Settings, then point your phone at `ht
 
 ### Prerequisites
 
-- **Go 1.26+** — to `go install` the binary above.
+- **Go 1.26+** — to build and install Argus. The source installer and Settings self-update also require `make`.
 - **Git** — every project Argus drives must be a git repository.
 - **At least one agent CLI on your `PATH`.** Argus shells out to whatever backend you pick; it doesn't bundle a model. The default backend is **Claude Code** (`claude`), and `codex`, `pi`, `opencode`, Antigravity (`agy`, `brew install --cask antigravity-cli`), Cursor (`cursor-agent`, `brew install --cask cursor-cli`), and Oh My Pi (`omp`, `brew install can1357/tap/omp`) come pre-configured too. Install the one you use and make sure it runs from a plain shell (`claude --version`).
 - **Optional:** [`gh`](https://cli.github.com) (GitHub CLI) powers the open-repo / open-PR keys and the PR-status indicator — features degrade quietly if it's absent. [Tailscale](https://tailscale.com) is recommended for reaching the PWA from your phone.
@@ -483,7 +494,7 @@ The chords listed as "while the Terminal tab has focus" are intercepted by a loc
 
 ### Self-Update
 
-From the **Settings tab** (Status section, when the daemon is connected) the **Source path** row holds the path to your local Argus checkout, and the **Update Argus** row runs `git pull --ff-only` followed by `go install ./...` and then restarts the daemon so the new binary takes over. Active sessions reattach across the restart. The same controls are exposed in the web UI under **Settings → Argus update** (master token only).
+From the **Settings tab** (Status section, when the daemon is connected) the **Source path** row holds the path to your local Argus checkout, and the **Update Argus** row syncs the source checkout to `origin/master`, runs `make install`, and then restarts the daemon so the new binary takes over. Active sessions reattach across the restart. The same controls are exposed in the web UI under **Settings → Argus update** (master token only).
 
 ### Hera (native multi-agent coordination)
 
@@ -542,7 +553,7 @@ A task's **archetype** names *what kind of job* it is. It is an optional task pr
 
 #### Apple Intelligence task names
 
-On Apple silicon with macOS 26 or later and Apple Intelligence enabled, run `make install-apple-naming` from a checkout built with a macOS 26+ SDK. This installs the optional `argus-apple-naming` Swift helper next to the normal Go install location; set `ARGUS_INSTALL_BIN=/path/to/argus` for a custom location. Use an Argus build that supports the helper. Remove the helper to return to backend-only naming.
+On Apple silicon with macOS 26+ and a macOS 26+ SDK, `make install` installs `argus-apple-naming` next to the Go binary. Enable Apple Intelligence in System Settings. If the helper build fails, the Go install still succeeds; see the install output for the warning. To (re)install only the helper, run `make install-apple-naming` (set `ARGUS_INSTALL_BIN=/path/to/argus` for a custom binary location). The helper is picked up on the next unnamed task without a daemon restart. Remove it to use backend-only naming until the next full install.
 
 For tasks without an explicit name, Argus tries the on-device model for up to five seconds in the background. If the helper or model is unavailable or cannot produce a valid name, Argus tries the selected task backend (Claude Haiku or Codex `gpt-6.2-sol`) where supported, which may send the prompt to that backend. Otherwise it keeps the initial slug. Local naming does not change where the coding task itself runs.
 
@@ -1740,7 +1751,7 @@ Configures the `things3` backend (macOS-only — drives the Things 3 app via App
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `source_path` | string | `""` | Local clone of the Argus repo used by the self-update (`go install`) flow. |
+| `source_path` | string | `""` | Local clone of the Argus repo used by the self-update (`make install`) flow. |
 
 #### Example
 

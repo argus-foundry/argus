@@ -4293,10 +4293,10 @@ func TestHandleSetSourcePath_EmptyAllowed(t *testing.T) {
 // TestHandleUpdateSelf_Success builds a tiny go module that compiles, sets
 // the source-path config to point at it, and exercises the full success
 // path of handleUpdateSelf — including writeJSON + Flush + the spawn
-// goroutine. Skipped under -short because go install is slow.
+// goroutine. Skipped under -short because make install is slow.
 func TestHandleUpdateSelf_Success(t *testing.T) {
 	if testing.Short() {
-		t.Skip("shells out to go install")
+		t.Skip("shells out to make install")
 	}
 	dir := t.TempDir()
 	gobin := t.TempDir()
@@ -4304,6 +4304,7 @@ func TestHandleUpdateSelf_Success(t *testing.T) {
 	// Minimal module with a hello-world main package.
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/hello\n\ngo 1.21\n"), 0o600))
 	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("install:\n\tgo install ./...\n"), 0o600))
 
 	srv, d := testServer(t)
 	handler := authMiddleware(srv.token, d, nil, srv.routes())

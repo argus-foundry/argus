@@ -1435,7 +1435,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <div class="settings-row">
         <div>
           <div class="label">Update Argus</div>
-          <div class="meta">Runs go install ./... and restarts the daemon</div>
+          <div class="meta">Runs make install and restarts the daemon</div>
         </div>
         <button class="primary" id="update-btn" onclick="runUpdate()">Update</button>
       </div>
@@ -6517,13 +6517,13 @@ async function runUpdate() {
     showToast('Set source path first');
     return;
   }
-  if (!confirm('Run go install ./... and restart the daemon? Active sessions will be reattached after restart.')) return;
+  if (!confirm('Run make install and restart the daemon? Active sessions will be reattached after restart.')) return;
   const btn = document.getElementById('update-btn');
   const out = document.getElementById('update-output');
   btn.disabled = true;
   btn.textContent = 'Updating...';
   out.style.display = 'block';
-  out.textContent = 'Running go install ./...';
+  out.textContent = 'Running make install...';
   try {
     const r = await api('/api/update', { method: 'POST' });
     const j = await r.json().catch(() => ({}));

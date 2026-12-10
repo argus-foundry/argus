@@ -285,7 +285,7 @@ type HeraConfig struct {
 
 // ArgusConfig holds settings for self-updating the Argus binary.
 type ArgusConfig struct {
-	SourcePath string `toml:"source_path"` // local clone of the Argus repo for go install
+	SourcePath string `toml:"source_path"` // local clone of the Argus repo for make install
 }
 
 // APIConfig controls the HTTP REST API for remote control.

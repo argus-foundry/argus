@@ -1,5 +1,5 @@
 // Package selfupdate fetches origin, hard-resets to origin/master, and runs
-// `go install ./...` against a configured Argus source clone so the running
+// `make install` against a configured Argus source clone so the running
 // binary can be replaced with a freshly-built one. Callers (daemon RPC, web
 // API) are responsible for triggering the daemon respawn after a successful
 // run.
@@ -12,18 +12,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/argus-foundry/argus/internal/uxlog"
 )
 
 // ErrSourcePathUnset is returned when no source path is configured.
 var ErrSourcePathUnset = errors.New("argus source path is not configured")
 
 // Run fetches origin, hard-resets the source clone to `origin/master`, and
-// runs `go install ./...` from sourceDir. The combined stdout+stderr is
+// runs `make install` from sourceDir. The combined stdout+stderr is
 // returned regardless of error so callers can surface the log to the user.
 //
 // The reset is best-effort: fetch/reset failures are logged but do not abort
 // the run — the user may be offline, or origin/master may not exist (e.g.
-// fork). A `go install` failure does abort.
+// fork). A `make install` failure does abort.
 //
 // Hard-reset is intentional: this clone exists solely to produce binaries,
 // not for development, so tracking-branch state and local commits are not
@@ -52,7 +54,7 @@ func Run(sourceDir string) (string, error) {
 		if err != nil {
 			// Most common causes: offline, or origin uses `main` not
 			// `master` (e.g. fork). Either way, the existing local source
-			// is left untouched — `go install` will rebuild from whatever
+			// is left untouched — `make install` will rebuild from whatever
 			// the clone already contains.
 			fmt.Fprintf(&log, "(git fetch failed: %v — leaving source clone untouched)\n\n", err)
 		} else {
@@ -62,7 +64,7 @@ func Run(sourceDir string) (string, error) {
 			if err != nil {
 				// `git reset --hard` is not atomic at the file level: a
 				// mid-operation failure can leave the working tree mixing
-				// origin/master files with the previous HEAD. `go install`
+				// origin/master files with the previous HEAD. `make install`
 				// runs against that mixed state and will surface its own
 				// errors if the result doesn't compile.
 				fmt.Fprintf(&log, "(git reset failed: %v — working tree may be partially reset)\n", err)
@@ -71,17 +73,19 @@ func Run(sourceDir string) (string, error) {
 		}
 	}
 
-	log.WriteString("$ go install ./...\n")
-	out, err := runCmd(dir, "go", "install", "./...")
+	log.WriteString("$ make install\n")
+	out, err := runCmd(dir, "make", "install")
 	log.WriteString(out)
 	if err != nil {
-		return log.String(), fmt.Errorf("go install: %w", err)
+		uxlog.Log("[self-update] make install failed: %v", err)
+		return log.String(), fmt.Errorf("make install: %w", err)
 	}
+	uxlog.Log("[self-update] make install succeeded (output bytes=%d)", len(out))
 	log.WriteString("\nUpdate succeeded. Restart the daemon to pick up the new binary.\n")
 	return log.String(), nil
 }
 
-// runCmd shells out to a fixed binary name (git or go in this package) with
+// runCmd shells out to a fixed binary name (git or make in this package) with
 // fixed argument vectors. The command name is parameterised so we can share
 // one helper, but no caller-supplied data is interpolated.
 func runCmd(dir, name string, args ...string) (string, error) {
