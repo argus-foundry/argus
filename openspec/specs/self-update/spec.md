@@ -2,10 +2,8 @@
 
 ## Purpose
 
-Self-update lets the operator replace the running Argus binary in place with a freshly built one, sourced from a configured local Argus source clone. The capability rebuilds the binary by syncing the clone to the latest published source and running `go install`, then triggers a daemon respawn so the new binary takes over. It is an operator-only control surface, gated behind the master credential.
-
+Self-update lets the operator replace the running Argus binary in place with a freshly built one, sourced from a configured local Argus source clone. The capability rebuilds the binary by syncing the clone to the latest published source and running `make install`, then triggers a daemon respawn so the new binary takes over. It is an operator-only control surface, gated behind the master credential.
 ## Requirements
-
 ### Requirement: Configured source path
 
 The capability SHALL operate against a source directory configured as the master-only `argus.source_path` setting. The configured path SHALL be readable and writable through the control surface, and SHALL be persisted across calls.
@@ -77,20 +75,6 @@ When the source directory is a git clone (contains a `.git` directory), an updat
 - **WHEN** the source directory is a Go module without a `.git` directory
 - **THEN** no fetch or reset is attempted and the build runs directly
 
-### Requirement: Build via go install
-
-An update run SHALL build and install the binary by running `go install ./...` from the source directory. The combined stdout and stderr of every step SHALL be accumulated into an output log that is returned to the caller regardless of success or failure. A `go install` failure SHALL fail the run.
-
-#### Scenario: Successful build
-
-- **WHEN** `go install ./...` succeeds against a valid source module
-- **THEN** the run succeeds and the output log includes a success marker indicating the daemon should be restarted to pick up the new binary
-
-#### Scenario: Build failure surfaces the log
-
-- **WHEN** `go install ./...` fails (for example, the source does not compile)
-- **THEN** the run fails and the returned output log includes the build step output so the operator can see the cause
-
 ### Requirement: Respawn on successful update
 
 When an update build succeeds, the control surface SHALL report success to the caller before triggering a daemon respawn, and SHALL signal that a restart will occur. The success response SHALL be flushed to the client before the successor daemon is spawned, because the successor terminates the current daemon as it starts. On a failed update, the control surface SHALL report failure and SHALL signal that no restart will occur.
@@ -113,3 +97,17 @@ The successor-daemon spawn SHALL be refused when the process is running as a Go 
 
 - **WHEN** a successor daemon spawn is attempted from a process identified as a Go test binary
 - **THEN** the spawn is refused with an error and the current process is left running
+
+### Requirement: Build via the source installer
+
+An update run SHALL run `make install` in the configured source directory after the existing source-sync step. It SHALL return accumulated stdout and stderr on either outcome.
+
+#### Scenario: Optional helper fails during update
+
+- **WHEN** the install target succeeds and reports an optional helper warning
+- **THEN** the warning appears in the returned output and the update follows the existing success and respawn flow
+
+#### Scenario: Install target fails
+
+- **WHEN** the install target fails
+- **THEN** the update reports failure with its output and does not trigger a daemon restart

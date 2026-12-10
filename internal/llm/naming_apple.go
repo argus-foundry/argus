@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -57,8 +58,32 @@ func runAppleNamingHelper(ctx context.Context, path, prompt string) (string, err
 		// Do not log the helper's stdout or stderr: it may contain task text.
 		return "", fmt.Errorf("system naming helper failed: %w", err)
 	}
-	if name := sanitizeAndValidate(string(out)); name != "" {
+	if name := normalizeAppleName(string(out)); name != "" {
 		return name, nil
 	}
 	return "", errors.New("invalid name from Apple Intelligence")
+}
+
+// Foundation Models sometimes returns a short title rather than a slug.
+// Only accept the requested two to four words with spaces or a single dash
+// between them; do not turn arbitrary punctuation, lines, or prose into slugs.
+var appleTitlePattern = regexp.MustCompile(`^[A-Za-z0-9]+(( +| *- *)[A-Za-z0-9]+){1,3}$`)
+
+func normalizeAppleName(raw string) string {
+	if name := sanitizeAndValidate(raw); name != "" {
+		return name
+	}
+	title := strings.TrimSpace(raw)
+	if !appleTitlePattern.MatchString(title) {
+		return ""
+	}
+	words := strings.FieldsFunc(title, func(r rune) bool { return r == ' ' || r == '-' })
+	name := strings.ToLower(strings.Join(words, "-"))
+	// A terse refusal can otherwise look exactly like a short task title.
+	for _, refusal := range []string{"cannot-summarize", "unable-to-summarize"} {
+		if name == refusal || strings.HasPrefix(name, refusal+"-") {
+			return ""
+		}
+	}
+	return sanitizeAndValidate(name)
 }

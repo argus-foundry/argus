@@ -36,11 +36,18 @@ func TestRun_NotAGoModule(t *testing.T) {
 	}
 }
 
-func TestRun_GoInstallFailure(t *testing.T) {
+func writeInstallMakefile(t *testing.T, dir string) {
+	t.Helper()
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("install:\n\tgo install ./...\n\t@echo 'Warning: helper installation failed' >&2\n"), 0o600))
+}
+
+func TestRun_InstallFailure(t *testing.T) {
 	if testing.Short() {
 		t.Skip("shells out to go")
 	}
 	dir := t.TempDir()
+	t.Setenv("GOBIN", t.TempDir())
+	writeInstallMakefile(t, dir)
 	// Minimal module with a syntax error.
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/broken\n\ngo 1.21\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -50,11 +57,22 @@ func TestRun_GoInstallFailure(t *testing.T) {
 	}
 	out, err := Run(dir)
 	if err == nil {
-		t.Fatal("expected go install to fail")
+		t.Fatal("expected make install to fail")
 	}
-	if !strings.Contains(out, "go install") {
-		t.Errorf("expected output to mention 'go install', got:\n%s", out)
-	}
+	testutil.Contains(t, err.Error(), "make install:")
+	testutil.Contains(t, out, "$ make install")
+	testutil.Contains(t, out, "undefined: this_does_not_compile")
+	testutil.False(t, strings.Contains(out, "Update succeeded"))
+}
+
+func TestRun_LegacyCheckoutReportsInstallRequirement(t *testing.T) {
+	dir := t.TempDir()
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/legacy\n"), 0o600))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "Makefile"), []byte("build:\n\tgo build ./...\n"), 0o600))
+	out, err := Run(dir)
+	testutil.True(t, err != nil)
+	testutil.Contains(t, out, "requires a source checkout with the make install target")
+	testutil.False(t, strings.Contains(out, "Update succeeded"))
 }
 
 // gitInit is a small helper for the git-aware tests below.
@@ -87,6 +105,7 @@ func TestRun_GitResetsHardToOriginMaster(t *testing.T) {
 	gitInit(t, originDir, []string{"init", "-q", "--bare", "-b", "master"})
 
 	seedDir := t.TempDir()
+	writeInstallMakefile(t, seedDir)
 	gitInit(t, seedDir,
 		[]string{"init", "-q", "-b", "master"},
 		[]string{"-c", "user.email=t@t", "-c", "user.name=t", "remote", "add", "origin", originDir},
@@ -107,6 +126,8 @@ func TestRun_GitResetsHardToOriginMaster(t *testing.T) {
 	gitInit(t, cloneDir,
 		[]string{"clone", "-q", originDir, cloneDir},
 	)
+	// Untracked makefiles survive reset. Do not let GNU Make select this one.
+	testutil.NoError(t, os.WriteFile(filepath.Join(cloneDir, "GNUmakefile"), []byte("install:\n\t@false\n"), 0o600))
 	// Diverge: replace main.go with a broken version on a non-master branch
 	// without an upstream — this reproduces the "no tracking information"
 	// scenario the user originally hit, and the broken source proves the
@@ -139,11 +160,12 @@ func TestRun_GitResetsHardToOriginMaster(t *testing.T) {
 	}
 }
 
-func TestRun_GoInstallSuccess(t *testing.T) {
+func TestRun_InstallSuccessWithWarning(t *testing.T) {
 	if testing.Short() {
 		t.Skip("shells out to go")
 	}
 	dir := t.TempDir()
+	writeInstallMakefile(t, dir)
 	gobin := t.TempDir()
 	t.Setenv("GOBIN", gobin)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/hello\n\ngo 1.21\n"), 0o600); err != nil {
@@ -157,6 +179,8 @@ func TestRun_GoInstallSuccess(t *testing.T) {
 	if !strings.Contains(out, "Update succeeded") {
 		t.Errorf("expected success marker in output, got:\n%s", out)
 	}
+	testutil.Contains(t, out, "$ make install")
+	testutil.Contains(t, out, "Warning: helper installation failed")
 	if _, err := os.Stat(filepath.Join(gobin, "hello")); err != nil {
 		t.Errorf("expected installed binary at %s/hello: %v", gobin, err)
 	}
