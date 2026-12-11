@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,7 +17,8 @@ func TestGenerateNamePreparation(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success and cleanup", true: "preparation error"}[fail], func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
-			setupFakeClaude(t, `{"type":"item.completed","item":{"type":"agent_message","text":"task-backend-name"}}`, nil)
+			var capturedArgs []string
+			setupFakeClaude(t, `{"type":"item.completed","item":{"type":"agent_message","text":"task-backend-name"}}`, &capturedArgs)
 			testutil.NoError(t, writeExec(filepath.Join(os.Getenv("PATH"), "codex"), "#!/bin/sh\nexit 0\n"))
 			sentinel := errors.New("prepare failed")
 			root := ""
@@ -40,6 +43,7 @@ func TestGenerateNamePreparation(t *testing.T) {
 			}
 			testutil.NoError(t, err)
 			testutil.Equal(t, got, "task-backend-name")
+			testutil.Equal(t, slices.Contains(capturedArgs, "developer_instructions="+strconv.Quote(wantBackendNamingInstructions)), true)
 			testutil.Equal(t, root != "", true)
 			_, err = os.Stat(root)
 			testutil.Equal(t, os.IsNotExist(err), true)
