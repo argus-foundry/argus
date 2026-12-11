@@ -22,7 +22,13 @@ func TestAppleNamingHelper(t *testing.T) {
 		wantErr                    error
 		fails                      bool
 	}{
-		{name: "stdin and validated output", script: `IFS= read -r instructions; test "$#" -eq 0 && test -z "${ARGUS_TEST_NAMING_SECRET+x}" && test "${instructions#*verify-task-auto-naming}" != "$instructions" && test "$(cat)" = 'Task description: --sample prompt' && printf '"Valid-Slug"\n'`, prompt: "--sample prompt", want: "valid-slug"},
+		{name: "stdin and validated output", script: `
+IFS= read -r instructions || exit 1
+case "$instructions" in *'"Does this complex task naming request work now?" -> verify-task-auto-naming'*) ;; *) exit 1 ;; esac
+case "$instructions" in *'not a question to answer'*) ;; *) exit 1 ;; esac
+case "$instructions" in *'If the action or subject is unclear, return ABSTAIN.'*) ;; *) exit 1 ;; esac
+test "$#" -eq 0 && test -z "${ARGUS_TEST_NAMING_SECRET+x}" && test "$(cat)" = 'Task description: --sample prompt' && printf '"Valid-Slug"\n'
+`, prompt: "--sample prompt", want: "valid-slug"},
 		{name: "bounded prompt", script: `IFS= read -r instructions; test "$(cat | wc -c)" -lt 4200 && echo short-prompt`, prompt: strings.Repeat("🧪", 3000), want: "short-prompt"},
 		{name: "empty", prompt: "  ", wantErr: ErrEmptyPrompt},
 		{name: "missing", prompt: "description", wantErr: ErrUnavailable},

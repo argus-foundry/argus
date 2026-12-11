@@ -21,6 +21,7 @@ func TestGenerateNamePreparation(t *testing.T) {
 			root := ""
 			utility := NamingBackend{Binary: "codex", Args: CodexNameArgs, JSONEvents: true}
 			utility.Prepare = func(b NamingBackend, instructions string) (NamingBackend, func(), error) {
+				testutil.Equal(t, instructions, wantBackendNamingInstructions)
 				if fail {
 					return b, nil, sentinel
 				}
