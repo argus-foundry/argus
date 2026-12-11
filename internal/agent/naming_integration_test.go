@@ -13,7 +13,7 @@ import (
 )
 
 func TestRunAutoRenameForTask(t *testing.T) {
-	for _, outcome := range []string{"success", "error", "unsupported", "manual rename", "local success on Pi", "local timeout", "local manual rename"} {
+	for _, outcome := range []string{"success", "error", "unsupported", "manual rename", "local success on Pi", "local timeout", "local abstention", "local manual rename"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			d, err := db.OpenInMemory()
@@ -41,6 +41,8 @@ func TestRunAutoRenameForTask(t *testing.T) {
 					return "on-device-name", nil
 				case "local timeout":
 					return "", context.DeadlineExceeded
+				case "local abstention":
+					return "", errors.New("local model abstained from naming")
 				default:
 					return "", llm.ErrUnavailable
 				}
@@ -69,7 +71,7 @@ func TestRunAutoRenameForTask(t *testing.T) {
 			testutil.NoError(t, err)
 			want := "original-slug"
 			switch outcome {
-			case "success", "local timeout":
+			case "success", "local timeout", "local abstention":
 				want = "backend-aware-naming"
 			case "local success on Pi":
 				want = "on-device-name"
