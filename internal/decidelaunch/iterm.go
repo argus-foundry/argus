@@ -2,6 +2,7 @@ package decidelaunch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -17,20 +18,51 @@ const (
 	// Plugin; a plugin elsewhere is not detected (the browser path still works).
 	browserPluginPath = "/Applications/iTermBrowserPlugin.app"
 	// boardVariable tags the board session so a later Argus run can find it.
+	// Any program can set its own user variables (OSC 1337 SetUserVar), so
+	// the tag only nominates a candidate; profilePropCommand decides.
 	boardVariable = "user.argusBoard"
+	// profilePropCommand is the profile property that makes a session an
+	// iTerm2 browser session when its value is the JSON string "Browser". A
+	// terminal session can never become a browser session.
+	profilePropCommand = "Custom Command"
+	browserCommand     = "Browser"
 )
+
+// Log lines (all `[decide] iterm`, class-only; never the URL, ticket,
+// cookie or an error string):
+//
+//	fallback reason=<class>   once per class per process; classes are
+//	                          not-iterm, no-plugin, unavailable, auth-denied,
+//	                          no-own-session, timeout (budget expired, or too
+//	                          little left to send CreateTab), rpc-error
+//	opened replaced=<bool> elapsed=<ms>
+//	skipped non-browser board candidate   a tagged or remembered session
+//	                          iTerm2 does not report as a browser (left open)
+//	tag failed / close old tab failed / activate failed class=<class>
+//	                          after the tab exists; logged, never a fallback
 
 // Seams, replaced in tests (TestMain disarms them for the whole package).
 var (
-	lookupEnv   = os.LookupEnv
-	statPath    = os.Stat
-	dialITerm   = itermapi.Dial
+	lookupEnv = os.LookupEnv
+	statPath  = os.Stat
+	dialITerm = itermapi.Dial
+	// itermBudget bounds discovery (dial, list, board lookup).
 	itermBudget = 1500 * time.Millisecond
+	// itermCreateReserve: with less budget than this left, CreateTab is not
+	// sent and the launch falls back, so a create iTerm2 performs is never
+	// abandoned and then duplicated in the default browser.
+	itermCreateReserve = 500 * time.Millisecond
+	// itermCreateTimeout bounds CreateTab and the steps after it (tag,
+	// close, activate), on a context of their own.
+	itermCreateTimeout = 2 * time.Second
 )
 
 // Process-local state: the board session opened by this process, and the
-// fallback classes already logged.
+// fallback classes already logged. launchMu serializes whole iTerm2
+// attempts: each `o` press runs on its own goroutine, and two overlapping
+// attempts would both replace the same old tab and leave two boards.
 var (
+	launchMu      sync.Mutex
 	boardMu       sync.Mutex
 	boardSession  string
 	loggedClasses sync.Map
@@ -87,7 +119,7 @@ func classifyITermError(ctx context.Context, err error) string {
 }
 
 // openITermTab opens rawURL in an iTerm2 browser tab beside Argus's tab,
-// replacing the previous board tab. It reports whether the tab opened; on
+// replacing the previous board tabs. It reports whether the tab opened; on
 // false the caller continues with the default-browser flow. The URL only
 // travels inside the CreateTab profile property.
 func openITermTab(rawURL string) bool {
@@ -104,6 +136,10 @@ func openITermTab(rawURL string) bool {
 		return false
 	}
 
+	// The budget starts once this attempt holds the lock, so a launch
+	// queued behind another still gets its full budget.
+	launchMu.Lock()
+	defer launchMu.Unlock()
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), itermBudget)
 	defer cancel()
@@ -114,10 +150,7 @@ func openITermTab(rawURL string) bool {
 	}
 	defer func() { _ = client.Close() }()
 
-	replaced, class, err := replaceBoardTab(ctx, client, own, rawURL)
-	if err != nil {
-		class = classifyITermError(ctx, err)
-	}
+	replaced, class := replaceBoardTab(ctx, client, own, rawURL)
 	if class != "" {
 		logITermFallback(class)
 		return false
@@ -131,13 +164,13 @@ type sessionLoc struct {
 	tab    int
 }
 
-// replaceBoardTab runs the D2 flow. A non-empty class or a non-nil error
-// means nothing was created and the caller should fall back; failures after
-// the tab exists are logged and swallowed so no second tab opens.
-func replaceBoardTab(ctx context.Context, client itermapi.Client, own, rawURL string) (replaced bool, class string, err error) {
+// replaceBoardTab runs the D2 flow. A non-empty class means nothing was
+// created and the caller should fall back; failures after the tab exists
+// are logged and swallowed so no second board opens in the browser.
+func replaceBoardTab(ctx context.Context, client itermapi.Client, own, rawURL string) (replaced bool, class string) {
 	windows, err := client.ListSessions(ctx)
 	if err != nil {
-		return false, "", err
+		return false, classifyITermError(ctx, err)
 	}
 	locs := map[string]sessionLoc{}
 	var argusWindow itermapi.Window
@@ -153,58 +186,111 @@ func replaceBoardTab(ctx context.Context, client itermapi.Client, own, rawURL st
 	}
 	argus, ok := locs[own]
 	if !ok {
-		return false, "no-own-session", nil
+		return false, "no-own-session"
 	}
 
-	old := rememberedBoard()
-	if _, ok := locs[old]; !ok || old == own {
-		old, err = findTaggedBoard(ctx, client, argusWindow, argus.tab)
-		if err != nil {
-			return false, "", err
+	stale, err := findBoardSessions(ctx, client, locs, argusWindow, own)
+	if err != nil {
+		return false, classifyITermError(ctx, err)
+	}
+
+	// Take the first stale board's place in Argus's window (outside Argus's
+	// own tab); otherwise go right after Argus.
+	index := argus.tab + 1
+	for _, s := range stale {
+		if loc := locs[s]; loc.window == argus.window && loc.tab != argus.tab {
+			index = loc.tab
+			break
 		}
 	}
 
-	index := argus.tab + 1
-	if loc, ok := locs[old]; ok && old != "" && loc.window == argus.window && loc.tab != argus.tab {
-		index = loc.tab
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < itermCreateReserve {
+		return false, "timeout"
 	}
-	props := map[string]any{"Custom Command": "Browser", "Initial URL": rawURL}
-	created, err := client.CreateTab(ctx, argus.window, index, props)
+	// Once sent, CreateTab and every step after it run on their own
+	// context: the budget context may expire mid-create, and abandoning a
+	// create iTerm2 performs would open the board twice. The websocket only
+	// watches a context during the call that uses it, so the expired budget
+	// context does not close the connection.
+	createCtx, cancel := context.WithTimeout(context.Background(), itermCreateTimeout)
+	defer cancel()
+	props := map[string]any{profilePropCommand: browserCommand, "Initial URL": rawURL}
+	created, err := client.CreateTab(createCtx, argus.window, index, props)
 	if err != nil {
-		return false, "", err
+		return false, classifyITermError(createCtx, err)
 	}
 	rememberBoard(created)
 
-	if err := client.SetVariable(ctx, created, boardVariable, "1"); err != nil {
-		uxlog.Log("[decide] iterm tag failed class=%s", classifyITermError(ctx, err))
+	if err := client.SetVariable(createCtx, created, boardVariable, "1"); err != nil {
+		uxlog.Log("[decide] iterm tag failed class=%s", classifyITermError(createCtx, err))
 	}
-	if old != "" {
-		if err := client.CloseSessions(ctx, true, old); err != nil {
-			uxlog.Log("[decide] iterm close old tab failed class=%s", classifyITermError(ctx, err))
+	if len(stale) > 0 {
+		if err := client.CloseSessions(createCtx, true, stale...); err != nil {
+			uxlog.Log("[decide] iterm close old tab failed class=%s", classifyITermError(createCtx, err))
 		}
 	}
-	if err := client.Activate(ctx, created); err != nil {
-		uxlog.Log("[decide] iterm activate failed class=%s", classifyITermError(ctx, err))
+	if err := client.Activate(createCtx, created); err != nil {
+		uxlog.Log("[decide] iterm activate failed class=%s", classifyITermError(createCtx, err))
 	}
-	return old != "", "", nil
+	return len(stale) > 0, ""
 }
 
-// findTaggedBoard returns the first session in Argus's window, outside
-// Argus's own tab, tagged by an earlier Argus run, or "" when none is.
-func findTaggedBoard(ctx context.Context, client itermapi.Client, w itermapi.Window, argusTab int) (string, error) {
-	for i, t := range w.Tabs {
-		if i == argusTab {
-			continue
+// findBoardSessions returns every board session to replace, in discovery
+// order: the session remembered by this process (wherever it is), then each
+// session in Argus's window tagged by an Argus run. Argus's own session is
+// never one. A candidate counts only if iTerm2 reports it as a browser
+// session; the tag alone is spoofable by any terminal program.
+func findBoardSessions(ctx context.Context, client itermapi.Client, locs map[string]sessionLoc, w itermapi.Window, own string) ([]string, error) {
+	var boards []string
+	checked := map[string]bool{own: true}
+	consider := func(s string) error {
+		checked[s] = true
+		props, err := client.GetProfileProperty(ctx, s, profilePropCommand)
+		if err != nil {
+			return err
 		}
-		for _, s := range t.SessionIDs {
-			v, err := client.GetVariable(ctx, s, boardVariable)
-			if err != nil {
-				return "", err
-			}
-			if v == "1" {
-				return s, nil
+		if !isBrowserProfile(props) {
+			uxlog.Log("[decide] iterm skipped non-browser board candidate")
+			return nil
+		}
+		boards = append(boards, s)
+		return nil
+	}
+
+	if rem := rememberedBoard(); rem != "" && !checked[rem] {
+		if _, ok := locs[rem]; ok {
+			if err := consider(rem); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return "", nil
+	for _, t := range w.Tabs {
+		for _, s := range t.SessionIDs {
+			if checked[s] {
+				continue
+			}
+			v, err := client.GetVariable(ctx, s, boardVariable)
+			if err != nil {
+				return nil, err
+			}
+			if v != "1" {
+				continue
+			}
+			if err := consider(s); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return boards, nil
+}
+
+// isBrowserProfile reports whether the raw JSON profile properties mark an
+// iTerm2 browser session ("Custom Command" is the JSON string "Browser").
+func isBrowserProfile(props map[string]string) bool {
+	raw, ok := props[profilePropCommand]
+	if !ok {
+		return false
+	}
+	var v string
+	return json.Unmarshal([]byte(raw), &v) == nil && v == browserCommand
 }

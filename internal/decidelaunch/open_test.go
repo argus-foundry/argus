@@ -3,6 +3,8 @@ package decidelaunch
 import (
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,4 +60,41 @@ func TestReuseTakkDecideTab(t *testing.T) {
 	}
 	testutil.NoError(t, open("darwin", target, run, func(string) error { return errors.New("unexpected fallback") }))
 	testutil.True(t, reused)
+}
+
+// The default-browser reuse script gets the page and the ticketed fragment
+// through its environment, never on the osascript command line (visible to
+// every local user in `ps`).
+func TestReuseCommand_KeepsTicketOffArgv(t *testing.T) {
+	const (
+		page     = "http://127.0.0.1:7743/decide"
+		fragment = "#board=23&item=17&ticket=secret-ticket"
+	)
+	cmd := reuseCommand(context.Background(), page, fragment)
+	testutil.DeepEqual(t, cmd.Args, []string{"/usr/bin/osascript", "-"})
+	for _, a := range cmd.Args {
+		testutil.False(t, strings.Contains(a, "ticket"))
+		testutil.False(t, strings.Contains(a, "127.0.0.1"))
+	}
+	testutil.Equal(t, cmd.Path, "/usr/bin/osascript")
+	n := len(cmd.Env)
+	testutil.True(t, n >= 2)
+	testutil.DeepEqual(t, cmd.Env[n-2:], []string{"ARGUS_DECIDE_PAGE=" + page, "ARGUS_DECIDE_FRAGMENT=" + fragment})
+	script, err := io.ReadAll(cmd.Stdin)
+	testutil.NoError(t, err)
+	testutil.Equal(t, string(script), reuseScript)
+}
+
+func TestReuseEnv(t *testing.T) {
+	base := []string{"HOME=/h", "ARGUS_DECIDE_PAGE=stale"}
+	got := reuseEnv(base, "P", "#F")
+	// Later entries win in os/exec, so a stale inherited value is overridden.
+	testutil.DeepEqual(t, got, []string{"HOME=/h", "ARGUS_DECIDE_PAGE=stale", "ARGUS_DECIDE_PAGE=P", "ARGUS_DECIDE_FRAGMENT=#F"})
+	testutil.DeepEqual(t, base, []string{"HOME=/h", "ARGUS_DECIDE_PAGE=stale"})
+}
+
+func TestReuseScript_ReadsEnvironment(t *testing.T) {
+	testutil.False(t, strings.Contains(reuseScript, "argv"))
+	testutil.Contains(t, reuseScript, `set decidePage to system attribute "ARGUS_DECIDE_PAGE"`)
+	testutil.Contains(t, reuseScript, `set launchFragment to system attribute "ARGUS_DECIDE_FRAGMENT"`)
 }

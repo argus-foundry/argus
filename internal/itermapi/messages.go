@@ -17,17 +17,21 @@ const (
 	fieldError        = 2 // ServerOriginatedMessage only
 	fieldListSessions = 106
 	fieldCreateTab    = 108
-	fieldActivate     = 114
-	fieldVariable     = 115
-	fieldClose        = 131
+	// fieldGetProfileProperty is get_profile_property_request (client) and
+	// get_profile_property_response (server).
+	fieldGetProfileProperty = 110
+	fieldActivate           = 114
+	fieldVariable           = 115
+	fieldClose              = 131
 )
 
 // Status enum names, per response type, for readable errors.
 var (
-	createTabStatus = []string{"OK", "INVALID_PROFILE_NAME", "INVALID_WINDOW_ID", "INVALID_TAB_INDEX", "MISSING_SUBSTITUTION"}
-	variableStatus  = []string{"OK", "SESSION_NOT_FOUND", "INVALID_NAME", "MISSING_SCOPE", "TAB_NOT_FOUND", "MULTI_GET_DISALLOWED", "WINDOW_NOT_FOUND"}
-	closeStatus     = []string{"OK", "NOT_FOUND", "USER_DECLINED"}
-	activateStatus  = []string{"OK", "BAD_IDENTIFIER", "INVALID_OPTION"}
+	createTabStatus   = []string{"OK", "INVALID_PROFILE_NAME", "INVALID_WINDOW_ID", "INVALID_TAB_INDEX", "MISSING_SUBSTITUTION"}
+	variableStatus    = []string{"OK", "SESSION_NOT_FOUND", "INVALID_NAME", "MISSING_SCOPE", "TAB_NOT_FOUND", "MULTI_GET_DISALLOWED", "WINDOW_NOT_FOUND"}
+	closeStatus       = []string{"OK", "NOT_FOUND", "USER_DECLINED"}
+	activateStatus    = []string{"OK", "BAD_IDENTIFIER", "INVALID_OPTION"}
+	profilePropStatus = []string{"OK", "SESSION_NOT_FOUND", "REQUEST_MALFORMED", "ERROR"}
 )
 
 func clientMessage(id, kind uint64, body []byte) []byte {
@@ -104,12 +108,24 @@ func encodeClose(id uint64, force bool, sessionIDs []string) []byte {
 	return clientMessage(id, fieldClose, body)
 }
 
-// encodeActivate selects the session's tab and orders its window front.
+// encodeActivate selects the session, its tab, and orders its window front,
+// matching the Python library's Session.async_activate.
 func encodeActivate(id uint64, sessionID string) []byte {
 	body := appendStringField(nil, 3, sessionID)
 	body = appendBoolField(body, 4, true) // order_window_front
 	body = appendBoolField(body, 5, true) // select_tab
+	body = appendBoolField(body, 6, true) // select_session
 	return clientMessage(id, fieldActivate, body)
+}
+
+// encodeGetProfileProperty builds a GetProfilePropertyRequest for the
+// session's effective profile.
+func encodeGetProfileProperty(id uint64, sessionID string, keys []string) []byte {
+	body := appendStringField(nil, 1, sessionID)
+	for _, k := range keys {
+		body = appendStringField(body, 2, k)
+	}
+	return clientMessage(id, fieldGetProfileProperty, body)
 }
 
 // serverMessage is a decoded ServerOriginatedMessage envelope. kind is the
@@ -340,4 +356,40 @@ func decodeActivate(b []byte) error {
 		return statusError("activate", status, activateStatus)
 	}
 	return nil
+}
+
+// decodeGetProfileProperty returns each ProfileProperty's raw JSON value
+// keyed by property name.
+func decodeGetProfileProperty(b []byte) (map[string]string, error) {
+	props := map[string]string{}
+	var propErr error
+	status, err := decodeStatusAnd(b, func(f field) {
+		if f.num != 3 || f.wt != wireBytes || propErr != nil {
+			return
+		}
+		var key, value string
+		propErr = parseFields(f.bytes, func(p field) error {
+			if p.wt != wireBytes {
+				return nil
+			}
+			switch p.num {
+			case 1:
+				key = string(p.bytes)
+			case 2:
+				value = string(p.bytes)
+			}
+			return nil
+		})
+		props[key] = value
+	})
+	if err == nil {
+		err = propErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status != 0 {
+		return nil, statusError("get profile property", status, profilePropStatus)
+	}
+	return props, nil
 }

@@ -6,8 +6,10 @@ import (
 	_ "embed"
 	"errors"
 	"net/url"
+	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,9 +72,31 @@ func open(platform, rawURL string, run func(context.Context, string, string) (st
 	return fallback(rawURL)
 }
 
+// Environment variables carrying the launch to reuse.applescript. The
+// fragment holds the one-time ticket, so it must never be an osascript
+// argument: argv is visible to every local user in `ps`.
+const (
+	envDecidePage     = "ARGUS_DECIDE_PAGE"
+	envDecideFragment = "ARGUS_DECIDE_FRAGMENT"
+)
+
 func runScript(ctx context.Context, page, fragment string) (string, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-", page, fragment) //nolint:gosec // Fixed command and embedded script; URL parts are script arguments.
-	cmd.Stdin = strings.NewReader(reuseScript)
-	out, err := cmd.Output()
+	out, err := reuseCommand(ctx, page, fragment).Output()
 	return string(out), err
+}
+
+// reuseCommand builds (without starting) the osascript child that runs the
+// embedded reuse script, with the page and fragment in its environment.
+func reuseCommand(ctx context.Context, page, fragment string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-")
+	cmd.Stdin = strings.NewReader(reuseScript)
+	cmd.Env = reuseEnv(os.Environ(), page, fragment)
+	return cmd
+}
+
+// reuseEnv returns base plus the launch variables, without modifying base.
+// os/exec keeps the last value of a duplicated key, so these win over any
+// inherited value.
+func reuseEnv(base []string, page, fragment string) []string {
+	return append(slices.Clip(base), envDecidePage+"="+page, envDecideFragment+"="+fragment)
 }

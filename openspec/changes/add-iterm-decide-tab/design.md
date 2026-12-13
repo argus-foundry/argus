@@ -64,7 +64,7 @@ Creating the new tab before closing the old one means a failure partway leaves a
   - `VariableRequest{session_id=1, set=2 (Set{name=1, value=2}), get=3}`, `VariableResponse{status=1, values=2}`. Values are JSON-encoded.
   - `CloseRequest{sessions=2 (CloseSessions{session_ids=1}), force=4}`.
   - `GetProfilePropertyRequest{session=1, keys=2*}` (top-level field 110), `GetProfilePropertyResponse{status=1, properties=3* ProfileProperty}`.
-  - `ActivateRequest{session_id=3, order_window_front=4, select_tab=5}`.
+  - `ActivateRequest{session_id=3, order_window_front=4, select_tab=5, select_session=6}` (matches the Python library's `async_activate`).
   - A non-OK `status` (non-zero enum) or a top-level `error` is an error.
 - **Surface:** a narrow `Client` interface (`ListSessions`, `CreateTab`, `GetVariable`, `SetVariable`, `GetProfileProperty`, `CloseSessions`, `Activate`) so `decidelaunch` tests use a fake, and `itermapi` tests run against a fake websocket server on a short `t.TempDir()` socket path (macOS 104-byte socket-path limit).
 

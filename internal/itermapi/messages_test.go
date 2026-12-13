@@ -74,7 +74,19 @@ func TestEncodeRequests_Golden(t *testing.T) {
 		{
 			name: "activate session",
 			got:  func() ([]byte, error) { return encodeActivate(6, "S1"), nil },
-			want: "08069207081a02533120012801",
+			want: "080692070a1a025331200128013001",
+		},
+		{
+			name: "get profile property",
+			got:  func() ([]byte, error) { return encodeGetProfileProperty(7, "S1", []string{"Custom Command"}), nil },
+			want: "0807f206140a025331120e437573746f6d20436f6d6d616e64",
+		},
+		{
+			name: "get profile property with two keys",
+			got: func() ([]byte, error) {
+				return encodeGetProfileProperty(7, "S1", []string{"Custom Command", "Name"}), nil
+			},
+			want: "0807f2061a0a025331120e437573746f6d20436f6d6d616e6412044e616d65",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -246,6 +258,26 @@ func TestDecodeResponses(t *testing.T) {
 		testutil.ErrorIs(t, err, ErrRPC)
 		testutil.Contains(t, err.Error(), "BAD_IDENTIFIER")
 	})
+	t.Run("profile property ok", func(t *testing.T) {
+		props, err := decodeGetProfileProperty(body(t, "0807f2061f08001a1b0a0e437573746f6d20436f6d6d616e6412092242726f7773657222"))
+		testutil.NoError(t, err)
+		testutil.DeepEqual(t, props, map[string]string{"Custom Command": `"Browser"`})
+	})
+	t.Run("profile property session not found", func(t *testing.T) {
+		_, err := decodeGetProfileProperty(body(t, "0807f206020801"))
+		testutil.ErrorIs(t, err, ErrRPC)
+		testutil.Contains(t, err.Error(), "SESSION_NOT_FOUND")
+	})
+	t.Run("profile property malformed entry", func(t *testing.T) {
+		_, err := decodeGetProfileProperty(appendBytesField([]byte{0x08, 0x00}, 3, []byte{0x0a, 0x05}))
+		testutil.ErrorIs(t, err, errMalformed)
+	})
+	t.Run("profile property ignores non-message fields", func(t *testing.T) {
+		prop := appendVarintField(appendStringField(appendStringField(nil, 1, "k"), 2, `"v"`), 9, 1)
+		props, err := decodeGetProfileProperty(appendVarintField(appendBytesField([]byte{0x08, 0x00}, 3, prop), 7, 1))
+		testutil.NoError(t, err)
+		testutil.DeepEqual(t, props, map[string]string{"k": `"v"`})
+	})
 	t.Run("unknown status code is named by number", func(t *testing.T) {
 		err := decodeActivate([]byte{0x08, 0x63})
 		testutil.Contains(t, err.Error(), "99")
@@ -259,6 +291,7 @@ func TestDecodeResponses(t *testing.T) {
 		{"variable", func(b []byte) error { _, err := decodeVariable(b); return err }},
 		{"close", decodeClose},
 		{"activate", decodeActivate},
+		{"profile property", func(b []byte) error { _, err := decodeGetProfileProperty(b); return err }},
 	} {
 		t.Run(tc.name+" malformed", func(t *testing.T) {
 			err := tc.fn([]byte{0x08})

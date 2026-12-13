@@ -3,47 +3,42 @@ package itermapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
-// stubOsascript replaces the osascript runner for one test and resets the
-// credential cache on both sides, so no test ever runs the real osascript.
+// stubOsascript replaces the osascript runner for one test, so no test ever
+// runs the real osascript (TestMain arms a panicking stub by default).
 func stubOsascript(t *testing.T, fn func(ctx context.Context, script string) ([]byte, error)) {
 	t.Helper()
 	prev := runOsascript
 	runOsascript = fn
-	ResetAuth()
-	t.Cleanup(func() {
-		runOsascript = prev
-		ResetAuth()
-	})
+	t.Cleanup(func() { runOsascript = prev })
 }
 
-func TestCredentials_ParsesAndCaches(t *testing.T) {
+// Cookies are single-use in iTerm2, so credentials never caches: every call
+// runs osascript again.
+func TestCredentials_ParsesFreshEachCall(t *testing.T) {
 	calls := 0
 	var gotScript string
 	stubOsascript(t, func(_ context.Context, script string) ([]byte, error) {
 		calls++
 		gotScript = script
-		return []byte("cookie123 key456\n"), nil
+		return fmt.Appendf(nil, "cookie%d key456\n", calls), nil
 	})
 
 	cookie, key, err := credentials(context.Background())
 	testutil.NoError(t, err)
-	testutil.Equal(t, cookie, "cookie123")
+	testutil.Equal(t, cookie, "cookie1")
 	testutil.Equal(t, key, "key456")
 	testutil.Equal(t, gotScript, `tell application "iTerm2" to request cookie and key for app named "Argus"`)
 
-	_, _, err = credentials(context.Background())
+	cookie, _, err = credentials(context.Background())
 	testutil.NoError(t, err)
-	testutil.Equal(t, calls, 1)
-
-	ResetAuth()
-	_, _, err = credentials(context.Background())
-	testutil.NoError(t, err)
+	testutil.Equal(t, cookie, "cookie2")
 	testutil.Equal(t, calls, 2)
 }
 
@@ -70,9 +65,7 @@ func TestCredentials_Errors(t *testing.T) {
 				// Never echo osascript output: it may hold a cookie.
 				testutil.False(t, strings.Contains(err.Error(), tc.out))
 			}
-			// Failures are not cached.
-			_, _, _ = credentials(context.Background())
-			testutil.Equal(t, calls, 2)
+			testutil.Equal(t, calls, 1)
 		})
 	}
 }

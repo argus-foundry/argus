@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,36 +26,73 @@ const (
 
 // fakeITerm is a stateful in-memory iTerm2: CreateTab inserts a tab and
 // CloseSessions removes sessions, so a sequence of launches can be checked
-// for "exactly one board tab".
+// for "exactly one board tab". Sessions in browsers are browser sessions
+// (CreateTab with "Custom Command": "Browser" adds one). It is safe for
+// concurrent use, and every method fails once its context is done, like the
+// real client whose connection dies with a canceled read or write.
 type fakeITerm struct {
-	t         *testing.T
+	t *testing.T
+
+	mu        sync.Mutex
 	windows   []itermapi.Window
 	vars      map[string]string // sessionID+"/"+name -> value
+	browsers  map[string]bool
 	calls     []string
 	deadlines []time.Time
 	nextID    int
 	props     map[string]any
 	closed    bool
 
-	listErr, createErr, getErr, setErr, closeErr, activateErr error
-	blockCreate                                               bool
+	listErr, createErr, getErr, setErr, closeErr, activateErr, propErr error
+	blockCreate                                                        bool
+	createDelay                                                        time.Duration
 }
 
 func newFakeITerm(t *testing.T, windows ...itermapi.Window) *fakeITerm {
-	return &fakeITerm{t: t, windows: windows, vars: map[string]string{}}
+	return &fakeITerm{t: t, windows: windows, vars: map[string]string{}, browsers: map[string]bool{}}
 }
 
-func (f *fakeITerm) record(ctx context.Context, call string) {
+// tagBoard marks sessions as Argus board tabs; browser says whether iTerm2
+// reports them as browser sessions.
+func (f *fakeITerm) tagBoard(browser bool, sessions ...string) {
+	for _, s := range sessions {
+		f.vars[s+"/"+boardVariable] = "1"
+		f.browsers[s] = browser
+	}
+}
+
+// record logs the call under f.mu, which the caller must hold.
+func (f *fakeITerm) record(ctx context.Context, call string) error {
 	f.calls = append(f.calls, call)
 	d, ok := ctx.Deadline()
 	if !ok {
 		f.t.Errorf("%s: context has no deadline", call)
 	}
 	f.deadlines = append(f.deadlines, d)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("itermapi: %s: %w", call, err)
+	}
+	return nil
+}
+
+func (f *fakeITerm) callLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func (f *fakeITerm) resetCalls() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.deadlines = nil, nil
 }
 
 func (f *fakeITerm) ListSessions(ctx context.Context) ([]itermapi.Window, error) {
-	f.record(ctx, "list")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(ctx, "list"); err != nil {
+		return nil, err
+	}
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -66,17 +104,33 @@ func (f *fakeITerm) ListSessions(ctx context.Context) ([]itermapi.Window, error)
 }
 
 func (f *fakeITerm) CreateTab(ctx context.Context, windowID string, tabIndex int, props map[string]any) (string, error) {
-	f.record(ctx, fmt.Sprintf("create %s %d", windowID, tabIndex))
+	f.mu.Lock()
+	err := f.record(ctx, fmt.Sprintf("create %s %d", windowID, tabIndex))
 	f.props = props
-	if f.blockCreate {
+	block, delay, createErr := f.blockCreate, f.createDelay, f.createErr
+	f.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	if block {
 		<-ctx.Done()
 		return "", fmt.Errorf("itermapi: create_tab: %w", ctx.Err())
 	}
-	if f.createErr != nil {
-		return "", f.createErr
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return "", fmt.Errorf("itermapi: create_tab: %w", ctx.Err())
+		}
 	}
+	if createErr != nil {
+		return "", createErr
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.nextID++
 	id := fmt.Sprintf("NEW-%d", f.nextID)
+	f.browsers[id] = props["Custom Command"] == "Browser"
 	for i := range f.windows {
 		if f.windows[i].ID == windowID {
 			tab := itermapi.Tab{ID: "tab-" + id, SessionIDs: []string{id}}
@@ -89,7 +143,11 @@ func (f *fakeITerm) CreateTab(ctx context.Context, windowID string, tabIndex int
 }
 
 func (f *fakeITerm) GetVariable(ctx context.Context, sessionID, name string) (string, error) {
-	f.record(ctx, "get "+sessionID+" "+name)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(ctx, "get "+sessionID+" "+name); err != nil {
+		return "", err
+	}
 	if f.getErr != nil {
 		return "", f.getErr
 	}
@@ -97,7 +155,11 @@ func (f *fakeITerm) GetVariable(ctx context.Context, sessionID, name string) (st
 }
 
 func (f *fakeITerm) SetVariable(ctx context.Context, sessionID, name, value string) error {
-	f.record(ctx, "set "+sessionID+" "+name+"="+value)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(ctx, "set "+sessionID+" "+name+"="+value); err != nil {
+		return err
+	}
 	if f.setErr != nil {
 		return f.setErr
 	}
@@ -105,8 +167,36 @@ func (f *fakeITerm) SetVariable(ctx context.Context, sessionID, name, value stri
 	return nil
 }
 
+// GetProfileProperty answers "Custom Command" as iTerm2 does: raw JSON,
+// "Browser" for a browser session, "No" for a plain terminal.
+func (f *fakeITerm) GetProfileProperty(ctx context.Context, sessionID string, keys ...string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(ctx, "prop "+sessionID+" "+strings.Join(keys, ",")); err != nil {
+		return nil, err
+	}
+	if f.propErr != nil {
+		return nil, f.propErr
+	}
+	out := map[string]string{}
+	for _, k := range keys {
+		if k != "Custom Command" {
+			continue
+		}
+		out[k] = `"No"`
+		if f.browsers[sessionID] {
+			out[k] = `"Browser"`
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeITerm) CloseSessions(ctx context.Context, force bool, sessionIDs ...string) error {
-	f.record(ctx, fmt.Sprintf("close force=%t %s", force, strings.Join(sessionIDs, ",")))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(ctx, fmt.Sprintf("close force=%t %s", force, strings.Join(sessionIDs, ","))); err != nil {
+		return err
+	}
 	if f.closeErr != nil {
 		return f.closeErr
 	}
@@ -124,17 +214,25 @@ func (f *fakeITerm) CloseSessions(ctx context.Context, force bool, sessionIDs ..
 }
 
 func (f *fakeITerm) Activate(ctx context.Context, sessionID string) error {
-	f.record(ctx, "activate "+sessionID)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record(ctx, "activate "+sessionID); err != nil {
+		return err
+	}
 	return f.activateErr
 }
 
 func (f *fakeITerm) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.closed = true
 	return nil
 }
 
 // boardSessions returns every session tagged as a board in the window.
 func (f *fakeITerm) boardSessions(windowID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []string
 	for _, w := range f.windows {
 		if w.ID != windowID {
@@ -158,6 +256,7 @@ func tab(sessions ...string) itermapi.Tab {
 // itermEnv installs eligible seams (darwin env, plugin present, dial to f)
 // and returns a reader for the captured ux log.
 type itermEnv struct {
+	mu      sync.Mutex
 	env     map[string]string
 	plugin  bool
 	dialErr error
@@ -171,17 +270,30 @@ func setupITerm(t *testing.T, f *fakeITerm) *itermEnv {
 	resetITermState()
 	t.Cleanup(resetITermState)
 	e := &itermEnv{env: map[string]string{"ITERM_SESSION_ID": argusEnv}, plugin: true}
-	oldEnv, oldStat, oldDial, oldBudget := lookupEnv, statPath, dialITerm, itermBudget
-	t.Cleanup(func() { lookupEnv, statPath, dialITerm, itermBudget = oldEnv, oldStat, oldDial, oldBudget })
-	lookupEnv = func(k string) (string, bool) { v, ok := e.env[k]; return v, ok }
+	oldEnv, oldStat, oldDial := lookupEnv, statPath, dialITerm
+	oldBudget, oldReserve, oldCreate := itermBudget, itermCreateReserve, itermCreateTimeout
+	t.Cleanup(func() {
+		lookupEnv, statPath, dialITerm = oldEnv, oldStat, oldDial
+		itermBudget, itermCreateReserve, itermCreateTimeout = oldBudget, oldReserve, oldCreate
+	})
+	lookupEnv = func(k string) (string, bool) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		v, ok := e.env[k]
+		return v, ok
+	}
 	statPath = func(p string) (fs.FileInfo, error) {
 		testutil.Equal(t, p, browserPluginPath)
+		e.mu.Lock()
+		defer e.mu.Unlock()
 		if e.plugin {
 			return nil, nil
 		}
 		return nil, fs.ErrNotExist
 	}
 	dialITerm = func(ctx context.Context) (itermapi.Client, error) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
 		e.dialed++
 		d, ok := ctx.Deadline()
 		testutil.True(t, ok)
@@ -227,6 +339,22 @@ func argusWindow() itermapi.Window {
 	return itermapi.Window{ID: "w1", Tabs: []itermapi.Tab{tab("OTHER"), tab(argusSession), tab("SHELL")}}
 }
 
+// tabSessions returns the session IDs of every tab in the window.
+func (f *fakeITerm) tabSessions(windowID string) [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out [][]string
+	for _, w := range f.windows {
+		if w.ID != windowID {
+			continue
+		}
+		for _, tab := range w.Tabs {
+			out = append(out, slices.Clone(tab.SessionIDs))
+		}
+	}
+	return out
+}
+
 func TestITerm_FirstLaunchOpensTabAfterArgus(t *testing.T) {
 	f := newFakeITerm(t, argusWindow())
 	e := setupITerm(t, f)
@@ -235,7 +363,7 @@ func TestITerm_FirstLaunchOpensTabAfterArgus(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.False(t, ran)
 	testutil.False(t, fellBack)
-	testutil.DeepEqual(t, f.calls, []string{
+	testutil.DeepEqual(t, f.callLog(), []string{
 		"list",
 		"get OTHER user.argusBoard",
 		"get SHELL user.argusBoard",
@@ -245,10 +373,18 @@ func TestITerm_FirstLaunchOpensTabAfterArgus(t *testing.T) {
 	})
 	testutil.DeepEqual(t, f.props, map[string]any{"Custom Command": "Browser", "Initial URL": itermTarget})
 	testutil.True(t, f.closed)
-	for _, d := range f.deadlines {
-		testutil.Equal(t, d, e.dialCtx) // one context for the whole attempt
+	// Discovery runs under the launch budget; CreateTab and the steps after
+	// it share their own context so a sent create is never abandoned.
+	testutil.Equal(t, len(f.deadlines), 6)
+	for _, d := range f.deadlines[:3] {
+		testutil.Equal(t, d, e.dialCtx)
 	}
+	for _, d := range f.deadlines[3:] {
+		testutil.Equal(t, d, f.deadlines[3])
+	}
+	testutil.True(t, f.deadlines[3].After(e.dialCtx))
 	testutil.Equal(t, rememberedBoard(), "NEW-1")
+	testutil.DeepEqual(t, f.tabSessions("w1"), [][]string{{"OTHER"}, {argusSession}, {"NEW-1"}, {"SHELL"}})
 	logs := e.log(t)
 	testutil.Contains(t, logs, "[decide] iterm opened replaced=false elapsed=")
 	testutil.False(t, strings.Contains(logs, "secret"))
@@ -260,22 +396,24 @@ func TestITerm_RelaunchReplacesRememberedTab(t *testing.T) {
 
 	_, _, err := launch(t, "darwin", itermTarget)
 	testutil.NoError(t, err)
-	f.calls = nil
+	f.resetCalls()
 
 	ran, fellBack, err := launch(t, "darwin", itermTarget)
 	testutil.NoError(t, err)
 	testutil.False(t, ran)
 	testutil.False(t, fellBack)
-	testutil.DeepEqual(t, f.calls, []string{
+	testutil.DeepEqual(t, f.callLog(), []string{
 		"list",
+		"prop NEW-1 Custom Command",
+		"get OTHER user.argusBoard",
+		"get SHELL user.argusBoard",
 		"create w1 2",
 		"set NEW-2 user.argusBoard=1",
 		"close force=true NEW-1",
 		"activate NEW-2",
 	})
 	testutil.DeepEqual(t, f.boardSessions("w1"), []string{"NEW-2"})
-	testutil.Equal(t, len(f.windows[0].Tabs), 4)
-	testutil.Equal(t, f.windows[0].Tabs[2].SessionIDs[0], "NEW-2")
+	testutil.DeepEqual(t, f.tabSessions("w1"), [][]string{{"OTHER"}, {argusSession}, {"NEW-2"}, {"SHELL"}})
 	testutil.Equal(t, rememberedBoard(), "NEW-2")
 	testutil.Contains(t, e.log(t), "[decide] iterm opened replaced=true elapsed=")
 }
@@ -284,40 +422,73 @@ func TestITerm_RestartReplacesTaggedTab(t *testing.T) {
 	w := argusWindow()
 	w.Tabs = append(w.Tabs, tab("OLD-BOARD"))
 	f := newFakeITerm(t, w)
-	f.vars["OLD-BOARD/"+boardVariable] = "1"
+	f.tagBoard(true, "OLD-BOARD")
 	setupITerm(t, f)
 
 	ran, fellBack, err := launch(t, "darwin", itermTarget)
 	testutil.NoError(t, err)
 	testutil.False(t, ran)
 	testutil.False(t, fellBack)
-	testutil.DeepEqual(t, f.calls, []string{
+	testutil.DeepEqual(t, f.callLog(), []string{
 		"list",
 		"get OTHER user.argusBoard",
 		"get SHELL user.argusBoard",
 		"get OLD-BOARD user.argusBoard",
+		"prop OLD-BOARD Custom Command",
 		"create w1 3",
 		"set NEW-1 user.argusBoard=1",
 		"close force=true OLD-BOARD",
 		"activate NEW-1",
 	})
 	testutil.DeepEqual(t, f.boardSessions("w1"), []string{"NEW-1"})
-	testutil.Equal(t, f.windows[0].Tabs[3].SessionIDs[0], "NEW-1")
+	testutil.DeepEqual(t, f.tabSessions("w1"), [][]string{{"OTHER"}, {argusSession}, {"SHELL"}, {"NEW-1"}})
+}
+
+// Spec scenario "Terminal session tagged as the board": any program can set
+// its own user variables (OSC 1337 SetUserVar), so the tag alone never
+// authorizes a force-close.
+func TestITerm_TaggedTerminalSessionIsLeftOpen(t *testing.T) {
+	f := newFakeITerm(t, itermapi.Window{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("TERM")}})
+	f.tagBoard(false, "TERM")
+	e := setupITerm(t, f)
+
+	ran, fellBack, err := launch(t, "darwin", itermTarget)
+	testutil.NoError(t, err)
+	testutil.False(t, ran)
+	testutil.False(t, fellBack)
+	for _, c := range f.callLog() {
+		testutil.False(t, strings.HasPrefix(c, "close "))
+	}
+	testutil.DeepEqual(t, f.tabSessions("w1"), [][]string{{argusSession}, {"NEW-1"}, {"TERM"}})
+	logs := e.log(t)
+	testutil.Contains(t, logs, "[decide] iterm skipped non-browser board candidate")
+	testutil.Contains(t, logs, "[decide] iterm opened replaced=false")
 }
 
 func TestITerm_BoardSessionSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		windows    []itermapi.Window
-		tagged     []string
+		tagged     []string // tagged browser sessions
+		browsers   []string // untagged browser sessions
 		remembered string
 		wantCalls  []string
+		wantTabs   [][]string // final tabs of w1
 	}{
 		{
-			name:      "argus own session is never a board",
+			name:      "argus own tagged session is never a board",
 			windows:   []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession)}}},
 			tagged:    []string{argusSession},
 			wantCalls: []string{"list", "create w1 1", "set NEW-1 user.argusBoard=1", "activate NEW-1"},
+			wantTabs:  [][]string{{argusSession}, {"NEW-1"}},
+		},
+		{
+			name:       "remembered argus own session is ignored",
+			windows:    []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("SHELL")}}},
+			browsers:   []string{argusSession},
+			remembered: argusSession,
+			wantCalls:  []string{"list", "get SHELL user.argusBoard", "create w1 1", "set NEW-1 user.argusBoard=1", "activate NEW-1"},
+			wantTabs:   [][]string{{argusSession}, {"NEW-1"}, {"SHELL"}},
 		},
 		{
 			name:       "stale remembered session falls back to tag scan",
@@ -325,9 +496,10 @@ func TestITerm_BoardSessionSelection(t *testing.T) {
 			tagged:     []string{"TAGGED"},
 			remembered: "GONE",
 			wantCalls: []string{
-				"list", "get TAGGED user.argusBoard", "create w1 1",
+				"list", "get TAGGED user.argusBoard", "prop TAGGED Custom Command", "create w1 1",
 				"set NEW-1 user.argusBoard=1", "close force=true TAGGED", "activate NEW-1",
 			},
+			wantTabs: [][]string{{argusSession}, {"NEW-1"}},
 		},
 		{
 			name: "remembered session in another window is closed after creating beside argus",
@@ -335,10 +507,13 @@ func TestITerm_BoardSessionSelection(t *testing.T) {
 				{ID: "w0", Tabs: []itermapi.Tab{tab("AWAY")}},
 				{ID: "w1", Tabs: []itermapi.Tab{tab("SHELL"), tab(argusSession)}},
 			},
+			browsers:   []string{"AWAY"},
 			remembered: "AWAY",
 			wantCalls: []string{
-				"list", "create w1 2", "set NEW-1 user.argusBoard=1", "close force=true AWAY", "activate NEW-1",
+				"list", "prop AWAY Custom Command", "get SHELL user.argusBoard", "create w1 2",
+				"set NEW-1 user.argusBoard=1", "close force=true AWAY", "activate NEW-1",
 			},
+			wantTabs: [][]string{{"SHELL"}, {argusSession}, {"NEW-1"}},
 		},
 		{
 			name: "tagged session in another window is ignored",
@@ -348,26 +523,65 @@ func TestITerm_BoardSessionSelection(t *testing.T) {
 			},
 			tagged:    []string{"FOREIGN"},
 			wantCalls: []string{"list", "create w1 1", "set NEW-1 user.argusBoard=1", "activate NEW-1"},
+			wantTabs:  [][]string{{argusSession}, {"NEW-1"}},
 		},
 		{
 			name:       "remembered split in argus tab is replaced beside argus",
 			windows:    []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession, "SPLIT")}}},
+			browsers:   []string{"SPLIT"},
 			remembered: "SPLIT",
 			wantCalls: []string{
-				"list", "create w1 1", "set NEW-1 user.argusBoard=1", "close force=true SPLIT", "activate NEW-1",
+				"list", "prop SPLIT Custom Command", "create w1 1",
+				"set NEW-1 user.argusBoard=1", "close force=true SPLIT", "activate NEW-1",
 			},
+			wantTabs: [][]string{{argusSession}, {"NEW-1"}},
 		},
 		{
-			name:      "first tagged session wins",
-			windows:   []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("A"), tab("B")}}},
-			tagged:    []string{"A", "B"},
-			wantCalls: []string{"list", "get A user.argusBoard", "create w1 1", "set NEW-1 user.argusBoard=1", "close force=true A", "activate NEW-1"},
+			name:       "remembered terminal session is never closed",
+			windows:    []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("TERM")}}},
+			remembered: "TERM",
+			wantCalls: []string{
+				"list", "prop TERM Custom Command", "create w1 1", "set NEW-1 user.argusBoard=1", "activate NEW-1",
+			},
+			wantTabs: [][]string{{argusSession}, {"NEW-1"}, {"TERM"}},
+		},
+		{
+			name:    "every stale tagged browser tab is closed",
+			windows: []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("A"), tab("B")}}},
+			tagged:  []string{"A", "B"},
+			wantCalls: []string{
+				"list", "get A user.argusBoard", "prop A Custom Command", "get B user.argusBoard", "prop B Custom Command",
+				"create w1 1", "set NEW-1 user.argusBoard=1", "close force=true A,B", "activate NEW-1",
+			},
+			wantTabs: [][]string{{argusSession}, {"NEW-1"}},
+		},
+		{
+			name:       "remembered and tagged boards are both closed",
+			windows:    []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("SHELL"), tab("REM"), tab("TAG")}}},
+			tagged:     []string{"REM", "TAG"},
+			remembered: "REM",
+			wantCalls: []string{
+				"list", "prop REM Custom Command", "get SHELL user.argusBoard", "get TAG user.argusBoard", "prop TAG Custom Command",
+				"create w1 2", "set NEW-1 user.argusBoard=1", "close force=true REM,TAG", "activate NEW-1",
+			},
+			wantTabs: [][]string{{argusSession}, {"SHELL"}, {"NEW-1"}},
+		},
+		{
+			name:    "board tab left of argus gives the new tab its index",
+			windows: []itermapi.Window{{ID: "w1", Tabs: []itermapi.Tab{tab("OLD"), tab(argusSession), tab("SHELL")}}},
+			tagged:  []string{"OLD"},
+			wantCalls: []string{
+				"list", "get OLD user.argusBoard", "prop OLD Custom Command", "get SHELL user.argusBoard",
+				"create w1 0", "set NEW-1 user.argusBoard=1", "close force=true OLD", "activate NEW-1",
+			},
+			wantTabs: [][]string{{"NEW-1"}, {argusSession}, {"SHELL"}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeITerm(t, tc.windows...)
-			for _, s := range tc.tagged {
-				f.vars[s+"/"+boardVariable] = "1"
+			f.tagBoard(true, tc.tagged...)
+			for _, s := range tc.browsers {
+				f.browsers[s] = true
 			}
 			setupITerm(t, f)
 			rememberBoard(tc.remembered)
@@ -376,9 +590,91 @@ func TestITerm_BoardSessionSelection(t *testing.T) {
 			testutil.NoError(t, err)
 			testutil.False(t, ran)
 			testutil.False(t, fellBack)
-			testutil.DeepEqual(t, f.calls, tc.wantCalls)
+			testutil.DeepEqual(t, f.callLog(), tc.wantCalls)
+			testutil.DeepEqual(t, f.tabSessions("w1"), tc.wantTabs)
 		})
 	}
+}
+
+// Spec scenario "Rapid repeated launches": each `o` press runs on its own
+// goroutine, and the attempts are serialized so they cannot both replace
+// the same old tab.
+func TestITerm_ConcurrentLaunchesLeaveOneBoardTab(t *testing.T) {
+	f := newFakeITerm(t, itermapi.Window{ID: "w1", Tabs: []itermapi.Tab{tab(argusSession), tab("OLD")}})
+	f.tagBoard(true, "OLD")
+	f.createDelay = 30 * time.Millisecond // widen the window an unserialized launch would race in
+	setupITerm(t, f)
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	fellBack := 0
+	for range 2 {
+		wg.Go(func() {
+			run := func(context.Context, string, string) (string, error) { return "no-match", nil }
+			err := open("darwin", itermTarget, run, func(string) error {
+				mu.Lock()
+				fellBack++
+				mu.Unlock()
+				return nil
+			})
+			testutil.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	testutil.Equal(t, fellBack, 0)
+	testutil.DeepEqual(t, f.boardSessions("w1"), []string{"NEW-2"})
+	testutil.DeepEqual(t, f.tabSessions("w1"), [][]string{{argusSession}, {"NEW-2"}})
+	testutil.Equal(t, rememberedBoard(), "NEW-2")
+}
+
+// With too little budget left, CreateTab is never sent: a create that
+// iTerm2 performs after the caller gave up would duplicate the board in the
+// default browser.
+func TestITerm_LowBudgetSkipsCreate(t *testing.T) {
+	f := newFakeITerm(t, argusWindow())
+	e := setupITerm(t, f)
+	itermBudget = 400 * time.Millisecond // below the default 500ms create reserve
+
+	ran, fellBack, err := launch(t, "darwin", itermTarget)
+	testutil.NoError(t, err)
+	testutil.True(t, ran)
+	testutil.True(t, fellBack)
+	for _, c := range f.callLog() {
+		testutil.False(t, strings.HasPrefix(c, "create "))
+	}
+	testutil.Equal(t, rememberedBoard(), "")
+	testutil.Contains(t, e.log(t), "[decide] iterm fallback reason=timeout")
+}
+
+// A create that finishes after the launch budget has expired still counts:
+// CreateTab and the steps after it run under their own context, so nothing
+// falls back to the browser and the post-create steps do not fail.
+func TestITerm_SlowCreatePastBudgetDoesNotFallBack(t *testing.T) {
+	w := argusWindow()
+	w.Tabs = append(w.Tabs, tab("OLD"))
+	f := newFakeITerm(t, w)
+	f.tagBoard(true, "OLD")
+	f.createDelay = 200 * time.Millisecond
+	e := setupITerm(t, f)
+	itermBudget = 80 * time.Millisecond
+	itermCreateReserve = 20 * time.Millisecond
+	rememberBoard("OLD")
+
+	ran, fellBack, err := launch(t, "darwin", itermTarget)
+	testutil.NoError(t, err)
+	testutil.False(t, ran)
+	testutil.False(t, fellBack)
+	calls := f.callLog()
+	testutil.DeepEqual(t, calls[len(calls)-4:], []string{
+		"create w1 3", "set NEW-1 user.argusBoard=1", "close force=true OLD", "activate NEW-1",
+	})
+	testutil.True(t, time.Now().After(e.dialCtx)) // the budget really expired
+	testutil.DeepEqual(t, f.boardSessions("w1"), []string{"NEW-1"})
+	logs := e.log(t)
+	testutil.Contains(t, logs, "[decide] iterm opened replaced=true")
+	testutil.False(t, strings.Contains(logs, "failed"))
+	testutil.False(t, strings.Contains(logs, "reason="))
 }
 
 // Failures after the tab exists are logged but never open a browser tab too.
@@ -390,14 +686,15 @@ func TestITerm_PostCreateFailuresDoNotFallBack(t *testing.T) {
 		wantLog string
 		wantRem string
 	}{
-		{name: "tag", setup: func(f *fakeITerm) { f.setErr = boom }, wantLog: "[decide] iterm tag failed", wantRem: "NEW-1"},
-		{name: "close old", setup: func(f *fakeITerm) { f.closeErr = boom }, wantLog: "[decide] iterm close old tab failed", wantRem: "NEW-1"},
-		{name: "activate", setup: func(f *fakeITerm) { f.activateErr = boom }, wantLog: "[decide] iterm activate failed", wantRem: "NEW-1"},
+		{name: "tag", setup: func(f *fakeITerm) { f.setErr = boom }, wantLog: "[decide] iterm tag failed class=rpc-error", wantRem: "NEW-1"},
+		{name: "close old", setup: func(f *fakeITerm) { f.closeErr = boom }, wantLog: "[decide] iterm close old tab failed class=rpc-error", wantRem: "NEW-1"},
+		{name: "activate", setup: func(f *fakeITerm) { f.activateErr = boom }, wantLog: "[decide] iterm activate failed class=rpc-error", wantRem: "NEW-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := argusWindow()
 			w.Tabs = append(w.Tabs, tab("OLD"))
 			f := newFakeITerm(t, w)
+			f.browsers["OLD"] = true
 			tc.setup(f)
 			e := setupITerm(t, f)
 			rememberBoard("OLD")
@@ -449,13 +746,26 @@ func TestITerm_FallsBackToExistingFlow(t *testing.T) {
 			wantClass: "rpc-error", wantDial: true, wantClose: true, wantRun: true},
 		{name: "get variable rpc error", setup: func(_ *itermEnv, f *fakeITerm) { f.getErr = rpc },
 			wantClass: "rpc-error", wantDial: true, wantClose: true, wantRun: true},
+		{name: "profile property rpc error", setup: func(_ *itermEnv, f *fakeITerm) {
+			f.tagBoard(true, "SHELL")
+			f.propErr = rpc
+		}, wantClass: "rpc-error", wantDial: true, wantClose: true, wantRun: true},
+		{name: "remembered profile property rpc error", setup: func(_ *itermEnv, f *fakeITerm) {
+			rememberBoard("SHELL")
+			f.propErr = rpc
+		}, wantClass: "rpc-error", wantDial: true, wantClose: true, wantRun: true},
 		{name: "create tab rpc error", setup: func(_ *itermEnv, f *fakeITerm) { f.createErr = rpc },
 			wantClass: "rpc-error", wantDial: true, wantClose: true, wantRun: true},
 		{name: "create tab auth error", setup: func(_ *itermEnv, f *fakeITerm) {
 			f.createErr = fmt.Errorf("itermapi: %w: rejected", itermapi.ErrAuth)
 		}, wantClass: "auth-denied", wantDial: true, wantClose: true, wantRun: true},
-		{name: "deadline exceeded", setup: func(_ *itermEnv, f *fakeITerm) {
+		{name: "budget too short to create", setup: func(_ *itermEnv, f *fakeITerm) {
 			itermBudget = 20 * time.Millisecond
+			f.blockCreate = true
+		}, wantClass: "timeout", wantDial: true, wantClose: true, wantRun: true},
+		{name: "create tab times out", setup: func(_ *itermEnv, f *fakeITerm) {
+			itermCreateReserve = 0
+			itermCreateTimeout = 20 * time.Millisecond
 			f.blockCreate = true
 		}, wantClass: "timeout", wantDial: true, wantClose: true, wantRun: true},
 	} {
@@ -465,6 +775,7 @@ func TestITerm_FallsBackToExistingFlow(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(e, f)
 			}
+			remembered := rememberedBoard()
 			platform := tc.platform
 			if platform == "" {
 				platform = "darwin"
@@ -476,8 +787,8 @@ func TestITerm_FallsBackToExistingFlow(t *testing.T) {
 			testutil.Equal(t, ran, tc.wantRun)
 			testutil.Equal(t, e.dialed > 0, tc.wantDial)
 			testutil.Equal(t, f.closed, tc.wantClose)
-			testutil.Equal(t, rememberedBoard(), "")
-			for _, c := range f.calls {
+			testutil.Equal(t, rememberedBoard(), remembered) // a fallback never remembers a tab
+			for _, c := range f.callLog() {
 				testutil.False(t, strings.HasPrefix(c, "set ") || strings.HasPrefix(c, "close ") || strings.HasPrefix(c, "activate "))
 			}
 			logs := e.log(t)
@@ -492,18 +803,56 @@ func TestITerm_FallsBackToExistingFlow(t *testing.T) {
 	}
 }
 
-// The deadline case must actually stop at the budget, not hang.
+// A hung iTerm2 must not hang the launch: discovery stops at the budget and
+// a sent CreateTab stops at its own short timeout.
 func TestITerm_DeadlineBoundsTheAttempt(t *testing.T) {
-	f := newFakeITerm(t, argusWindow())
-	f.blockCreate = true
-	setupITerm(t, f)
-	itermBudget = 30 * time.Millisecond
+	for _, tc := range []struct {
+		name  string
+		setup func(*fakeITerm)
+	}{
+		{"discovery", func(f *fakeITerm) {
+			itermBudget = 30 * time.Millisecond
+			f.blockCreate = true
+		}},
+		{"create", func(f *fakeITerm) {
+			itermCreateReserve = 0
+			itermCreateTimeout = 30 * time.Millisecond
+			f.blockCreate = true
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeITerm(t, argusWindow())
+			setupITerm(t, f)
+			tc.setup(f)
 
-	start := time.Now()
-	_, fellBack, err := launch(t, "darwin", itermTarget)
-	testutil.NoError(t, err)
-	testutil.True(t, fellBack)
-	testutil.True(t, time.Since(start) < time.Second)
+			start := time.Now()
+			_, fellBack, err := launch(t, "darwin", itermTarget)
+			testutil.NoError(t, err)
+			testutil.True(t, fellBack)
+			testutil.True(t, time.Since(start) < time.Second)
+		})
+	}
+}
+
+func TestITerm_IsBrowserSession(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		props map[string]string
+		want  bool
+	}{
+		{"browser", map[string]string{"Custom Command": `"Browser"`}, true},
+		{"browser with json whitespace", map[string]string{"Custom Command": ` "Browser" `}, true},
+		{"terminal", map[string]string{"Custom Command": `"No"`}, false},
+		{"custom shell command", map[string]string{"Custom Command": `"Yes"`}, false},
+		{"lowercase", map[string]string{"Custom Command": `"browser"`}, false},
+		{"unquoted", map[string]string{"Custom Command": `Browser`}, false},
+		{"null", map[string]string{"Custom Command": `null`}, false},
+		{"missing", map[string]string{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.Equal(t, isBrowserProfile(tc.props), tc.want)
+		})
+	}
 }
 
 func TestITerm_FallbackReasonLoggedOncePerClass(t *testing.T) {
@@ -537,7 +886,7 @@ func TestITerm_InvalidURLSkipsITerm(t *testing.T) {
 			testutil.NoError(t, err)
 			testutil.True(t, fellBack)
 			testutil.Equal(t, e.dialed, 0)
-			testutil.Equal(t, len(f.calls), 0)
+			testutil.Equal(t, len(f.callLog()), 0)
 		})
 	}
 }

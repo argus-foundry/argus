@@ -1,6 +1,7 @@
 // Package itermapi is a minimal Go client for iTerm2's local API: just
 // enough to list sessions, open a tab with custom profile properties, read
-// and write session variables, close sessions and activate a session.
+// and write session variables, read profile properties, close sessions and
+// activate a session.
 //
 // It speaks iTerm2's protobuf-over-websocket protocol on the private Unix
 // socket with hand-written wire encoding (no generated code, no new
@@ -61,8 +62,13 @@ type Client interface {
 	GetVariable(ctx context.Context, sessionID, name string) (string, error)
 	// SetVariable stores value as a JSON string.
 	SetVariable(ctx context.Context, sessionID, name, value string) error
+	// GetProfileProperty reads properties of the session's effective
+	// profile. Values are returned as raw JSON text exactly as iTerm2 sends
+	// them (a string property arrives quoted, e.g. `"Browser"`), keyed by
+	// property name; a key iTerm2 does not report is absent from the map.
+	GetProfileProperty(ctx context.Context, sessionID string, keys ...string) (map[string]string, error)
 	CloseSessions(ctx context.Context, force bool, sessionIDs ...string) error
-	// Activate selects the session's tab and orders its window front.
+	// Activate selects the session and its tab and orders its window front.
 	Activate(ctx context.Context, sessionID string) error
 	Close() error
 }
@@ -76,9 +82,10 @@ const (
 	maxErrText    = 200
 )
 
-// Dial obtains credentials (cached per process) and connects to iTerm2's
-// API socket. It honors ctx's deadline for both steps. A missing socket
-// fails with ErrUnavailable before any osascript call.
+// Dial requests a fresh cookie and key (iTerm2 consumes a cookie on use, so
+// none is ever cached) and connects to iTerm2's API socket. ctx bounds both
+// steps and the handshake only: the returned connection outlives it. A
+// missing socket fails with ErrUnavailable before any osascript call.
 func Dial(ctx context.Context) (Client, error) {
 	path, err := socketPathFunc()
 	if err != nil {
@@ -115,7 +122,6 @@ func Dial(ctx context.Context) (Client, error) {
 	}
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			ResetAuth()
 			return nil, fmt.Errorf("itermapi: %w: handshake rejected (HTTP %d)", ErrAuth, resp.StatusCode)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -244,6 +250,16 @@ func (c *client) SetVariable(ctx context.Context, sessionID, name, value string)
 	}
 	_, err = decodeVariable(body)
 	return err
+}
+
+func (c *client) GetProfileProperty(ctx context.Context, sessionID string, keys ...string) (map[string]string, error) {
+	body, err := c.call(ctx, "get profile property", fieldGetProfileProperty, func(id uint64) ([]byte, error) {
+		return encodeGetProfileProperty(id, sessionID, keys), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return decodeGetProfileProperty(body)
 }
 
 func (c *client) CloseSessions(ctx context.Context, force bool, sessionIDs ...string) error {

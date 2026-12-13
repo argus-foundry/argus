@@ -1,8 +1,11 @@
 use framework "AppKit"
 use scripting additions
 
-on run argv
-	set {decidePage, launchFragment} to argv
+on run
+	-- The launch arrives in the environment, never as arguments: the fragment
+	-- carries a one-time ticket and a command line is visible in `ps`.
+	set decidePage to system attribute "ARGUS_DECIDE_PAGE"
+	set launchFragment to system attribute "ARGUS_DECIDE_FRAGMENT"
 	set pageURL to current application's NSURL's URLWithString:decidePage
 	set browserURL to current application's NSWorkspace's sharedWorkspace()'s URLForApplicationToOpenURL:pageURL
 	if browserURL is missing value then return "unsupported"

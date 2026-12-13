@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +30,7 @@ type fakeITerm struct {
 	headers http.Header
 	reqs    [][]byte
 	dials   int
+	cookies map[string]bool // every cookie presented; iTerm2 consumes each on use
 }
 
 // shortSocketPath returns a socket path well under macOS's 104-byte limit.
@@ -48,17 +51,25 @@ func useSocketPath(t *testing.T, path string) {
 }
 
 // newFakeITerm starts the fake server, points the package at it and stubs
-// osascript to return cookie "ck" and key "ky".
+// osascript to return a fresh cookie per call ("ck1", "ck2", ...) and key
+// "ky". Like iTerm2, the server rejects a cookie it has already seen.
 func newFakeITerm(t *testing.T, handle func(req []byte) [][]byte) *fakeITerm {
 	t.Helper()
-	f := &fakeITerm{path: shortSocketPath(t), handle: handle}
+	f := &fakeITerm{path: shortSocketPath(t), handle: handle, cookies: map[string]bool{}}
 	ln, err := net.Listen("unix", f.path)
 	testutil.NoError(t, err)
 	srv := &http.Server{Handler: f, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	useSocketPath(t, f.path)
-	stubOsascript(t, func(context.Context, string) ([]byte, error) { return []byte("ck ky\n"), nil })
+	var mu sync.Mutex
+	n := 0
+	stubOsascript(t, func(context.Context, string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		return fmt.Appendf(nil, "ck%d ky\n", n), nil
+	})
 	return f
 }
 
@@ -67,6 +78,11 @@ func (f *fakeITerm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.headers = r.Header.Clone()
 	f.dials++
 	status := f.status
+	cookie := r.Header.Get("X-Iterm2-Cookie")
+	if f.cookies[cookie] {
+		status = http.StatusUnauthorized // a consumed cookie never works twice
+	}
+	f.cookies[cookie] = true
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
@@ -155,7 +171,7 @@ func TestDial_HeadersAndSubprotocol(t *testing.T) {
 	h := f.headers
 	f.mu.Unlock()
 	testutil.Equal(t, h.Get("Origin"), "ws://localhost/")
-	testutil.Equal(t, h.Get("X-Iterm2-Cookie"), "ck")
+	testutil.Equal(t, h.Get("X-Iterm2-Cookie"), "ck1")
 	testutil.Equal(t, h.Get("X-Iterm2-Key"), "ky")
 	testutil.Equal(t, h.Get("X-Iterm2-Advisory-Name"), "Argus")
 	testutil.Equal(t, h.Get("X-Iterm2-Library-Version"), "go argus")
@@ -189,6 +205,8 @@ func TestClient_AllMethodsEndToEnd(t *testing.T) {
 			return [][]byte{reply(id, kind, okBody)}
 		case fieldClose:
 			return [][]byte{reply(id, kind, mustHex(t, "08000800"))}
+		case fieldGetProfileProperty:
+			return [][]byte{reply(id, kind, mustHex(t, "08001a1b0a0e437573746f6d20436f6d6d616e6412092242726f7773657222"))}
 		default:
 			return [][]byte{reply(id, kind, okBody)}
 		}
@@ -211,6 +229,9 @@ func TestClient_AllMethodsEndToEnd(t *testing.T) {
 	v, err := c.GetVariable(ctx, "S1", "user.argusBoard")
 	testutil.NoError(t, err)
 	testutil.Equal(t, v, "1")
+	props, err := c.GetProfileProperty(ctx, "S1", "Custom Command")
+	testutil.NoError(t, err)
+	testutil.DeepEqual(t, props, map[string]string{"Custom Command": `"Browser"`})
 	testutil.NoError(t, c.CloseSessions(ctx, true, "S1", "S2"))
 	testutil.NoError(t, c.Activate(ctx, "S1"))
 
@@ -221,8 +242,9 @@ func TestClient_AllMethodsEndToEnd(t *testing.T) {
 		{fieldCreateTab, "1202773118032a1b0a0e437573746f6d20436f6d6d616e6412092242726f77736572222a380a0b496e697469616c2055524c122922687474703a2f2f3132372e302e302e313a373734332f646563696465237469636b65743d61626322"},
 		{fieldVariable, "0a02533112160a0f757365722e6172677573426f6172641203223122"},
 		{fieldVariable, "0a0253311a0f757365722e6172677573426f617264"},
+		{fieldGetProfileProperty, "0a025331120e437573746f6d20436f6d6d616e64"},
 		{fieldClose, "12080a0253310a0253322001"},
-		{fieldActivate, "1a02533120012801"},
+		{fieldActivate, "1a025331200128013001"},
 	})
 }
 
@@ -341,6 +363,9 @@ func TestClient_PerMethodErrorsPropagate(t *testing.T) {
 	testutil.ErrorIs(t, err, ErrRPC)
 	testutil.ErrorIs(t, c.SetVariable(ctx, "S", "user.x", "v"), ErrRPC)
 	testutil.ErrorIs(t, c.CloseSessions(ctx, false, "S"), ErrRPC)
+	_, err = c.GetProfileProperty(ctx, "S", "Custom Command")
+	testutil.ErrorIs(t, err, ErrRPC)
+	testutil.ErrorIs(t, c.Activate(ctx, "S"), ErrRPC)
 }
 
 func TestClient_GetVariableValues(t *testing.T) {
@@ -437,30 +462,42 @@ func TestDial_ContextDeadlineDuringHandshake(t *testing.T) {
 	testutil.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestDial_AuthCachedAcrossDials(t *testing.T) {
-	newFakeITerm(t, func([]byte) [][]byte { return nil })
+// iTerm2 consumes an AppleScript-issued cookie on use, so every Dial must
+// ask osascript for a fresh one. The fake rejects a reused cookie, so a
+// cached cookie would fail the second Dial.
+func TestDial_FreshCookieEveryDial(t *testing.T) {
+	f := newFakeITerm(t, func([]byte) [][]byte { return nil })
 	calls := 0
 	stubOsascript(t, func(context.Context, string) ([]byte, error) {
 		calls++
-		return []byte("ck ky"), nil
+		return fmt.Appendf(nil, "fresh%d ky", calls), nil
 	})
-	for range 3 {
+	for i := 1; i <= 3; i++ {
 		c, err := Dial(context.Background())
 		testutil.NoError(t, err)
 		testutil.NoError(t, c.Close())
+		testutil.Equal(t, calls, i)
+		f.mu.Lock()
+		testutil.Equal(t, f.headers.Get("X-Iterm2-Cookie"), fmt.Sprintf("fresh%d", i))
+		f.mu.Unlock()
 	}
-	testutil.Equal(t, calls, 1)
 }
 
-func TestDial_HandshakeRejectionClearsAuth(t *testing.T) {
+// The fake behaves like iTerm2: a cookie works once.
+func TestDial_ReusedCookieIsRejected(t *testing.T) {
+	newFakeITerm(t, func([]byte) [][]byte { return nil })
+	stubOsascript(t, func(context.Context, string) ([]byte, error) { return []byte("same ky"), nil })
+	c, err := Dial(context.Background())
+	testutil.NoError(t, err)
+	testutil.NoError(t, c.Close())
+	_, err = Dial(context.Background())
+	testutil.ErrorIs(t, err, ErrAuth)
+}
+
+func TestDial_HandshakeRejectionIsAuth(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			f := newFakeITerm(t, func([]byte) [][]byte { return nil })
-			calls := 0
-			stubOsascript(t, func(context.Context, string) ([]byte, error) {
-				calls++
-				return []byte("ck ky"), nil
-			})
 			f.mu.Lock()
 			f.status = status
 			f.mu.Unlock()
@@ -468,6 +505,7 @@ func TestDial_HandshakeRejectionClearsAuth(t *testing.T) {
 			_, err := Dial(context.Background())
 			testutil.ErrorIs(t, err, ErrAuth)
 			testutil.False(t, errors.Is(err, ErrUnavailable))
+			testutil.False(t, strings.Contains(err.Error(), "ck1"))
 
 			f.mu.Lock()
 			f.status = 0
@@ -475,9 +513,27 @@ func TestDial_HandshakeRejectionClearsAuth(t *testing.T) {
 			c, err := Dial(context.Background())
 			testutil.NoError(t, err)
 			testutil.NoError(t, c.Close())
-			testutil.Equal(t, calls, 2) // the rejection forced a fresh cookie
 		})
 	}
+}
+
+// The dial context bounds the handshake only: once connected, the
+// connection must outlive it, because decidelaunch dials under its launch
+// budget and then sends CreateTab under a separate context.
+func TestDial_ConnectionOutlivesDialContext(t *testing.T) {
+	newFakeITerm(t, func(req []byte) [][]byte {
+		id, kind, _ := parseRequest(t, req)
+		return [][]byte{reply(id, kind, okBody)}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	c, err := Dial(ctx)
+	testutil.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	testutil.NoError(t, c.Activate(ctx, "S1"))
+	cancel()
+	<-ctx.Done()
+	time.Sleep(20 * time.Millisecond) // let any context watcher fire
+	testutil.NoError(t, c.Activate(context.Background(), "S2"))
 }
 
 func TestDial_OtherHandshakeFailureIsUnavailable(t *testing.T) {
