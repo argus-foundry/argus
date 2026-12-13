@@ -33,12 +33,20 @@ async function launch(page: Page, taskCount = 1) {
   await expect(page.locator('.task-item')).toHaveCount(taskCount);
 }
 
-test.beforeEach(async ({ browserName }) => {
-  test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
+async function mockBoard(page: Page) {
+  await page.route(url => url.pathname === '/decide', route => route.fulfill({
+    contentType: 'text/html',
+    headers: { 'Content-Security-Policy': "frame-ancestors 'self'" },
+    body: '<p>Board fixture</p>',
+  }));
+}
+
+test.beforeEach(async () => {
   await resetServer();
 });
 
-test('Tasks keeps the rail alongside the same terminal as the hinge appears and disappears', async ({ page }) => {
+test('Tasks keeps the rail alongside the same terminal as the hinge appears and disappears', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
   const cdp = await page.context().newCDPSession(page);
   await setDisplayFeature(cdp);
   await page.route(url => url.pathname === '/api/tasks', async route => {
@@ -64,6 +72,7 @@ test('Tasks keeps the rail alongside the same terminal as the hinge appears and 
   await expect.poll(() => page.evaluate(query => matchMedia(query).matches, horizontalSegments)).toBe(true);
   await expectSpan(rail, left);
   await expectSpan(detail, right);
+  await expectSpan(page.locator('#main-app'), { x: 0, width: viewport.width });
   await expectSpan(page.locator('#main-app > .tabs'), left);
   await expect.poll(() => detail.evaluate(el => el.getBoundingClientRect().height)).toBe(viewport.height);
   await expect.poll(() => rail.evaluate(el => el.getBoundingClientRect().bottom)).toBe(viewport.height);
@@ -85,20 +94,18 @@ test('Tasks keeps the rail alongside the same terminal as the hinge appears and 
   await expect.poll(() => term.evaluate(t => t.cols)).toBe(initialCols);
 });
 
-test('Projects opens an in-pane board and session even below the wide breakpoint', async ({ page }) => {
+test('Projects opens an in-pane board and session even below the wide breakpoint', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
   const cdp = await page.context().newCDPSession(page);
   await setDisplayFeature(cdp, hinge);
-  await page.route(url => url.pathname === '/decide', route => route.fulfill({
-    contentType: 'text/html',
-    headers: { 'Content-Security-Policy': "frame-ancestors 'self'" },
-    body: '<p>Board fixture</p>',
-  }));
+  await mockBoard(page);
   await launch(page);
   await page.locator('.tab[data-tab="hera"]').click();
   await page.locator('#pj-tree .pj-row.coord .pj-name', { hasText: 'demo-orch' }).click();
   await expect(page.frameLocator('#pj-pane iframe').getByText('Board fixture')).toBeVisible();
   await expectSpan(page.locator('.pj-rail'), left);
   await expectSpan(page.locator('#pj-pane'), right);
+  await expectSpan(page.locator('#main-app'), { x: 0, width: viewport.width });
 
   await page.getByRole('button', { name: 'Join session' }).click();
   const detail = page.locator('#detail-view');
@@ -119,3 +126,36 @@ test('Projects opens an in-pane board and session even below the wide breakpoint
   await detail.locator('.detail-back').click();
   await expect(page.frameLocator('#pj-pane iframe').getByText('Board fixture')).toBeVisible();
 });
+
+for (const tab of ['Tasks', 'Projects']) {
+  test(`${tab} spans equal book segments exposed only through JavaScript`, async ({ page }) => {
+    // iPhone Duo book geometry has two equal rectangles that meet at the fold.
+    const book = { width: 951, height: 589 };
+    const half = book.width / 2;
+    await page.setViewportSize(book);
+    await page.addInitScript(({ width, height }) => {
+      Object.defineProperty(window, 'viewport', {
+        value: { segments: [new DOMRect(0, 0, width / 2, height), new DOMRect(width / 2, 0, width / 2, height)] },
+      });
+    }, book);
+    await mockBoard(page);
+    await launch(page);
+    expect(await page.evaluate(query => matchMedia(query).matches, horizontalSegments)).toBe(false);
+
+    if (tab === 'Tasks') {
+      await page.locator('.task-item').getByText('echo-bash').click();
+    } else {
+      await page.locator('.tab[data-tab="hera"]').click();
+      await page.locator('#pj-tree .pj-row.coord .pj-name', { hasText: 'demo-orch' }).click();
+      await expect(page.frameLocator('#pj-pane iframe').getByText('Board fixture')).toBeVisible();
+    }
+
+    await expectSpan(page.locator('#main-app'), { x: 0, width: book.width });
+    const [rail, pane] = tab === 'Tasks' ? ['#tasks-view', '#detail-view'] : ['.pj-rail', '#pj-pane'];
+    await expectSpan(page.locator(pane), { x: half, width: half });
+    await expectSpan(page.locator(rail), { x: 0, width: half });
+    await expectSpan(page.locator('#main-app > header'), { x: 0, width: half });
+    expect(await page.locator(pane).evaluate((el, { width, height }) =>
+      el.contains(document.elementFromPoint(width * 0.75, height * 0.5)), book)).toBe(true);
+  });
+}

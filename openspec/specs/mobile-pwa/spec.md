@@ -602,7 +602,7 @@ The web SPA SHALL remember the last active tab and its displayed task, selected 
 
 ### Requirement: Side-by-side viewport segments split navigation and content
 
-The web SPA and installed PWA SHALL use two browser-reported side-by-side viewport segments for Tasks and Projects. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment while the terminal refits to its visible pane. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
+The web SPA and installed PWA SHALL span the full viewport for Tasks and Projects when the browser reports two side-by-side segments. The split SHALL also activate when valid side-by-side rectangles are exposed through the Viewport Segments API alone. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment while the terminal refits to its visible pane. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
 
 #### Scenario: Open task detail across a hinge
 
@@ -623,4 +623,9 @@ The web SPA and installed PWA SHALL use two browser-reported side-by-side viewpo
 
 - **WHEN** the browser exposes a single viewport, exposes only stacked segments or lacks the Viewport Segments API
 - **THEN** Tasks and Projects use their existing responsive layouts and navigation
+
+#### Scenario: Use equal-width book segments reported through JavaScript
+
+- **WHEN** a browser reports two equal-width side-by-side rectangles that meet at the fold and the CSS segment media query does not match
+- **THEN** the shell spans both segments, navigation fills the left segment, and the active Tasks terminal or Projects board fills the right segment
 

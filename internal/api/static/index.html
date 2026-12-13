@@ -1000,47 +1000,49 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
 
-@media (horizontal-viewport-segments: 2) {
-  :root {
-    --left-segment-width: env(viewport-segment-width 0 0);
-    --right-segment-left: env(viewport-segment-left 1 0);
-    --right-segment-width: env(viewport-segment-width 1 0);
-    --right-segment-height: min(var(--app-height, 100dvh), env(viewport-segment-height 1 0));
-  }
+:root.viewport-split {
+  --left-segment-width: env(viewport-segment-width 0 0);
+  --left-segment-height: env(viewport-segment-height 0 0);
+  --right-segment-left: env(viewport-segment-left 1 0);
+  --right-segment-top: env(viewport-segment-top 1 0);
+  --right-segment-width: env(viewport-segment-width 1 0);
+  --right-segment-height: env(viewport-segment-height 1 0);
+  --right-pane-height: min(var(--app-height, 100dvh), var(--right-segment-height));
+}
 
-  #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) {
-    display: flex;
-    flex-direction: column;
-    width: var(--left-segment-width);
-    height: min(var(--app-height, 100dvh), env(viewport-segment-height 0 0));
-  }
-  #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs {
-    flex: none;
-    flex-wrap: wrap;
-    padding-inline: 6px;
-  }
-  #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs .tab {
-    padding-inline: 6px;
-    font-size: 12px;
-  }
-  /* The full-screen detail hides this view inline. Keep the active rail
-     available in the split, including when the hinge appears mid-session. */
-  .tabs:has([data-tab="tasks"].active) ~ #tasks-view {
-    display: block !important;
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-  #main-app #detail-view.open,
-  #main-app #files-view.open,
-  #main-app #artifacts-view.open {
-    top: env(viewport-segment-top 1 0);
-    left: var(--right-segment-left);
-    right: auto;
-    width: var(--right-segment-width);
-    height: var(--right-segment-height);
-  }
+.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) {
+  display: flex;
+  flex-direction: column;
+  width: max(100%, calc(var(--right-segment-left) + var(--right-segment-width)));
+  height: min(var(--app-height, 100dvh), var(--left-segment-height));
+}
+.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > :is(header, .tabs, #tasks-view) {
+  width: var(--left-segment-width);
+}
+.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs {
+  flex: none;
+  flex-wrap: wrap;
+  padding-inline: 6px;
+}
+.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs .tab {
+  padding-inline: 6px;
+  font-size: 12px;
+}
+/* Task detail hides the list inline. Keep the rail available when the hinge
+   appears mid-session. */
+.viewport-split .tabs:has([data-tab="tasks"].active) ~ #tasks-view {
+  display: block !important;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.viewport-split #main-app :is(#detail-view, #files-view, #artifacts-view).open {
+  top: var(--right-segment-top);
+  left: var(--right-segment-left);
+  right: auto;
+  width: var(--right-segment-width);
+  height: var(--right-pane-height);
 }
 </style>
 <link rel="stylesheet" href="/vendor/projects.css">
@@ -2589,7 +2591,7 @@ function renderTaskList() {
   const order = { in_progress: 0, idle: 1, in_review: 2, pending: 3, complete: 4 };
   // Preserve scroll across the full re-render (5s status poll would otherwise
   // snap the user back to the top every refresh).
-  const rail = sideBySideSegments.matches ? el.closest('#tasks-view') : null;
+  const rail = viewportSplit ? el.closest('#tasks-view') : null;
   const prevScrollY = rail ? rail.scrollTop : window.scrollY;
   el.innerHTML = projects.map((proj, idx) => {
     const list = groups[proj].sort((a, b) => (order[effectiveStatus(a)] ?? 9) - (order[effectiveStatus(b)] ?? 9));

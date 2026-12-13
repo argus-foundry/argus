@@ -309,13 +309,51 @@ function pjSaveState() {
 }
 
 const pjLayoutQuery = window.matchMedia(PJ_WIDE_QUERY);
-const sideBySideSegments = window.matchMedia('(horizontal-viewport-segments: 2)');
-const pjIsWide = () => pjLayoutQuery.matches || sideBySideSegments.matches;
+const viewportSplitQuery = window.matchMedia('(horizontal-viewport-segments: 2)');
+let viewportSplit = false;
+const pjIsWide = () => pjLayoutQuery.matches || viewportSplit;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
+
+function readSideBySideSegments() {
+  const segments = window.viewport?.segments;
+  if (segments?.length !== 2) return null;
+  const [left, right] = [...segments].sort((a, b) => a.left - b.left);
+  if (left.width <= 0 || right.width <= 0 || left.right > right.left ||
+      left.top >= right.bottom || right.top >= left.bottom) return null;
+  return [left, right];
+}
+
+function syncViewportSplit() {
+  const root = document.documentElement;
+  const cssSplit = viewportSplitQuery.matches;
+  // A browser can expose segment rectangles independently of the CSS query.
+  const [left, right] = (cssSplit ? null : readSideBySideSegments()) ?? [];
+  const split = cssSplit || Boolean(right);
+  const changed = split !== viewportSplit;
+  viewportSplit = split;
+  for (const [name, value] of Object.entries({
+    '--left-segment-width': left?.width,
+    '--left-segment-height': left?.height,
+    '--right-segment-left': right?.left,
+    '--right-segment-top': right?.top,
+    '--right-segment-width': right?.width,
+    '--right-segment-height': right?.height,
+  })) {
+    const size = value === undefined ? '' : `${value}px`;
+    if (root.style.getPropertyValue(name) !== size) root.style.setProperty(name, size);
+  }
+  root.classList.toggle('viewport-split', split);
+  if (!changed || !pj.ready) return;
+  console.debug('[viewport-segments] side-by-side:', split);
+  projectsLayout();
+  pjRender();
+  if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
+}
 
 // projectsInit runs once, when the app first connects.
 function projectsInit() {
   if (pj.ready) return;
+  syncViewportSplit();
   pj.ready = true;
   // A pre-upgrade board visit may have written the old one-shot return flag.
   pj.returning = pjLoadState();
@@ -332,12 +370,10 @@ function projectsInit() {
   document.getElementById('pj-filter').addEventListener('input', e => { pj.query = e.target.value; pjRender(); });
   document.getElementById('pj-tree').addEventListener('scroll', pjSaveState, { passive: true });
   pjLayoutQuery.addEventListener('change', () => { projectsLayout(); pjRender(); });
-  sideBySideSegments.addEventListener('change', () => {
-    console.debug('[viewport-segments] side-by-side:', sideBySideSegments.matches);
-    projectsLayout();
-    pjRender();
-    if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
-  });
+  viewportSplitQuery.addEventListener('change', syncViewportSplit);
+  navigator.devicePosture?.addEventListener('change', syncViewportSplit);
+  window.addEventListener('resize', syncViewportSplit);
+  window.addEventListener('pageshow', syncViewportSplit);
   window.addEventListener('resize', pjMeasure);
 }
 
