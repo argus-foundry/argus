@@ -223,3 +223,74 @@ test('viewport diagnostics update live and remember the opt-in', async ({ page, 
   await page.goto('/');
   await expect(diagnostics).toHaveCount(0);
 });
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`live viewport changes with ${reducedMotion} motion preference`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
+    await page.emulateMedia({ reducedMotion });
+    const cdp = await page.context().newCDPSession(page);
+    await setDisplayFeature(cdp, hinge);
+    await page.addInitScript(() => {
+      const animations: Animation[] = [];
+      (window as any).paneAnimations = animations;
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        animations.push(animation);
+        if (this.id === 'detail-view') animation.pause();
+        return animation;
+      };
+    });
+    const animationCount = () => page.evaluate(() => (window as any).paneAnimations.filter((a: Animation) => a.id === 'viewport-split').length);
+    await launch(page);
+    await page.locator('.task-item').getByText('echo-bash').click();
+    const detail = page.locator('#detail-view');
+    await expectSpan(detail, right);
+    await expect.poll(() => page.evaluate(() => {
+      const cols = (window as any).term?.cols;
+      return cols > 0 && cols < 55;
+    })).toBe(true);
+    const term = await page.evaluateHandle(() => (window as any).term);
+    const foldedCols = await term.evaluate(t => t.cols);
+    expect(await animationCount()).toBe(0);
+
+    async function finishPaneMotion(previousCols: number) {
+      await expect.poll(() => detail.evaluate(el => el.getAnimations().some(a => a.id === 'viewport-split'))).toBe(true);
+      const intermediate = await detail.evaluate(el => {
+        const animation = el.getAnimations().find(a => a.id === 'viewport-split')!;
+        const duration = Number(animation.effect!.getTiming().duration);
+        animation.currentTime = duration / 2;
+        const { x, width } = el.getBoundingClientRect();
+        (window as any).fit();
+        return { x, width, duration };
+      });
+      expect(intermediate.duration).toBeGreaterThanOrEqual(200);
+      expect(intermediate.duration).toBeLessThanOrEqual(300);
+      expect(intermediate.x).toBeGreaterThan(0);
+      expect(intermediate.x).toBeLessThan(right.x);
+      expect(intermediate.width).toBeGreaterThan(right.width);
+      expect(intermediate.width).toBeLessThan(viewport.width);
+      expect(await term.evaluate(t => t.cols)).toBe(previousCols);
+      await detail.evaluate(el => el.getAnimations().find(a => a.id === 'viewport-split')!.finish());
+    }
+
+    await setDisplayFeature(cdp);
+    if (reducedMotion === 'no-preference') await finishPaneMotion(foldedCols);
+    await expectSpan(detail, { x: 0, width: viewport.width });
+    await expect.poll(() => term.evaluate(t => t.cols)).toBeGreaterThan(foldedCols);
+    const flatCols = await term.evaluate(t => t.cols);
+
+    const previousCount = await animationCount();
+    await setDisplayFeature(cdp, hinge);
+    if (reducedMotion === 'no-preference') {
+      expect(previousCount).toBeGreaterThan(0);
+      await finishPaneMotion(flatCols);
+      expect(await animationCount()).toBeGreaterThan(previousCount);
+    } else {
+      expect(await animationCount()).toBe(0);
+    }
+    await expectSpan(detail, right);
+    await expect.poll(() => term.evaluate(t => t.cols)).toBe(foldedCols);
+    expect(await term.evaluate(t => t === (window as any).term)).toBe(true);
+  });
+}

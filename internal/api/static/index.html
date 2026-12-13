@@ -3635,6 +3635,8 @@ function setExpectingRerender(value) {
 
 function fit() {
   if (!fitAddon || !term) return;
+  const detail = document.getElementById('detail-view');
+  if (detail.getAnimations().some(animation => animation.id === 'viewport-split' && animation.playState !== 'finished')) return;
   try { fitAddon.fit(); } catch(e) { return; }
   const cols = term.cols, rows = term.rows;
   if (cols === lastTerm.cols && rows === lastTerm.rows) return;
