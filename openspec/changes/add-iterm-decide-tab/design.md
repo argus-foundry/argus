@@ -41,11 +41,13 @@ Eligibility: `runtime.GOOS == "darwin"`, a non-empty `ITERM_SESSION_ID` whose pa
 Flow on each launch:
 
 1. Connect and `ListSessions`. Find Argus's own window and tab by the session ID from `ITERM_SESSION_ID`. If not found, fail (fall back).
-2. Find the board session: first the session ID remembered in this process, if it still exists; otherwise the first session in Argus's window whose `user.argusBoard` variable is `"1"` (a tab left by an earlier Argus run).
+2. Find the board sessions: the session ID remembered in this process, if it still exists, plus every session in Argus's window whose `user.argusBoard` variable is `"1"` (tabs left by an earlier Argus run or a failed close). A candidate counts only if iTerm2 reports its profile property `Custom Command` as `"Browser"`. Any program in a terminal can set its own user variables with an escape sequence (OSC 1337 SetUserVar), so the tag alone must never authorize a force-close. A terminal session cannot become a browser session. The new tab goes at the position of the first board tab found.
 3. `CreateTab` in Argus's window with custom profile properties `Custom Command = "Browser"` and `Initial URL = <launch URL>`. The tab index is the old board tab's index when replacing, otherwise Argus's tab index + 1.
 4. Set `user.argusBoard = "1"` on the new session and remember its ID.
-5. If an old board session existed, `Close` it with `force`.
+5. `Close` every old board session found in step 2 with `force`.
 6. `Activate` the new session, selecting its tab and ordering the window front.
+
+The whole flow runs under a package mutex, so two quick launches (each `o` press runs on its own goroutine) cannot both replace the same old tab. `CreateTab` is skipped (fall back) when less than ~500ms of budget remains, and once sent it gets its own short context, so a create that iTerm2 performs is not abandoned mid-flight and then duplicated in the default browser.
 
 Creating the new tab before closing the old one means a failure partway leaves at worst two board tabs, never zero. A tag-set failure after creation is logged but not fatal, since the in-process memory still finds the tab.
 
@@ -54,22 +56,23 @@ Creating the new tab before closing the old one means a failure partway leaves a
 ### D3. Go-native client in `internal/itermapi`, no new dependencies
 
 - **Transport:** a websocket over the Unix socket `~/Library/Application Support/iTerm2/private/socket`, URL `ws://localhost/`, subprotocol `api.iterm2.com`, origin `ws://localhost/`. It uses the existing `github.com/coder/websocket` with an `http.Client` whose transport dials the Unix socket. Headers: `x-iterm2-cookie`, `x-iterm2-key`, `x-iterm2-advisory-name: Argus`, `x-iterm2-library-version: go argus`, `x-iterm2-disable-auth-ui: true`.
-- **Auth:** run `/usr/bin/osascript` with `tell application "iTerm2" to request cookie and key for app named "Argus"`. The output is `"<cookie> <key>"`, cached for the process. On an auth rejection, clear the cache and retry once on the next launch, not inline (the budget is too short).
+- **Auth:** iTerm2 consumes an AppleScript-issued cookie on use (the Python library re-requests one on every reconnect), so request a fresh cookie for every connection; never cache it. Run `/usr/bin/osascript` with `tell application "iTerm2" to request cookie and key for app named "Argus"`. The output is `"<cookie> <key>"`.
 - **Wire format:** hand-written protobuf encoding using `encoding/binary` varints for exactly the fields needed. Field numbers come from iTerm2's `api.proto`:
   - `ClientOriginatedMessage`: `id=1`, `list_sessions_request=106`, `create_tab_request=108`, `activate_request=114`, `variable_request=115`, `close_request=131`. `ServerOriginatedMessage` mirrors these, plus `error=2`.
   - `CreateTabRequest`: `window_id=2`, `tab_index=3`, `custom_profile_properties=5` (repeated `ProfileProperty{key=1, json_value=2}`). `CreateTabResponse`: `status=1`, `session_id=4`.
   - `ListSessionsResponse.windows=1` → `Window{tabs=1, window_id=2}` → `Tab{root=3, tab_id=2}` → `SplitTreeNode{links=2}` → `SplitTreeLink{session=1, node=2}` → `SessionSummary{unique_identifier=1}`.
   - `VariableRequest{session_id=1, set=2 (Set{name=1, value=2}), get=3}`, `VariableResponse{status=1, values=2}`. Values are JSON-encoded.
   - `CloseRequest{sessions=2 (CloseSessions{session_ids=1}), force=4}`.
+  - `GetProfilePropertyRequest{session=1, keys=2*}` (top-level field 110), `GetProfilePropertyResponse{status=1, properties=3* ProfileProperty}`.
   - `ActivateRequest{session_id=3, order_window_front=4, select_tab=5}`.
   - A non-OK `status` (non-zero enum) or a top-level `error` is an error.
-- **Surface:** a narrow `Client` interface (`ListSessions`, `CreateTab`, `GetVariable`, `SetVariable`, `CloseSessions`, `Activate`) so `decidelaunch` tests use a fake, and `itermapi` tests run against a fake websocket server on a short `t.TempDir()` socket path (macOS 104-byte socket-path limit).
+- **Surface:** a narrow `Client` interface (`ListSessions`, `CreateTab`, `GetVariable`, `SetVariable`, `GetProfileProperty`, `CloseSessions`, `Activate`) so `decidelaunch` tests use a fake, and `itermapi` tests run against a fake websocket server on a short `t.TempDir()` socket path (macOS 104-byte socket-path limit).
 
 *Alternatives:* a bundled Python helper (needs Python plus the `iterm2` module, and ~1s startup eats the budget); the `it2` CLI (cannot pass profile customizations, and is not installed by default); `google.golang.org/protobuf` with generated code (a large generated file and a new dependency for six messages; `protowire` alone would still add the module).
 
 ### D4. Secrets and logging
 
-The launch URL carries a one-time ticket. It travels only inside the `Initial URL` profile property over iTerm2's private local socket. It is never logged, never written to disk by Argus, and never placed in a command line (the osascript call carries only the app name). Logs use the `[decide] iterm` prefix and record outcome, elapsed time and failure class (for example `not-iterm`, `no-plugin`, `auth-denied`, `no-own-session`, `timeout`, `rpc-error`), with the fallback reason logged once per process per class.
+The launch URL carries a one-time ticket. It travels only inside the `Initial URL` profile property over iTerm2's private local socket. It is never logged, never written to disk by Argus, and never placed in a command line (the cookie osascript call carries only the app name). The pre-existing default-browser tab reuse also passed the ticket fragment as an osascript argument, visible in `ps`; it now passes the page and fragment through the child's environment, read with `system attribute`. Logs use the `[decide] iterm` prefix and record outcome, elapsed time and failure class (for example `not-iterm`, `no-plugin`, `auth-denied`, `no-own-session`, `timeout`, `rpc-error`), with the fallback reason logged once per process per class.
 
 ## Risks / Trade-offs
 

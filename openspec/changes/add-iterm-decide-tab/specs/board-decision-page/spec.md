@@ -2,7 +2,7 @@
 
 ### Requirement: Open Decide in an iTerm2 browser tab
 
-When the local TUI runs on macOS inside iTerm2 and the iTerm2 Browser Plugin is installed in `/Applications`, the shared native Decide opener SHALL first open the launch URL in an iTerm2 browser tab in the Argus window, without requiring a saved iTerm2 profile. With no board tab present it SHALL create the tab immediately after the Argus tab. With a board tab already present in the Argus window, whether opened earlier in this process or tagged by an earlier Argus run, it SHALL create the new board tab at that tab's position and close the old one, leaving exactly one board tab. It SHALL bring the new board tab to the front. If iTerm2 or the plugin is absent, the iTerm2 API is unavailable or refuses access, the Argus session cannot be found, any step fails, or the attempt exceeds approximately 1.5 seconds, the opener SHALL continue with the default-browser behavior using the original launch URL. The launch URL SHALL NOT be logged, persisted by Argus, or passed on a command line. Fallback reasons SHALL be logged without credentials, at most once per process per reason.
+When the local TUI runs on macOS inside iTerm2 and the iTerm2 Browser Plugin is installed in `/Applications`, the shared native Decide opener SHALL first open the launch URL in an iTerm2 browser tab in the Argus window, without requiring a saved iTerm2 profile. With no board tab present it SHALL create the tab immediately after the Argus tab. With a board tab already present in the Argus window, whether opened earlier in this process or tagged by an earlier Argus run, it SHALL create the new board tab at that tab's position and close the old one, leaving exactly one board tab. It SHALL bring the new board tab to the front. It SHALL replace or close only sessions that iTerm2 reports as browser sessions, so a terminal session that sets the board tag on itself is never closed, and it SHALL close every other tagged browser session in the Argus window so exactly one board tab remains. Concurrent launches SHALL be serialized so they cannot leave two board tabs. If iTerm2 or the plugin is absent, the iTerm2 API is unavailable or refuses access, the Argus session cannot be found, any step fails, or the attempt exceeds approximately 1.5 seconds, the opener SHALL continue with the default-browser behavior using the original launch URL. The launch URL SHALL NOT be logged, persisted by Argus, or passed on a command line by either the iTerm2 path or the default-browser tab reuse. Fallback reasons SHALL be logged without credentials, at most once per process per reason.
 
 #### Scenario: First launch inside iTerm2
 
@@ -18,6 +18,16 @@ When the local TUI runs on macOS inside iTerm2 and the iTerm2 Browser Plugin is 
 
 - **WHEN** Argus restarts and a board tab tagged by the earlier run is still open in its window, and the user launches Decide
 - **THEN** that tagged tab is replaced in place rather than a second board tab being added
+
+#### Scenario: Terminal session tagged as the board
+
+- **WHEN** a terminal (non-browser) session in the Argus window carries the board tag and the user launches Decide
+- **THEN** that terminal session is left open and the board opens in a new browser tab
+
+#### Scenario: Rapid repeated launches
+
+- **WHEN** the user launches Decide twice in quick succession
+- **THEN** exactly one board tab remains after both launches finish
 
 #### Scenario: iTerm2 path unavailable
 
