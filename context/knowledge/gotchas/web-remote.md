@@ -435,3 +435,5 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Keep the app shell spanning both segments and apply the left segment width to navigation.** Position the right pane from the reported right segment’s left edge to preserve a physical hinge gap. Share split detection between layout and Projects navigation, including when only `window.viewport.segments` exposes the split, and keep the terminal attached so its resize observer can refit it on posture changes.
 
 - **Let CSS activate native viewport splits without JavaScript posture events.** The iPhone Duo stopped reacting when split styles waited for a JavaScript class. Projects observes a CSS marker to follow the native layout. Use `?segments-debug=1` to compare the CSS media queries, computed segment edges, and JavaScript rectangles on a device without Web Inspector.
+
+- **Animate from the last stable viewport pane bounds and refit the terminal after the animation.** Native CSS can apply the new bounds before JavaScript receives a posture event. Animate with transforms so intermediate frames leave the terminal's layout size alone.

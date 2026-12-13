@@ -602,7 +602,7 @@ The web SPA SHALL remember the last active tab and its displayed task, selected 
 
 ### Requirement: Side-by-side viewport segments split navigation and content
 
-The web SPA and installed PWA SHALL span the full viewport for Tasks and Projects when the browser reports two side-by-side segments. The CSS media query SHALL activate the split independently of JavaScript posture notifications. The split SHALL also activate when valid side-by-side rectangles are exposed through the Viewport Segments API alone. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment while the terminal refits to its visible pane. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
+The web SPA and installed PWA SHALL span the full viewport for Tasks and Projects when the browser reports two side-by-side segments. The CSS media query SHALL activate the split independently of JavaScript posture notifications. The split SHALL also activate when valid side-by-side rectangles are exposed through the Viewport Segments API alone. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment. When entering or leaving the side-by-side split in an open view, visible panes SHALL ease toward their new positions and widths in about a quarter second, and the terminal SHALL refit after the motion settles. Initial layout and reduced-motion preferences SHALL suppress this animation. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
 
 #### Scenario: Open task detail across a hinge
 
@@ -633,6 +633,16 @@ The web SPA and installed PWA SHALL span the full viewport for Tasks and Project
 
 - **WHEN** the CSS media query starts or stops matching and JavaScript receives no posture or media-query change notification
 - **THEN** the active Tasks or Projects shell switches to the corresponding layout and Projects follows that layout for navigation
+
+#### Scenario: Animate a live fold or unfold
+
+- **WHEN** the split activates or deactivates in an already open Tasks or Projects view with ordinary motion preferences
+- **THEN** the visible rail and content ease into the new layout, the active terminal retains its attachment, and the terminal refits after settling
+
+#### Scenario: Open in book posture or use reduced motion
+
+- **WHEN** the app first opens in book posture or the user changes posture with reduced motion enabled
+- **THEN** the app applies and fits the layout immediately
 
 ### Requirement: Opt-in viewport diagnostics
 
