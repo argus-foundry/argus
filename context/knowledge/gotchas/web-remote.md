@@ -432,4 +432,4 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **The task API omits `archived` for active tasks.** Treat an omitted field as false when deciding whether a reopened terminal still belongs in its list.
 
-- **Use the viewport segment offset for the right pane.** The left segment’s width ends at the hinge, so using it as the right pane’s offset would cover the hinge on devices with a physical gap. Match the side-by-side media query in CSS and Projects navigation, and leave the current terminal attached so its resize observer refits it on posture changes.
+- **Keep the app shell spanning both segments and apply the left segment width to navigation.** Position the right pane from the reported right segment’s left edge to preserve a physical hinge gap. Share split detection between layout and Projects navigation, including when only `window.viewport.segments` exposes the split, and keep the terminal attached so its resize observer can refit it on posture changes.
