@@ -32,7 +32,7 @@ iTerm2 3.6 can host a WebKit browser session in a tab or split once the separate
 
 `decidelaunch.Open` gains a first step: if the iTerm2 path is eligible, try it under the same ~1.5s budget the AppleScript reuse already uses; on any error fall through to the unchanged existing flow with the original URL. The single call site in `heraboard.go` does not change, so every Decide launcher gets the behavior.
 
-Eligibility: `runtime.GOOS == "darwin"`, a non-empty `ITERM_SESSION_ID` whose part after `:` is the session's unique identifier, and `/Applications/iTermBrowserPlugin.app` exists. All three are injected through seams for tests.
+Eligibility: `runtime.GOOS == "darwin"`, a non-empty `ITERM_SESSION_ID` whose part after `:` is the session's unique identifier, and the Browser Plugin is installed. iTerm2 locates the plugin through Launch Services by bundle identifier `com.googlecode.iterm2.iTermBrowserPlugin`, not by folder. The live test found it working from `~/Downloads`. So Argus checks `/Applications/iTermBrowserPlugin.app` and `~/Applications/iTermBrowserPlugin.app` first (a stat, no subprocess), then asks Launch Services through a short `osascript` (`NSWorkspace URLForApplicationWithBundleIdentifier:`) bounded by the same budget. A positive answer is cached for the process; a negative one is re-checked on the next launch so installing the plugin needs no restart. All checks are injected through seams for tests.
 
 *Alternative:* a separate opener chosen in `heraboard.go`. Rejected because it would split the "shared opener" requirement in two.
 
@@ -81,7 +81,7 @@ The launch URL carries a one-time ticket. It travels only inside the `Initial UR
 - **Page reload on each launch:** in-memory page state (scroll, selection) is lost. → Drafts and queued responses persist in localStorage per the Decide spec. `load_url` support (API 1.12) can later navigate in place.
 - **Two board tabs after a partial failure:** if closing the old tab fails. → Harmless and visible, and the next launch finds the remembered or tagged one and closes it.
 - **tmux inside iTerm2:** `ITERM_SESSION_ID` is inherited, so the tab opens in the outer iTerm2 window. → Acceptable, and it still lands next to Argus's tab.
-- **Plugin elsewhere:** a plugin outside `/Applications` is not detected. → Matches iTerm2's own documented install location. The fallback still works.
+- **Plugin lookup cost:** when the plugin is not in an Applications folder, each launch spends one short `osascript` call (~100–200ms) asking Launch Services, until a positive answer is cached. → Bounded by the 1.5s budget, and the folder fast path covers the documented install location.
 
 ## Migration Plan
 
