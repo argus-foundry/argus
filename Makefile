@@ -1,7 +1,12 @@
-.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install-signed install-apple-naming mac-build mac-test mac-run mac-app takk-bump
+.PHONY: build vet test test-watch test-cover test-cover-gate test-pkg lint-pr fmt fmt-check vuln workspace-test pre-pr test-contaminated plugin-smoke secrets-smoke install install-signed install-apple-naming mac-build mac-test mac-run mac-app takk-bump
 
 build:
 	go build ./...
+
+# Complete source install; the helper uses the same Go install directory.
+install:
+	go install ./...
+	@ARGUS_INSTALL_BIN= sh scripts/install-apple-naming.sh --optional
 
 # Build + install the live argusd binary the local daemon runs, self-signing
 # it with a STABLE code-signing identity when one is available so macOS TCC
@@ -49,6 +54,7 @@ ARGUS_SIGN_IDENTITY ?= Argus Code Signing
 
 install-signed:
 	@scripts/install-signed.sh
+	@sh scripts/install-apple-naming.sh --optional
 
 # Optional Apple Intelligence helper next to the installed Go binary.
 install-apple-naming:

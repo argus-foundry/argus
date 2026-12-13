@@ -130,7 +130,6 @@ documented against the measured token usage, not a stale estimate. Codex naming 
 - **WHEN** Codex auto-naming runs for a task
 - **THEN** the naming call passes `--model gpt-6.2-sol` regardless of the task's own model
 
-
 ### Requirement: Use the task's resolved backend for naming
 When local naming has not produced a valid name, the system SHALL use the backend family selected for the task after backend routing and default resolution, with the task's resolved account authentication context where applicable. Backend-specific naming capabilities SHALL be declared through the backend family registry. Naming SHALL NOT silently invoke Claude or another backend when the selected backend cannot generate a name.
 
@@ -181,3 +180,31 @@ For opted-in automatic naming, Argus SHALL try the adjacent Apple Intelligence h
 
 - **WHEN** an explicit name is supplied at creation or a manual rename changes the initial slug while the local request runs
 - **THEN** the Apple Intelligence path SHALL NOT overwrite that name
+
+### Requirement: Normalize short Apple Intelligence titles
+
+Argus SHALL accept short, single-line Apple Intelligence titles containing ASCII words separated by spaces or hyphens by converting them to kebab-case and applying the existing slug validator. Normalization SHALL NOT change the backend naming parser, retry policy, timeout, or rename guards.
+
+#### Scenario: Apple Intelligence returns a spaced title
+
+- **WHEN** the helper returns `dark mode - settings` or `crash fix`
+- **THEN** the candidate becomes `dark-mode-settings` or `crash-fix` and is eligible for rename
+
+#### Scenario: Apple Intelligence returns unusable output
+
+- **WHEN** output is multiline, has unsupported separators, or exceeds the slug limits after normalization
+- **THEN** Argus rejects it and follows the existing fallback behavior without logging raw model output
+
+### Requirement: Give Apple Intelligence task-title examples
+
+Argus SHALL instruct the on-device model to label the work rather than answer or execute the supplied task description. The Apple-specific instructions SHALL demonstrate turning a question into an action-and-subject title and allow the model to abstain when the work cannot be inferred. The task-backend naming instructions SHALL remain unchanged.
+
+#### Scenario: Question-shaped naming request
+
+- **WHEN** Argus asks Apple Intelligence for a name
+- **THEN** the instructions include an example such as “Does this complex task naming request work now?” → `verify-task-auto-naming` and direct the model not to answer the question
+
+#### Scenario: The local model abstains
+
+- **WHEN** Apple Intelligence returns the designated abstention token
+- **THEN** Argus treats it as unusable output and follows the existing fallback

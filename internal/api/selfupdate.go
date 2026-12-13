@@ -54,7 +54,7 @@ func (s *Server) handleSetSourcePath(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"path": path})
 }
 
-// handleUpdateSelf runs `go install ./...` against the configured source path
+// handleUpdateSelf runs `make install` against the configured source path
 // and, on success, spawns a successor daemon to replace this one. The
 // successor's startup will SIGTERM the current daemon via the PID file, so
 // this endpoint's HTTP response must be flushed before the spawn completes.

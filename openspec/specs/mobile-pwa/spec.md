@@ -531,19 +531,28 @@ On narrow screens, tapping a coordinator or sub-coordinator row SHALL request th
 
 ### Requirement: Projects tab wide layout
 
-On wide screens (at least 660 by 500 CSS pixels) the tab SHALL show the tree as a left rail of about 28% width and the selected coordinator's board on the right under a header with its name and "Join session". The board SHALL be framed only when the Decide response headers permit same-origin framing; otherwise the pane SHALL show an "Open board" link-out. A joined session SHALL cover only the right pane until the user taps "‹ Board".
+On wide screens (at least 660 by 500 CSS pixels) the tab SHALL show the tree as a left rail of about 28% width and the selected coordinator's board on the right under a header with its name and "Join session". The board SHALL be framed only when the Decide response headers permit same-origin framing. Otherwise, the pane SHALL show an "Open board" link-out. A session opened from the board header's "Join session" button SHALL cover the full app viewport. Session joins from the Projects rail SHALL cover only the right pane.
 
 #### Scenario: Framing allowed
+
 - **WHEN** `/decide` permits same-origin framing
 - **THEN** the pane shows the coordinator's board in a frame, and joining a session and returning does not reload it
 
 #### Scenario: Framing refused
+
 - **WHEN** `/decide` responds with `frame-ancestors 'none'`
 - **THEN** the pane shows the "Open board" control and no frame
 
 #### Scenario: Session over the board
-- **WHEN** the user taps "Join session"
-- **THEN** the terminal covers the board pane, the rail stays usable, and "‹ Board" returns to the board
+
+- **WHEN** the user activates "Join session" in the board header
+- **THEN** the terminal covers the full app viewport, including the Projects rail and board pane
+- **AND** "‹ Board" reveals the same selected board
+
+#### Scenario: Session from the rail
+
+- **WHEN** the user opens a session from the Projects rail, including after returning from a fullscreen session
+- **THEN** the terminal covers the board pane and the rail stays usable
 
 ### Requirement: Start a project from the web
 
@@ -556,4 +565,62 @@ The Projects tab SHALL offer "+ Project", a form with Repository, goal and optio
 #### Scenario: Goal required
 - **WHEN** the goal is empty
 - **THEN** the form says so and nothing is posted
+
+### Requirement: Restore the last web view
+
+The web SPA SHALL remember the last active tab and its displayed task, selected Projects role or Projects coordinator board, when present, in device-local browser storage. On ordinary startup and when Takk Decide opens the existing same-origin Argus return URL, the SPA SHALL restore that view after authentication and data load. Explicit task and share landings SHALL retain precedence.
+
+#### Scenario: Restore the most recently displayed tab
+
+- **WHEN** the user reopens Argus after visiting Tasks, Projects, New or Settings
+- **THEN** the web SPA opens that tab
+
+#### Scenario: Restore a selected session or coordinator board
+
+- **WHEN** the last view showed a task detail, a Projects worker or coordinator session, or a coordinator board on a wide screen
+- **THEN** the SPA reopens the same eligible selection using the current task and roster data
+
+#### Scenario: Selection is unavailable
+
+- **WHEN** the saved task is closed, archived or missing, or the saved Projects selection no longer has a live eligible target
+- **THEN** the SPA opens the saved tab alone
+
+#### Scenario: Closed detail stays closed
+
+- **WHEN** the user closes the task or Projects session view before leaving the SPA
+- **THEN** the next open restores the tab with the detail closed
+
+#### Scenario: Return from Takk
+
+- **WHEN** the user selects Back to Argus from Takk Decide opened via Argus
+- **THEN** the SPA restores the Argus view previously displayed on that device
+
+#### Scenario: Browser storage is unavailable
+
+- **WHEN** browser storage for the last view cannot be read or written or the stored view is invalid
+- **THEN** the SPA opens and remains navigable with its normal defaults
+
+### Requirement: Side-by-side viewport segments split navigation and content
+
+The web SPA and installed PWA SHALL use two browser-reported side-by-side viewport segments for Tasks and Projects. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment while the terminal refits to its visible pane. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
+
+#### Scenario: Open task detail across a hinge
+
+- **WHEN** the user opens a task in a viewport with two side-by-side segments of unequal widths and a hinge gap
+- **THEN** the task rail remains visible and independently scrollable in the left segment and task detail fills the right segment without overlapping the hinge
+
+#### Scenario: Use Projects across a hinge
+
+- **WHEN** the user selects a coordinator and opens a session in Projects while the browser reports two side-by-side segments
+- **THEN** the Projects rail stays usable in the left segment, and the board and then the session use the right segment
+
+#### Scenario: Change posture with a task open
+
+- **WHEN** side-by-side segments appear or disappear while the user views an active terminal
+- **THEN** the open task stays selected, the terminal refits to the applicable layout, and the active attachment is retained
+
+#### Scenario: Use a continuous or vertically segmented viewport
+
+- **WHEN** the browser exposes a single viewport, exposes only stacked segments or lacks the Viewport Segments API
+- **THEN** Tasks and Projects use their existing responsive layouts and navigation
 

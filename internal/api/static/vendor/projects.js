@@ -281,6 +281,7 @@ const pj = {
   data: null, index: null, query: '', group: 'active', free: true, arch: false,
   open: new Set(), hidden: new Set(), sel: null, board: null, scroll: 0,
   jump: -1, frame: null, paneKey: '', html: '', restoreScroll: null, spin: 0, timer: null,
+  autoBoard: true, pendingView: null,
 };
 
 function pjLoadState() {
@@ -297,25 +298,28 @@ function pjLoadState() {
   } catch (e) { return false; }
 }
 
-// away marks that the page is leaving for Decide, so the next boot reopens this tab.
-function pjSaveState(away) {
+function pjSaveState() {
   try {
     const body = document.getElementById('pj-tree');
     localStorage.setItem(PJ_STORE, JSON.stringify({
       group: pj.group, open: [...pj.open], hidden: [...pj.hidden], free: pj.free, arch: pj.arch,
-      board: pj.board, scroll: body ? body.scrollTop : 0, away: !!away,
+      board: pj.board, scroll: pj.restoreScroll ?? body?.scrollTop ?? 0,
     }));
   } catch (e) { /* private mode or quota: the tree just starts folded */ }
 }
 
-const pjIsWide = () => window.matchMedia(PJ_WIDE_QUERY).matches;
+const pjLayoutQuery = window.matchMedia(PJ_WIDE_QUERY);
+const sideBySideSegments = window.matchMedia('(horizontal-viewport-segments: 2)');
+const pjIsWide = () => pjLayoutQuery.matches || sideBySideSegments.matches;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
 
 // projectsInit runs once, when the app first connects.
 function projectsInit() {
   if (pj.ready) return;
   pj.ready = true;
-  const away = pjLoadState();
+  // A pre-upgrade board visit may have written the old one-shot return flag.
+  pj.returning = pjLoadState();
+  if (pj.returning) pjSaveState();
   const view = document.getElementById('hera-view');
   view.addEventListener('click', pjClick);
   view.addEventListener('keydown', e => {
@@ -326,15 +330,15 @@ function projectsInit() {
     }
   });
   document.getElementById('pj-filter').addEventListener('input', e => { pj.query = e.target.value; pjRender(); });
-  document.getElementById('pj-tree').addEventListener('scroll', () => pjSaveState(false), { passive: true });
-  window.matchMedia(PJ_WIDE_QUERY).addEventListener('change', () => { projectsLayout(); pjRender(); });
+  document.getElementById('pj-tree').addEventListener('scroll', pjSaveState, { passive: true });
+  pjLayoutQuery.addEventListener('change', () => { projectsLayout(); pjRender(); });
+  sideBySideSegments.addEventListener('change', () => {
+    console.debug('[viewport-segments] side-by-side:', sideBySideSegments.matches);
+    projectsLayout();
+    pjRender();
+    if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
+  });
   window.addEventListener('resize', pjMeasure);
-  // A back-navigation restored from the bfcache keeps the DOM; only the flag is stale.
-  window.addEventListener('pageshow', () => pjSaveState(false));
-  if (away) {
-    pjSaveState(false);
-    switchTab('hera');
-  }
 }
 
 // projectsLayout is called on every tab switch.
@@ -385,8 +389,40 @@ async function loadHera() {
   }
   if (statusEl.dataset.load === '1') heraStatusLine('', false);
   pj.index = pjIndex(pj.data);
+  const view = pjActive() ? pj.pendingView : null;
+  const task = view ? pjRestoreView(view) : null;
   projectsLayout();
   pjRender();
+  if (task) openDetail(task.id);
+  else if (view) saveLastView();
+}
+
+function pjSelectedRole(taskId) {
+  if (!pj.sel || !pj.index) return;
+  const [kind, id] = pj.sel.split(':');
+  const orch = kind === 'o' ? pj.index.orch.get(Number(id)) : null;
+  const role = orch ? pjCoord(orch) : pj.index.role.get(Number(id));
+  if (role && (!taskId || role.task_id === taskId)) return role.role_id;
+}
+
+function pjRestoreView(view) {
+  pj.pendingView = null;
+  const task = restorableTask(view.taskId);
+  const role = pj.index.role.get(view.roleId);
+  const roleOrch = role && pj.index.orch.get(role.orch_id);
+  const validRole = role?.live && !role.archived && !roleOrch?.archived &&
+    restorableTask(role.task_id) && (!view.taskId || role.task_id === task?.id);
+  const selectedTask = view.roleId != null && !validRole ? null : task;
+  pj.sel = validRole ? (role.kind === 'coordinator' ? 'o:' + role.orch_id : 'r:' + role.role_id) : null;
+  if (pjIsWide() && Object.hasOwn(view, 'boardId')) {
+    const orch = pj.index.orch.get(view.boardId);
+    const coord = orch && pjCoord(orch);
+    const validBoard = coord?.live && !orch.archived && !coord.archived && restorableTask(coord.task_id);
+    pj.board = validBoard && (!view.taskId || selectedTask) && (view.roleId == null || validRole) ? orch.id : null;
+    pj.autoBoard = false;
+  }
+  console.debug('[last-view] Projects selection', selectedTask ? 'session' : pj.sel ? 'role' : pj.board ? 'board' : 'none');
+  return selectedTask;
 }
 
 function pjRender() {
@@ -394,11 +430,12 @@ function pjRender() {
   const tree = document.getElementById('pj-tree');
   const rows = pjRows(pj.data, pj);
   const wide = pjIsWide();
-  if (wide) {
+  if (wide && pj.autoBoard) {
     const chosen = pj.board != null && pj.index.orch.get(pj.board);
     if (!chosen) {
       const first = rows.find(r => r.type === 'orch');
       pj.board = first ? first.orch.id : null;
+      if (pj.board != null && pjActive()) saveLastView();
     }
   }
   let html = rows.map(pjRowHTML).join('');
@@ -506,14 +543,14 @@ function pjClick(e) {
     else if (k === 'arch') pj.arch = !pj.arch;
     else pj.group = k.slice(2);
   } else if (a === 'board') return pjSelectBoard(o);
-  else if (a === 'join') return pjJoin(r);
+  else if (a === 'join' || a === 'join-fullscreen') return pjJoin(r, a === 'join-fullscreen');
   else if (a === 'orchmenu') return openHeraMenu('orch', o);
   else if (a === 'rolemenu') return openHeraMenu('role', r);
   else if (a === 'openboard') return pjOpenBoard(r);
   else if (a === 'jump') return pjJump();
   else if (a === 'new') return openNewProject();
   else return;
-  pjSaveState(false);
+  pjSaveState();
   pjRender();
 }
 
@@ -528,7 +565,8 @@ function pjSelectBoard(orchId) {
   if (isDetailViewOpen()) closeDetail();
   pj.board = orchId;
   pj.sel = null;
-  pjSaveState(false);
+  pjSaveState();
+  saveLastView();
   pjRender();
 }
 
@@ -549,7 +587,8 @@ async function pjOpenBoard(roleId) {
   pjLeaving = true;
   try {
     const url = await pjDecisionURL(roleId);
-    pjSaveState(true);
+    pjSaveState();
+    saveLastView();
     location.assign(url);
   } catch (e) {
     showToast('Could not open the board: ' + e.message);
@@ -582,7 +621,7 @@ async function pjRenderPane() {
   pj.paneKey = key;
   if (!o) { pane.innerHTML = '<div class="pj-linkout"><span>Select a project to see its board.</span></div>'; return; }
   pane.innerHTML = '<div class="pj-phead"><span class="pj-name">' + esc(o.name) + '</span>' +
-    (coord && coord.task_id ? '<button type="button" class="pj-join" data-a="join" data-r="' + Number(coord.role_id) + '">Join session</button>' : '') +
+    (coord && coord.task_id ? '<button type="button" class="pj-join" data-a="join-fullscreen" data-r="' + Number(coord.role_id) + '">Join session</button>' : '') +
     '</div><div class="pj-board"></div>';
   const body = pane.querySelector('.pj-board');
   if (!coord) { body.innerHTML = '<div class="pj-linkout"><span>This project has no coordinator board.</span></div>'; return; }
@@ -604,7 +643,7 @@ async function pjRenderPane() {
   }
 }
 
-async function pjJoin(roleId) {
+async function pjJoin(roleId, fullscreen = false) {
   const r = pj.index.role.get(roleId);
   if (!r) return;
   closeHeraSheet();
@@ -612,10 +651,10 @@ async function pjJoin(roleId) {
   if (!r.task_id) return showToast('This role has no session.');
   pj.sel = r.kind === 'coordinator' ? 'o:' + r.orch_id : 'r:' + r.role_id;
   if (pjIsWide() && r.kind === 'coordinator') pj.board = r.orch_id;
-  pjSaveState(false);
+  pjSaveState();
   pjRender();
   if (isDetailViewOpen()) closeDetail();
-  await openTaskById(r.task_id);
+  await openTaskById(r.task_id, fullscreen);
 }
 
 // projectsDecorateDetail labels the session overlay for where it was opened from.
@@ -650,7 +689,8 @@ function pjJump() {
   for (const id of t.open) pj.open.add(id);
   pj.sel = t.key;
   if (isDetailViewOpen()) closeDetail();
-  pjSaveState(false);
+  pjSaveState();
+  saveLastView();
   pjRender();
   document.querySelector('#pj-tree [data-key="' + t.key + '"]')?.scrollIntoView({ block: 'center' });
 }
@@ -723,7 +763,7 @@ function openHeraMenu(kind, id) {
       if ((obj.kanban_status || 'active') === g) b.className = 'on';
       b.addEventListener('click', () => {
         pj.group = g;
-        pjSaveState(false);
+        pjSaveState();
         heraAction(base + '/kanban', { status: g }, { done: 'Moved to ' + g });
       });
       seg.appendChild(b);
@@ -873,7 +913,7 @@ async function pjSubmitNew(e) {
     pj.group = 'active';
     pj.sel = 'o:' + data.orchestrator_id;
     pj.board = data.orchestrator_id;
-    pjSaveState(false);
+    pjSaveState();
     await loadHera();
     await pjJoin(data.role_id);
   } catch (e2) {

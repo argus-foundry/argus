@@ -999,6 +999,49 @@ textarea.settings-input { min-height: 70px; resize: vertical; }
 button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
+
+@media (horizontal-viewport-segments: 2) {
+  :root {
+    --left-segment-width: env(viewport-segment-width 0 0);
+    --right-segment-left: env(viewport-segment-left 1 0);
+    --right-segment-width: env(viewport-segment-width 1 0);
+    --right-segment-height: min(var(--app-height, 100dvh), env(viewport-segment-height 1 0));
+  }
+
+  #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) {
+    display: flex;
+    flex-direction: column;
+    width: var(--left-segment-width);
+    height: min(var(--app-height, 100dvh), env(viewport-segment-height 0 0));
+  }
+  #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs {
+    flex: none;
+    flex-wrap: wrap;
+    padding-inline: 6px;
+  }
+  #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs .tab {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  /* The full-screen detail hides this view inline. Keep the active rail
+     available in the split, including when the hinge appears mid-session. */
+  .tabs:has([data-tab="tasks"].active) ~ #tasks-view {
+    display: block !important;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  #main-app #detail-view.open,
+  #main-app #files-view.open,
+  #main-app #artifacts-view.open {
+    top: env(viewport-segment-top 1 0);
+    left: var(--right-segment-left);
+    right: auto;
+    width: var(--right-segment-width);
+    height: var(--right-segment-height);
+  }
+}
 </style>
 <link rel="stylesheet" href="/vendor/projects.css">
 </head>
@@ -1435,7 +1478,7 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
       <div class="settings-row">
         <div>
           <div class="label">Update Argus</div>
-          <div class="meta">Runs go install ./... and restarts the daemon</div>
+          <div class="meta">Runs make install and restarts the daemon</div>
         </div>
         <button class="primary" id="update-btn" onclick="runUpdate()">Update</button>
       </div>
@@ -1719,6 +1762,57 @@ let currentTask = null;
 let tasks = [];
 let actionBusy = false;
 
+const LAST_VIEW_KEY = 'argus-last-view';
+let initialViewPending = true;
+
+function readLastView() {
+  try {
+    const view = JSON.parse(localStorage.getItem(LAST_VIEW_KEY));
+    if (['tasks', 'hera', 'create', 'settings'].includes(view?.tab)) return view;
+  } catch (e) { console.debug('[last-view] read unavailable'); }
+  return null;
+}
+
+function saveLastView() {
+  initialViewPending = false;
+  pj.pendingView = null;
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  if (!tab) return;
+  const taskId = currentTask?.id;
+  const view = { tab };
+  if (tab === 'tasks' || tab === 'hera') view.taskId = taskId;
+  if (tab === 'hera') {
+    view.boardId = pjIsWide() ? pj.board : null;
+    view.roleId = pjSelectedRole(taskId);
+  }
+  try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify(view)); }
+  catch (e) { console.debug('[last-view] write unavailable'); }
+}
+
+function restorableTask(id) {
+  return tasks.find(t => t.id === id && !t.archived && t.status !== 'complete');
+}
+
+// Runs after the first successful task snapshot, including recovery from a
+// cold offline launch. User navigation can supersede it while data loads.
+function applyInitialView() {
+  if (!initialViewPending) return;
+  initialViewPending = false;
+  projectsInit();
+  if (pendingTaskOpen) return applyPendingTaskOpen();
+  try {
+    if (sessionStorage.getItem('argus-pending-share')) return applyPendingShare();
+  } catch (e) { console.debug('[last-view] share lookup unavailable'); }
+
+  const view = readLastView() || (pj.returning ? { tab: 'hera' } : null);
+  if (!view) return;
+  if (view.tab === 'hera') pj.pendingView = view;
+  if (view.tab !== 'tasks') switchTab(view.tab, true);
+  else if (restorableTask(view.taskId)) openDetail(view.taskId);
+  else saveLastView();
+  console.debug('[last-view] restored tab', view.tab);
+}
+
 // --- Push notification deep link ---
 // Notification clicks land here two ways:
 //   1) Existing client: SW posts {type:'argus:openTask', taskId}. The
@@ -1743,14 +1837,14 @@ let pendingTaskOpen = null;
 // search by re-rendering the task list with a filter we just flipped.
 let openTaskByIdInFlight = false;
 
-async function openTaskById(id) {
+async function openTaskById(id, fullscreen = false) {
   if (!id) return;
   // Tasks may not have loaded yet (initial boot) or the task may live in
   // the archived filter. Try the current snapshot, then refresh, then try
   // archived as a last resort so a push for an archived task still opens.
-  if (tasks.find(t => t.id === id)) { openDetail(id); return; }
+  if (tasks.find(t => t.id === id)) { openDetail(id, fullscreen); return; }
   await refresh();
-  if (tasks.find(t => t.id === id)) { openDetail(id); return; }
+  if (tasks.find(t => t.id === id)) { openDetail(id, fullscreen); return; }
   if (listFilter !== FILTER_ARCHIVED) {
     const prev = listFilter;
     openTaskByIdInFlight = true;
@@ -1758,7 +1852,7 @@ async function openTaskById(id) {
       listFilter = FILTER_ARCHIVED;
       await refresh();
       if (tasks.find(t => t.id === id)) {
-        openDetail(id);
+        openDetail(id, fullscreen);
         return;
       }
       listFilter = prev;
@@ -2136,10 +2230,8 @@ async function tryConnect() {
       onConnectSuccess();
       localStorage.setItem('argus-token', TOKEN);
       document.getElementById('auth-screen').style.display = 'none';
-      document.getElementById('main-app').style.display = 'block';
-      // applyPendingTaskOpen needs the tasks list, so chain it after the
-      // initial refresh resolves rather than racing it.
-      refresh().then(() => applyPendingTaskOpen());
+      document.getElementById('main-app').style.display = '';
+      refresh();
       projectsInit();
       loadProjects();
       loadBackends();
@@ -2364,6 +2456,7 @@ async function refresh() {
       }
     }
     renderTaskList();
+    applyInitialView();
     return true;
   } catch(e) {
     document.getElementById('conn-dot').className = 'status-dot err';
@@ -2413,7 +2506,7 @@ function hideOffline() {
   offlineShown = false;
   document.getElementById('offline-screen').classList.remove('shown');
   if (TOKEN) {
-    document.getElementById('main-app').style.display = 'block';
+    document.getElementById('main-app').style.display = '';
   } else {
     document.getElementById('auth-screen').style.display = 'flex';
   }
@@ -2496,7 +2589,8 @@ function renderTaskList() {
   const order = { in_progress: 0, idle: 1, in_review: 2, pending: 3, complete: 4 };
   // Preserve scroll across the full re-render (5s status poll would otherwise
   // snap the user back to the top every refresh).
-  const prevScrollY = window.scrollY;
+  const rail = sideBySideSegments.matches ? el.closest('#tasks-view') : null;
+  const prevScrollY = rail ? rail.scrollTop : window.scrollY;
   el.innerHTML = projects.map((proj, idx) => {
     const list = groups[proj].sort((a, b) => (order[effectiveStatus(a)] ?? 9) - (order[effectiveStatus(b)] ?? 9));
     // While searching, expand every group so matches aren't hidden behind a
@@ -2531,7 +2625,7 @@ function renderTaskList() {
       <div class="project-tasks">${tasksHtml}</div>
     </div>`;
   }).join('');
-  if (prevScrollY > 0) window.scrollTo(0, prevScrollY);
+  if (prevScrollY > 0) (rail ?? window).scrollTo(0, prevScrollY);
 }
 
 // --- Swipe actions on task rows ---
@@ -2707,7 +2801,7 @@ function effectiveStatus(t) {
 // --- Task Detail ---
 let detailViewGen = 0;
 
-async function openDetail(id) {
+async function openDetail(id, fullscreen = false) {
   const task = tasks.find(t => t.id === id);
   if (!task) return;
   cancelTerminalRecovery();
@@ -2730,7 +2824,10 @@ async function openDetail(id) {
   closeLinksModal();
 
   document.getElementById('tasks-view').style.display = 'none';
-  document.getElementById('detail-view').classList.add('open');
+  const detail = document.getElementById('detail-view');
+  detail.classList.toggle('pj-session-fullscreen', fullscreen);
+  detail.classList.add('open');
+  saveLastView();
   syncVisualViewport();
   document.getElementById('detail-title').textContent = currentTask.name;
   projectsDecorateDetail(currentTask.id);
@@ -4451,6 +4548,7 @@ async function deleteTask() {
 }
 
 function closeDetail() {
+  const wasOpen = isDetailViewOpen();
   detachTaskTerminal();
   closeOverflowMenu();
   closeFilesView();
@@ -4470,6 +4568,7 @@ function closeDetail() {
   if (header) header.classList.remove('compact');
   const selectedTab = document.querySelector('.tab.active')?.dataset.tab;
   document.getElementById('tasks-view').style.display = selectedTab === 'tasks' ? 'block' : 'none';
+  if (wasOpen) saveLastView();
 }
 
 // --- Original Prompt Modal ---
@@ -6100,7 +6199,7 @@ async function createTask() {
 }
 
 // --- Tab switching ---
-function switchTab(tab) {
+function switchTab(tab, restoring = false) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
   document.getElementById('tasks-view').style.display = tab === 'tasks' ? 'block' : 'none';
   document.getElementById('hera-view').style.display = tab === 'hera' ? 'block' : 'none';
@@ -6121,6 +6220,7 @@ function switchTab(tab) {
   closeLinksModal();
   closeHotkeysModal();
   detachTaskTerminal();
+  if (!restoring) saveLastView();
   stopSystemMetrics(); // halt the metrics poller; loadSettings restarts it for the Settings tab
   stopProviderUsage();
   if (tab === 'tasks') refresh();
@@ -6517,13 +6617,13 @@ async function runUpdate() {
     showToast('Set source path first');
     return;
   }
-  if (!confirm('Run go install ./... and restart the daemon? Active sessions will be reattached after restart.')) return;
+  if (!confirm('Hard-reset the source checkout to origin/master, run make install, and restart? Tracked changes and local commits can be discarded. Use a dedicated checkout. Active sessions will reattach.')) return;
   const btn = document.getElementById('update-btn');
   const out = document.getElementById('update-output');
   btn.disabled = true;
   btn.textContent = 'Updating...';
   out.style.display = 'block';
-  out.textContent = 'Running go install ./...';
+  out.textContent = 'Running make install...';
   try {
     const r = await api('/api/update', { method: 'POST' });
     const j = await r.json().catch(() => ({}));
@@ -8200,7 +8300,7 @@ async function openDecide(){
     }
     if(data.url?.startsWith('/decide#ticket=')){
       const url=new URL(data.url,location.origin);
-      if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){location.assign(url);return;}
+      if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){saveLastView();location.assign(url);return;}
     }
     throw Error();
   }
