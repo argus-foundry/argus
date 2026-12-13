@@ -602,7 +602,7 @@ The web SPA SHALL remember the last active tab and its displayed task, selected 
 
 ### Requirement: Side-by-side viewport segments split navigation and content
 
-The web SPA and installed PWA SHALL span the full viewport for Tasks and Projects when the browser reports two side-by-side segments. The CSS media query SHALL activate the split independently of JavaScript posture notifications. The split SHALL also activate when valid side-by-side rectangles are exposed through the Viewport Segments API alone. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment. When entering or leaving the side-by-side split in an open view, visible panes SHALL ease toward their new positions and widths in about a quarter second, and the terminal SHALL refit after the motion settles. Initial layout and reduced-motion preferences SHALL suppress this animation. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
+The web SPA and installed PWA SHALL span the full viewport for Tasks and Projects when the browser reports two side-by-side segments. The CSS media query SHALL activate the split independently of JavaScript posture notifications. The split SHALL also activate when valid side-by-side rectangles are exposed through the Viewport Segments API alone. Navigation and its controls SHALL fit the left segment, and the active content pane SHALL fit the right segment. Pane edges SHALL follow the reported segment bounds, and the hinge gap SHALL remain clear of pane content. The Tasks rail SHALL remain independently scrollable with task detail open. Projects SHALL offer in-pane board navigation in this posture, including below the ordinary wide-layout breakpoint. Posture-only changes SHALL preserve active content and terminal attachment. When entering or leaving the side-by-side split in an open view, the CSS layout change SHALL ease visible panes toward their new positions and widths in about a quarter second independently of JavaScript posture notifications. Terminal sizing SHALL reconcile when the CSS split marker changes and after pane motion settles. Initial layout and reduced-motion preferences SHALL suppress this animation. The existing responsive layout and navigation SHALL apply whenever two side-by-side segments are unavailable.
 
 #### Scenario: Open task detail across a hinge
 
@@ -646,7 +646,7 @@ The web SPA and installed PWA SHALL span the full viewport for Tasks and Project
 
 ### Requirement: Opt-in viewport diagnostics
 
-The web SPA and installed PWA SHALL provide an opt-in viewport diagnostic via `?segments-debug=1`. The diagnostic SHALL show the window dimensions, CSS media query results, JavaScript segment rectangles, computed CSS segment values, and active layout path. It SHALL update on viewport and posture changes. The opt-in SHALL persist locally and `?segments-debug=0` SHALL turn it off.
+The web SPA and installed PWA SHALL provide an opt-in viewport diagnostic via `?segments-debug=1`. The diagnostic SHALL show the window dimensions, CSS media query results, JavaScript segment rectangles, computed CSS segment values, and active layout path. It SHALL update on viewport and posture changes and show a timestamped history of the latest ten resize, orientation, media-query, segment geometry, pane transition, and CSS marker events. The opt-in SHALL persist locally and `?segments-debug=0` SHALL turn it off.
 
 #### Scenario: Read diagnostics across a fold
 
@@ -657,4 +657,9 @@ The web SPA and installed PWA SHALL provide an opt-in viewport diagnostic via `?
 
 - **WHEN** the user reloads with no flag after enabling diagnostics
 - **THEN** the local opt-in still shows the overlay until the user disables it
+
+#### Scenario: Diagnose a fold without a JavaScript media-query event
+
+- **WHEN** the native CSS query changes without a JavaScript media-query change notification
+- **THEN** pane motion still runs and the opt-in history shows the CSS marker and any pane transition events that were delivered
 

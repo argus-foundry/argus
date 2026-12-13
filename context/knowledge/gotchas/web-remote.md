@@ -436,4 +436,4 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 
 - **Let CSS activate native viewport splits without JavaScript posture events.** The iPhone Duo stopped reacting when split styles waited for a JavaScript class. Projects observes a CSS marker to follow the native layout. Use `?segments-debug=1` to compare the CSS media queries, computed segment edges, and JavaScript rectangles on a device without Web Inspector.
 
-- **Animate from the last stable viewport pane bounds and refit the terminal after the animation.** Native CSS can apply the new bounds before JavaScript receives a posture event. Animate with transforms so intermediate frames leave the terminal's layout size alone.
+- **Let CSS own fold motion and refit the terminal after pane width and offset transitions.** The Duo can change the media query without a timely JavaScript event. The CSS marker still requests a fit for reduced motion and the debug overlay records which events reached the page.
