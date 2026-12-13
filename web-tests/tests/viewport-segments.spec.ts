@@ -1,0 +1,121 @@
+import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { resetServer } from './_helpers';
+
+const viewport = { width: 640, height: 780 };
+const hinge = { orientation: 'vertical', offset: 280, maskLength: 24 } as const;
+const horizontalSegments = '(horizontal-viewport-segments: 2)';
+const left = { x: 0, width: 280 };
+const right = { x: 304, width: 336 };
+
+test.use({ serviceWorkers: 'block' });
+
+async function setDisplayFeature(cdp: CDPSession, displayFeature?: {
+  orientation: 'vertical' | 'horizontal'; offset: number; maskLength: number;
+}) {
+  // A headless target exposes segment geometry when the feature is supplied
+  // with its device metrics. setDisplayFeaturesOverride alone stays continuous.
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    ...viewport, deviceScaleFactor: 1, mobile: true,
+    screenWidth: viewport.width, screenHeight: viewport.height, displayFeature,
+  });
+}
+
+async function expectSpan(locator: Locator, span: { x: number; width: number }) {
+  await expect.poll(async () => {
+    const bounds = await locator.boundingBox();
+    return bounds && { x: bounds.x, width: bounds.width };
+  }).toEqual(span);
+}
+
+async function launch(page: Page, taskCount = 1) {
+  await page.addInitScript(() => localStorage.setItem('argus-token', 'test-token'));
+  await page.goto('/');
+  await expect(page.locator('.task-item')).toHaveCount(taskCount);
+}
+
+test.beforeEach(async ({ browserName }) => {
+  test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
+  await resetServer();
+});
+
+test('Tasks keeps the rail alongside the same terminal as the hinge appears and disappears', async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  await setDisplayFeature(cdp);
+  await page.route(url => url.pathname === '/api/tasks', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const [task] = body.tasks;
+    for (let i = 0; i < 24; i++) {
+      body.tasks.push({ id: `extra-${i}`, name: `Extra task ${i}`, project: task.project, status: 'pending' });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await launch(page, 25);
+  await page.locator('.task-item').getByText('echo-bash').click();
+  const detail = page.locator('#detail-view');
+  const rail = page.locator('#tasks-view');
+  await expectSpan(detail, { x: 0, width: viewport.width });
+  await expect(rail).toBeHidden();
+  await expect.poll(() => page.evaluate(() => (window as any).term?.cols)).toBeGreaterThan(30);
+  const term = await page.evaluateHandle(() => (window as any).term);
+  const initialCols = await term.evaluate(t => t.cols);
+
+  await setDisplayFeature(cdp, hinge);
+  await expect.poll(() => page.evaluate(query => matchMedia(query).matches, horizontalSegments)).toBe(true);
+  await expectSpan(rail, left);
+  await expectSpan(detail, right);
+  await expectSpan(page.locator('#main-app > .tabs'), left);
+  await expect.poll(() => detail.evaluate(el => el.getBoundingClientRect().height)).toBe(viewport.height);
+  await expect.poll(() => rail.evaluate(el => el.getBoundingClientRect().bottom)).toBe(viewport.height);
+  await expect(rail.getByRole('searchbox')).toBeVisible();
+  await rail.locator('.task-item').last().scrollIntoViewIfNeeded();
+  const scroll = await rail.evaluate(el => el.scrollTop);
+  expect(scroll).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.evaluate(() => (window as any).renderTaskList());
+  await expect.poll(() => rail.evaluate(el => el.scrollTop)).toBe(scroll);
+  await expect.poll(() => term.evaluate(t => t.cols)).toBeLessThan(initialCols);
+  await expect(page.locator('#detail-title')).toHaveText('echo-bash');
+
+  await setDisplayFeature(cdp, { orientation: 'horizontal', offset: 400, maskLength: 18 });
+  await expect.poll(() => page.evaluate(() => matchMedia('(vertical-viewport-segments: 2)').matches)).toBe(true);
+  await expectSpan(detail, { x: 0, width: viewport.width });
+  await expect(rail).toBeHidden();
+  await expect.poll(() => term.evaluate(t => t === (window as any).term)).toBe(true);
+  await expect.poll(() => term.evaluate(t => t.cols)).toBe(initialCols);
+});
+
+test('Projects opens an in-pane board and session even below the wide breakpoint', async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  await setDisplayFeature(cdp, hinge);
+  await page.route(url => url.pathname === '/decide', route => route.fulfill({
+    contentType: 'text/html',
+    headers: { 'Content-Security-Policy': "frame-ancestors 'self'" },
+    body: '<p>Board fixture</p>',
+  }));
+  await launch(page);
+  await page.locator('.tab[data-tab="hera"]').click();
+  await page.locator('#pj-tree .pj-row.coord .pj-name', { hasText: 'demo-orch' }).click();
+  await expect(page.frameLocator('#pj-pane iframe').getByText('Board fixture')).toBeVisible();
+  await expectSpan(page.locator('.pj-rail'), left);
+  await expectSpan(page.locator('#pj-pane'), right);
+
+  await page.getByRole('button', { name: 'Join session' }).click();
+  const detail = page.locator('#detail-view');
+  await expectSpan(detail, right);
+  await expect(page.locator('#pj-filter')).toBeVisible();
+
+  // Leaving book posture restores the board header's fullscreen join layout.
+  await setDisplayFeature(cdp);
+  await expectSpan(detail, { x: 0, width: viewport.width });
+  await expect(detail.locator('.detail-back')).toHaveText('‹ Projects');
+  await setDisplayFeature(cdp, hinge);
+  await expectSpan(detail, right);
+  await expect(detail.locator('.detail-back')).toHaveText('‹ Board');
+
+  await page.reload();
+  await expectSpan(detail, right);
+  await expect(detail.locator('#detail-title')).toHaveText('echo-bash');
+  await detail.locator('.detail-back').click();
+  await expect(page.frameLocator('#pj-pane iframe').getByText('Board fixture')).toBeVisible();
+});

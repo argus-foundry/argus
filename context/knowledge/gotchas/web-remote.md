@@ -431,3 +431,5 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Re-read archival state before applying a response to a newer detail visit.** The server can commit a later Unarchive before the earlier Archive response arrives in the browser.
 
 - **The task API omits `archived` for active tasks.** Treat an omitted field as false when deciding whether a reopened terminal still belongs in its list.
+
+- **Use the viewport segment offset for the right pane.** The left segment’s width ends at the hinge, so using it as the right pane’s offset would cover the hinge on devices with a physical gap. Match the side-by-side media query in CSS and Projects navigation, and leave the current terminal attached so its resize observer refits it on posture changes.

@@ -308,7 +308,9 @@ function pjSaveState() {
   } catch (e) { /* private mode or quota: the tree just starts folded */ }
 }
 
-const pjIsWide = () => window.matchMedia(PJ_WIDE_QUERY).matches;
+const pjLayoutQuery = window.matchMedia(PJ_WIDE_QUERY);
+const sideBySideSegments = window.matchMedia('(horizontal-viewport-segments: 2)');
+const pjIsWide = () => pjLayoutQuery.matches || sideBySideSegments.matches;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
 
 // projectsInit runs once, when the app first connects.
@@ -329,7 +331,13 @@ function projectsInit() {
   });
   document.getElementById('pj-filter').addEventListener('input', e => { pj.query = e.target.value; pjRender(); });
   document.getElementById('pj-tree').addEventListener('scroll', pjSaveState, { passive: true });
-  window.matchMedia(PJ_WIDE_QUERY).addEventListener('change', () => { projectsLayout(); pjRender(); });
+  pjLayoutQuery.addEventListener('change', () => { projectsLayout(); pjRender(); });
+  sideBySideSegments.addEventListener('change', () => {
+    console.debug('[viewport-segments] side-by-side:', sideBySideSegments.matches);
+    projectsLayout();
+    pjRender();
+    if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
+  });
   window.addEventListener('resize', pjMeasure);
 }
 
