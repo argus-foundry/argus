@@ -29,16 +29,6 @@ body.pj-wide .pj-rail { flex: 0 0 28%; border-right: 1px solid var(--border); }
 #pj-pane { display: none; }
 body.pj-wide #pj-pane { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 
-.viewport-split body.pj-tab #hera-view { flex: 1; min-height: 0; height: auto; }
-.viewport-split body.pj-wide .pj-rail { flex: 0 0 var(--left-segment-width); }
-.viewport-split body.pj-wide #pj-pane {
-  position: fixed;
-  top: var(--right-segment-top);
-  left: var(--right-segment-left);
-  width: var(--right-segment-width);
-  height: var(--right-pane-height);
-}
-
 .pj-bar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .pj-bar input { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 16px; }
 .pj-bar button { white-space: nowrap; padding: 8px 11px; font-size: 13px; font-weight: 600; }
@@ -105,7 +95,7 @@ body.pj-wide .pj-bar button { padding: 7px 8px; }
 .pj-linkout button { font-size: 15px; padding: 12px 20px; }
 
 /* Rail joins leave the tree usable beside the session. */
-:root:not(.viewport-split) body.pj-wide #detail-view.open:not(.pj-session-fullscreen) {
+body.pj-wide #detail-view.open:not(.pj-session-fullscreen) {
   left: var(--pj-pane-left, 28%);
   top: var(--pj-pane-top, 0px);
   height: calc(var(--app-height, 100dvh) - var(--pj-pane-top, 0px));

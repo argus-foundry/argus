@@ -309,7 +309,8 @@ function pjSaveState() {
 }
 
 const pjLayoutQuery = window.matchMedia(PJ_WIDE_QUERY);
-const viewportSplitQuery = window.matchMedia('(horizontal-viewport-segments: 2)');
+const viewportSplitMedia = '(horizontal-viewport-segments: 2)';
+const viewportSplitQuery = window.matchMedia(viewportSplitMedia);
 let viewportSplit = false;
 const pjIsWide = () => pjLayoutQuery.matches || viewportSplit;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
@@ -325,7 +326,8 @@ function readSideBySideSegments() {
 
 function syncViewportSplit() {
   const root = document.documentElement;
-  const cssSplit = viewportSplitQuery.matches;
+  const marker = document.getElementById('viewport-split-marker');
+  const cssSplit = marker ? marker.offsetWidth > 0 : viewportSplitQuery.matches;
   // A browser can expose segment rectangles independently of the CSS query.
   const [left, right] = (cssSplit ? null : readSideBySideSegments()) ?? [];
   const split = cssSplit || Boolean(right);
@@ -342,7 +344,15 @@ function syncViewportSplit() {
     const size = value === undefined ? '' : `${value}px`;
     if (root.style.getPropertyValue(name) !== size) root.style.setProperty(name, size);
   }
-  root.classList.toggle('viewport-split', split);
+  const styles = document.getElementById('viewport-split-styles');
+  const media = right ? 'all' : viewportSplitMedia;
+  if (!styles) {
+    // An older service worker can refresh HTML and vendor JS separately.
+    root.classList.toggle('viewport-split', split);
+  } else if (styles.media !== media) {
+    styles.media = media;
+    document.dispatchEvent(new Event('viewportsplitmediachange'));
+  }
   if (!changed || !pj.ready) return;
   console.debug('[viewport-segments] side-by-side:', split);
   projectsLayout();
@@ -373,7 +383,13 @@ function projectsInit() {
   viewportSplitQuery.addEventListener('change', syncViewportSplit);
   navigator.devicePosture?.addEventListener('change', syncViewportSplit);
   window.addEventListener('resize', syncViewportSplit);
+  window.addEventListener('orientationchange', syncViewportSplit);
   window.addEventListener('pageshow', syncViewportSplit);
+  window.visualViewport?.addEventListener('resize', syncViewportSplit);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncViewportSplit(); });
+  // CSS and the JavaScript media query need not update on the same event.
+  const marker = document.getElementById('viewport-split-marker');
+  if (marker) new ResizeObserver(syncViewportSplit).observe(marker);
   window.addEventListener('resize', pjMeasure);
 }
 

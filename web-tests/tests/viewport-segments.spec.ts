@@ -27,9 +27,9 @@ async function expectSpan(locator: Locator, span: { x: number; width: number }) 
   }).toEqual(span);
 }
 
-async function launch(page: Page, taskCount = 1) {
+async function launch(page: Page, taskCount = 1, url = '/') {
   await page.addInitScript(() => localStorage.setItem('argus-token', 'test-token'));
-  await page.goto('/');
+  await page.goto(url);
   await expect(page.locator('.task-item')).toHaveCount(taskCount);
 }
 
@@ -139,8 +139,9 @@ for (const tab of ['Tasks', 'Projects']) {
       });
     }, book);
     await mockBoard(page);
-    await launch(page);
+    await launch(page, 1, '/?segments-debug=1');
     expect(await page.evaluate(query => matchMedia(query).matches, horizontalSegments)).toBe(false);
+    await expect(page.locator('#viewport-segments-debug')).toContainText('Layout: JavaScript rectangle split');
 
     if (tab === 'Tasks') {
       await page.locator('.task-item').getByText('echo-bash').click();
@@ -159,3 +160,66 @@ for (const tab of ['Tasks', 'Projects']) {
       el.contains(document.elementFromPoint(width * 0.75, height * 0.5)), book)).toBe(true);
   });
 }
+
+test('native CSS follows the fold without JavaScript segment notifications', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
+  const cdp = await page.context().newCDPSession(page);
+  await setDisplayFeature(cdp);
+  await page.addInitScript(query => {
+    const nativeMatchMedia = window.matchMedia.bind(window);
+    window.matchMedia = media => nativeMatchMedia(media === query ? 'not all' : media);
+    Object.defineProperty(window, 'viewport', { value: undefined });
+    for (const event of ['resize', 'orientationchange']) {
+      window.addEventListener(event, e => e.stopImmediatePropagation(), true);
+    }
+    window.visualViewport?.addEventListener('resize', e => e.stopImmediatePropagation(), true);
+  }, horizontalSegments);
+  await mockBoard(page);
+  await launch(page);
+  await page.locator('.task-item').getByText('echo-bash').click();
+  const detail = page.locator('#detail-view');
+  await expectSpan(detail, { x: 0, width: viewport.width });
+
+  await setDisplayFeature(cdp, hinge);
+  await expectSpan(page.locator('#main-app'), { x: 0, width: viewport.width });
+  await expectSpan(page.locator('#tasks-view'), left);
+  await expectSpan(detail, right);
+  await page.locator('.tab[data-tab="hera"]').click();
+  await page.locator('#pj-tree .pj-row.coord .pj-name', { hasText: 'demo-orch' }).click();
+  await expect(page.frameLocator('#pj-pane iframe').getByText('Board fixture')).toBeVisible();
+  await expectSpan(page.locator('.pj-rail'), left);
+  await expectSpan(page.locator('#pj-pane'), right);
+
+  await setDisplayFeature(cdp);
+  await expect(page.locator('#pj-pane')).toBeHidden();
+  await expectSpan(page.locator('.pj-rail'), { x: 0, width: viewport.width });
+});
+
+test('viewport diagnostics update live and remember the opt-in', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
+  const cdp = await page.context().newCDPSession(page);
+  await setDisplayFeature(cdp);
+  await launch(page);
+  const diagnostics = page.locator('#viewport-segments-debug');
+  await expect(diagnostics).toHaveCount(0);
+  await page.goto('/?segments-debug=1');
+  await expect(diagnostics).toContainText('Layout: continuous');
+  await expect(diagnostics).toContainText('Window: 640 × 780');
+  await expect(diagnostics).toContainText('CSS horizontal: false | vertical: false');
+  await expect(diagnostics).toContainText('JS segments:');
+
+  await setDisplayFeature(cdp, hinge);
+  await expect(diagnostics).toContainText('Layout: native CSS split');
+  await expect(diagnostics).toContainText('CSS horizontal: true | vertical: false');
+  await expect(diagnostics).toContainText('1 0: width=336px height=780px left=304px');
+  await page.goto('/');
+  await expect(diagnostics).toContainText('Layout: native CSS split');
+
+  await setDisplayFeature(cdp, { orientation: 'horizontal', offset: 400, maskLength: 18 });
+  await expect(diagnostics).toContainText('CSS horizontal: false | vertical: true');
+  await expect(diagnostics).toContainText('Layout: continuous');
+  await page.goto('/?segments-debug=0');
+  await expect(diagnostics).toHaveCount(0);
+  await page.goto('/');
+  await expect(diagnostics).toHaveCount(0);
+});
