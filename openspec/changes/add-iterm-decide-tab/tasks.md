@@ -4,9 +4,9 @@
 
 - [x] 1.1 `internal/itermapi`: write failing golden-byte tests for encoding `ListSessionsRequest`, `CreateTabRequest` (window, tab index, `Custom Command`/`Initial URL` properties as JSON strings), `VariableRequest` set/get, `CloseRequest` (sessions + force) and `ActivateRequest` (session, select tab, order window front), plus decoding of their responses, a non-OK status and a top-level `error`, using the field numbers in design D3
 - [x] 1.2 `internal/itermapi`: write failing tests against a fake websocket server on a short `t.TempDir()` Unix socket that assert the `api.iterm2.com` subprotocol and cookie/key/advisory-name headers, request/response id matching, and context-deadline cancellation
-- [ ] 1.3 `internal/decidelaunch`: write failing table tests with a fake iTerm2 client for each scenario in `specs/board-decision-page/spec.md`: first launch creates a tab at the Argus tab index + 1 and activates it; relaunch with a remembered session creates at the old index then closes the old one; relaunch after restart finds the `user.argusBoard` tagged session in the Argus window; and fallback to the existing flow with the original URL for not-darwin, no `ITERM_SESSION_ID`, no plugin, auth failure, Argus session missing, RPC error and deadline exceeded
-- [ ] 1.4 `internal/decidelaunch`: write a failing test that the iTerm2 success path never calls the default-browser reuse or fallback, and that no log line or recorded argv contains the ticket
-- [ ] 1.5 Confirm every acceptance criterion in design.md has a failing test (Prove-It)
+- [x] 1.3 `internal/decidelaunch`: write failing table tests with a fake iTerm2 client for each scenario in `specs/board-decision-page/spec.md`: first launch creates a tab at the Argus tab index + 1 and activates it; relaunch with a remembered session creates at the old index then closes the old one; relaunch after restart finds the `user.argusBoard` tagged session in the Argus window; and fallback to the existing flow with the original URL for not-darwin, no `ITERM_SESSION_ID`, no plugin, auth failure, Argus session missing, RPC error and deadline exceeded
+- [x] 1.4 `internal/decidelaunch`: write a failing test that the iTerm2 success path never calls the default-browser reuse or fallback, and that no log line or recorded argv contains the ticket
+- [x] 1.5 Confirm every acceptance criterion in design.md has a failing test (Prove-It)
 
 ## 2. iTerm2 API client
 
@@ -22,10 +22,10 @@
 
 **Depends on:** Stage 2
 
-- [ ] 3.1 Add eligibility checks to `decidelaunch.Open` (darwin, `ITERM_SESSION_ID` unique ID, `/Applications/iTermBrowserPlugin.app`) behind seams, ahead of the existing AppleScript reuse
-- [ ] 3.2 Implement the D2 flow (find the Argus window and tab, find the board session by remembered ID then by tag, create, tag, close old, activate) within one ~1.5s context
-- [ ] 3.3 On any failure, continue to the unchanged existing flow with the original URL. Add `[decide] iterm` uxlog lines for success (elapsed) and each failure class, logged once per process per class, never the URL
-- [ ] 3.4 Make the stage 1 `decidelaunch` tests pass
+- [x] 3.1 Add eligibility checks to `decidelaunch.Open` (darwin, `ITERM_SESSION_ID` unique ID, `/Applications/iTermBrowserPlugin.app`) behind seams, ahead of the existing AppleScript reuse
+- [x] 3.2 Implement the D2 flow (find the Argus window and tab, find the board session by remembered ID then by tag, create, tag, close old, activate) within one ~1.5s context
+- [x] 3.3 On any failure, continue to the unchanged existing flow with the original URL. Add `[decide] iterm` uxlog lines for success (elapsed) and each failure class, logged once per process per class, never the URL
+- [x] 3.4 Make the stage 1 `decidelaunch` tests pass
 
 ## 4. Docs, verification and archive
 

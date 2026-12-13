@@ -20,8 +20,9 @@ var reuseScript string
 
 var deniedOnce sync.Once
 
-// Open tries to reuse a Decide tab before passing the original URL to the
-// standard browser opener. The URL contains a one-time ticket: never log it.
+// Open tries an iTerm2 browser tab beside Argus, then reuse of a Decide tab
+// in the default browser, before passing the original URL to the standard
+// browser opener. The URL contains a one-time ticket: never log it.
 func Open(rawURL string, fallback func(string) error) error {
 	return open(runtime.GOOS, rawURL, runScript, fallback)
 }
@@ -38,6 +39,9 @@ func open(platform, rawURL string, run func(context.Context, string, string) (st
 	fragment, err := url.ParseQuery(target.Fragment)
 	if err != nil || fragment.Get("ticket") == "" {
 		return fallback(rawURL)
+	}
+	if openITermTab(rawURL) {
+		return nil
 	}
 	page := target.Scheme + "://" + target.Host + target.EscapedPath()
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)

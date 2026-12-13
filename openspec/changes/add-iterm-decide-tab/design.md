@@ -15,7 +15,7 @@ iTerm2 3.6 can host a WebKit browser session in a tab or split once the separate
 
 - Open Decide in an iTerm2 browser tab beside the Argus tab when the TUI runs in iTerm2 with the plugin installed.
 - Keep exactly one board tab per Argus window, reused across launches and across Argus restarts.
-- Never make a launch worse: any failure falls back to today's opener within about 1.5 seconds.
+- Never make a launch worse: the iTerm2 attempt is bounded to about 1.5 seconds, and any failure hands the original URL to today's opener, which keeps its own unchanged ~1.5s browser-tab reuse budget.
 - No Python, no saved profile and no user configuration.
 
 **Non-Goals:**
