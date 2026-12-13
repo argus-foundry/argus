@@ -2,8 +2,8 @@
 
 ## 1. Tests
 
-- [ ] 1.1 `internal/itermapi`: write failing golden-byte tests for encoding `ListSessionsRequest`, `CreateTabRequest` (window, tab index, `Custom Command`/`Initial URL` properties as JSON strings), `VariableRequest` set/get, `CloseRequest` (sessions + force) and `ActivateRequest` (session, select tab, order window front), plus decoding of their responses, a non-OK status and a top-level `error`, using the field numbers in design D3
-- [ ] 1.2 `internal/itermapi`: write failing tests against a fake websocket server on a short `t.TempDir()` Unix socket that assert the `api.iterm2.com` subprotocol and cookie/key/advisory-name headers, request/response id matching, and context-deadline cancellation
+- [x] 1.1 `internal/itermapi`: write failing golden-byte tests for encoding `ListSessionsRequest`, `CreateTabRequest` (window, tab index, `Custom Command`/`Initial URL` properties as JSON strings), `VariableRequest` set/get, `CloseRequest` (sessions + force) and `ActivateRequest` (session, select tab, order window front), plus decoding of their responses, a non-OK status and a top-level `error`, using the field numbers in design D3
+- [x] 1.2 `internal/itermapi`: write failing tests against a fake websocket server on a short `t.TempDir()` Unix socket that assert the `api.iterm2.com` subprotocol and cookie/key/advisory-name headers, request/response id matching, and context-deadline cancellation
 - [ ] 1.3 `internal/decidelaunch`: write failing table tests with a fake iTerm2 client for each scenario in `specs/board-decision-page/spec.md`: first launch creates a tab at the Argus tab index + 1 and activates it; relaunch with a remembered session creates at the old index then closes the old one; relaunch after restart finds the `user.argusBoard` tagged session in the Argus window; and fallback to the existing flow with the original URL for not-darwin, no `ITERM_SESSION_ID`, no plugin, auth failure, Argus session missing, RPC error and deadline exceeded
 - [ ] 1.4 `internal/decidelaunch`: write a failing test that the iTerm2 success path never calls the default-browser reuse or fallback, and that no log line or recorded argv contains the ticket
 - [ ] 1.5 Confirm every acceptance criterion in design.md has a failing test (Prove-It)
@@ -12,11 +12,11 @@
 
 **Depends on:** Stage 1
 
-- [ ] 2.1 Create `internal/itermapi` with a minimal protobuf wire encoder and decoder over `encoding/binary` varints for the six request/response pairs
-- [ ] 2.2 Implement the transport: `coder/websocket` dial through an `http.Client` whose transport dials `~/Library/Application Support/iTerm2/private/socket` (path seam for tests), with headers and subprotocol per D3
-- [ ] 2.3 Implement auth via `/usr/bin/osascript` `request cookie and key for app named "Argus"` behind a seam, with a per-process cache cleared on auth rejection
-- [ ] 2.4 Expose the narrow `Client` interface (`ListSessions`, `CreateTab`, `GetVariable`, `SetVariable`, `CloseSessions`, `Activate`) with context deadlines on every call
-- [ ] 2.5 Make the stage 1 `itermapi` tests pass
+- [x] 2.1 Create `internal/itermapi` with a minimal protobuf wire encoder and decoder over `encoding/binary` varints for the six request/response pairs
+- [x] 2.2 Implement the transport: `coder/websocket` dial through an `http.Client` whose transport dials `~/Library/Application Support/iTerm2/private/socket` (path seam for tests), with headers and subprotocol per D3
+- [x] 2.3 Implement auth via `/usr/bin/osascript` `request cookie and key for app named "Argus"` behind a seam, with a per-process cache cleared on auth rejection
+- [x] 2.4 Expose the narrow `Client` interface (`ListSessions`, `CreateTab`, `GetVariable`, `SetVariable`, `CloseSessions`, `Activate`) with context deadlines on every call
+- [x] 2.5 Make the stage 1 `itermapi` tests pass
 
 ## 3. Decide routing to the iTerm2 tab
 
