@@ -253,27 +253,43 @@ func tab(sessions ...string) itermapi.Tab {
 	return itermapi.Tab{ID: "tab-" + sessions[0], SessionIDs: sessions}
 }
 
-// itermEnv installs eligible seams (darwin env, plugin present, dial to f)
-// and returns a reader for the captured ux log.
+// testHome stands in for $HOME; the real home directory is never consulted.
+const testHome = "/test-home"
+
+var homePluginPath = testHome + "/Applications/iTermBrowserPlugin.app"
+
+// itermEnv installs eligible seams (darwin env, plugin present in
+// /Applications, dial to f) and returns a reader for the captured ux log.
+// The Launch Services lookup answers "not registered" unless a test says
+// otherwise.
 type itermEnv struct {
-	mu      sync.Mutex
-	env     map[string]string
-	plugin  bool
-	dialErr error
-	dialed  int
-	dialCtx time.Time
-	logPath string
+	mu         sync.Mutex
+	env        map[string]string
+	plugin     bool // /Applications/iTermBrowserPlugin.app exists
+	homePlugin bool // ~/Applications/iTermBrowserPlugin.app exists
+	stats      []string
+	// Launch Services lookup fake: bundleFound/bundleErr answer it,
+	// bundleBlock waits for the context to end instead.
+	bundleFound bool
+	bundleErr   error
+	bundleBlock bool
+	lookups     int
+	lookupCtx   time.Time
+	dialErr     error
+	dialed      int
+	dialCtx     time.Time
+	logPath     string
 }
 
 func setupITerm(t *testing.T, f *fakeITerm) *itermEnv {
 	t.Helper()
 	resetITermState()
 	t.Cleanup(resetITermState)
-	e := &itermEnv{env: map[string]string{"ITERM_SESSION_ID": argusEnv}, plugin: true}
-	oldEnv, oldStat, oldDial := lookupEnv, statPath, dialITerm
+	e := &itermEnv{env: map[string]string{"ITERM_SESSION_ID": argusEnv, "HOME": testHome}, plugin: true}
+	oldEnv, oldStat, oldDial, oldLookup := lookupEnv, statPath, dialITerm, lookupBundle
 	oldBudget, oldReserve, oldCreate := itermBudget, itermCreateReserve, itermCreateTimeout
 	t.Cleanup(func() {
-		lookupEnv, statPath, dialITerm = oldEnv, oldStat, oldDial
+		lookupEnv, statPath, dialITerm, lookupBundle = oldEnv, oldStat, oldDial, oldLookup
 		itermBudget, itermCreateReserve, itermCreateTimeout = oldBudget, oldReserve, oldCreate
 	})
 	lookupEnv = func(k string) (string, bool) {
@@ -283,13 +299,30 @@ func setupITerm(t *testing.T, f *fakeITerm) *itermEnv {
 		return v, ok
 	}
 	statPath = func(p string) (fs.FileInfo, error) {
-		testutil.Equal(t, p, browserPluginPath)
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		if e.plugin {
+		e.stats = append(e.stats, p)
+		switch {
+		case p == browserPluginPath && e.plugin, p == homePluginPath && e.homePlugin:
 			return nil, nil
+		case p != browserPluginPath && p != homePluginPath:
+			t.Errorf("unexpected stat of %q", p)
 		}
 		return nil, fs.ErrNotExist
+	}
+	lookupBundle = func(ctx context.Context) (bool, error) {
+		e.mu.Lock()
+		e.lookups++
+		d, ok := ctx.Deadline()
+		testutil.True(t, ok)
+		e.lookupCtx = d
+		block, found, err := e.bundleBlock, e.bundleFound, e.bundleErr
+		e.mu.Unlock()
+		if block {
+			<-ctx.Done()
+			return false, ctx.Err()
+		}
+		return found, err
 	}
 	dialITerm = func(ctx context.Context) (itermapi.Client, error) {
 		e.mu.Lock()
@@ -791,6 +824,11 @@ func TestITerm_FallsBackToExistingFlow(t *testing.T) {
 			for _, c := range f.callLog() {
 				testutil.False(t, strings.HasPrefix(c, "set ") || strings.HasPrefix(c, "close ") || strings.HasPrefix(c, "activate "))
 			}
+			if tc.wantClass == "" || tc.wantClass == "not-iterm" {
+				// The cheap checks short-circuit before any stat or subprocess.
+				testutil.Equal(t, len(e.stats), 0)
+				testutil.Equal(t, e.lookups, 0)
+			}
 			logs := e.log(t)
 			testutil.False(t, strings.Contains(logs, "secret"))
 			testutil.False(t, strings.Contains(logs, "status 3"))
@@ -801,6 +839,158 @@ func TestITerm_FallsBackToExistingFlow(t *testing.T) {
 			testutil.Contains(t, logs, "[decide] iterm fallback reason="+tc.wantClass)
 		})
 	}
+}
+
+// iTerm2 finds its Browser Plugin through Launch Services wherever it lives,
+// so Argus checks both Applications folders, then asks Launch Services by
+// bundle identifier, under the launch budget.
+func TestITerm_PluginDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		setup       func(*itermEnv)
+		wantStats   []string
+		wantLookups int
+		wantClass   string // "" means the tab opened
+	}{
+		{name: "in /Applications", wantStats: []string{browserPluginPath}},
+		{name: "in ~/Applications", setup: func(e *itermEnv) { e.plugin, e.homePlugin = false, true },
+			wantStats: []string{browserPluginPath, homePluginPath}},
+		{name: "registered with Launch Services", setup: func(e *itermEnv) { e.plugin, e.bundleFound = false, true },
+			wantStats: []string{browserPluginPath, homePluginPath}, wantLookups: 1},
+		{name: "HOME unset skips ~/Applications", setup: func(e *itermEnv) {
+			e.plugin, e.bundleFound = false, true
+			delete(e.env, "HOME")
+		}, wantStats: []string{browserPluginPath}, wantLookups: 1},
+		{name: "HOME empty skips ~/Applications", setup: func(e *itermEnv) {
+			e.plugin, e.bundleFound = false, true
+			e.env["HOME"] = ""
+		}, wantStats: []string{browserPluginPath}, wantLookups: 1},
+		{name: "not registered", setup: func(e *itermEnv) { e.plugin = false },
+			wantStats: []string{browserPluginPath, homePluginPath}, wantLookups: 1, wantClass: "no-plugin"},
+		{name: "lookup error", setup: func(e *itermEnv) {
+			e.plugin, e.bundleFound, e.bundleErr = false, true, errors.New("osascript: exit status 1")
+		}, wantStats: []string{browserPluginPath, homePluginPath}, wantLookups: 1, wantClass: "no-plugin"},
+		{name: "lookup reports deadline", setup: func(e *itermEnv) {
+			e.plugin, e.bundleErr = false, fmt.Errorf("lookup: %w", context.DeadlineExceeded)
+		}, wantStats: []string{browserPluginPath, homePluginPath}, wantLookups: 1, wantClass: "timeout"},
+		{name: "lookup outlasts the budget", setup: func(e *itermEnv) {
+			e.plugin, e.bundleBlock = false, true
+			itermBudget = 20 * time.Millisecond
+		}, wantStats: []string{browserPluginPath, homePluginPath}, wantLookups: 1, wantClass: "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeITerm(t, argusWindow())
+			e := setupITerm(t, f)
+			if tc.setup != nil {
+				tc.setup(e)
+			}
+
+			start := time.Now()
+			ran, fellBack, err := launch(t, "darwin", itermTarget)
+			testutil.NoError(t, err)
+			testutil.True(t, time.Since(start) < time.Second)
+			testutil.DeepEqual(t, e.stats, tc.wantStats)
+			testutil.Equal(t, e.lookups, tc.wantLookups)
+			logs := e.log(t)
+			testutil.False(t, strings.Contains(logs, "secret"))
+			testutil.False(t, strings.Contains(logs, "exit status"))
+			if tc.wantClass != "" {
+				testutil.True(t, fellBack)
+				testutil.True(t, ran)
+				testutil.Equal(t, e.dialed, 0)
+				testutil.Contains(t, logs, "[decide] iterm fallback reason="+tc.wantClass)
+				return
+			}
+			testutil.False(t, fellBack)
+			testutil.Equal(t, e.dialed, 1)
+			if tc.wantLookups > 0 {
+				// The lookup shares the launch's budget context with the dial.
+				testutil.Equal(t, e.lookupCtx, e.dialCtx)
+			}
+			testutil.Contains(t, logs, "[decide] iterm opened")
+		})
+	}
+}
+
+// A found plugin is remembered for the process; a missing one is checked
+// again on every launch, so installing the plugin needs no Argus restart.
+func TestITerm_PluginResultCaching(t *testing.T) {
+	t.Run("positive is cached", func(t *testing.T) {
+		f := newFakeITerm(t, argusWindow())
+		e := setupITerm(t, f)
+		e.plugin, e.bundleFound = false, true
+
+		_, fellBack, err := launch(t, "darwin", itermTarget)
+		testutil.NoError(t, err)
+		testutil.False(t, fellBack)
+		testutil.Equal(t, e.lookups, 1)
+
+		e.stats = nil
+		_, fellBack, err = launch(t, "darwin", itermTarget)
+		testutil.NoError(t, err)
+		testutil.False(t, fellBack)
+		testutil.Equal(t, e.lookups, 1)
+		testutil.Equal(t, len(e.stats), 0)
+	})
+	t.Run("negative is rechecked", func(t *testing.T) {
+		f := newFakeITerm(t, argusWindow())
+		e := setupITerm(t, f)
+		e.plugin = false
+
+		_, fellBack, err := launch(t, "darwin", itermTarget)
+		testutil.NoError(t, err)
+		testutil.True(t, fellBack)
+		testutil.Equal(t, e.lookups, 1)
+
+		// The plugin is installed after the first launch.
+		e.bundleFound = true
+		_, fellBack, err = launch(t, "darwin", itermTarget)
+		testutil.NoError(t, err)
+		testutil.False(t, fellBack)
+		testutil.Equal(t, e.lookups, 2)
+	})
+	t.Run("error is rechecked", func(t *testing.T) {
+		f := newFakeITerm(t, argusWindow())
+		e := setupITerm(t, f)
+		e.plugin, e.bundleErr = false, errors.New("osascript failed")
+
+		_, fellBack, _ := launch(t, "darwin", itermTarget)
+		testutil.True(t, fellBack)
+		e.bundleErr, e.bundleFound = nil, true
+		_, fellBack, _ = launch(t, "darwin", itermTarget)
+		testutil.False(t, fellBack)
+		testutil.Equal(t, e.lookups, 2)
+	})
+}
+
+func TestITerm_ParseBundleLookup(t *testing.T) {
+	for _, tc := range []struct {
+		out     string
+		want    bool
+		wantErr bool
+	}{
+		{"yes\n", true, false},
+		{"yes", true, false},
+		{"no\n", false, false},
+		{"", false, true},
+		{"maybe\n", false, true},
+	} {
+		t.Run(fmt.Sprintf("%q", tc.out), func(t *testing.T) {
+			got, err := parseBundleLookup([]byte(tc.out))
+			testutil.Equal(t, got, tc.want)
+			testutil.Equal(t, err != nil, tc.wantErr)
+		})
+	}
+}
+
+// The lookup script asks Launch Services for the plugin by bundle id and
+// takes nothing from argv or the environment.
+func TestITerm_BundleLookupCommand(t *testing.T) {
+	cmd := bundleLookupCommand(context.Background())
+	testutil.DeepEqual(t, cmd.Args, []string{"/usr/bin/osascript", "-"})
+	testutil.Contains(t, bundleLookupScript, `use framework "AppKit"`)
+	testutil.Contains(t, bundleLookupScript, `URLForApplicationWithBundleIdentifier:"com.googlecode.iterm2.iTermBrowserPlugin"`)
+	testutil.True(t, cmd.Stdin != nil)
 }
 
 // A hung iTerm2 must not hang the launch: discovery stops at the budget and

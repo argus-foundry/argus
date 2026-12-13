@@ -22,7 +22,7 @@
 
 **Depends on:** Stage 2
 
-- [x] 3.1 Add eligibility checks to `decidelaunch.Open` (darwin, `ITERM_SESSION_ID` unique ID, `/Applications/iTermBrowserPlugin.app`) behind seams, ahead of the existing AppleScript reuse
+- [x] 3.1 Add eligibility checks to `decidelaunch.Open` (darwin, `ITERM_SESSION_ID` unique ID, plugin in an Applications folder or found by bundle id) behind seams, ahead of the existing AppleScript reuse
 - [x] 3.2 Implement the D2 flow (find the Argus window and tab, find the board session by remembered ID then by tag, create, tag, close old, activate) within one ~1.5s context
 - [x] 3.3 On any failure, continue to the unchanged existing flow with the original URL. Add `[decide] iterm` uxlog lines for success (elapsed) and each failure class, logged once per process per class, never the URL
 - [x] 3.4 Make the stage 1 `decidelaunch` tests pass
@@ -32,7 +32,7 @@
 **Depends on:** Stage 3
 
 - [x] 4.1 Add gotchas (protocol 1.11 has no `load_url`, so replace-in-place instead of navigate; `Custom Command = "Browser"` is the browser profile marker; split rejected because it triggers the resize rerender kick; first-use permission prompts outlast the budget and fall back; field numbers pinned from `api.proto`) to the right `context/knowledge/gotchas/*.md`, and update `context/knowledge/index.md`
-- [x] 4.2 Add a short note to the README Reference section on Decide opening in an iTerm2 browser tab and its prerequisites (plugin in `/Applications`, Python API enabled)
+- [x] 4.2 Add a short note to the README Reference section on Decide opening in an iTerm2 browser tab and its prerequisites (plugin installed where iTerm2 finds it, Python API enabled)
 - [ ] 4.3 Manually verify in iTerm2 on the target machine: first `o` opens the tab after Argus and focuses it, a second `o` replaces it in place, an Argus restart still reuses it, and moving the plugin away falls back to the browser
 - [ ] 4.4 Run `make pre-pr` clean
 - [ ] 4.5 Archive the change in this PR (`openspec archive add-iterm-decide-tab --yes`, then `openspec validate --all --strict`) and commit the archive and base-spec updates

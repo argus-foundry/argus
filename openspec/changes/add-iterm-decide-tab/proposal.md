@@ -23,5 +23,5 @@ None.
 
 - **Code:** `internal/decidelaunch` (routing and fallback), a new `internal/itermapi` package (iTerm2 API client), and `internal/tui/heraboard.go` (unchanged call site; status text only if needed).
 - **Dependencies:** none added. Protobuf framing uses the standard library, and the websocket uses the existing `github.com/coder/websocket`.
-- **Systems:** iTerm2 3.6+ with the Browser Plugin in `/Applications` and its Python API setting enabled. The first launch may show iTerm2's API permission prompt and its per-site browser permission for `127.0.0.1`.
+- **Systems:** iTerm2 3.6+ with the Browser Plugin installed (an Applications folder or anywhere Launch Services knows its bundle id) and its Python API setting enabled. The first launch may show iTerm2's API permission prompt and its per-site browser permission for `127.0.0.1`.
 - **Frontends:** TUI only. The web SPA and the macOS app are not terminal hosts, so this is an intentional non-goal for them, not a follow-up. Remote TUI already cannot open Decide.

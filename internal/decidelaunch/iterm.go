@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/argus-foundry/argus/internal/itermapi"
@@ -14,9 +17,13 @@ import (
 )
 
 const (
-	// browserPluginPath is where iTerm2 documents installing its Browser
-	// Plugin; a plugin elsewhere is not detected (the browser path still works).
-	browserPluginPath = "/Applications/iTermBrowserPlugin.app"
+	// browserPluginApp is the Browser Plugin's bundle name. iTerm2 itself
+	// finds the plugin through Launch Services by browserPluginBundleID
+	// wherever it lives, so the Applications folders are only the cheap
+	// first checks (browserPluginPath, then ~/Applications).
+	browserPluginApp      = "iTermBrowserPlugin.app"
+	browserPluginPath     = "/Applications/" + browserPluginApp
+	browserPluginBundleID = "com.googlecode.iterm2.iTermBrowserPlugin"
 	// boardVariable tags the board session so a later Argus run can find it.
 	// Any program can set its own user variables (OSC 1337 SetUserVar), so
 	// the tag only nominates a candidate; profilePropCommand decides.
@@ -32,9 +39,11 @@ const (
 // cookie or an error string):
 //
 //	fallback reason=<class>   once per class per process; classes are
-//	                          not-iterm, no-plugin, unavailable, auth-denied,
-//	                          no-own-session, timeout (budget expired, or too
-//	                          little left to send CreateTab), rpc-error
+//	                          not-iterm, no-plugin (not found, or the Launch
+//	                          Services lookup failed), unavailable,
+//	                          auth-denied, no-own-session, timeout (budget
+//	                          expired, including during the plugin lookup, or
+//	                          too little left to send CreateTab), rpc-error
 //	opened replaced=<bool> elapsed=<ms>
 //	skipped non-browser board candidate   a tagged or remembered session
 //	                          iTerm2 does not report as a browser (left open)
@@ -46,6 +55,9 @@ var (
 	lookupEnv = os.LookupEnv
 	statPath  = os.Stat
 	dialITerm = itermapi.Dial
+	// lookupBundle asks Launch Services whether the Browser Plugin is
+	// registered; it runs under the launch budget context.
+	lookupBundle = lookupBundleLS
 	// itermBudget bounds discovery (dial, list, board lookup).
 	itermBudget = 1500 * time.Millisecond
 	// itermCreateReserve: with less budget than this left, CreateTab is not
@@ -57,15 +69,18 @@ var (
 	itermCreateTimeout = 2 * time.Second
 )
 
-// Process-local state: the board session opened by this process, and the
-// fallback classes already logged. launchMu serializes whole iTerm2
-// attempts: each `o` press runs on its own goroutine, and two overlapping
-// attempts would both replace the same old tab and leave two boards.
+// Process-local state: the board session opened by this process, the
+// fallback classes already logged, and whether the Browser Plugin has been
+// found (only a positive answer is kept, so installing the plugin needs no
+// restart). launchMu serializes whole iTerm2 attempts: each `o` press runs
+// on its own goroutine, and two overlapping attempts would both replace the
+// same old tab and leave two boards.
 var (
 	launchMu      sync.Mutex
 	boardMu       sync.Mutex
 	boardSession  string
 	loggedClasses sync.Map
+	pluginFound   atomic.Bool
 )
 
 func rememberedBoard() string {
@@ -83,6 +98,75 @@ func rememberBoard(id string) {
 func resetITermState() {
 	rememberBoard("")
 	loggedClasses.Clear()
+	pluginFound.Store(false)
+}
+
+// checkBrowserPlugin reports why the Browser Plugin counts as missing ("" when
+// installed): no-plugin when neither Applications folder has it and Launch
+// Services does not know it (or the lookup failed), timeout when the lookup
+// ran out of budget. A positive answer is remembered for the process.
+func checkBrowserPlugin(ctx context.Context) string {
+	if pluginFound.Load() {
+		return ""
+	}
+	paths := []string{browserPluginPath}
+	if home, ok := lookupEnv("HOME"); ok && home != "" {
+		paths = append(paths, filepath.Join(home, "Applications", browserPluginApp))
+	}
+	for _, p := range paths {
+		if _, err := statPath(p); err == nil {
+			pluginFound.Store(true)
+			return ""
+		}
+	}
+	found, err := lookupBundle(ctx)
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case err != nil, !found:
+		return "no-plugin"
+	}
+	pluginFound.Store(true)
+	return ""
+}
+
+// bundleLookupScript prints "yes" when Launch Services knows an application
+// with the Browser Plugin's bundle identifier, "no" otherwise.
+const bundleLookupScript = `use AppleScript version "2.4"
+use framework "AppKit"
+set appURL to current application's NSWorkspace's sharedWorkspace()'s URLForApplicationWithBundleIdentifier:"` + browserPluginBundleID + `"
+if appURL is missing value then return "no"
+return "yes"
+`
+
+// lookupBundleLS runs bundleLookupScript; exec.CommandContext kills osascript
+// when ctx (the launch budget) ends.
+func lookupBundleLS(ctx context.Context) (bool, error) {
+	out, err := bundleLookupCommand(ctx).Output()
+	if err != nil {
+		return false, err
+	}
+	return parseBundleLookup(out)
+}
+
+// bundleLookupCommand builds (without starting) the osascript child that
+// reads bundleLookupScript from stdin.
+func bundleLookupCommand(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-")
+	cmd.Stdin = strings.NewReader(bundleLookupScript)
+	return cmd
+}
+
+var errBundleLookupOutput = errors.New("decidelaunch: unexpected bundle lookup output")
+
+func parseBundleLookup(out []byte) (bool, error) {
+	switch strings.TrimSpace(string(out)) {
+	case "yes":
+		return true, nil
+	case "no":
+		return false, nil
+	}
+	return false, errBundleLookupOutput
 }
 
 // logITermFallback records why the iTerm2 path was skipped, once per class
@@ -131,18 +215,19 @@ func openITermTab(rawURL string) bool {
 		logITermFallback("not-iterm")
 		return false
 	}
-	if _, err := statPath(browserPluginPath); err != nil {
-		logITermFallback("no-plugin")
-		return false
-	}
 
 	// The budget starts once this attempt holds the lock, so a launch
-	// queued behind another still gets its full budget.
+	// queued behind another still gets its full budget. The plugin check
+	// (which may run osascript) shares it with the iTerm2 calls.
 	launchMu.Lock()
 	defer launchMu.Unlock()
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), itermBudget)
 	defer cancel()
+	if class := checkBrowserPlugin(ctx); class != "" {
+		logITermFallback(class)
+		return false
+	}
 	client, err := dialITerm(ctx)
 	if err != nil {
 		logITermFallback(classifyITermError(ctx, err))

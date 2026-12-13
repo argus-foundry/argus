@@ -2,7 +2,7 @@
 
 The board's Decide launch (`o` on a coordinator board, the Tasks board, and the command palette) mints a one-time ticket through the daemon and hands `http://127.0.0.1:7743/decide#ticket=…` to `decidelaunch.Open`, the single shared opener (`internal/tui/heraboard.go`). On macOS that opener first tries to reuse an existing Decide tab in Safari or a Chromium browser via AppleScript, then falls back to the system opener.
 
-iTerm2 3.6 can host a WebKit browser session in a tab or split once the separate iTerm2 Browser Plugin is installed in `/Applications`. Hand tests on Aaron's machine (iTerm2 3.6.11) established:
+iTerm2 3.6 can host a WebKit browser session in a tab or split once the separate iTerm2 Browser Plugin is installed (iTerm2 finds it through Launch Services by bundle id, not only in `/Applications`). Hand tests on Aaron's machine (iTerm2 3.6.11) established:
 
 - iTerm2 speaks API protocol 1.11. `Session.async_load_url` needs 1.12, so a script cannot navigate an existing browser session, and there is no JavaScript evaluation either.
 - A new session created with profile customizations `"Custom Command": "Browser"` and `"Initial URL": <url>` opens as a browser at that URL, starting from the Default profile. No saved browser profile is needed.
