@@ -309,14 +309,67 @@ function pjSaveState() {
 }
 
 const pjLayoutQuery = window.matchMedia(PJ_WIDE_QUERY);
-const sideBySideSegments = window.matchMedia('(horizontal-viewport-segments: 2)');
-const pjIsWide = () => pjLayoutQuery.matches || sideBySideSegments.matches;
+const viewportSplitMedia = '(horizontal-viewport-segments: 2)';
+const viewportSplitQuery = window.matchMedia(viewportSplitMedia);
+let viewportSplit = false;
+const pjIsWide = () => pjLayoutQuery.matches || viewportSplit;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
+
+function readSideBySideSegments() {
+  const segments = window.viewport?.segments;
+  if (segments?.length !== 2) return null;
+  const [left, right] = [...segments].sort((a, b) => a.left - b.left);
+  if (left.width <= 0 || right.width <= 0 || left.right > right.left ||
+      left.top >= right.bottom || right.top >= left.bottom) return null;
+  return [left, right];
+}
+
+function syncViewportSplit() {
+  const root = document.documentElement;
+  const marker = document.getElementById('viewport-split-marker');
+  const cssSplit = marker ? marker.offsetWidth > 0 : viewportSplitQuery.matches;
+  // A browser can expose segment rectangles independently of the CSS query.
+  const [left, right] = (cssSplit ? null : readSideBySideSegments()) ?? [];
+  const split = cssSplit || Boolean(right);
+  const changed = split !== viewportSplit;
+  viewportSplit = split;
+  for (const [name, value] of Object.entries({
+    '--left-segment-width': left?.width,
+    '--left-segment-height': left?.height,
+    '--right-segment-left': right?.left,
+    '--right-segment-top': right?.top,
+    '--right-segment-width': right?.width,
+    '--right-segment-height': right?.height,
+  })) {
+    const size = value === undefined ? '' : `${value}px`;
+    if (root.style.getPropertyValue(name) !== size) root.style.setProperty(name, size);
+  }
+  const styles = document.getElementById('viewport-split-styles');
+  const media = right ? 'all' : viewportSplitMedia;
+  if (!styles) {
+    // An older service worker can refresh HTML and vendor JS separately.
+    root.classList.toggle('viewport-split', split);
+  } else if (styles.media !== media) {
+    styles.media = media;
+    document.dispatchEvent(new Event('viewportsplitmediachange'));
+  }
+  if (!changed || !pj.ready) return;
+  console.debug('[viewport-segments] side-by-side:', split);
+  projectsLayout();
+  pjRender();
+  if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
+}
 
 // projectsInit runs once, when the app first connects.
 function projectsInit() {
   if (pj.ready) return;
+  syncViewportSplit();
   pj.ready = true;
+  // Paint the first layout before enabling CSS transitions for live changes.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.documentElement.classList.remove('viewport-motion-pending');
+    document.dispatchEvent(new Event('viewportmotionready'));
+  }));
   // A pre-upgrade board visit may have written the old one-shot return flag.
   pj.returning = pjLoadState();
   if (pj.returning) pjSaveState();
@@ -332,12 +385,20 @@ function projectsInit() {
   document.getElementById('pj-filter').addEventListener('input', e => { pj.query = e.target.value; pjRender(); });
   document.getElementById('pj-tree').addEventListener('scroll', pjSaveState, { passive: true });
   pjLayoutQuery.addEventListener('change', () => { projectsLayout(); pjRender(); });
-  sideBySideSegments.addEventListener('change', () => {
-    console.debug('[viewport-segments] side-by-side:', sideBySideSegments.matches);
-    projectsLayout();
-    pjRender();
-    if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
-  });
+  viewportSplitQuery.addEventListener('change', syncViewportSplit);
+  navigator.devicePosture?.addEventListener('change', syncViewportSplit);
+  window.addEventListener('resize', syncViewportSplit);
+  window.addEventListener('orientationchange', syncViewportSplit);
+  window.addEventListener('pageshow', syncViewportSplit);
+  window.visualViewport?.addEventListener('resize', syncViewportSplit);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncViewportSplit(); });
+  // The CSS split can change before JavaScript receives any posture event.
+  const marker = document.getElementById('viewport-split-marker');
+  if (marker) new ResizeObserver(() => {
+    syncViewportSplit();
+    document.dispatchEvent(new Event('viewportsplitmarkersync'));
+    fit();
+  }).observe(marker);
   window.addEventListener('resize', pjMeasure);
 }
 
@@ -362,12 +423,6 @@ function pjMeasure() {
   if (!pjActive()) return;
   const view = document.getElementById('hera-view');
   document.documentElement.style.setProperty('--pj-top', view.getBoundingClientRect().top + window.scrollY + 'px');
-  const pane = document.getElementById('pj-pane');
-  if (pjIsWide() && pane) {
-    const r = pane.getBoundingClientRect();
-    document.documentElement.style.setProperty('--pj-pane-left', r.left + 'px');
-    document.documentElement.style.setProperty('--pj-pane-top', r.top + 'px');
-  }
 }
 
 async function loadHera() {
