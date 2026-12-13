@@ -1719,6 +1719,57 @@ let currentTask = null;
 let tasks = [];
 let actionBusy = false;
 
+const LAST_VIEW_KEY = 'argus-last-view';
+let initialViewPending = true;
+
+function readLastView() {
+  try {
+    const view = JSON.parse(localStorage.getItem(LAST_VIEW_KEY));
+    if (['tasks', 'hera', 'create', 'settings'].includes(view?.tab)) return view;
+  } catch (e) { console.debug('[last-view] read unavailable'); }
+  return null;
+}
+
+function saveLastView() {
+  initialViewPending = false;
+  pj.pendingView = null;
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  if (!tab) return;
+  const taskId = currentTask?.id;
+  const view = { tab };
+  if (tab === 'tasks' || tab === 'hera') view.taskId = taskId;
+  if (tab === 'hera') {
+    view.boardId = pjIsWide() ? pj.board : null;
+    view.roleId = pjSelectedRole(taskId);
+  }
+  try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify(view)); }
+  catch (e) { console.debug('[last-view] write unavailable'); }
+}
+
+function restorableTask(id) {
+  return tasks.find(t => t.id === id && !t.archived && t.status !== 'complete');
+}
+
+// Runs after the first successful task snapshot, including recovery from a
+// cold offline launch. User navigation can supersede it while data loads.
+function applyInitialView() {
+  if (!initialViewPending) return;
+  initialViewPending = false;
+  projectsInit();
+  if (pendingTaskOpen) return applyPendingTaskOpen();
+  try {
+    if (sessionStorage.getItem('argus-pending-share')) return applyPendingShare();
+  } catch (e) { console.debug('[last-view] share lookup unavailable'); }
+
+  const view = readLastView() || (pj.returning ? { tab: 'hera' } : null);
+  if (!view) return;
+  if (view.tab === 'hera') pj.pendingView = view;
+  if (view.tab !== 'tasks') switchTab(view.tab, true);
+  else if (restorableTask(view.taskId)) openDetail(view.taskId);
+  else saveLastView();
+  console.debug('[last-view] restored tab', view.tab);
+}
+
 // --- Push notification deep link ---
 // Notification clicks land here two ways:
 //   1) Existing client: SW posts {type:'argus:openTask', taskId}. The
@@ -2137,9 +2188,7 @@ async function tryConnect() {
       localStorage.setItem('argus-token', TOKEN);
       document.getElementById('auth-screen').style.display = 'none';
       document.getElementById('main-app').style.display = 'block';
-      // applyPendingTaskOpen needs the tasks list, so chain it after the
-      // initial refresh resolves rather than racing it.
-      refresh().then(() => applyPendingTaskOpen());
+      refresh();
       projectsInit();
       loadProjects();
       loadBackends();
@@ -2364,6 +2413,7 @@ async function refresh() {
       }
     }
     renderTaskList();
+    applyInitialView();
     return true;
   } catch(e) {
     document.getElementById('conn-dot').className = 'status-dot err';
@@ -2731,6 +2781,7 @@ async function openDetail(id) {
 
   document.getElementById('tasks-view').style.display = 'none';
   document.getElementById('detail-view').classList.add('open');
+  saveLastView();
   syncVisualViewport();
   document.getElementById('detail-title').textContent = currentTask.name;
   projectsDecorateDetail(currentTask.id);
@@ -4451,6 +4502,7 @@ async function deleteTask() {
 }
 
 function closeDetail() {
+  const wasOpen = isDetailViewOpen();
   detachTaskTerminal();
   closeOverflowMenu();
   closeFilesView();
@@ -4470,6 +4522,7 @@ function closeDetail() {
   if (header) header.classList.remove('compact');
   const selectedTab = document.querySelector('.tab.active')?.dataset.tab;
   document.getElementById('tasks-view').style.display = selectedTab === 'tasks' ? 'block' : 'none';
+  if (wasOpen) saveLastView();
 }
 
 // --- Original Prompt Modal ---
@@ -6100,7 +6153,7 @@ async function createTask() {
 }
 
 // --- Tab switching ---
-function switchTab(tab) {
+function switchTab(tab, restoring = false) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
   document.getElementById('tasks-view').style.display = tab === 'tasks' ? 'block' : 'none';
   document.getElementById('hera-view').style.display = tab === 'hera' ? 'block' : 'none';
@@ -6121,6 +6174,7 @@ function switchTab(tab) {
   closeLinksModal();
   closeHotkeysModal();
   detachTaskTerminal();
+  if (!restoring) saveLastView();
   stopSystemMetrics(); // halt the metrics poller; loadSettings restarts it for the Settings tab
   stopProviderUsage();
   if (tab === 'tasks') refresh();
@@ -8200,7 +8254,7 @@ async function openDecide(){
     }
     if(data.url?.startsWith('/decide#ticket=')){
       const url=new URL(data.url,location.origin);
-      if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){location.assign(url);return;}
+      if(url.origin===location.origin&&new URLSearchParams(url.hash.slice(1)).get('ticket')){saveLastView();location.assign(url);return;}
     }
     throw Error();
   }
