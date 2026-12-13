@@ -7,6 +7,7 @@ const html=readFileSync(new URL('../../internal/api/static/index.html',import.me
 function decideEntry() {
  const calls=[],badge={textContent:''},entry={disabled:false},location={origin:'https://argus.test',assign:url=>calls.push(String(url))};
  const context={URL,URLSearchParams,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({url:'/decide#ticket=ticket',total:3})};}};
+ context.saveLastView=()=>calls.push('save view');
  const script=html.match(/\/\* Decide entry \*\/([\s\S]*?)\/\* End Decide entry \*\//)?.[1];assert.ok(script);
  vm.runInNewContext(script,context);
  return {calls,badge,entry,context};
@@ -22,11 +23,11 @@ test('phone Decide launch uses authenticated API headers and current same-origin
  context.api=async()=>({ok:true,json:async()=>({url:'https://evil.test/decide#ticket=x'})});await context.openDecide();assert.match(calls.at(-1),/retry/i);
 });
 
-test('Decide opens the Takk fragment URL on the current origin',async()=>{
+test('Decide saves the Argus view before opening the Takk fragment URL',async()=>{
  const {calls,context}=decideEntry();
  context.api=async()=>({ok:true,json:async()=>({url:'/decide#ticket=takk-ticket&board=4'})});
  await context.openDecide();
- assert.deepEqual(calls,['https://argus.test/decide#ticket=takk-ticket&board=4']);
+ assert.deepEqual(calls,['save view','https://argus.test/decide#ticket=takk-ticket&board=4']);
 });
 
 for (const [code,error] of [['board_unavailable','Board unavailable'],['no_boards','No visible boards']]) {
