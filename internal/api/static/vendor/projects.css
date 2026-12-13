@@ -94,8 +94,8 @@ body.pj-wide .pj-bar button { padding: 7px 8px; }
 .pj-linkout b { color: var(--text); font-size: 15px; }
 .pj-linkout button { font-size: 15px; padding: 12px 20px; }
 
-/* A joined session covers the board pane only; the tree stays usable. */
-body.pj-wide #detail-view.open {
+/* Rail joins leave the tree usable beside the session. */
+body.pj-wide #detail-view.open:not(.pj-session-fullscreen) {
   left: var(--pj-pane-left, 28%);
   top: var(--pj-pane-top, 0px);
   height: calc(var(--app-height, 100dvh) - var(--pj-pane-top, 0px));

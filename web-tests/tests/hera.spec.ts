@@ -66,24 +66,41 @@ test.describe('Projects tab, wide', () => {
       status: 200,
       contentType: 'text/html',
       headers: { 'Content-Security-Policy': `frame-ancestors ${ancestors}` },
-      body: '<!doctype html><p>stub board</p>',
+      body: '<!doctype html><p>stub board</p><input aria-label="Board draft">',
     }));
 
-  test('frames the board and keeps it loaded behind a joined session', async ({ page }) => {
+  test('joins fullscreen from the board, returns to its draft, and joins in the pane from the rail', async ({ page }) => {
     await decide(page, "'self'");
+    // The fixture seeds one task. Reuse it for a worker row to exercise the rail join.
+    await page.route(/\/api\/hera$/, async route => {
+      const response = await route.fetch();
+      const roster = await response.json();
+      const roles = roster.orchestrators[0].roles;
+      roles.push({ ...roles[0], role_id: roles[0].role_id + 1, kind: 'worker', name: 'Demo worker' });
+      await route.fulfill({ response, json: roster });
+    });
     let links = 0;
     page.on('request', r => { if (r.url().endsWith('/board/decision-link')) links++; });
     await openProjects(page);
     await expect(page.locator('#pj-pane iframe')).toHaveAttribute('src', /\/decide#ticket=/);
-    await expect(page.frameLocator('#pj-pane iframe').getByText('stub board')).toBeVisible();
+    const draft = page.frameLocator('#pj-pane iframe').getByRole('textbox', { name: 'Board draft' });
+    await draft.fill('Keep my place');
     await page.getByRole('button', { name: 'Join session' }).click();
-    await expect(page.locator('#detail-view .detail-back')).toHaveText('‹ Board');
-    const rail = await page.locator('.pj-rail').boundingBox();
-    const detail = await page.locator('#detail-view').boundingBox();
-    expect(detail!.x).toBeGreaterThanOrEqual(rail!.x + rail!.width - 1);
-    await page.locator('#detail-view .detail-back').click();
-    await expect(page.frameLocator('#pj-pane iframe').getByText('stub board')).toBeVisible();
+    const detail = page.locator('#detail-view');
+    const back = detail.locator('.detail-back');
+    await expect(back).toHaveText('‹ Board');
+    const viewport = page.viewportSize()!;
+    expect(await detail.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    await back.click();
+    await expect(detail).toBeHidden();
+    await expect(draft).toHaveValue('Keep my place');
     expect(links).toBe(1); // a decision ticket is single-use
+
+    await project(page, 'demo-orch').getByRole('button', { name: 'Show agents' }).click();
+    await page.locator('#pj-tree').getByText('Demo worker').click();
+    await expect(detail).toBeVisible();
+    const rail = await page.locator('.pj-rail').boundingBox();
+    expect((await detail.boundingBox())!.x).toBeGreaterThanOrEqual(rail!.x + rail!.width - 1);
   });
 
   test('falls back to a link-out when framing is refused', async ({ page }) => {

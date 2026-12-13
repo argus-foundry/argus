@@ -535,7 +535,7 @@ function pjClick(e) {
     else if (k === 'arch') pj.arch = !pj.arch;
     else pj.group = k.slice(2);
   } else if (a === 'board') return pjSelectBoard(o);
-  else if (a === 'join') return pjJoin(r);
+  else if (a === 'join' || a === 'join-fullscreen') return pjJoin(r, a === 'join-fullscreen');
   else if (a === 'orchmenu') return openHeraMenu('orch', o);
   else if (a === 'rolemenu') return openHeraMenu('role', r);
   else if (a === 'openboard') return pjOpenBoard(r);
@@ -613,7 +613,7 @@ async function pjRenderPane() {
   pj.paneKey = key;
   if (!o) { pane.innerHTML = '<div class="pj-linkout"><span>Select a project to see its board.</span></div>'; return; }
   pane.innerHTML = '<div class="pj-phead"><span class="pj-name">' + esc(o.name) + '</span>' +
-    (coord && coord.task_id ? '<button type="button" class="pj-join" data-a="join" data-r="' + Number(coord.role_id) + '">Join session</button>' : '') +
+    (coord && coord.task_id ? '<button type="button" class="pj-join" data-a="join-fullscreen" data-r="' + Number(coord.role_id) + '">Join session</button>' : '') +
     '</div><div class="pj-board"></div>';
   const body = pane.querySelector('.pj-board');
   if (!coord) { body.innerHTML = '<div class="pj-linkout"><span>This project has no coordinator board.</span></div>'; return; }
@@ -635,7 +635,7 @@ async function pjRenderPane() {
   }
 }
 
-async function pjJoin(roleId) {
+async function pjJoin(roleId, fullscreen = false) {
   const r = pj.index.role.get(roleId);
   if (!r) return;
   closeHeraSheet();
@@ -646,7 +646,7 @@ async function pjJoin(roleId) {
   pjSaveState();
   pjRender();
   if (isDetailViewOpen()) closeDetail();
-  await openTaskById(r.task_id);
+  await openTaskById(r.task_id, fullscreen);
 }
 
 // projectsDecorateDetail labels the session overlay for where it was opened from.
