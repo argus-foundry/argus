@@ -31,8 +31,8 @@
 
 **Depends on:** Stage 3
 
-- [ ] 4.1 Add gotchas (protocol 1.11 has no `load_url`, so replace-in-place instead of navigate; `Custom Command = "Browser"` is the browser profile marker; split rejected because it triggers the resize rerender kick; first-use permission prompts outlast the budget and fall back; field numbers pinned from `api.proto`) to the right `context/knowledge/gotchas/*.md`, and update `context/knowledge/index.md`
-- [ ] 4.2 Add a short note to the README Reference section on Decide opening in an iTerm2 browser tab and its prerequisites (plugin in `/Applications`, Python API enabled)
+- [x] 4.1 Add gotchas (protocol 1.11 has no `load_url`, so replace-in-place instead of navigate; `Custom Command = "Browser"` is the browser profile marker; split rejected because it triggers the resize rerender kick; first-use permission prompts outlast the budget and fall back; field numbers pinned from `api.proto`) to the right `context/knowledge/gotchas/*.md`, and update `context/knowledge/index.md`
+- [x] 4.2 Add a short note to the README Reference section on Decide opening in an iTerm2 browser tab and its prerequisites (plugin in `/Applications`, Python API enabled)
 - [ ] 4.3 Manually verify in iTerm2 on the target machine: first `o` opens the tab after Argus and focuses it, a second `o` replaces it in place, an Argus restart still reuses it, and moving the plugin away falls back to the browser
 - [ ] 4.4 Run `make pre-pr` clean
 - [ ] 4.5 Archive the change in this PR (`openspec archive add-iterm-decide-tab --yes`, then `openspec validate --all --strict`) and commit the archive and base-spec updates
