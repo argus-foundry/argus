@@ -19,15 +19,23 @@
 
 /* The tab owns the rest of the viewport; only the tree scrolls. */
 #hera-view { display: none; position: relative; }
+:root { --pj-rail-width: 28%; }
 body.pj-tab #hera-view {
   display: flex !important;
   height: calc(var(--app-height, 100dvh) - var(--pj-top, 100px));
   overflow: hidden;
 }
-.pj-rail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-body.pj-wide .pj-rail { flex: 0 0 28%; border-right: 1px solid var(--border); }
-#pj-pane { display: none; }
-body.pj-wide #pj-pane { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.pj-rail { flex: 0 0 100%; min-width: 0; display: flex; flex-direction: column; }
+body.pj-wide .pj-rail { flex-basis: var(--pj-rail-width); border-right: 1px solid var(--border); }
+#pj-pane {
+  display: none;
+  flex: none;
+  min-width: 0;
+  flex-direction: column;
+  width: calc(100% - var(--pj-rail-width));
+  left: var(--pj-rail-width);
+}
+body.pj-wide #pj-pane { display: flex; }
 
 .pj-bar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .pj-bar input { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px 10px; font-size: 16px; }
@@ -96,9 +104,10 @@ body.pj-wide .pj-bar button { padding: 7px 8px; }
 
 /* Rail joins leave the tree usable beside the session. */
 body.pj-wide #detail-view.open:not(.pj-session-fullscreen) {
-  left: var(--pj-pane-left, 28%);
-  top: var(--pj-pane-top, 0px);
-  height: calc(var(--app-height, 100dvh) - var(--pj-pane-top, 0px));
+  left: var(--pj-rail-width);
+  width: calc(100% - var(--pj-rail-width));
+  top: var(--pj-top, 0px);
+  height: calc(var(--app-height, 100dvh) - var(--pj-top, 0px));
 }
 
 #hera-sheet { position: fixed; inset: 0; z-index: 200; display: none; background: rgba(0,0,0,0.6); }

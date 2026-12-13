@@ -311,54 +311,9 @@ function pjSaveState() {
 const pjLayoutQuery = window.matchMedia(PJ_WIDE_QUERY);
 const viewportSplitMedia = '(horizontal-viewport-segments: 2)';
 const viewportSplitQuery = window.matchMedia(viewportSplitMedia);
-const viewportReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let viewportSplit = false;
-let viewportPanes = [];
-let viewportPaneBounds = new Map();
-let viewportPaneAnimations = [];
 const pjIsWide = () => pjLayoutQuery.matches || viewportSplit;
 const pjActive = () => document.querySelector('.tab.active')?.dataset.tab === 'hera';
-
-function measureViewportPanes() {
-  const bounds = new Map();
-  for (const pane of viewportPanes) {
-    const rect = pane.getBoundingClientRect();
-    if (rect.width && rect.height) bounds.set(pane, rect);
-  }
-  return bounds;
-}
-
-function animateViewportPanes() {
-  const before = viewportPaneBounds;
-  const after = measureViewportPanes();
-  viewportPaneBounds = after;
-  if (!before.size || viewportReducedMotion.matches || document.hidden) return;
-
-  const animations = [];
-  for (const [pane, rect] of after) {
-    const previous = before.get(pane);
-    let frames;
-    if (!previous) {
-      frames = [{ opacity: 0, translate: rect.left > 0 ? '12px' : '-12px' }, { opacity: 1, translate: '0px' }];
-    } else if (previous.left !== rect.left || previous.width !== rect.width) {
-      // Keep the actual layout at its final size while the compositor eases the pane.
-      frames = [
-        { translate: `${previous.left - rect.left}px`, scale: `${previous.width / rect.width} 1`, transformOrigin: 'left center' },
-        { translate: '0px', scale: '1 1', transformOrigin: 'left center' },
-      ];
-    }
-    if (frames) animations.push(pane.animate(frames, { id: 'viewport-split', duration: 240, easing: 'cubic-bezier(0.2, 0, 0, 1)' }));
-  }
-  if (!animations.length) return;
-  viewportPaneAnimations = animations;
-  Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
-    if (viewportPaneAnimations !== animations) return;
-    viewportPaneAnimations = [];
-    viewportPaneBounds = measureViewportPanes();
-    pjMeasure();
-    fit();
-  });
-}
 
 function readSideBySideSegments() {
   const segments = window.viewport?.segments;
@@ -399,13 +354,10 @@ function syncViewportSplit() {
     document.dispatchEvent(new Event('viewportsplitmediachange'));
   }
   if (!changed || !pj.ready) return;
-  for (const animation of viewportPaneAnimations) animation.cancel();
-  viewportPaneAnimations = [];
   console.debug('[viewport-segments] side-by-side:', split);
   projectsLayout();
   pjRender();
   if (pjActive() && currentTask) projectsDecorateDetail(currentTask.id);
-  animateViewportPanes();
 }
 
 // projectsInit runs once, when the app first connects.
@@ -413,6 +365,11 @@ function projectsInit() {
   if (pj.ready) return;
   syncViewportSplit();
   pj.ready = true;
+  // Paint the first layout before enabling CSS transitions for live changes.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.documentElement.classList.remove('viewport-motion-pending');
+    document.dispatchEvent(new Event('viewportmotionready'));
+  }));
   // A pre-upgrade board visit may have written the old one-shot return flag.
   pj.returning = pjLoadState();
   if (pj.returning) pjSaveState();
@@ -435,21 +392,13 @@ function projectsInit() {
   window.addEventListener('pageshow', syncViewportSplit);
   window.visualViewport?.addEventListener('resize', syncViewportSplit);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncViewportSplit(); });
-  viewportPanes = document.querySelectorAll('#main-app > header, #main-app > .tabs, #tasks-view, .pj-rail, #pj-pane, #detail-view, #files-view, #artifacts-view');
-  // Read the split before remembering pane bounds. Native CSS can reflow the
-  // panes before JavaScript receives a media query or posture event.
-  const observer = new ResizeObserver(() => {
-    syncViewportSplit();
-    if (!viewportPaneAnimations.length) viewportPaneBounds = measureViewportPanes();
-  });
+  // The CSS split can change before JavaScript receives any posture event.
   const marker = document.getElementById('viewport-split-marker');
-  if (marker) observer.observe(marker);
-  for (const pane of viewportPanes) observer.observe(pane);
-  viewportReducedMotion.addEventListener('change', () => {
-    if (viewportReducedMotion.matches) {
-      for (const animation of viewportPaneAnimations) animation.cancel();
-    }
-  });
+  if (marker) new ResizeObserver(() => {
+    syncViewportSplit();
+    document.dispatchEvent(new Event('viewportsplitmarkersync'));
+    fit();
+  }).observe(marker);
   window.addEventListener('resize', pjMeasure);
 }
 
@@ -471,15 +420,9 @@ function projectsLayout() {
 }
 
 function pjMeasure() {
-  if (!pjActive() || viewportPaneAnimations.length) return;
+  if (!pjActive()) return;
   const view = document.getElementById('hera-view');
   document.documentElement.style.setProperty('--pj-top', view.getBoundingClientRect().top + window.scrollY + 'px');
-  const pane = document.getElementById('pj-pane');
-  if (pjIsWide() && pane) {
-    const r = pane.getBoundingClientRect();
-    document.documentElement.style.setProperty('--pj-pane-left', r.left + 'px');
-    document.documentElement.style.setProperty('--pj-pane-top', r.top + 'px');
-  }
 }
 
 async function loadHera() {

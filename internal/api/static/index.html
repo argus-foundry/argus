@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="viewport-motion-pending">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -183,7 +183,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   display: flex;
   flex-direction: column;
   position: fixed;
-  top: 0; left: 0; right: 0;
+  top: 0; left: 0; width: 100%;
   /* --app-height is set from JS via visualViewport.height when available, so
      the layout shrinks above the soft keyboard. dvh alone reflects browser
      chrome but not the keyboard on iOS. */
@@ -475,7 +475,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   display: flex;
   flex-direction: column;
   position: fixed;
-  top: 0; left: 0; right: 0;
+  top: 0; left: 0; width: 100%;
   height: 100vh;
   height: 100dvh;
   height: var(--app-height, 100dvh);
@@ -491,7 +491,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 #artifacts-view { display: none; }
 #artifacts-view.open {
   display: flex; flex-direction: column;
-  position: fixed; top: 0; left: 0; right: 0;
+  position: fixed; top: 0; left: 0; width: 100%;
   height: 100vh; height: 100dvh; height: var(--app-height, 100dvh);
   background: var(--bg); z-index: 60; overflow: hidden;
 }
@@ -1000,6 +1000,15 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
 
+#tasks-view { width: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.viewport-motion-pending) #main-app :is(#tasks-view, .pj-rail, #pj-pane, #detail-view, #files-view, #artifacts-view) {
+    transition-property: width, left, flex-basis;
+    transition-duration: 240ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
 #viewport-split-marker {
   position: fixed;
   inset: 0 auto auto 0;
@@ -1073,8 +1082,9 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
   height: var(--right-pane-height);
 }
 body.pj-tab #hera-view { flex: 1; min-height: 0; height: auto; }
-body.pj-wide .pj-rail { flex: 0 0 var(--left-segment-width); }
-body.pj-wide #pj-pane {
+body.pj-tab .pj-rail { flex: 0 0 var(--left-segment-width); }
+body.pj-tab #pj-pane {
+  display: flex;
   position: fixed;
   top: var(--right-segment-top);
   left: var(--right-segment-left);
@@ -3636,7 +3646,8 @@ function setExpectingRerender(value) {
 function fit() {
   if (!fitAddon || !term) return;
   const detail = document.getElementById('detail-view');
-  if (detail.getAnimations().some(animation => animation.id === 'viewport-split' && animation.playState !== 'finished')) return;
+  if (detail.getAnimations().some(animation =>
+    animation.playState !== 'finished' && ['width', 'left'].includes(animation.transitionProperty))) return;
   try { fitAddon.fit(); } catch(e) { return; }
   const cols = term.cols, rows = term.rows;
   if (cols === lastTerm.cols && rows === lastTerm.rows) return;
@@ -3644,6 +3655,12 @@ function fit() {
   if (currentTask && currentTask.status === 'in_progress') {
     postResize(currentTask.id, cols, rows);
   }
+}
+
+for (const type of ['transitionend', 'transitioncancel']) {
+  document.getElementById('detail-view').addEventListener(type, event => {
+    if (event.target.id === 'detail-view' && ['width', 'left'].includes(event.propertyName)) fit();
+  });
 }
 
 // --- Keep place across a width re-render (kick-timing-keep-place) ---
@@ -8378,35 +8395,67 @@ function initViewportDiagnostics() {
   const styles = document.getElementById('viewport-split-styles');
   const horizontal = window.matchMedia('(horizontal-viewport-segments: 2)');
   const vertical = window.matchMedia('(vertical-viewport-segments: 2)');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const history = [];
+  let previousSegments;
   let frame = 0;
+  function appendEvent(label) {
+    history.push(`${new Date().toISOString().slice(11, 23)} ${label}`);
+    if (history.length > 10) history.shift();
+  }
+  function recordEvent(label) {
+    appendEvent(label);
+    refresh();
+  }
   function refresh() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       const css = getComputedStyle(overlay);
       const segments = window.viewport?.segments;
+      const segmentJSON = segments ? JSON.stringify(Array.from(segments, ({ x, y, width, height }) => ({ x, y, width, height }))) : 'unavailable';
+      // The API exposes rectangles to read, so compare snapshots on real signals.
+      if (previousSegments !== undefined && previousSegments !== segmentJSON) appendEvent('viewport segments change');
+      previousSegments = segmentJSON;
       let layout = 'continuous';
       if (marker.offsetWidth > 0) layout = 'native CSS split';
       else if (styles.media === 'all') layout = 'JavaScript rectangle split';
       overlay.textContent = [
         `Layout: ${layout}`,
+        `Motion: ${reducedMotion.matches ? 'reduced' : document.documentElement.classList.contains('viewport-motion-pending') ? 'initial layout' : 'enabled'}`,
         `Window: ${window.innerWidth} × ${window.innerHeight}`,
         `CSS horizontal: ${horizontal.matches} | vertical: ${vertical.matches}`,
-        `JS segments: ${segments ? JSON.stringify(Array.from(segments, ({ x, y, width, height }) => ({ x, y, width, height }))) : 'unavailable'}`,
+        `JS segments: ${segmentJSON}`,
         ...positions.map(position => `${position}: ${edges.map(edge => {
           const value = css.getPropertyValue(`--probe-${edge}-${position.replace(' ', '-')}`).trim();
           return `${edge}=${value || 'unavailable'}`;
         }).join(' ')}`),
+        'Recent events (UTC)',
+        ...history,
         'Turn off with ?segments-debug=0',
       ].join('\n');
     });
   }
-  for (const query of [horizontal, vertical]) query.addEventListener('change', refresh);
-  for (const event of ['resize', 'orientationchange', 'pageshow']) window.addEventListener(event, refresh);
-  window.visualViewport?.addEventListener('resize', refresh);
-  navigator.devicePosture?.addEventListener('change', refresh);
+  horizontal.addEventListener('change', event => recordEvent(`horizontal matchMedia change (${event.matches})`));
+  vertical.addEventListener('change', event => recordEvent(`vertical matchMedia change (${event.matches})`));
+  reducedMotion.addEventListener('change', refresh);
+  window.addEventListener('resize', () => recordEvent('window resize'));
+  window.addEventListener('orientationchange', () => recordEvent('orientationchange'));
+  window.addEventListener('pageshow', refresh);
+  window.visualViewport?.addEventListener('resize', () => recordEvent('visualViewport resize'));
+  navigator.devicePosture?.addEventListener('change', () => recordEvent('devicePosture change'));
   document.addEventListener('visibilitychange', refresh);
-  document.addEventListener('viewportsplitmediachange', refresh);
+  document.addEventListener('viewportsplitmediachange', () => recordEvent('JavaScript split stylesheet change'));
+  document.addEventListener('viewportmotionready', () => recordEvent('CSS motion ready'));
+  document.addEventListener('viewportsplitmarkersync', () => recordEvent(`CSS marker sync (${marker.offsetWidth > 0})`));
+  for (const type of ['transitionstart', 'transitionend', 'transitioncancel']) {
+    document.addEventListener(type, event => {
+      const pane = event.target;
+      if (!pane.matches('#tasks-view, .pj-rail, #pj-pane, #detail-view, #files-view, #artifacts-view')) return;
+      if (!['width', 'left', 'flex-basis'].includes(event.propertyName)) return;
+      recordEvent(`${type} ${pane.id || 'pj-rail'}.${event.propertyName}`);
+    });
+  }
   new ResizeObserver(refresh).observe(marker);
   refresh();
 }

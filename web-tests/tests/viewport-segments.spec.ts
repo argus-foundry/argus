@@ -212,11 +212,23 @@ test('viewport diagnostics update live and remember the opt-in', async ({ page, 
   await expect(diagnostics).toContainText('Layout: native CSS split');
   await expect(diagnostics).toContainText('CSS horizontal: true | vertical: false');
   await expect(diagnostics).toContainText('1 0: width=336px height=780px left=304px');
+  await expect(diagnostics).toContainText(/\d{2}:\d{2}:\d{2}\.\d{3} CSS marker sync/);
+  await expect(diagnostics).toContainText('horizontal matchMedia change');
+  await expect(diagnostics).toContainText('transitionend');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('orientationchange'));
+    window.visualViewport?.dispatchEvent(new Event('resize'));
+  });
+  await expect(diagnostics).toContainText('window resize');
+  await expect(diagnostics).toContainText('orientationchange');
+  await expect(diagnostics).toContainText('visualViewport resize');
   await page.goto('/');
   await expect(diagnostics).toContainText('Layout: native CSS split');
 
   await setDisplayFeature(cdp, { orientation: 'horizontal', offset: 400, maskLength: 18 });
   await expect(diagnostics).toContainText('CSS horizontal: false | vertical: true');
+  await expect(diagnostics).toContainText('vertical matchMedia change');
   await expect(diagnostics).toContainText('Layout: continuous');
   await page.goto('/?segments-debug=0');
   await expect(diagnostics).toHaveCount(0);
@@ -225,23 +237,34 @@ test('viewport diagnostics update live and remember the opt-in', async ({ page, 
 });
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`live viewport changes with ${reducedMotion} motion preference`, async ({ page, browserName }) => {
+  test(`CSS viewport motion works without posture notifications with ${reducedMotion}`, async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'Requires Chromium CDP display features');
     await page.emulateMedia({ reducedMotion });
     const cdp = await page.context().newCDPSession(page);
     await setDisplayFeature(cdp, hinge);
-    await page.addInitScript(() => {
-      const animations: Animation[] = [];
-      (window as any).paneAnimations = animations;
-      const animate = Element.prototype.animate;
-      Element.prototype.animate = function (...args) {
-        const animation = animate.apply(this, args);
-        animations.push(animation);
-        if (this.id === 'detail-view') animation.pause();
-        return animation;
+    await page.addInitScript(query => {
+      const nativeMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = media => nativeMatchMedia(media === query ? 'not all' : media);
+      Object.defineProperty(window, 'viewport', { value: undefined });
+      for (const event of ['resize', 'orientationchange']) {
+        window.addEventListener(event, e => e.stopImmediatePropagation(), true);
+      }
+      window.visualViewport?.addEventListener('resize', e => e.stopImmediatePropagation(), true);
+      const observe = ResizeObserver.prototype.observe;
+      ResizeObserver.prototype.observe = function (target, options) {
+        if (target.id !== 'viewport-split-marker') observe.call(this, target, options);
       };
-    });
-    const animationCount = () => page.evaluate(() => (window as any).paneAnimations.filter((a: Animation) => a.id === 'viewport-split').length);
+      (window as any).paneTransitions = [];
+      document.addEventListener('transitionstart', event => {
+        const pane = event.target as Element;
+        if (pane.id !== 'detail-view' || !['left', 'width'].includes(event.propertyName)) return;
+        (window as any).paneTransitions.push(event.propertyName);
+        for (const animation of pane.getAnimations()) {
+          if (animation instanceof CSSTransition && ['left', 'width'].includes(animation.transitionProperty)) animation.pause();
+        }
+      });
+    }, horizontalSegments);
+    const animationCount = () => page.evaluate(() => (window as any).paneTransitions.length);
     await launch(page);
     await page.locator('.task-item').getByText('echo-bash').click();
     const detail = page.locator('#detail-view');
@@ -255,11 +278,11 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     expect(await animationCount()).toBe(0);
 
     async function finishPaneMotion(previousCols: number) {
-      await expect.poll(() => detail.evaluate(el => el.getAnimations().some(a => a.id === 'viewport-split'))).toBe(true);
+      await expect.poll(() => detail.evaluate(el => el.getAnimations().filter(a => a instanceof CSSTransition && a.playState === 'paused').length)).toBe(2);
       const intermediate = await detail.evaluate(el => {
-        const animation = el.getAnimations().find(a => a.id === 'viewport-split')!;
-        const duration = Number(animation.effect!.getTiming().duration);
-        animation.currentTime = duration / 2;
+        const animations = el.getAnimations().filter(a => a instanceof CSSTransition);
+        const duration = Number(animations[0].effect!.getTiming().duration);
+        for (const animation of animations) animation.currentTime = duration / 2;
         const { x, width } = el.getBoundingClientRect();
         (window as any).fit();
         return { x, width, duration };
@@ -271,7 +294,9 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       expect(intermediate.width).toBeGreaterThan(right.width);
       expect(intermediate.width).toBeLessThan(viewport.width);
       expect(await term.evaluate(t => t.cols)).toBe(previousCols);
-      await detail.evaluate(el => el.getAnimations().find(a => a.id === 'viewport-split')!.finish());
+      await detail.evaluate(el => {
+        for (const animation of el.getAnimations().filter(a => a instanceof CSSTransition)) animation.finish();
+      });
     }
 
     await setDisplayFeature(cdp);
