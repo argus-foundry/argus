@@ -1000,7 +1000,35 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
 
-:root.viewport-split {
+#viewport-split-marker {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (horizontal-viewport-segments: 2) {
+  #viewport-split-marker { width: max(1px, env(viewport-segment-width 0 0, 1px)); }
+}
+#viewport-segments-debug {
+  position: fixed;
+  z-index: 300;
+  inset: auto 0 max(8px, env(safe-area-inset-bottom, 0px)) 0;
+  padding: 6px 10px;
+  background: #141b24;
+  color: #fff;
+  border-top: 1px solid #98afd0;
+  font: 11px/1.3 ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+</style>
+<link rel="stylesheet" href="/vendor/projects.css">
+<!-- Native layout follows the CSS query even without a JavaScript event. -->
+<style id="viewport-split-styles" media="(horizontal-viewport-segments: 2)">
+:root {
   --left-segment-width: env(viewport-segment-width 0 0);
   --left-segment-height: env(viewport-segment-height 0 0);
   --right-segment-left: env(viewport-segment-left 1 0);
@@ -1010,44 +1038,53 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
   --right-pane-height: min(var(--app-height, 100dvh), var(--right-segment-height));
 }
 
-.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) {
+#main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) {
   display: flex;
   flex-direction: column;
   width: max(100%, calc(var(--right-segment-left) + var(--right-segment-width)));
   height: min(var(--app-height, 100dvh), var(--left-segment-height));
 }
-.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > :is(header, .tabs, #tasks-view) {
+#main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > :is(header, .tabs, #tasks-view) {
   width: var(--left-segment-width);
 }
-.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs {
+#main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs {
   flex: none;
   flex-wrap: wrap;
   padding-inline: 6px;
 }
-.viewport-split #main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs .tab {
+#main-app:has(> .tabs .active:is([data-tab="tasks"], [data-tab="hera"])) > .tabs .tab {
   padding-inline: 6px;
   font-size: 12px;
 }
 /* Task detail hides the list inline. Keep the rail available when the hinge
    appears mid-session. */
-.viewport-split .tabs:has([data-tab="tasks"].active) ~ #tasks-view {
+.tabs:has([data-tab="tasks"].active) ~ #tasks-view {
   display: block !important;
   flex: 1;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
-.viewport-split #main-app :is(#detail-view, #files-view, #artifacts-view).open {
+#main-app :is(#detail-view, #files-view, #artifacts-view).open {
   top: var(--right-segment-top);
   left: var(--right-segment-left);
   right: auto;
   width: var(--right-segment-width);
   height: var(--right-pane-height);
 }
+body.pj-tab #hera-view { flex: 1; min-height: 0; height: auto; }
+body.pj-wide .pj-rail { flex: 0 0 var(--left-segment-width); }
+body.pj-wide #pj-pane {
+  position: fixed;
+  top: var(--right-segment-top);
+  left: var(--right-segment-left);
+  width: var(--right-segment-width);
+  height: var(--right-pane-height);
+}
 </style>
-<link rel="stylesheet" href="/vendor/projects.css">
 </head>
 <body>
+<div id="viewport-split-marker" aria-hidden="true"></div>
 
 <!-- Auth Screen -->
 <div id="auth-screen">
@@ -8312,8 +8349,69 @@ async function openDecide(){
 
 /* End Decide entry */
 
+function initViewportDiagnostics() {
+  const key = 'segments-debug';
+  const flag = new URLSearchParams(location.search).get(key);
+  let enabled = flag === '1';
+  try {
+    if (flag === '1') localStorage.setItem(key, '1');
+    else if (flag === '0') localStorage.removeItem(key);
+    else enabled = localStorage.getItem(key) === '1';
+  } catch (e) { /* the URL opt-in still works if storage is blocked */ }
+  if (!enabled) return;
+
+  const overlay = document.createElement('pre');
+  overlay.id = 'viewport-segments-debug';
+  overlay.setAttribute('aria-label', 'Viewport diagnostics');
+  const edges = ['width', 'height', 'left', 'top', 'right', 'bottom'];
+  const positions = ['0 0', '1 0', '0 1'];
+  for (const position of positions) {
+    for (const edge of edges) {
+      overlay.style.setProperty(`--probe-${edge}-${position.replace(' ', '-')}`, `env(viewport-segment-${edge} ${position}, unavailable)`);
+    }
+  }
+  document.body.append(overlay);
+
+  const marker = document.getElementById('viewport-split-marker');
+  const styles = document.getElementById('viewport-split-styles');
+  const horizontal = window.matchMedia('(horizontal-viewport-segments: 2)');
+  const vertical = window.matchMedia('(vertical-viewport-segments: 2)');
+  let frame = 0;
+  function refresh() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const css = getComputedStyle(overlay);
+      const segments = window.viewport?.segments;
+      let layout = 'continuous';
+      if (marker.offsetWidth > 0) layout = 'native CSS split';
+      else if (styles.media === 'all') layout = 'JavaScript rectangle split';
+      overlay.textContent = [
+        `Layout: ${layout}`,
+        `Window: ${window.innerWidth} × ${window.innerHeight}`,
+        `CSS horizontal: ${horizontal.matches} | vertical: ${vertical.matches}`,
+        `JS segments: ${segments ? JSON.stringify(Array.from(segments, ({ x, y, width, height }) => ({ x, y, width, height }))) : 'unavailable'}`,
+        ...positions.map(position => `${position}: ${edges.map(edge => {
+          const value = css.getPropertyValue(`--probe-${edge}-${position.replace(' ', '-')}`).trim();
+          return `${edge}=${value || 'unavailable'}`;
+        }).join(' ')}`),
+        'Turn off with ?segments-debug=0',
+      ].join('\n');
+    });
+  }
+  for (const query of [horizontal, vertical]) query.addEventListener('change', refresh);
+  for (const event of ['resize', 'orientationchange', 'pageshow']) window.addEventListener(event, refresh);
+  window.visualViewport?.addEventListener('resize', refresh);
+  navigator.devicePosture?.addEventListener('change', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  document.addEventListener('viewportsplitmediachange', refresh);
+  new ResizeObserver(refresh).observe(marker);
+  refresh();
+}
+
 // --- Init ---
 if (TOKEN) tryConnect();
+initViewportDiagnostics();
 </script>
 </body>
 </html>
