@@ -1794,14 +1794,14 @@ let pendingTaskOpen = null;
 // search by re-rendering the task list with a filter we just flipped.
 let openTaskByIdInFlight = false;
 
-async function openTaskById(id) {
+async function openTaskById(id, fullscreen = false) {
   if (!id) return;
   // Tasks may not have loaded yet (initial boot) or the task may live in
   // the archived filter. Try the current snapshot, then refresh, then try
   // archived as a last resort so a push for an archived task still opens.
-  if (tasks.find(t => t.id === id)) { openDetail(id); return; }
+  if (tasks.find(t => t.id === id)) { openDetail(id, fullscreen); return; }
   await refresh();
-  if (tasks.find(t => t.id === id)) { openDetail(id); return; }
+  if (tasks.find(t => t.id === id)) { openDetail(id, fullscreen); return; }
   if (listFilter !== FILTER_ARCHIVED) {
     const prev = listFilter;
     openTaskByIdInFlight = true;
@@ -1809,7 +1809,7 @@ async function openTaskById(id) {
       listFilter = FILTER_ARCHIVED;
       await refresh();
       if (tasks.find(t => t.id === id)) {
-        openDetail(id);
+        openDetail(id, fullscreen);
         return;
       }
       listFilter = prev;
@@ -2757,7 +2757,7 @@ function effectiveStatus(t) {
 // --- Task Detail ---
 let detailViewGen = 0;
 
-async function openDetail(id) {
+async function openDetail(id, fullscreen = false) {
   const task = tasks.find(t => t.id === id);
   if (!task) return;
   cancelTerminalRecovery();
@@ -2780,7 +2780,9 @@ async function openDetail(id) {
   closeLinksModal();
 
   document.getElementById('tasks-view').style.display = 'none';
-  document.getElementById('detail-view').classList.add('open');
+  const detail = document.getElementById('detail-view');
+  detail.classList.toggle('pj-session-fullscreen', fullscreen);
+  detail.classList.add('open');
   saveLastView();
   syncVisualViewport();
   document.getElementById('detail-title').textContent = currentTask.name;
