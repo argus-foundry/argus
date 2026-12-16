@@ -16,4 +16,4 @@
 
 - [x] 4.1 Add a gotcha to `context/knowledge/gotchas/hera-view.md` about explicit links to nuked bridge roles
 - [ ] 4.2 `make pre-pr` passes
-- [ ] 4.3 Archive the change into base specs in the same PR
+- [x] 4.3 Archive the change into base specs in the same PR
