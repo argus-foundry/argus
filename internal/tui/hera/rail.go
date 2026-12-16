@@ -1089,21 +1089,6 @@ func (r *Rail) orchVisible(id int64) bool {
 	return !r.filterActive() || r.filterVis[id]
 }
 
-// anyOrchVisible reports whether any orchestrator in the section is visible
-// under the active filter (used to prune an empty section header). True for any
-// non-empty section when no filter is active.
-func (r *Rail) anyOrchVisible(secs []heramodel.OrchView) bool {
-	if !r.filterActive() {
-		return len(secs) > 0
-	}
-	for i := range secs {
-		if r.filterVis[secs[i].ID] {
-			return true
-		}
-	}
-	return false
-}
-
 // anyFreelanceVisible reports whether any freelance role matches the active
 // filter (prunes the Freelance section header). True for any non-empty set when
 // no filter is active.
@@ -1296,18 +1281,26 @@ func (r *Rail) buildRows() {
 		r.filterVis = nil
 	}
 
-	// 1. Pinned section. Pinned orchestrators are always top-level roots
-	// (user intent), even if some worker bridges them. Pinned NON-ROOT roles
-	// (add-hera-pin-nonroot) float OUT of their parent subtree into the same
-	// section as a two-line breadcrumb entry, after the pinned orchestrators. The
-	// header renders when a pinned orchestrator is visible OR any role floats; it
-	// is pruned when neither holds under the active filter.
+	// 1. Pinned section. A worker bridge takes precedence over a child's
+	// stored root pin, which can apply again after a detach. Retain a pinned
+	// entry point for cycles, where following bridges could hide the whole team.
+	var pinnedRoots []*heramodel.OrchView
+	for i := range r.model.Pinned {
+		o := &r.model.Pinned[i]
+		parent, nested := canonical[o.ID]
+		if nested && !parent.CoordSpawn && structReach[o.ID] {
+			continue
+		}
+		if r.orchVisible(o.ID) {
+			pinnedRoots = append(pinnedRoots, o)
+		}
+	}
+	// Pinned non-root roles follow the orchestrators as breadcrumb entries.
 	floated := r.collectPinnedRoles(canonical)
-	pinnedRendered := r.anyOrchVisible(r.model.Pinned) || len(floated) > 0
-	if pinnedRendered {
+	if len(pinnedRoots) > 0 || len(floated) > 0 {
 		r.rows = append(r.rows, railRow{kind: rrSectionHeader, label: "Pinned"})
-		for i := range r.model.Pinned {
-			r.appendOrch(&r.model.Pinned[i], 0, r.model.Pinned[i].Archived, canonical, placed)
+		for _, o := range pinnedRoots {
+			r.appendOrch(o, 0, o.Archived, canonical, placed)
 		}
 		for _, pe := range floated {
 			r.appendPinnedRole(pe, canonical, placed)

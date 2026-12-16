@@ -191,7 +191,18 @@ function pjRows(data, state) {
       if (r.pinned && roleVisible(r)) { pins.push([o, r]); floated.add(r.role_id); }
     }
   }
-  const pinnedOrchs = x.orchs.filter(o => o.pinned && !o.archived && visible(o));
+  // Worker bridges take precedence over a stored root pin. Keep pinned
+  // entry points for cycles so there is still a way into those teams.
+  const hasRootedWorkerBridge = o => {
+    if (x.childOfRole.get(o.bridge_parent_role_id) !== o) return false;
+    const seen = new Set();
+    for (let id = o.id; x.parent.has(id); id = x.parent.get(id)) {
+      if (seen.has(id)) return false;
+      seen.add(id);
+    }
+    return true;
+  };
+  const pinnedOrchs = x.orchs.filter(o => o.pinned && !o.archived && !hasRootedWorkerBridge(o) && visible(o));
   if (pinnedOrchs.length || pins.length) {
     rows.push({ type: 'section', key: 'pinned', label: 'Pinned', open: true, fixed: true });
     for (const o of pinnedOrchs) addOrch(o, 0, false, false);

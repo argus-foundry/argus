@@ -178,6 +178,52 @@ func TestRail_NestsSubOrchestratorUnderBridgingWorker(t *testing.T) {
 	testutil.Equal(t, sel.IsCoordinator(), false)
 }
 
+func TestRail_ReparentedPinnedCoordinatorAppearsOnlyUnderParent(t *testing.T) {
+	d := memDB(t)
+	child := seedOrch(t, d, "child")
+	seedBoundRole(t, d, child, "coord", db.HeraKindCoordinator, "child-coord")
+	seedBoundRole(t, d, child, "agent", db.HeraKindWorker, "agent-task")
+	parent := seedOrch(t, d, "parent")
+	seedBoundRole(t, d, parent, "coord", db.HeraKindCoordinator, "parent-coord")
+	testutil.NoError(t, d.PinHeraOrchestrator(child))
+	testutil.NoError(t, d.PinHeraOrchestrator(parent))
+
+	ops := NewAdoptOps(d)
+	_, err := ops.ReparentCoordinator(ReparentInput{
+		ChildOrchestratorID: child, ParentOrchestratorID: parent,
+	})
+	testutil.NoError(t, err)
+
+	page := NewHeraPage(d)
+	tasks, err := d.Tasks()
+	testutil.NoError(t, err)
+	page.SetTasks(tasks)
+	page.Refresh()
+	r := page.Rail()
+	testutil.Equal(t, r.depthOf("parent"), 0)
+	testutil.Equal(t, r.hasOrchHeader("child"), false)
+	testutil.Equal(t, r.depthOf("child"), 1)
+	testutil.Equal(t, r.depthOf("agent"), 2)
+
+	r.ToggleCollapse()
+	testutil.Equal(t, r.depthOf("child"), -1)
+	testutil.Equal(t, r.depthOf("agent"), -1)
+	r.ToggleCollapse()
+
+	testutil.NoError(t, d.UnpinHeraOrchestrator(parent))
+	page.Refresh()
+	testutil.Equal(t, r.rows[0].kind, rrRule)
+	testutil.Equal(t, r.rows[1].label, "Active (1)")
+	testutil.Equal(t, r.depthOf("child"), 1)
+
+	_, err = ops.DetachCoordinator(child)
+	testutil.NoError(t, err)
+	page.Refresh()
+	testutil.Equal(t, r.rows[0].label, "Pinned")
+	testutil.Equal(t, r.hasOrchHeader("child"), true)
+	testutil.Equal(t, r.depthOf("child"), 0)
+}
+
 func TestRail_NestingCollapseFoldsChildSubtree(t *testing.T) {
 	root := orchView(1, "R", "tr", wk("w", "tc"))
 	child := orchView(2, "C", "tc", wk("wc", "twc"))
@@ -212,6 +258,18 @@ func TestRail_NestingCycleTerminatesAndPlacesOnce(t *testing.T) {
 		}
 	}
 	testutil.Equal(t, headers, 1) // each orchestrator placed once
+}
+
+func TestRail_PinnedOrchestratorRemainsAnEntryPointInBridgeCycle(t *testing.T) {
+	a := orchView(1, "A", "ta", wk("wa", "tb"))
+	a.Pinned = true
+	b := orchView(2, "B", "tb", wk("wb", "ta"))
+	r := NewRail()
+	r.SetModel(heramodel.Model{Pinned: []heramodel.OrchView{a}, Active: []heramodel.OrchView{b}})
+
+	testutil.Equal(t, r.rows[0].label, "Pinned")
+	testutil.Equal(t, r.depthOf("A"), 0)
+	testutil.Equal(t, r.depthOf("wb"), 2)
 }
 
 func TestRail_NestsCoordinatorSpawnedSubteam(t *testing.T) {

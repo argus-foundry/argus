@@ -1905,7 +1905,7 @@ Nesting consumes the corrected subtree (see "Multi-binding bridge keys off the l
 
 An archived WORKER that bridges a not-yet-placed child renders in place (its row dimmed) rather than being hoisted into the per-coordinator Archive expando, so its child sub-team still nests — a done sub-coordinator must not strand its live subtree at the top level. Only archived LEAF workers (bridging no unplaced child) fold into the expando. The archived bridging worker's ROW dims, but its child subtree dims only from inherited dim or the child's own archived state (an active child under an archived bridging worker stays normal).
 
-A PINNED orchestrator is ALWAYS a top-level root (rendered in the Pinned section), even when a worker bridges it — user pin intent wins over nesting. After the root pass, a safety sweep places any active orchestrator left unplaced by a pure bridge cycle as a top-level root, so a cycle-orphaned orchestrator never vanishes from the rail.
+The Projects rail and web Projects tree SHALL render a worker-bridged orchestrator at its canonical parent role even when the child still has its former root pin. Its stored pin SHALL apply again if it becomes a root. A pinned root orchestrator renders in the Pinned section. A pinned team whose bridge chain cycles without reaching a root retains its pinned entry point. After the root pass, a safety sweep places any active orchestrator left unplaced by a pure bridge cycle as a top-level root, so a cycle-orphaned orchestrator never vanishes from the rail.
 
 Derived from: `internal/tui/hera/rail.go` (`buildRows`, `appendOrch`, `appendOrchWorkers`, `appendWorkerRow`, `workerBridgeChild`), `internal/tui/hera/model.go` (`coordBridgeChildren`), `docs/OLD-RAIL-SNAPSHOT.md` (target layout: 6 roots / 19 nested).
 
@@ -1924,10 +1924,17 @@ Derived from: `internal/tui/hera/rail.go` (`buildRows`, `appendOrch`, `appendOrc
 - **WHEN** every orchestrator in a bridge cycle is consumed (bridged by another) so none qualifies as a root
 - **THEN** the safety sweep renders the unplaced orchestrators as top-level roots — nothing vanishes from the rail
 
+#### Scenario: Previously pinned coordinator is re-parented
+
+- **WHEN** an operator re-parents a pinned coordinator through `J`, or the roster already contains that parent bridge and a stored root pin
+- **THEN** the TUI and web Projects trees show the moved coordinator once at its bridging worker row and its agents beneath it when expanded
+- **AND** collapsing the parent keeps the team inside that fold
+- **AND** detaching the coordinator restores its pinned root placement
+
 #### Scenario: Pinned orchestrator stays top-level when bridged
 
-- **WHEN** a pinned orchestrator's coordinator task is also a worker under another orchestrator (it is bridged)
-- **THEN** it still renders in the Pinned section at depth 0, not nested under the bridging worker
+- **WHEN** a pinned orchestrator belongs to a bridge cycle with no reachable root
+- **THEN** it remains a top-level entry point in the Pinned section
 
 #### Scenario: Archived bridge renders dimmed in place
 

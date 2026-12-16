@@ -64,6 +64,36 @@ test('a coordinator-spawned sub-team nests as its own project row',()=>{
   assert.deepEqual(shape(rows),['[active (1)]','top','  spawned']);
 });
 
+test('a re-parented pinned coordinator appears only at its worker bridge',()=>{
+  const bridge = role('child', {task_id: 'shared'});
+  const parent = orch(1, 'parent', [bridge], {pinned: true});
+  const child = orch(2, 'child', [role('agent')], {
+    pinned: true, bridge_parent_orch_id: parent.id, bridge_parent_role_id: bridge.role_id,
+  });
+  child.roles[0].task_id = bridge.task_id;
+  const data = {orchestrators: [child, parent]};
+  const expanded = view({open: new Set([parent.id, child.id])});
+  assert.deepEqual(shape(pjRows(data, expanded)), ['[Pinned]', 'parent', '  child', '    agent']);
+  assert.deepEqual(shape(pjRows(data, view())), ['[Pinned]', 'parent']);
+
+  parent.pinned = false;
+  assert.deepEqual(shape(pjRows(data, expanded)), ['[active (1)]', 'parent', '  child', '    agent']);
+
+  child.bridge_parent_orch_id = null;
+  child.bridge_parent_role_id = null;
+  parent.roles.pop();
+  assert.deepEqual(shape(pjRows(data, view())), ['[Pinned]', 'child', '[active (1)]', 'parent']);
+});
+
+test('a pinned team remains an entry point in a bridge cycle',()=>{
+  const toA = role('to A');
+  const toB = role('to B');
+  const a = orch(1, 'A', [toB], {pinned: true, bridge_parent_orch_id: 2, bridge_parent_role_id: toA.role_id});
+  const b = orch(2, 'B', [toA], {bridge_parent_orch_id: 1, bridge_parent_role_id: toB.role_id});
+  const rows = pjRows({orchestrators: [a, b]}, view({open: new Set([a.id, b.id])}));
+  assert.deepEqual(shape(rows), ['[Pinned]', 'A', '  to B', '    to A']);
+});
+
 test('jump targets walk the tree and name the folds to open',()=>{
   const targets=pjTargets(roster());
   assert.equal(JSON.stringify(Array.from(targets,t=>Array.from(t.open))),JSON.stringify([[1],[1,2]]));
