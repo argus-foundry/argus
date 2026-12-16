@@ -53,6 +53,9 @@ func (a *App) openBoardDecisions(roleID, focusItemID int64) string {
 			case "board_unavailable":
 				uxlog.Log("[board] browser board unavailable role=%d", roleID)
 				return "Board unavailable"
+			case "board_not_visible":
+				uxlog.Log("[board] browser board not visible role=%d", roleID)
+				return "This team's board is hidden from the rail"
 			case "decide_loopback_required":
 				uxlog.Log("[board] browser external Takk is not on loopback role=%d", roleID)
 				return "Decide requires a loopback Takk server"

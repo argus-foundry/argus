@@ -1342,6 +1342,8 @@ func BuildModel(r HeraReader, needsInput map[string]bool, sessionIdle map[string
 		return m.Freelance[i].Name < m.Freelance[j].Name
 	})
 
+	m.pruneDeadExplicitLinks()
+
 	// Needs-input rollup: now that every OrchView/RoleView is assembled, stamp
 	// each role's SubtreeNeedsInput so the rail's partial-fold-reveal mechanism
 	// can peek a blocked descendant's own row through a closed ancestor fold (it

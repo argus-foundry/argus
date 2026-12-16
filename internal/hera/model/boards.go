@@ -152,3 +152,17 @@ func (m Model) BoardNavigation() []BoardCoordinator {
 func RailKanbanOrder() []db.HeraKanbanStatus {
 	return []db.HeraKanbanStatus{db.HeraKanbanActive, db.HeraKanbanBacklog, db.HeraKanbanBlocked, db.HeraKanbanDone}
 }
+
+// pruneDeadExplicitLinks drops explicit links whose bridge role or parent
+// orchestrator is absent from the model because it was nuked. The rail already
+// ignores such a link (BridgeIndex finds no bridge role), and db.SubtreeOrchIDs
+// skips it in SQL; without this, board navigation alone followed it, denied
+// the whole branch and hid a team the rail still showed. An archived but
+// present bridge role keeps its link and still denies the branch.
+func (m *Model) pruneDeadExplicitLinks() {
+	for child, link := range m.ExplicitLinks {
+		if m.RoleByID(link.ParentRoleID) == nil || m.OrchByID(link.ParentOrchestratorID) == nil {
+			delete(m.ExplicitLinks, child)
+		}
+	}
+}
