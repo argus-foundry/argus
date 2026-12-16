@@ -533,3 +533,7 @@ M6a scaffolds the native Hera view: a `HeraPage` (rail | coordinator pane | agen
 ## Unconfirmed coordinator start (fix-coordinator-slow-start)
 
 - **`SpawnHeraCoordinator` must keep the orchestrator on `ErrStartAmbiguous` and return `StartPending`, never delete it.** `CreateAndStart` already keeps the task, worktree and AfterPersist role/binding on an ambiguous start because the daemon may still launch the session; the old unconditional `DeleteHeraOrchestrator` cascaded the role and binding away, so every slow launch left a live session as a plain, teamless task. Definitive start errors still unwind everything. The task row stays `pending` after such a start (the pre-existing fix-ambiguous-start-timeout-unwind gap).
+
+## Explicit links to nuked bridge roles (fix-nuked-bridge-board-visibility)
+
+- **`BuildModel` drops an explicit `hera_orch_links` entry whose bridge role or parent orchestrator is not in the model (nuked); every in-memory reader must see the link only through `m.ExplicitLinks` after that pruning.** Nuke never deletes the link row, by spec. The rail already ignored such a link (`BridgeIndex` finds no role) and `db.SubtreeOrchIDs` skips it in SQL, but `BoardNavigation` followed it, denied the whole branch, and `syncNavigation` then hid the team's Takk board, so `o` got a 403 `board_not_visible` for a team the rail showed top-level. An archived-but-present bridge role keeps its link and still denies the branch on purpose.

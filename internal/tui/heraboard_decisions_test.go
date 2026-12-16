@@ -24,6 +24,7 @@ func TestOpenBoardDecisions(t *testing.T) {
 		{"disabled", false, 200, `{}`, "Turn the API on", ""},
 		{"failure", true, 500, `{}`, "Could not open", ""},
 		{"unavailable", true, 500, `{"code":"board_unavailable","error":"decisions unavailable"}`, "Board unavailable", ""},
+		{"hidden board", true, 403, `{"code":"board_not_visible","error":"Coordinator is hidden"}`, "This team's board is hidden from the rail", ""},
 		{"non-loopback", true, 503, `{"code":"decide_loopback_required"}`, "Decide requires a loopback Takk server", ""},
 		{"bad Takk link", true, 200, `{"url":"//evil/decide#ticket=s"}`, "Could not open", ""},
 	} {
