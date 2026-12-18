@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 const port = Number(process.env.ARGUS_DECIDE_TEST_PORT || 17749);
@@ -88,24 +89,48 @@ test('pastes a screenshot into the Projects board frame and reads the receipt im
   const frame = page.frameLocator('#pj-pane iframe');
   const card = frame.locator('#decision-' + item_id);
   await card.getByText('Ship', { exact: true }).click();
+  await expect(card).toHaveClass(/\bcollapsed\b/);
+  await expect(frame.locator('body')).not.toHaveAttribute('data-answering', '');
+  await card.getByText('Approve the release', { exact: true }).click();
 
   const upload = page.waitForResponse(response =>
     response.request().method() === 'PUT' && response.url().includes(`/items/${item_id}/reply-attachments/`),
   );
-  await card.locator('textarea').evaluate(async textarea => {
+  const screenshotWidth = 1200;
+  const screenshot = await card.locator('textarea').evaluate(async (textarea, width) => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, version) => {
+      if (name === 'decide-reply-images') {
+        document.documentElement.dataset.testDraftStorageRefused = 'true';
+        throw new DOMException('Draft storage unavailable', 'SecurityError');
+      }
+      return open(name, version);
+    };
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 8;
-    canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+    canvas.width = canvas.height = width;
+    const context = canvas.getContext('2d', { alpha: false })!;
+    const pixels = context.createImageData(width, width);
+    for (let offset = 0; offset < pixels.data.length; offset += 65536) {
+      crypto.getRandomValues(pixels.data.subarray(offset, offset + 65536));
+    }
+    for (let offset = 3; offset < pixels.data.length; offset += 4) {
+      pixels.data[offset] = 255;
+    }
+    context.putImageData(pixels, 0, 0);
     const image = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not encode screenshot')), 'image/png');
     });
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([image], 'screenshot.png', { type: 'image/png' }));
     textarea.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
-  });
+    const hash = await crypto.subtle.digest('SHA-256', await image.arrayBuffer());
+    return { size: image.size, hash: Array.from(new Uint8Array(hash)) };
+  }, screenshotWidth);
+  expect(screenshot.size).toBeGreaterThan(2.5 * 1024 * 1024);
   expect((await upload).status()).toBe(204);
+  await expect(frame.locator('html')).toHaveAttribute('data-test-draft-storage-refused', 'true');
   const preview = card.locator('.reply-images img');
-  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(8);
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(screenshotWidth);
 
   const submit = page.waitForResponse(response =>
     response.request().method() === 'POST' && /\/api\/v1\/boards\/\d+\/responses$/.test(response.url()),
@@ -114,12 +139,12 @@ test('pastes a screenshot into the Projects board frame and reads the receipt im
   const response = await submit;
   expect(response.ok(), await response.text()).toBe(true);
   const { results: [{ receipt }] } = await response.json();
-  expect(receipt.attachments).toEqual([expect.objectContaining({ media_type: 'image/png' })]);
+  expect(receipt.attachments).toEqual([expect.objectContaining({ media_type: 'image/png', size: screenshot.size })]);
   const receiptImage = response.url().replace(/\/responses$/, '') +
     `/receipts/${receipt.principal_id}/${receipt.action_id}/attachments/${receipt.attachments[0].id}`;
   expect((await request.get(receiptImage, { headers })).status()).toBe(401);
   const image = await page.request.get(receiptImage);
   await expect(image).toBeOK();
   expect(image.headers()['content-type']).toBe('image/png');
-  expect((await image.body()).subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  expect(createHash('sha256').update(await image.body()).digest()).toEqual(Buffer.from(screenshot.hash));
 });
