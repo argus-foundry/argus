@@ -267,6 +267,15 @@ func TestFindByNameAndModel(t *testing.T) {
 	got, known = ResolveModel("sonnet 5.5")
 	testutil.True(t, known)
 	testutil.Equal(t, got, "claude-sonnet-5-5")
+	for _, in := range []string{"mythos", "Mythos 5.1", "mythos five", "claude-mythos-5-1"} {
+		got, known = ResolveModel(in)
+		testutil.True(t, known)
+		if in == "mythos" {
+			testutil.Equal(t, got, "mythos")
+		} else {
+			testutil.Equal(t, got, "claude-mythos-5-1")
+		}
+	}
 	got, known = ResolveModel("gpt-6.2")
 	testutil.False(t, known)
 	testutil.Equal(t, got, "gpt-6.2")
