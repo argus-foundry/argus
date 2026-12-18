@@ -349,6 +349,10 @@ func TestResidentApprovalStoreLifecycle(t *testing.T) {
 			testutil.Equal(t, i.ApprovalState, db.ApprovalPending)
 			_, err = store.UpdateHeraBoardItem(a.RoleID, i.ID, "decision", "Unrelated", "")
 			testutil.Error(t, err)
+			_, err = store.UpdateHeraBoardItemWithMetadata(a.RoleID, i.ID, "decision", "Unrelated", "", db.HeraBoardMetadataPatch{ReopenAnswered: true})
+			testutil.ErrorIs(t, err, db.ErrResidentApproval)
+			_, err = store.UpdateHeraBoardItemWithMetadata(a.RoleID, i.ID, "", "", "", db.HeraBoardMetadataPatch{RedactPrevious: true})
+			testutil.ErrorIs(t, err, db.ErrResidentApproval)
 			_, _, err = store.DismissHeraBoardItem(a.RoleID, i.ID, i.UpdatedAt, "")
 			testutil.ErrorIs(t, err, db.ErrResidentApproval)
 			res, err := store.AnswerHeraBoardItems(a.RoleID, []db.HeraBoardAnswer{

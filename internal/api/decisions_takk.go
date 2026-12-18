@@ -52,6 +52,7 @@ var (
 	// namespaced ("local/review"). Takk still requires the owner's browser session.
 	takkKindSettingRoute = regexp.MustCompile(`^/api/v1/settings/kinds/[a-z][a-z0-9_-]{0,39}(/[a-z][a-z0-9_-]{0,39})?$`)
 	takkItemRoute        = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
+	takkItemChangeRoute  = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/change$`)
 	takkAttentionRoute   = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
 	takkItemsRoute       = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
 	takkResponsesRoute   = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
@@ -137,7 +138,7 @@ func (s *Server) SetTakkDecide(endpoint string) error {
 func takkDecideRoute(method, path string) bool {
 	switch path {
 	case "/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
-		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
+		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css", "/decide/changes.js",
 		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css":
 		return method == http.MethodGet || method == http.MethodHead
 	case "/settings", "/settings/settings.js", "/settings/settings.css", "/settings/settings-kinds.js":
@@ -156,9 +157,10 @@ func takkDecideRoute(method, path string) bool {
 	}
 	switch method {
 	case http.MethodGet:
-		return takkItemsRoute.MatchString(path) || takkItemRoute.MatchString(path)
+		return takkItemsRoute.MatchString(path) || takkItemRoute.MatchString(path) || takkItemChangeRoute.MatchString(path)
 	case http.MethodPatch:
-		return takkAttentionRoute.MatchString(path)
+		// Takk authorizes redaction-only item PATCHes for browser reviewers.
+		return takkAttentionRoute.MatchString(path) || takkItemRoute.MatchString(path)
 	case http.MethodPost:
 		return takkResponsesRoute.MatchString(path)
 	}

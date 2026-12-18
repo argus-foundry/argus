@@ -117,7 +117,8 @@ func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subj
 	if err != nil {
 		return nil, err
 	}
-	if wire.Terminal {
+	redactOnly := p.RedactPrevious && kind == ""
+	if wire.Terminal && !p.ReopenAnswered && !redactOnly {
 		if kind == db.HeraBoardKindTask && wire.Kind == takkTaskKind {
 			return nil, db.ErrHeraBoardResolved
 		}
@@ -130,6 +131,9 @@ func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subj
 	if prior.ResidentApproval {
 		return nil, db.ErrResidentApproval
 	}
+	if redactOnly {
+		return s.updateItem(ctx, roleID, wire, client.UpdateInput{RedactPrevious: true}, prior.Kind, false)
+	}
 	if kind != prior.Kind && prior.StartedAt != nil {
 		return nil, fmt.Errorf("%w: kind %q: a started todo cannot change kind", db.ErrHeraBoardInvalid, kind)
 	}
@@ -137,10 +141,14 @@ func (s *takkStore) UpdateHeraBoardItemWithMetadata(roleID, id int64, kind, subj
 	if err != nil {
 		return nil, err
 	}
-	if prior.Task != nil && subject == prior.Subject && body == prior.Body && bytes.Equal(f["task_data"], wire.Fields["task_data"]) {
+	if prior.Task != nil && p.ChangeNote == "" && !p.ReopenAnswered && !p.RedactPrevious &&
+		subject == prior.Subject && body == prior.Body && bytes.Equal(f["task_data"], wire.Fields["task_data"]) {
 		return prior, nil
 	}
-	return s.updateItem(ctx, roleID, wire, client.UpdateInput{Subject: &subject, Body: &body, Fields: f}, kind, false)
+	return s.updateItem(ctx, roleID, wire, client.UpdateInput{
+		Subject: &subject, Body: &body, Fields: f,
+		ChangeNote: p.ChangeNote, ReopenAnswered: p.ReopenAnswered, RedactPrevious: p.RedactPrevious,
+	}, kind, false)
 }
 
 func (s *takkStore) updateItem(ctx context.Context, roleID int64, item client.Item, p client.UpdateInput, kind string, refresh bool) (*db.HeraBoardItem, error) {
@@ -151,7 +159,8 @@ func (s *takkStore) updateItem(ctx context.Context, roleID int64, item client.It
 		p.Kind = kind
 	}
 	p.ForceRefresh = refresh
-	if item.Kind == takkTaskKind {
+	// Takk counts an expected generation as an edit, even without content fields.
+	if item.Kind == takkTaskKind && (!p.RedactPrevious || p.Subject != nil) {
 		p.ExpectedGeneration = &item.StorageGeneration
 	}
 	wire, err := s.client.UpdateItem(ctx, item.ID, client.UpdateItemRequest{ExpectedRevision: item.Revision, UpdateInput: p})
@@ -159,7 +168,8 @@ func (s *takkStore) updateItem(ctx context.Context, roleID int64, item client.It
 		return nil, itemError("update item", err)
 	}
 	uxlog.Log("[board] Takk update role=%d item=%d revision=%d", roleID, item.ID, wire.Revision)
-	if wire.Revision != item.Revision || field[bool](wire.Fields, "trigger_pending") != field[bool](item.Fields, "trigger_pending") {
+	if wire.Revision != item.Revision || wire.ChangeRedacted != item.ChangeRedacted ||
+		field[bool](wire.Fields, "trigger_pending") != field[bool](item.Fields, "trigger_pending") {
 		s.emitChanges(ctx, roleID, boardChange{item.ID, "updated"})
 	}
 	return projectItem(roleID, wire)

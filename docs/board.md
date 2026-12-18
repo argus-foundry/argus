@@ -26,6 +26,8 @@ an existing install onto the Takk build (`scripts/deploy-takk-board.sh`), and wh
 
 ## What Takk owns and what Argus owns
 
+Decide highlights edits to items you have already reviewed and shows the author's change note. Authors can reopen answered decisions for another answer. Use **Redact previous version** on a comparison to clear the previous version and covered copies in Takk. Previously delivered Hera messages and agent transcripts keep their own copies.
+
 | Setting | Owner | Where it is stored |
 |---|---|---|
 | Theme, display name, board mode and name, board defaults, kinds, event retention | **Takk** | `~/.argus/takk/` (edited on Takk's Settings page) |
