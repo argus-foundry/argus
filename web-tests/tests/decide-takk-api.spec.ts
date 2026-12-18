@@ -73,3 +73,54 @@ test('picks up a decision posted while the browser session is open', async ({ pa
   await expect(later).toBeOK();
   await expect(page.locator('#decision-' + (await later.json()).item_id)).toBeVisible();
 });
+
+test('pastes a screenshot into the Projects board frame and reads the receipt image', async ({ browserName, page, request }) => {
+  test.skip(page.viewportSize()!.width < 1000, 'Projects frames Decide on wide layouts');
+  test.skip(browserName === 'webkit', 'Takk v1.7.0 draft blob storage fails in Playwright WebKit before upload');
+  const fixture = await request.post(control + '/test/takk-decision');
+  await expect(fixture).toBeOK();
+  const { item_id } = await fixture.json();
+
+  await page.goto(origin);
+  await page.getByRole('textbox', { name: 'API Token' }).fill('test-token');
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await page.locator('[data-tab="hera"]').click();
+  await page.locator('#pj-tree [data-a="board"]').filter({ hasText: 'demo-orch' }).click();
+  const frame = page.frameLocator('#pj-pane iframe');
+  const card = frame.locator('#decision-' + item_id);
+  await card.getByText('Ship', { exact: true }).click();
+
+  const upload = page.waitForResponse(response =>
+    response.request().method() === 'PUT' && response.url().includes(`/items/${item_id}/reply-attachments/`),
+  );
+  await card.locator('textarea').evaluate(async textarea => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+    const image = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not encode screenshot')), 'image/png');
+    });
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([image], 'screenshot.png', { type: 'image/png' }));
+    textarea.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  expect((await upload).status()).toBe(204);
+  const preview = card.locator('.reply-images img');
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(8);
+
+  const submit = page.waitForResponse(response =>
+    response.request().method() === 'POST' && /\/api\/v1\/boards\/\d+\/responses$/.test(response.url()),
+  );
+  await frame.locator('#submit').click();
+  const response = await submit;
+  expect(response.ok(), await response.text()).toBe(true);
+  const { results: [{ receipt }] } = await response.json();
+  expect(receipt.attachments).toEqual([expect.objectContaining({ media_type: 'image/png' })]);
+  const receiptImage = response.url().replace(/\/responses$/, '') +
+    `/receipts/${receipt.principal_id}/${receipt.action_id}/attachments/${receipt.attachments[0].id}`;
+  expect((await request.get(receiptImage, { headers })).status()).toBe(401);
+  const image = await page.request.get(receiptImage);
+  await expect(image).toBeOK();
+  expect(image.headers()['content-type']).toBe('image/png');
+  expect((await image.body()).subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+});

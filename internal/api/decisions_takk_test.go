@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/boardtest"
@@ -59,6 +62,8 @@ func TestTakkDecideProxy(t *testing.T) {
 		{"GET", "/api/v1/items/2/change", 204},
 		{"PATCH", "/api/v1/items/2", 204},
 		{"PATCH", "/api/v1/items/2/change", 404},
+		{"POST", "/api/v1/boards/1/items/2/reply-attachments/image", 404},
+		{"PUT", "/api/v1/boards/1/items/2/reply-attachments/image/extra", 404},
 		{"GET", "/api/v1/items/500", 503},
 		{"PATCH", "/api/v1/items/2/attention", 204},
 		{"DELETE", "/api/v1/items/2/attention", 404},
@@ -132,6 +137,102 @@ func TestTakkDecideProxy(t *testing.T) {
 			}
 			if test.status == http.StatusServiceUnavailable {
 				testutil.Contains(t, w.Body.String(), "Takk is unavailable")
+			}
+		})
+	}
+}
+
+func TestTakkDecideReplyUpload(t *testing.T) {
+	const path = "/api/v1/boards/1/items/2/reply-attachments/image_1"
+	const origin = "http://argus.example:7743"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		testutil.Equal(t, r.Method, http.MethodPut)
+		testutil.Equal(t, r.URL.Path, path)
+		testutil.Equal(t, r.Header.Get("Origin"), origin)
+		testutil.Equal(t, r.Header.Get("X-CSRF-Token"), "csrf-token")
+		testutil.Equal(t, r.Header.Get("X-Expected-Revision"), "4")
+		testutil.Equal(t, r.Header.Get("Content-Type"), "image/png")
+		testutil.Equal(t, r.Header.Get("Authorization"), "")
+		testutil.Equal(t, r.Header.Get("Cookie"), "board_review=review-cookie")
+		body, err := io.ReadAll(r.Body)
+		testutil.NoError(t, err)
+		testutil.True(t, len(body) == 2<<20 || len(body) == 5<<19)
+		testutil.Equal(t, bytes.Count(body, []byte{'x'}), len(body))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+
+	s, database := testServer(t)
+	s.SetBoardStore(decideNavigationFixture{board.Unavailable(database, board.ErrBoardUnavailable)})
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	handler := s.httpHandler()
+	for _, tc := range []struct {
+		name   string
+		body   io.Reader
+		status int
+	}{
+		{"2 MiB reaches Takk", strings.NewReader(strings.Repeat("x", 2<<20)), http.StatusNoContent},
+		{"2.5 MiB reaches Takk", strings.NewReader(strings.Repeat("x", 5<<19)), http.StatusNoContent},
+		{"over proxy limit", strings.NewReader(strings.Repeat("x", (5<<19)+1)), http.StatusRequestEntityTooLarge},
+		{"over proxy limit without content length", io.LimitReader(strings.NewReader(strings.Repeat("x", (5<<19)+1)), (5<<19)+1), http.StatusRequestEntityTooLarge},
+		{"unreadable body", iotest.ErrReader(io.ErrUnexpectedEOF), http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, origin+path, tc.body)
+			req.Header.Set("Origin", origin)
+			req.Header.Set("X-CSRF-Token", "csrf-token")
+			req.Header.Set("X-Expected-Revision", "4")
+			req.Header.Set("Content-Type", "image/png")
+			req.Header.Set("Authorization", "Bearer test-token")
+			req.Header.Set("Cookie", "board_review=review-cookie; unrelated=do-not-forward")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			testutil.Equal(t, w.Code, tc.status)
+		})
+	}
+}
+
+func TestTakkDecideReceiptAttachment(t *testing.T) {
+	const path = "/api/v1/boards/1/receipts/argus-human/reply_1/attachments/image-1"
+	image := []byte("image response")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		testutil.Equal(t, r.URL.Path, path)
+		testutil.Equal(t, r.Header.Get("Authorization"), "")
+		if r.Header.Get("Cookie") != "board_review=review-cookie" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(image)
+	}))
+	t.Cleanup(upstream.Close)
+
+	s, database := testServer(t)
+	s.SetBoardStore(decideNavigationFixture{board.Unavailable(database, board.ErrBoardUnavailable)})
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	handler := s.httpHandler()
+	for _, tc := range []struct {
+		name, method, path, cookie string
+		status                     int
+	}{
+		{"session", http.MethodGet, path, "board_review=review-cookie; unrelated=do-not-forward", http.StatusOK},
+		{"bearer only", http.MethodGet, path, "", http.StatusUnauthorized},
+		{"wrong method", http.MethodPost, path, "", http.StatusNotFound},
+		{"escaped ID", http.MethodGet, strings.Replace(path, "image-1", "image%2d1", 1), "", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "http://argus.example:7743"+tc.path, nil)
+			req.Header.Set("Authorization", "Bearer test-token")
+			req.Header.Set("Cookie", tc.cookie)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			testutil.Equal(t, w.Code, tc.status)
+			if tc.status == http.StatusOK {
+				testutil.True(t, bytes.Equal(w.Body.Bytes(), image))
+				testutil.Equal(t, w.Header().Get("Content-Type"), "image/png")
+				testutil.Equal(t, w.Header().Get("X-Content-Type-Options"), "nosniff")
+				testutil.Equal(t, w.Header().Get("Cache-Control"), "no-store")
 			}
 		})
 	}
@@ -486,12 +587,15 @@ func TestTakkDecidePageLoadsThroughProxy(t *testing.T) {
 
 	page := get(http.MethodGet, "/decide")
 	testutil.Equal(t, page.Code, http.StatusOK)
+	testutil.Contains(t, page.Header().Get("Content-Security-Policy"), "img-src 'self' blob:")
+	testutil.Contains(t, page.Header().Get("Content-Security-Policy"), "frame-ancestors 'self'")
+	testutil.False(t, strings.EqualFold(page.Header().Get("X-Frame-Options"), "DENY"))
 	testutil.Contains(t, page.Body.String(), `data-theme="prism"`)
 	assets := map[string]bool{}
 	for _, m := range decidePageAsset.FindAllStringSubmatch(page.Body.String(), -1) {
 		assets[m[1]] = true
 	}
-	for _, want := range []string{"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css"} {
+	for _, want := range []string{"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css", "/decide/changes.js"} {
 		testutil.Equal(t, assets[want], true)
 	}
 	testutil.Equal(t, len(assets) >= 6, true)
