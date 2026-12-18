@@ -127,6 +127,72 @@ func TestHeraBoardTools(t *testing.T) {
 	testutil.Equal(t, all[0].ResolutionNote, "Settled")
 }
 
+func TestHeraBoardUpdateChangeOptions(t *testing.T) {
+	s, database := testHeraServer(t)
+	store, upstream := boardtest.Admin(t, database)
+	s.SetBoardStore(store)
+	task := seedCoordinator(t, s, database, "changes", "/wt/changes")
+	binding, err := database.HeraLiveBindingByTask(task.ID)
+	testutil.NoError(t, err)
+	item, err := store.PostHeraBoardItem(binding.RoleID, "decision", "Choose rollout", "Draft")
+	testutil.NoError(t, err)
+	update := func(fields string) ToolCallResult {
+		t.Helper()
+		args := fmt.Sprintf(`{"cwd":"/wt/changes","id":%d,%s}`, item.ID, fields)
+		return callResult(t, s.toolHeraBoard(1, json.RawMessage(args), "update"))
+	}
+	read := func() string {
+		t.Helper()
+		wire, err := upstream.GetItem(t.Context(), item.ID)
+		testutil.NoError(t, err)
+		raw, err := json.Marshal(wire)
+		testutil.NoError(t, err)
+		return string(raw)
+	}
+	answer := func() {
+		t.Helper()
+		items, err := store.ListHeraBoardItems(binding.RoleID, false)
+		testutil.NoError(t, err)
+		if len(items) != 1 {
+			t.Fatalf("want one open decision, got %d", len(items))
+		}
+		result, err := store.AnswerHeraBoardItems(binding.RoleID, []db.HeraBoardAnswer{
+			{ItemID: item.ID, ExpectedUpdatedAt: items[0].UpdatedAt, Choice: "other", Note: "Earlier answer"},
+		})
+		testutil.NoError(t, err)
+		testutil.Equal(t, result[0].Outcome, "resolved")
+	}
+	const edit = `"kind":"decision","subject":"Choose rollout","body":"Revised"`
+	for _, tc := range []struct{ name, extra, errorText string }{
+		{"oversized note", fmt.Sprintf(`,"change_note":%q`, strings.Repeat("x", 481)), "change_note"},
+		{"open decision cannot reopen", `,"reopen_answered":true`, "reopen_answered"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := update(edit + tc.extra)
+			testutil.True(t, result.IsError)
+			testutil.Contains(t, result.Content[0].Text, tc.errorText)
+		})
+	}
+	answer()
+	testutil.True(t, update(edit).IsError)
+	result := update(edit + `,"reopen_answered":true,"change_note":"Schedule changed"`)
+	testutil.False(t, result.IsError)
+	testutil.Contains(t, read(), `"terminal":false`)
+	testutil.Contains(t, read(), `"stale":true`)
+	testutil.Contains(t, read(), "Earlier answer")
+	answer()
+	partial := update(`"subject":"Incomplete edit","redact_previous":true`)
+	testutil.True(t, partial.IsError)
+	testutil.Contains(t, partial.Content[0].Text, "supply kind, subject and body")
+	testutil.False(t, update(`"redact_previous":true`).IsError)
+	testutil.Contains(t, read(), `"change_redacted":true`)
+	testutil.Contains(t, read(), `"terminal":true`)
+	testutil.Contains(t, read(), `"body":"Revised"`)
+	testutil.False(t, update(`"kind":"decision","subject":"Choose rollout","body":"Final","reopen_answered":true,"redact_previous":true`).IsError)
+	testutil.Contains(t, read(), `"body":"Final"`)
+	testutil.Contains(t, read(), `"change_redacted":true`)
+}
+
 // Embedding only HeraStore deliberately hides the optional board capability.
 type boardUnavailableStore struct{ HeraStore }
 
@@ -216,9 +282,13 @@ func TestBoardToolSchemaMatchesDecode(t *testing.T) {
 	for _, tool := range boardToolDefs() {
 		t.Run(tool.Name, func(t *testing.T) {
 			properties := tool.InputSchema.(map[string]interface{})["properties"].(map[string]interface{})
-			testutil.Equal(t, len(properties), len(fields))
+			for name := range fields {
+				_, present := properties[name]
+				updateOnly := name == "change_note" || name == "reopen_answered" || name == "redact_previous"
+				testutil.Equal(t, present, !updateOnly || tool.Name == "hera_board_update")
+			}
 			for name := range properties {
-				testutil.Equal(t, fields[name], true)
+				testutil.True(t, fields[name])
 			}
 		})
 	}

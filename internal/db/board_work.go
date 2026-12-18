@@ -14,6 +14,9 @@ type HeraBoardMetadataPatch struct {
 	Trigger        *string             `json:"trigger,omitempty"`
 	TriggerPending *bool               `json:"trigger_pending,omitempty"`
 	Command        *string             `json:"command,omitempty"`
+	ChangeNote     string              `json:"-"`
+	ReopenAnswered bool                `json:"-"`
+	RedactPrevious bool                `json:"-"`
 }
 
 type BoardWorkMetadata struct {
