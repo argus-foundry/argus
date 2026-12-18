@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 
@@ -145,7 +146,11 @@ func TestTakkDecideProxy(t *testing.T) {
 func TestTakkDecideReplyUpload(t *testing.T) {
 	const path = "/api/v1/boards/1/items/2/reply-attachments/image_1"
 	const origin = "http://argus.example:7743"
+	const mib = 1 << 20
+	const upstreamLimitMessage = "Image uploads are limited to 25 MiB."
+	var forwarded atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded.Add(1)
 		testutil.Equal(t, r.Method, http.MethodPut)
 		testutil.Equal(t, r.URL.Path, path)
 		testutil.Equal(t, r.Header.Get("Origin"), origin)
@@ -156,8 +161,12 @@ func TestTakkDecideReplyUpload(t *testing.T) {
 		testutil.Equal(t, r.Header.Get("Cookie"), "board_review=review-cookie")
 		body, err := io.ReadAll(r.Body)
 		testutil.NoError(t, err)
-		testutil.True(t, len(body) == 2<<20 || len(body) == 5<<19)
 		testutil.Equal(t, bytes.Count(body, []byte{'x'}), len(body))
+		w.Header().Set("X-Test-Upload-Size", strconv.Itoa(len(body)))
+		if len(body) > 25*mib {
+			http.Error(w, upstreamLimitMessage, http.StatusRequestEntityTooLarge)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(upstream.Close)
@@ -167,18 +176,32 @@ func TestTakkDecideReplyUpload(t *testing.T) {
 	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
 	handler := s.httpHandler()
 	for _, tc := range []struct {
-		name   string
-		body   io.Reader
-		status int
+		name      string
+		size      int
+		streamed  bool
+		status    int
+		forwarded bool
+		message   string
 	}{
-		{"2 MiB reaches Takk", strings.NewReader(strings.Repeat("x", 2<<20)), http.StatusNoContent},
-		{"2.5 MiB reaches Takk", strings.NewReader(strings.Repeat("x", 5<<19)), http.StatusNoContent},
-		{"over proxy limit", strings.NewReader(strings.Repeat("x", (5<<19)+1)), http.StatusRequestEntityTooLarge},
-		{"over proxy limit without content length", io.LimitReader(strings.NewReader(strings.Repeat("x", (5<<19)+1)), (5<<19)+1), http.StatusRequestEntityTooLarge},
-		{"unreadable body", iotest.ErrReader(io.ErrUnexpectedEOF), http.StatusBadRequest},
+		{"12 MiB reaches Takk", 12 * mib, false, http.StatusNoContent, true, ""},
+		{"12 MiB streams to Takk", 12 * mib, true, http.StatusNoContent, true, ""},
+		{"26 MiB reaches Takk and returns its error", 26 * mib, false, http.StatusRequestEntityTooLarge, true, upstreamLimitMessage},
+		{"over proxy limit", 26*mib + 1, false, http.StatusRequestEntityTooLarge, false, "Image upload exceeds 26 MiB"},
+		{"over proxy limit without content length", 26*mib + 1, true, http.StatusRequestEntityTooLarge, false, "Image upload exceeds 26 MiB"},
+		{"unreadable body", 0, true, http.StatusBadRequest, false, "Could not read image upload"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPut, origin+path, tc.body)
+			var body io.Reader = strings.NewReader(strings.Repeat("x", tc.size))
+			switch {
+			case tc.size == 0:
+				body = iotest.ErrReader(io.ErrUnexpectedEOF)
+			case tc.streamed:
+				body = io.LimitReader(body, int64(tc.size))
+			}
+			req := httptest.NewRequest(http.MethodPut, origin+path, body)
+			if tc.streamed {
+				req.ContentLength = -1
+			}
 			req.Header.Set("Origin", origin)
 			req.Header.Set("X-CSRF-Token", "csrf-token")
 			req.Header.Set("X-Expected-Revision", "4")
@@ -186,8 +209,18 @@ func TestTakkDecideReplyUpload(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer test-token")
 			req.Header.Set("Cookie", "board_review=review-cookie; unrelated=do-not-forward")
 			w := httptest.NewRecorder()
+			before := forwarded.Load()
 			handler.ServeHTTP(w, req)
 			testutil.Equal(t, w.Code, tc.status)
+			if tc.forwarded {
+				testutil.Equal(t, forwarded.Load(), before+1)
+				testutil.Equal(t, w.Header().Get("X-Test-Upload-Size"), strconv.Itoa(tc.size))
+			} else {
+				testutil.Equal(t, forwarded.Load(), before)
+			}
+			if tc.message != "" {
+				testutil.Contains(t, w.Body.String(), tc.message)
+			}
 		})
 	}
 }
