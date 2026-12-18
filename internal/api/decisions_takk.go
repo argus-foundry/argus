@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	takkDecideSyncTimeout = 4 * time.Second
-	takkReplyUploadLimit  = 5 << 19 // 2.5 MiB per request; Takk enforces its own 2 MiB image limit.
-	takkIdentifier        = `[A-Za-z0-9_-]{1,128}`
+	takkDecideSyncTimeout   = 4 * time.Second
+	takkReplyUploadLimit    = 26 << 20 // Leave room for Takk to enforce its 25 MiB image limit.
+	takkReplyUploadTooLarge = "Image upload exceeds 26 MiB"
+	takkIdentifier          = `[A-Za-z0-9_-]{1,128}`
 )
 
 type decideVersionObserver interface {
@@ -257,7 +258,7 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 func readTakkReplyUpload(w http.ResponseWriter, r *http.Request) bool {
 	if r.ContentLength > takkReplyUploadLimit {
 		uxlog.Log("[decide] Takk reply upload exceeds proxy limit")
-		writeCodedErr(w, http.StatusRequestEntityTooLarge, "reply_image_too_large", "Image upload exceeds 2.5 MiB")
+		writeCodedErr(w, http.StatusRequestEntityTooLarge, "reply_image_too_large", takkReplyUploadTooLarge)
 		return false
 	}
 	body := http.MaxBytesReader(w, r.Body, takkReplyUploadLimit)
@@ -267,7 +268,7 @@ func readTakkReplyUpload(w http.ResponseWriter, r *http.Request) bool {
 		uxlog.Log("[decide] Takk reply upload read failed: %v", err)
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeCodedErr(w, http.StatusRequestEntityTooLarge, "reply_image_too_large", "Image upload exceeds 2.5 MiB")
+			writeCodedErr(w, http.StatusRequestEntityTooLarge, "reply_image_too_large", takkReplyUploadTooLarge)
 		} else {
 			writeCodedErr(w, http.StatusBadRequest, "invalid_request", "Could not read image upload")
 		}
