@@ -2,9 +2,14 @@
 // through the artifacts MCP endpoint Claude Code's built-in artifact tool
 // uses, authenticated with a per-account `claude setup-token` token.
 //
-// The endpoint is undocumented. What is known (spike, 2026-11-09):
-//   - It is stateless JSON-RPC 2.0 over POST. `initialize` answers 404, so the
-//     client sends `tools/call` directly.
+// The endpoint is undocumented. What is known (spike, 2026-11-09; protocol
+// update, 2026-12-18):
+//   - It is stateless JSON-RPC 2.0 over POST, speaking MCP protocol 2026-07-28:
+//     there is no `initialize`; every `tools/call` carries the protocol version,
+//     client capabilities and client info in params._meta, plus the
+//     MCP-Protocol-Version, Mcp-Method and Mcp-Name headers. Some accounts (the
+//     Team work org) answer a bare "not found" 404 to the older request shape
+//     that lacks them, while others still accept it.
 //   - Responses are plain JSON or SSE; for SSE the last `data:` line holds the
 //     reply.
 //   - An account at 0% budget answers every tool call with HTTP 404 and a body
@@ -37,6 +42,11 @@ const (
 	EndpointPath = "/api/artifacts/mcp"
 	// betaHeader is the anthropic-beta value OAuth tokens need.
 	betaHeader = "oauth-2025-04-20"
+	// mcpProtocolVersion is the MCP protocol revision the endpoint speaks; it
+	// goes in the MCP-Protocol-Version header and in params._meta.
+	mcpProtocolVersion = "2026-07-28"
+	// metaPrefix namespaces the per-request _meta keys of that revision.
+	metaPrefix = "io.modelcontextprotocol/"
 	// defaultIcon is the tab icon new artifacts get.
 	defaultIcon = "page"
 	// bodyExcerptBytes caps how much of an error body an error carries.
@@ -218,7 +228,15 @@ func (c *Client) doCallTool(ctx context.Context, token, name string, args, out a
 		"jsonrpc": "2.0",
 		"id":      c.nextID.Add(1),
 		"method":  "tools/call",
-		"params":  map[string]any{"name": name, "arguments": args},
+		"params": map[string]any{
+			"name":      name,
+			"arguments": args,
+			"_meta": map[string]any{
+				metaPrefix + "protocolVersion":    mcpProtocolVersion,
+				metaPrefix + "clientCapabilities": map[string]any{},
+				metaPrefix + "clientInfo":         map[string]any{"name": "argus", "version": c.userAgent()},
+			},
+		},
 	}); err != nil {
 		return fmt.Errorf("encode %s request: %w", name, err)
 	}
@@ -231,6 +249,9 @@ func (c *Client) doCallTool(ctx context.Context, token, name string, args, out a
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", c.userAgent())
+	req.Header.Set("MCP-Protocol-Version", mcpProtocolVersion)
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", name)
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
@@ -267,10 +288,7 @@ func (c *Client) doCallTool(ctx context.Context, token, name string, args, out a
 	if rpc.Result == nil {
 		return fmt.Errorf("%s: response has no result: %s", name, excerpt(payload))
 	}
-	text := ""
-	if len(rpc.Result.Content) > 0 {
-		text = rpc.Result.Content[0].Text
-	}
+	text := payloadText(rpc.Result.Content)
 	if rpc.Result.IsError {
 		if strings.Contains(text, unavailableMarker) {
 			return fmt.Errorf("%s: %w", name, ErrAccountUnavailable)
@@ -290,6 +308,25 @@ func (c *Client) doCallTool(ctx context.Context, token, name string, args, out a
 		return fmt.Errorf("%s: decode result: %w: %s", name, err, excerpt(body))
 	}
 	return nil
+}
+
+// payloadText picks the tool's payload from a result's content items: the
+// first text item that looks like JSON, since the endpoint can put a
+// plain-text notice (e.g. "content written by others") ahead of it. With no
+// JSON item, every text item is joined so an error or refusal is kept whole.
+func payloadText(content []struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}) string {
+	var texts []string
+	for _, item := range content {
+		t := strings.TrimSpace(item.Text)
+		if strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+			return item.Text
+		}
+		texts = append(texts, item.Text)
+	}
+	return strings.Join(texts, "\n")
 }
 
 // lastSSEData returns the last `data:` payload of an SSE body, or raw itself
