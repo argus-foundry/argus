@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -21,7 +23,11 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const takkDecideSyncTimeout = 4 * time.Second
+const (
+	takkDecideSyncTimeout = 4 * time.Second
+	takkReplyUploadLimit  = 5 << 19 // 2.5 MiB per request; Takk enforces its own 2 MiB image limit.
+	takkIdentifier        = `[A-Za-z0-9_-]{1,128}`
+)
 
 type decideVersionObserver interface {
 	Version(context.Context) (int64, error)
@@ -50,12 +56,14 @@ var (
 	// Takk's Settings Kinds section (v0.10.0): list, add, then change or delete one
 	// kind by key. Keys are lowercase letters, digits, "-" and "_" and may be
 	// namespaced ("local/review"). Takk still requires the owner's browser session.
-	takkKindSettingRoute = regexp.MustCompile(`^/api/v1/settings/kinds/[a-z][a-z0-9_-]{0,39}(/[a-z][a-z0-9_-]{0,39})?$`)
-	takkItemRoute        = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
-	takkItemChangeRoute  = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/change$`)
-	takkAttentionRoute   = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
-	takkItemsRoute       = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
-	takkResponsesRoute   = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
+	takkKindSettingRoute  = regexp.MustCompile(`^/api/v1/settings/kinds/[a-z][a-z0-9_-]{0,39}(/[a-z][a-z0-9_-]{0,39})?$`)
+	takkItemRoute         = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*$`)
+	takkItemChangeRoute   = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/change$`)
+	takkAttentionRoute    = regexp.MustCompile(`^/api/v1/items/[1-9][0-9]*/attention$`)
+	takkItemsRoute        = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items$`)
+	takkResponsesRoute    = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/responses$`)
+	takkReplyUploadRoute  = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/items/[1-9][0-9]*/reply-attachments/` + takkIdentifier + `$`)
+	takkReceiptImageRoute = regexp.MustCompile(`^/api/v1/boards/[1-9][0-9]*/receipts/` + takkIdentifier + `/` + takkIdentifier + `/attachments/` + takkIdentifier + `$`)
 )
 
 // SetTakkDecide selects the Takk page before serving HTTP. An empty endpoint
@@ -157,12 +165,15 @@ func takkDecideRoute(method, path string) bool {
 	}
 	switch method {
 	case http.MethodGet:
-		return takkItemsRoute.MatchString(path) || takkItemRoute.MatchString(path) || takkItemChangeRoute.MatchString(path)
+		return takkItemsRoute.MatchString(path) || takkItemRoute.MatchString(path) ||
+			takkItemChangeRoute.MatchString(path) || takkReceiptImageRoute.MatchString(path)
 	case http.MethodPatch:
 		// Takk authorizes redaction-only item PATCHes for browser reviewers.
 		return takkAttentionRoute.MatchString(path) || takkItemRoute.MatchString(path)
 	case http.MethodPost:
 		return takkResponsesRoute.MatchString(path)
+	case http.MethodPut:
+		return takkReplyUploadRoute.MatchString(path)
 	}
 	return false
 }
@@ -223,6 +234,9 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 				s.writeTakkDecideUnavailable(w)
 				return
 			}
+			if r.Method == http.MethodPut && takkReplyUploadRoute.MatchString(path) && !readTakkReplyUpload(w, r) {
+				return
+			}
 			_, cookieErr := r.Cookie("board_review")
 			if strings.HasPrefix(path, "/api/v1/") && (cookieErr == nil || path == "/api/v1/human-sessions") {
 				if err := s.refreshTakkDecideNavigation(r.Context()); err != nil {
@@ -236,6 +250,31 @@ func (s *Server) takkDecideMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// Buffer the bounded upload so an oversized chunked body receives a 413 here
+// before the proxy sends any of it to Takk.
+func readTakkReplyUpload(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength > takkReplyUploadLimit {
+		uxlog.Log("[decide] Takk reply upload exceeds proxy limit")
+		writeCodedErr(w, http.StatusRequestEntityTooLarge, "reply_image_too_large", "Image upload exceeds 2.5 MiB")
+		return false
+	}
+	body := http.MaxBytesReader(w, r.Body, takkReplyUploadLimit)
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		uxlog.Log("[decide] Takk reply upload read failed: %v", err)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeCodedErr(w, http.StatusRequestEntityTooLarge, "reply_image_too_large", "Image upload exceeds 2.5 MiB")
+		} else {
+			writeCodedErr(w, http.StatusBadRequest, "invalid_request", "Could not read image upload")
+		}
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	return true
 }
 
 func (s *Server) writeTakkDecideUnavailable(w http.ResponseWriter) {
