@@ -70,27 +70,35 @@ func boardToolDefs() []Tool {
 	var out []Tool
 	for _, verb := range []string{"post", "update", "resolve", "list"} {
 		required := []string{"cwd"}
+		var updateGuidance string
 		switch verb {
 		case "post":
 			required = append(required, "kind", "subject", "body")
 		case "update":
-			required = append(required, "id", "kind", "subject", "body")
+			required = append(required, "id")
+			updateGuidance = " Supply kind, subject and body for an edit. Use change_note to explain what changed and why. Use reopen_answered with a material edit to ask again and retain the earlier answer as stale. Send only redact_previous with the item ID and scope to redact an existing comparison, including on closed items."
 		case "resolve":
 			required = append(required, "id")
 		}
-		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Human attention board: " + verb + " items owned by your task or coordinator role. A standalone task creates its board on the first successful post. Use scope=task to select a task board separately from a team. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits to human-facing items mark them unread. Tasks track the board owner's work quietly. update replaces kind, subject and body; list defaults to open items and supports an optional kind filter. Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance + boardTaskGuidance, InputSchema: map[string]interface{}{
-			"type": "object", "required": required, "properties": map[string]interface{}{
-				"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "scope": boardScopeSchema(), "id": map[string]string{"type": "integer"},
-				"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},
-				"recommended": map[string]string{"type": "string"}, "reason": map[string]string{"type": "string"},
-				"kind": map[string]interface{}{"type": "string", "description": "A kind that is on for the board: decision, fyi, action, todo, task, or a custom namespace/name kind Aaron created in Takk Settings. Call hera_board_kinds for the live list. Takk rejects unknown, turned-off and deleted kinds and the error says why."}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
-				"blocking":        map[string]any{"type": "boolean", "description": "Action only; required on action posts. True blocks work now; false is for later."},
-				"trigger":         map[string]any{"type": "string", "maxLength": 1024, "description": "Action/todo condition; optional, empty clears. Limit 1024 UTF-8 bytes."},
-				"trigger_pending": map[string]any{"type": "boolean", "description": "Action/todo explicit readiness gate; true requires trigger and cannot be blocking. Omitted on post, a trigger means pending unless the action is blocking."},
-				"command":         map[string]any{"type": "string", "maxLength": 16384, "description": "Action-only exact copyable command or human step; never executed. Limit 16 KiB UTF-8."},
-				"outcome":         map[string]any{"type": "string", "enum": []string{"done", "dropped"}, "description": "Resolve only. Defaults to done. Task Done requires a confirmed merge if a PR is tracked. Task Dropped requires a nonblank note."},
-				"task":            boardTaskSchema(),
-			},
+		properties := map[string]interface{}{
+			"cwd": map[string]string{"type": "string"}, "orchestrator": map[string]string{"type": "string"}, "scope": boardScopeSchema(), "id": map[string]string{"type": "integer"},
+			"options":     map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "label"}, "properties": map[string]any{"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "upside": map[string]string{"type": "string"}, "downside": map[string]string{"type": "string"}}}},
+			"recommended": map[string]string{"type": "string"}, "reason": map[string]string{"type": "string"},
+			"kind": map[string]interface{}{"type": "string", "description": "A kind that is on for the board: decision, fyi, action, todo, task, or a custom namespace/name kind Aaron created in Takk Settings. Call hera_board_kinds for the live list. Takk rejects unknown, turned-off and deleted kinds and the error says why."}, "subject": map[string]string{"type": "string"}, "body": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}, "include_resolved": map[string]string{"type": "boolean"},
+			"blocking":        map[string]any{"type": "boolean", "description": "Action only; required on action posts. True blocks work now; false is for later."},
+			"trigger":         map[string]any{"type": "string", "maxLength": 1024, "description": "Action/todo condition; optional, empty clears. Limit 1024 UTF-8 bytes."},
+			"trigger_pending": map[string]any{"type": "boolean", "description": "Action/todo explicit readiness gate; true requires trigger and cannot be blocking. Omitted on post, a trigger means pending unless the action is blocking."},
+			"command":         map[string]any{"type": "string", "maxLength": 16384, "description": "Action-only exact copyable command or human step; never executed. Limit 16 KiB UTF-8."},
+			"outcome":         map[string]any{"type": "string", "enum": []string{"done", "dropped"}, "description": "Resolve only. Defaults to done. Task Done requires a confirmed merge if a PR is tracked. Task Dropped requires a nonblank note."},
+			"task":            boardTaskSchema(),
+		}
+		if verb == "update" {
+			properties["change_note"] = map[string]string{"type": "string", "description": "Plain text explaining the edit. At most 480 bytes after trimming."}
+			properties["reopen_answered"] = map[string]string{"type": "boolean", "description": "Reopen an answered decision with a material edit."}
+			properties["redact_previous"] = map[string]string{"type": "boolean", "description": "Redact the previous version and covered Takk history. Use with an edit or by itself."}
+		}
+		out = append(out, Tool{Name: "hera_board_" + verb, Description: "Human attention board: " + verb + " items owned by your task or coordinator role. A standalone task creates its board on the first successful post. Use scope=task to select a task board separately from a team. Put things needing Aaron's decision or attention on your board instead of only in chat. Rewrite an item when newer information supersedes it; resolve when settled, including after Aaron replies and follow-up concludes. Material edits to human-facing items mark them unread. Tasks track the board owner's work quietly. The list defaults to open items and supports an optional kind filter." + updateGuidance + " Body format: " + boardBodyGuidance + boardAnnotationGuidance + boardKindGuidance + boardTaskGuidance, InputSchema: map[string]interface{}{
+			"type": "object", "required": required, "properties": properties,
 		}})
 	}
 	return out
@@ -179,6 +187,12 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 	if p.Cwd == "" {
 		return toolError(id, "cwd is required")
 	}
+	if verb == "update" && p.RedactPrevious && p.Kind == "" &&
+		(p.Subject != "" || p.Body != "" || p.ChangeNote != "" || p.ReopenAnswered ||
+			p.Options != nil || p.Recommended != nil || p.Reason != nil ||
+			p.Blocking != nil || p.Trigger != nil || p.TriggerPending != nil || p.Command != nil || p.Task != nil) {
+		return toolError(id, "supply kind, subject and body to redact while editing")
+	}
 	var task *db.HeraBoardTaskPatch
 	if p.Task != nil {
 		if p.Kind != db.HeraBoardKindTask || (verb != "post" && verb != "update") || p.Options != nil || p.Recommended != nil || p.Reason != nil {
@@ -234,7 +248,7 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 		if caller.role == nil {
 			return toolError(id, "recommendation requires options")
 		}
-		items, e := store.ListHeraBoardItems(caller.role.ID, false)
+		items, e := store.ListHeraBoardItems(caller.role.ID, verb == "update" && p.ReopenAnswered)
 		if e != nil {
 			if errors.Is(e, board.ErrBoardDisabled) {
 				return toolError(id, e.Error())
@@ -280,11 +294,8 @@ func (s *Server) toolHeraBoard(id interface{}, args json.RawMessage, verb string
 			result, err = store.PostHeraBoardItem(roleID, p.Kind, p.Subject, p.Body, structure...)
 		}
 	case "update":
-		if metadata {
-			result, err = store.UpdateHeraBoardItemWithMetadata(caller.role.ID, p.ID, p.Kind, p.Subject, p.Body, patch, structure...)
-		} else {
-			result, err = store.UpdateHeraBoardItem(caller.role.ID, p.ID, p.Kind, p.Subject, p.Body, structure...)
-		}
+		patch.ChangeNote, patch.ReopenAnswered, patch.RedactPrevious = p.ChangeNote, p.ReopenAnswered, p.RedactPrevious
+		result, err = store.UpdateHeraBoardItemWithMetadata(roleID, p.ID, p.Kind, p.Subject, p.Body, patch, structure...)
 	case "resolve":
 		if p.Outcome != "" {
 			err = store.ResolveHeraBoardWorkItem(caller.role.ID, p.ID, p.Outcome, p.Note)
@@ -328,6 +339,9 @@ type boardToolParams struct {
 	Subject         string                `json:"subject"`
 	Body            string                `json:"body"`
 	Note            string                `json:"note"`
+	ChangeNote      string                `json:"change_note"`
+	ReopenAnswered  bool                  `json:"reopen_answered"`
+	RedactPrevious  bool                  `json:"redact_previous"`
 	IncludeResolved bool                  `json:"include_resolved"`
 	Options         *[]db.HeraBoardOption `json:"options"`
 	Recommended     *string               `json:"recommended"`

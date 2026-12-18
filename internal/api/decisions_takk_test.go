@@ -56,6 +56,9 @@ func TestTakkDecideProxy(t *testing.T) {
 	cases := []routeCase{
 		{"GET", "/api/v1/boards/1/items?kind=decision&include_closed=true", 204},
 		{"GET", "/api/v1/items/2", 204},
+		{"GET", "/api/v1/items/2/change", 204},
+		{"PATCH", "/api/v1/items/2", 204},
+		{"PATCH", "/api/v1/items/2/change", 404},
 		{"GET", "/api/v1/items/500", 503},
 		{"PATCH", "/api/v1/items/2/attention", 204},
 		{"DELETE", "/api/v1/items/2/attention", 404},
@@ -102,7 +105,7 @@ func TestTakkDecideProxy(t *testing.T) {
 	for _, path := range []string{
 		"/decide", "/decide/", "/decide/app.js", "/decide/markup.js", "/decide/transport.js",
 		"/decide/style.css", "/decide/local-paths.js", "/decide/local-paths.css",
-		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css",
+		"/decide/theme.js", "/decide/themes.css", "/decide/custom-themes.css", "/decide/changes.js",
 		"/settings/settings.js", "/settings/settings.css", "/settings/settings-kinds.js",
 	} {
 		cases = append(cases, routeCase{"GET", path, 204}, routeCase{"HEAD", path, 204}, routeCase{"POST", path, 404})
@@ -225,6 +228,39 @@ func TestTakkDecideRevokesArchivedBoard(t *testing.T) {
 		testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 		testutil.Equal(t, len(result.Results), 1)
 		testutil.True(t, result.Results[0].Receipt != nil)
+	})
+	t.Run("reviewer redaction", func(t *testing.T) {
+		item, err := store.PostHeraBoardItem(visible.RoleID, "fyi", "Review note", "Former draft")
+		testutil.NoError(t, err)
+		testutil.NoError(t, store.ReadHeraBoardItem(item.RoleID, item.ID))
+		_, err = store.UpdateHeraBoardItemWithMetadata(item.RoleID, item.ID, item.Kind, item.Subject, "Current text",
+			db.HeraBoardMetadataPatch{ChangeNote: "Revised the draft"})
+		testutil.NoError(t, err)
+		current := loadItem(item.ID)
+		testutil.True(t, current.ChangeAfterRead)
+		path := fmt.Sprintf("/api/v1/items/%d", item.ID)
+		change := call("GET", path+"/change", "")
+		testutil.Equal(t, change.Code, http.StatusOK)
+		testutil.Contains(t, change.Body.String(), "Former draft")
+		testutil.Contains(t, change.Body.String(), "Revised the draft")
+		body := fmt.Sprintf(`{"expected_revision":%d,"redact_previous":true}`, current.Revision)
+		csrf := session.CSRF
+		session.CSRF = "invalid"
+		testutil.Equal(t, call("PATCH", path, body).Code, http.StatusForbidden)
+		session.CSRF = csrf
+		testutil.Equal(t, call("PATCH", path, fmt.Sprintf(`{"expected_revision":%d,"body":"Browser edit","redact_previous":true}`, current.Revision)).Code, http.StatusForbidden)
+		testutil.Equal(t, call("PATCH", path, body).Code, http.StatusOK)
+		after := loadItem(item.ID)
+		testutil.Equal(t, after.Revision, current.Revision)
+		testutil.Equal(t, after.Body, current.Body)
+		change = call("GET", path+"/change", "")
+		testutil.Equal(t, change.Code, http.StatusOK)
+		testutil.Contains(t, change.Body.String(), `"redacted":true`)
+		testutil.False(t, strings.Contains(change.Body.String(), "Former draft"))
+		testutil.NoError(t, database.ArchiveHeraRole(item.RoleID))
+		testutil.Equal(t, call("GET", path+"/change", "").Code, http.StatusNotFound)
+		refused := call("PATCH", path, body)
+		testutil.True(t, refused.Code == http.StatusForbidden || refused.Code == http.StatusNotFound)
 	})
 }
 
