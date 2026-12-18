@@ -18,3 +18,8 @@ The Argus Decide proxy SHALL forward `PUT /api/v1/boards/{board}/items/{item}/re
 
 - **WHEN** Decide fetches a receipt image
 - **THEN** the proxy forwards the scoped review cookie, strips any bearer authorization, and preserves Takk's authorization result and image content type
+
+#### Scenario: Browser storage refuses a pasted screenshot
+
+- **WHEN** a reviewer pastes a supported screenshot in framed Decide and the browser refuses local draft storage
+- **THEN** embedded Takk v1.7.1 keeps the image available in page memory so the reviewer can preview, stage and submit it through Argus

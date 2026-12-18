@@ -74,9 +74,8 @@ test('picks up a decision posted while the browser session is open', async ({ pa
   await expect(page.locator('#decision-' + (await later.json()).item_id)).toBeVisible();
 });
 
-test('pastes a screenshot into the Projects board frame and reads the receipt image', async ({ browserName, page, request }) => {
+test('pastes a screenshot into the Projects board frame and reads the receipt image', async ({ page, request }) => {
   test.skip(page.viewportSize()!.width < 1000, 'Projects frames Decide on wide layouts');
-  test.skip(browserName === 'webkit', 'Takk v1.7.0 draft blob storage fails in Playwright WebKit before upload');
   const fixture = await request.post(control + '/test/takk-decision');
   await expect(fixture).toBeOK();
   const { item_id } = await fixture.json();
