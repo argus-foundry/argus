@@ -75,9 +75,16 @@ var (
 // Client is a stateless client for the artifacts endpoint. The zero value
 // talks to DefaultBaseURL with a 60s timeout.
 type Client struct {
-	HTTP      *http.Client
-	BaseURL   string
-	UserAgent string
+	HTTP    *http.Client
+	BaseURL string
+	// UserAgent is the User-Agent header. UserAgentFunc, when set, wins and is
+	// asked on every request, so a value derived from the installed Claude
+	// Code version tracks upgrades without a daemon restart.
+	UserAgent     string
+	UserAgentFunc func() string
+	// ClientVersion is the version reported in the MCP clientInfo, whose name
+	// is always "argus".
+	ClientVersion string
 
 	nextID atomic.Int64
 }
@@ -114,10 +121,22 @@ func (c *Client) endpoint() string {
 }
 
 func (c *Client) userAgent() string {
+	if c.UserAgentFunc != nil {
+		if ua := c.UserAgentFunc(); ua != "" {
+			return ua
+		}
+	}
 	if c.UserAgent == "" {
 		return "argus"
 	}
 	return c.UserAgent
+}
+
+func (c *Client) clientVersion() string {
+	if c.ClientVersion == "" {
+		return "dev"
+	}
+	return c.ClientVersion
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -234,7 +253,7 @@ func (c *Client) doCallTool(ctx context.Context, token, name string, args, out a
 			"_meta": map[string]any{
 				metaPrefix + "protocolVersion":    mcpProtocolVersion,
 				metaPrefix + "clientCapabilities": map[string]any{},
-				metaPrefix + "clientInfo":         map[string]any{"name": "argus", "version": c.userAgent()},
+				metaPrefix + "clientInfo":         map[string]any{"name": "argus", "version": c.clientVersion()},
 			},
 		},
 	}); err != nil {

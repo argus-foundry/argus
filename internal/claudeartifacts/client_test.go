@@ -98,7 +98,7 @@ func unavailable(w http.ResponseWriter) {
 }
 
 func testClient(srv *httptest.Server) *Client {
-	return &Client{HTTP: srv.Client(), BaseURL: srv.URL, UserAgent: "argus/test"}
+	return &Client{HTTP: srv.Client(), BaseURL: srv.URL, UserAgent: "argus/test", ClientVersion: "rev-test"}
 }
 
 const page = "<!DOCTYPE html><html><body>hi</body></html>"
@@ -160,7 +160,7 @@ func TestClientPublish_RequestShape(t *testing.T) {
 	t.Run("meta client info", func(t *testing.T) {
 		info, _ := c.Body.Params.Meta["io.modelcontextprotocol/clientInfo"].(map[string]any)
 		testutil.Equal(t, fmt.Sprint(info["name"]), "argus")
-		testutil.Equal(t, fmt.Sprint(info["version"]), "argus/test")
+		testutil.Equal(t, fmt.Sprint(info["version"]), "rev-test")
 	})
 	t.Run("html sent unescaped", func(t *testing.T) {
 		testutil.Contains(t, string(c.Raw), "<!DOCTYPE html><html>")
@@ -427,7 +427,28 @@ func TestClient_Defaults(t *testing.T) {
 	c := &Client{}
 	testutil.Equal(t, c.endpoint(), "https://api.anthropic.com/api/artifacts/mcp")
 	testutil.Equal(t, c.userAgent(), "argus")
+	testutil.Equal(t, c.clientVersion(), "dev")
 	testutil.NotNil(t, c.httpClient())
+}
+
+func TestClient_UserAgentFunc(t *testing.T) {
+	calls := 0
+	ua := "claude-code/9.9.9 (argus/x)"
+	f, srv := newFakeEndpoint(t, publishHandler(t))
+	c := testClient(srv)
+	c.UserAgentFunc = func() string { calls++; return ua }
+	testutil.NoError(t, c.Probe(context.Background(), fakeBearer))
+	testutil.Equal(t, f.call(0).Header.Get("User-Agent"), ua)
+	t.Run("asked per request", func(t *testing.T) {
+		ua = "claude-code/9.9.10 (argus/x)"
+		testutil.NoError(t, c.Probe(context.Background(), fakeBearer))
+		testutil.Equal(t, f.call(1).Header.Get("User-Agent"), ua)
+		testutil.Equal(t, calls, 2)
+	})
+	t.Run("empty falls back", func(t *testing.T) {
+		ua = ""
+		testutil.Equal(t, c.userAgent(), "argus/test")
+	})
 }
 
 func TestParseArtifactSlug(t *testing.T) {
