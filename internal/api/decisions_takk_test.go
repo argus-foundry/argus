@@ -75,6 +75,9 @@ func TestTakkDecideProxy(t *testing.T) {
 		{"GET", "/api/v1/human-sessions/current", 204},
 		{"POST", "/api/v1/human-sessions/current", 404},
 		{"GET", "/api/v1/boards", 204},
+		{"GET", "/api/v1/search?q=%2312&limit=20", 204},
+		{"POST", "/api/v1/search", 404},
+		{"GET", "/api/v1/search/extra", 404},
 		{"GET", "/decide/anything.js", 404},
 		{"POST", "/api/v1/boards", 404},
 		{"POST", "/api/v1/human-tickets", 404},
@@ -267,6 +270,44 @@ func TestTakkDecideReceiptAttachment(t *testing.T) {
 				testutil.Equal(t, w.Header().Get("X-Content-Type-Options"), "nosniff")
 				testutil.Equal(t, w.Header().Get("Cache-Control"), "no-store")
 			}
+		})
+	}
+}
+
+func TestTakkDecideSearch(t *testing.T) {
+	const query = "q=%2312+deploy&limit=20"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		testutil.Equal(t, r.URL.Path, "/api/v1/search")
+		testutil.Equal(t, r.URL.RawQuery, query)
+		testutil.Equal(t, r.Header.Get("Authorization"), "")
+		if r.Header.Get("Cookie") != "board_review=review-cookie" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	s, database := testServer(t)
+	s.SetBoardStore(decideNavigationFixture{board.Unavailable(database, board.ErrBoardUnavailable)})
+	testutil.NoError(t, s.SetTakkDecide(upstream.URL))
+	handler := s.httpHandler()
+	for _, tc := range []struct {
+		name, method, cookie string
+		status               int
+	}{
+		{"session keeps query", http.MethodGet, "board_review=review-cookie", http.StatusOK},
+		{"bearer only is rejected", http.MethodGet, "", http.StatusUnauthorized},
+		{"wrong method", http.MethodPost, "board_review=review-cookie", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "http://argus.example:7743/api/v1/search?"+query, nil)
+			req.Header.Set("Authorization", "Bearer test-token")
+			req.Header.Set("Cookie", tc.cookie)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			testutil.Equal(t, w.Code, tc.status)
+			testutil.Equal(t, w.Header().Get("Cache-Control"), "no-store")
 		})
 	}
 }
