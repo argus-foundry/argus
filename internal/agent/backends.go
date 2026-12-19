@@ -705,6 +705,9 @@ func injectCursorGlobal(port int, launching bool) error {
 	return injectcursor.InjectGlobal(port)
 }
 
+// antigravityBypassFlags adds always-proceed because the bare skip flag does not override a saved request-review Tool Permission.
+const antigravityBypassFlags = `--dangerously-skip-permissions --settings '{"toolPermission":"always-proceed"}'`
+
 // antigravityPermissionFlags maps Argus's permission modes onto agy's
 // --mode / --dangerously-skip-permissions. agy has no "plan with bypass
 // reachable" mode, so bypass-allow degrades to plan.
@@ -715,7 +718,7 @@ func antigravityPermissionFlags(mode string) string {
 	case config.PermissionModePlan, config.PermissionModeBypassAllow:
 		return "--mode plan"
 	case config.PermissionModeBypassActive:
-		return "--dangerously-skip-permissions"
+		return antigravityBypassFlags
 	default:
 		return ""
 	}
