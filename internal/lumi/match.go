@@ -84,11 +84,13 @@ func Best(ms []Match) (Match, bool) {
 }
 
 var modelAliases = map[string]string{
-	"sonnet": "sonnet", "opus": "opus", "haiku": "haiku", "fable": "fable",
+	"sonnet": "sonnet", "opus": "opus", "haiku": "haiku", "fable": "fable", "mythos": "mythos",
 	"sonnet 5.5": "claude-sonnet-5-5", "sonnet five": "claude-sonnet-5-5", "sonnet 5": "claude-sonnet-5-5",
 	"opus 5.5": "claude-opus-5-5", "opus five": "claude-opus-5-5", "opus 5": "claude-opus-5-5",
 	"haiku 5.5": "claude-haiku-5-5", "haiku five": "claude-haiku-5-5", "haiku 5": "claude-haiku-5-5",
 	"fable 5.2": "claude-fable-5-2", "fable five": "claude-fable-5-2", "fable 5": "claude-fable-5-2",
+	"mythos 5.1": "claude-mythos-5-1", "mythos five": "claude-mythos-5-1", "mythos 5": "claude-mythos-5-1",
+	"claude mythos 5 1": "claude-mythos-5-1",
 }
 
 // ResolveModel maps a spoken model alias to the value passed to the backend.
