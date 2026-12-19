@@ -156,7 +156,7 @@ func takkDecideRoute(method, path string) bool {
 		return method == http.MethodGet || method == http.MethodPost
 	case "/api/v1/settings":
 		return method == http.MethodGet || method == http.MethodPatch
-	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current":
+	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current", "/api/v1/search":
 		return method == http.MethodGet
 	case "/api/v1/human-sessions":
 		return method == http.MethodPost
