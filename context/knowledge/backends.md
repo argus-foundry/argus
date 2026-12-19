@@ -68,6 +68,7 @@ Prelaunch → `Prelaunch`/`StartTimeout`, Bridge mod → `BridgeMod`, Native art
 - **custom keeps Claude-style pinning** so test fixtures and wrapper scripts behave as before the
   registry; it never receives Claude-only flags.
 - **bypass-allow → `--mode plan` for agy**: agy has no "plan with bypass reachable" mode.
+- **agy bypass-active also sets `toolPermission=always-proceed` via `--settings`**: `--dangerously-skip-permissions` alone does not override a saved `request-review` Tool Permission. A Gemini admin-console Permission preset acts as a ceiling and silently caps the result (e.g. Auto → `proceed-in-sandbox`); only an admin choosing Turbo lifts it.
 - **antigravity's sandbox grant is three subdirs, not `~/.gemini`**: Gemini CLI keeps OAuth creds at
   the root. A sandboxed agy can't `mkdir ~/.gemini` itself, so BuildCmd pre-creates the grant dirs
   unsandboxed for families that set `PrecreateSandboxGrants` (only agy), and `SandboxGrantsLaunchOnly`
