@@ -92,13 +92,17 @@ func TestFamily_HasPermissionFlag(t *testing.T) {
 	}
 }
 
+func TestAntigravityBypassFlagsLiteral(t *testing.T) {
+	testutil.Equal(t, antigravityBypassFlags, `--dangerously-skip-permissions --settings '{"toolPermission":"always-proceed"}'`)
+}
+
 func TestAntigravityPermissionFlags(t *testing.T) {
 	cases := map[string]string{
 		config.PermissionModeDefault:      "",
 		config.PermissionModeAcceptEdits:  "--mode accept-edits",
 		config.PermissionModePlan:         "--mode plan",
 		config.PermissionModeBypassAllow:  "--mode plan",
-		config.PermissionModeBypassActive: "--dangerously-skip-permissions",
+		config.PermissionModeBypassActive: antigravityBypassFlags,
 		"":                                "",
 	}
 	for mode, want := range cases {
@@ -133,7 +137,7 @@ func TestBuildCmd_Antigravity(t *testing.T) {
 			name: "default config new session",
 			cfg:  config.DefaultConfig,
 			task: model.Task{Backend: "antigravity", Prompt: "fix it", SessionID: "ignored"},
-			want: "agy --dangerously-skip-permissions --prompt-interactive 'fix it'",
+			want: "agy " + antigravityBypassFlags + " --prompt-interactive 'fix it'",
 		},
 		{
 			name: "stored backend without prompt flag uses family default",
@@ -143,27 +147,27 @@ func TestBuildCmd_Antigravity(t *testing.T) {
 				return cfg
 			},
 			task: model.Task{Backend: "antigravity", Prompt: "-starts with dash"},
-			want: "agy --dangerously-skip-permissions --prompt-interactive '-starts with dash'",
+			want: "agy " + antigravityBypassFlags + " --prompt-interactive '-starts with dash'",
 		},
 		{
 			name:   "resume with conversation id drops prompt",
 			cfg:    config.DefaultConfig,
 			task:   model.Task{Backend: "antigravity", Prompt: "fix it", SessionID: "c0ffee"},
 			resume: true,
-			want:   "agy --dangerously-skip-permissions --conversation 'c0ffee'",
+			want:   "agy " + antigravityBypassFlags + " --conversation 'c0ffee'",
 		},
 		{
 			name:   "resume without id starts fresh",
 			cfg:    config.DefaultConfig,
 			task:   model.Task{Backend: "antigravity", Prompt: "fix it"},
 			resume: true,
-			want:   "agy --dangerously-skip-permissions",
+			want:   "agy " + antigravityBypassFlags,
 		},
 		{
 			name: "model flag",
 			cfg:  config.DefaultConfig,
 			task: model.Task{Backend: "antigravity", Prompt: "p", Model: "gemini-3.1-pro"},
-			want: "agy --dangerously-skip-permissions --model 'gemini-3.1-pro' --prompt-interactive 'p'",
+			want: "agy " + antigravityBypassFlags + " --model 'gemini-3.1-pro' --prompt-interactive 'p'",
 		},
 		{
 			name: "hand-edited mode wins",
@@ -189,7 +193,7 @@ func TestBuildCmd_Antigravity(t *testing.T) {
 				return cfg
 			},
 			task: model.Task{Backend: "antigravity", Prompt: "p"},
-			want: "agy --dangerously-skip-permissions --prompt-interactive 'p'",
+			want: "agy " + antigravityBypassFlags + " --prompt-interactive 'p'",
 		},
 	}
 	for _, tc := range cases {
