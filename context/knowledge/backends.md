@@ -17,7 +17,7 @@ commands get `customFamily`. To add one, follow `.agents/skills/add-backend/SKIL
 | Account move | transcript copy | thread row + rollout copy | — | — | — | — | — | — |
 | Prompt | `-- <p>` | `-- <p>` | positional | `--prompt` (config) | `--prompt-interactive` (family default) | `-- <p>` | `-- <p>` | `-- <p>` |
 | Model | `--model` (curated aliases) | `--model` (curated) | `--model` | `OPENCODE_CONFIG_CONTENT` | `--model` (custom only) | `--model` (custom only) | `--model` (fuzzy) | none |
-| Permission | `defaults.permission_mode` → `--permission-mode …` | baked into command | — | `--auto` launch flag | mode → `--mode …` / `--dangerously-skip-permissions` | mode → `--force` / `--plan` | mode → `--approval-mode write` / `always-ask` (default, plan) / `yolo` | — |
+| Permission | `defaults.permission_mode` → `--permission-mode …` | baked into command | — | `--auto` launch flag | mode → `--mode …` / `--dangerously-skip-permissions --settings '{"toolPermission":"always-proceed"}'` | mode → `--force` / `--plan` | mode → `--approval-mode write` / `always-ask` (default, plan) / `yolo` | — |
 | MCP | `--mcp-config` per launch | `-c mcp_servers.argus.url` per launch | global `~/.pi/agent/mcp.json` | global `opencode.json` | global `~/.gemini/config/mcp_config.json` | global `~/.cursor/mcp.json` (+`--approve-mcps` in command) | `--plugin-dir` generated Claude-style plugin (`.mcp.json`) per launch | — |
 | Skills | `--add-dir ~/.argus/skills` | Argus-only `CODEX_HOME` overlay | `--skill <dir>` | `OPENCODE_CONFIG_CONTENT` | global `~/.gemini/config/skills.json` entry | — | `--config` overlay (`skills.customDirectories`) | — |
 | Routing | `--append-system-prompt-file` | `AGENTS.md` in the Argus-only `CODEX_HOME` overlay | `--append-system-prompt <file>` | `instructions` in `OPENCODE_CONFIG_CONTENT` | always-on global rule `~/.gemini/config/rules/argus-routing.md` | — (no native mechanism; see gotchas) | `--append-system-prompt <file>` | — |
@@ -68,7 +68,7 @@ Prelaunch → `Prelaunch`/`StartTimeout`, Bridge mod → `BridgeMod`, Native art
 - **custom keeps Claude-style pinning** so test fixtures and wrapper scripts behave as before the
   registry; it never receives Claude-only flags.
 - **bypass-allow → `--mode plan` for agy**: agy has no "plan with bypass reachable" mode.
-- **agy bypass-active also sets `toolPermission=always-proceed` via `--settings`**: `--dangerously-skip-permissions` alone does not override a saved `request-review` Tool Permission. A Gemini admin-console Permission preset acts as a ceiling and silently caps the result (e.g. Auto → `proceed-in-sandbox`); only an admin choosing Turbo lifts it.
+- **agy bypass-active also sets `toolPermission=always-proceed` via `--settings`**: `--dangerously-skip-permissions` alone does not override a saved `request-review` Tool Permission. A Gemini admin-console Permission preset acts as a ceiling and silently caps the result (e.g. Auto → `proceed-in-sandbox`); only an admin choosing Turbo lifts it. A backend command that already carries its own `--settings` still receives the injected one (agy accepts repeated `--settings`; which wins is untested) — put the `toolPermission` override in that command and add `--dangerously-skip-permissions` to suppress injection.
 - **antigravity's sandbox grant is three subdirs, not `~/.gemini`**: Gemini CLI keeps OAuth creds at
   the root. A sandboxed agy can't `mkdir ~/.gemini` itself, so BuildCmd pre-creates the grant dirs
   unsandboxed for families that set `PrecreateSandboxGrants` (only agy), and `SandboxGrantsLaunchOnly`

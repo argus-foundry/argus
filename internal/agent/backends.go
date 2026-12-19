@@ -701,11 +701,12 @@ func injectCursorGlobal(port int, launching bool) error {
 	return injectcursor.InjectGlobal(port)
 }
 
+// antigravityBypassFlags adds always-proceed because the bare skip flag does not override a saved request-review Tool Permission.
+const antigravityBypassFlags = `--dangerously-skip-permissions --settings '{"toolPermission":"always-proceed"}'`
+
 // antigravityPermissionFlags maps Argus's permission modes onto agy's
 // --mode / --dangerously-skip-permissions. agy has no "plan with bypass
-// reachable" mode, so bypass-allow degrades to plan. The bare skip flag does
-// not override a saved request-review Tool Permission, so bypass-active also
-// sets always-proceed for the session (an org admin ceiling may still cap it).
+// reachable" mode, so bypass-allow degrades to plan.
 func antigravityPermissionFlags(mode string) string {
 	switch mode {
 	case config.PermissionModeAcceptEdits:
@@ -718,8 +719,6 @@ func antigravityPermissionFlags(mode string) string {
 		return ""
 	}
 }
-
-const antigravityBypassFlags = `--dangerously-skip-permissions --settings '{"toolPermission":"always-proceed"}'`
 
 // injectOpencodeGlobal runs only at daemon startup, as before the registry:
 // a per-launch rewrite would add a lost-update race across parallel opencode
