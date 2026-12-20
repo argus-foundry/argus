@@ -125,7 +125,7 @@ func TestValidateExplicitModel_FamilyMatrix(t *testing.T) {
 		{"codex", "gpt-6.2-sol", "opus"},
 		{"pi", "ollama/qwen3:8b", ""},
 		{"opencode", "anthropic/claude-future", ""},
-		{"agy", "provider/model", ""},
+		{"agy", "gemini-4-neon-high", "provider/model"},
 		{"cursor-agent", "provider/model", ""},
 		{"omp", "provider/model", ""},
 		{"my-wrapper", "provider/model", ""},

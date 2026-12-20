@@ -166,8 +166,8 @@ func TestBuildCmd_Antigravity(t *testing.T) {
 		{
 			name: "model flag",
 			cfg:  config.DefaultConfig,
-			task: model.Task{Backend: "antigravity", Prompt: "p", Model: "gemini-3.1-pro"},
-			want: "agy " + antigravityBypassFlags + " --model 'gemini-3.1-pro' --prompt-interactive 'p'",
+			task: model.Task{Backend: "antigravity", Prompt: "p", Model: "gemini-4-neon-high"},
+			want: "agy " + antigravityBypassFlags + " --model 'gemini-4-neon-high' --prompt-interactive 'p'",
 		},
 		{
 			name: "hand-edited mode wins",
@@ -310,7 +310,7 @@ func TestRefreshResumeSessionID_AntigravityRefreshesToNewest(t *testing.T) {
 func TestProfileBackendNameAndModels_Antigravity(t *testing.T) {
 	testutil.Equal(t, profileBackendName("my-agy", config.Backend{Command: "agy"}), "antigravity")
 	testutil.Equal(t, profileBackendName("mine", config.Backend{Command: "custom"}), "mine")
-	testutil.Equal(t, len(KnownModels("agy")), 0)
+	testutil.Equal(t, len(KnownModels("agy")), 17)
 	models := KnownModels("claude")
 	models[0] = "mutated"
 	testutil.Equal(t, KnownModels("claude")[0], "opus")
