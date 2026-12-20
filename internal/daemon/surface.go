@@ -343,7 +343,8 @@ const (
 	// 79: launch reuses the agent signing public key with a background refresh.
 	// 80: antigravity bypass-active also sets toolPermission=always-proceed via --settings.
 	// 81: antigravity curated KnownModels; an explicit agy model outside it falls open at launch.
-	SupervisorSpawnSurface = 81
+	// 82: newly launched Hera sessions receive coordinator archive reclaim guidance.
+	SupervisorSpawnSurface = 82
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -715,7 +716,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "1651db97673723729f68df28c4fd48e4930577ac7cdc7db5f8ac36458335b515"
+	SpawnSurfaceDigest  = "3827f44447454fe67648fb0223164aa22782686e6969b1bbdc774323e214f38b"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 

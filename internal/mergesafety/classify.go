@@ -61,6 +61,8 @@ type Verdict struct {
 	// Reason is a human-readable explanation, always populated — for a Safe
 	// verdict it names the evidence; for a not-safe verdict it names why.
 	Reason string
+	// MergedHead is the confirmed PR head for Tier B evidence.
+	MergedHead string
 }
 
 // Params is one task's classification request.
@@ -156,9 +158,10 @@ func evaluateCandidates(candidates []gitutil.MergeCandidate, defaultShort string
 	switch len(plausible) {
 	case 1:
 		return Verdict{
-			Safe:   true,
-			Tier:   TierMergedPR,
-			Reason: fmt.Sprintf("merged PR %s confirmed merged into %q", plausible[0].URL, defaultShort),
+			Safe:       true,
+			Tier:       TierMergedPR,
+			Reason:     fmt.Sprintf("merged PR %s confirmed merged into %q", plausible[0].URL, defaultShort),
+			MergedHead: plausible[0].HeadRefOID,
 		}
 	case 0:
 		return Verdict{Safe: false, Reason: "no matching merged pull request found"}

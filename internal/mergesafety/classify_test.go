@@ -105,7 +105,7 @@ func TestClassify_TierB_ConfirmedMerged(t *testing.T) {
 		testutil.Equal(t, repo, "drn/argus")
 		return map[string][]gitutil.MergeCandidate{
 			"argus/gone": {
-				{State: "MERGED", BaseRefName: "master", MergedAt: "2026-06-16T07:42:20Z", CreatedAt: "2026-06-16T07:00:00Z", URL: "https://github.com/argus-foundry/argus/pull/743"},
+				{State: "MERGED", BaseRefName: "master", MergedAt: "2026-06-16T07:42:20Z", CreatedAt: "2026-06-16T07:00:00Z", URL: "https://github.com/argus-foundry/argus/pull/743", HeadRefOID: "merged-head"},
 			},
 		}, 1, nil
 	})
@@ -123,6 +123,7 @@ func TestClassify_TierB_ConfirmedMerged(t *testing.T) {
 	testutil.True(t, v.Safe)
 	testutil.Equal(t, v.Tier, TierMergedPR)
 	testutil.Contains(t, v.Reason, "743")
+	testutil.Equal(t, v.MergedHead, "merged-head")
 }
 
 func TestClassify_TierB_RejectsCandidatePredatingTask(t *testing.T) {

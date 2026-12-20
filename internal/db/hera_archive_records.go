@@ -287,14 +287,26 @@ func (d *DB) unarchiveTx(tx *sql.Tx, in UnarchiveUnitInput) (taskID string, oldA
 // (hera_unarchive and the poller's closed-unmerged path). It starts no session
 // and checks no git state. Returns the task ID.
 func (d *DB) UnarchiveHeraUnit(in UnarchiveUnitInput) (string, error) {
+	binding, err := d.HeraLiveBindingByRole(in.RoleID)
+	if err != nil {
+		return "", archiveRefuse("no live binding")
+	}
+	unlock, err := d.lockHeraTaskAdmission(binding.ArgusTaskID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	var (
 		taskID                 string
 		oldArchived, oldPinned int
 		from                   model.Status
 	)
-	err := d.WithTx(func(tx *sql.Tx) error {
+	err = d.WithTx(func(tx *sql.Tx) error {
 		var err error
 		taskID, oldArchived, oldPinned, from, err = d.unarchiveTx(tx, in)
+		if err == nil && taskID != binding.ArgusTaskID {
+			return archiveRefuse("role binding changed")
+		}
 		return err
 	})
 	if err != nil {

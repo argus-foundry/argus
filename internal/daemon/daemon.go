@@ -2009,6 +2009,7 @@ func (d *Daemon) Serve(sockPath string) error {
 			mcpSrv.SetHeraReviver(d.heraReviveRole)
 			ar, ag, ah := d.heraArchiver()
 			mcpSrv.SetHeraArchiver(ar, ag)
+			mcpSrv.SetHeraArchiveReclaim(d.reclaimArchivedWorkers)
 			mcpSrv.SetHeraHandoff(ah)
 			mcpSrv.SetHeraReapPoke(d.heraReapNudger.Poke)
 			mcpSrv.SetHeraGraduationPreflight(d.graduation.preflight)

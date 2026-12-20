@@ -214,9 +214,11 @@ Live Claude bridges with `bridge.delivery` enabled deliver doorbells as plugin-f
     back to `in_progress`, and posts a `decision` item on your board. `hera_archive` reports each result
     as `[merged]`, `[handed off]` or `[forced]`.
   Unread mail TO the role no longer blocks: it is marked read and ONE digest (sender + first line each)
-  lands in your inbox (full bodies via `hera_get_messages`). Stops an idle session (a busy one is
-  refused); never deletes the worktree or branch. Omit `role_name` to sweep every role you coordinate;
-  `dry_run` only reports. **When to call it** (refusals are normal; the sweep re-checks everything):
+  lands in your inbox (full bodies via `hera_get_messages`). Archive stops an idle session and refuses
+  a busy one. A normal call reclaims clean, confirmed landed worktrees and branches after session
+  retirement. Handed-off Git resources stay until the daemon records the merge. Omit `role_name` to
+  sweep your roles and retry deferred reclaim in your subtree. `dry_run` only reports. **When to call it**
+  (refusals are normal):
   - **A worker reports done** and its PR is merged, or open with CI not failing: `hera_accept`, confirm
     it is winding down, then `hera_archive(role_name=...)` in the same turn.
   - **Every status check or wake** (`hera_status`, `hera_inbox`, handling a doorbell): sweep with
@@ -226,8 +228,8 @@ Live Claude bridges with `bridge.delivery` enabled deliver doorbells as plugin-f
   ready to archive: ...` notice (sender `argus`). Treat it as a wake and run the sweep; the daemon
   never archives on its own.
   **Escape hatch:** `force=true` with a non-empty `reason` (single named role only, never a sweep)
-  overrides the done/handoff/mail/dependent checks and records the reason durably (role history and the
-  inbox viewer). Coordinators, pinned roles, resident roles, standing-team members and tasks bound to
+  overrides the done/handoff/mail/dependent checks, skips reclaim, and records the reason durably
+  (role history and the inbox viewer). Coordinators, pinned roles, resident roles, standing-team members and tasks bound to
   another live role stay refused even under force. Top-level coordinators are human-archived.
   Archiving a hera-bound task from argus (`task_archive`, REST, TUI, web) runs this same verdict and
   archives the role with it, or refuses with the same reason.
