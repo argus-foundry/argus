@@ -342,7 +342,8 @@ const (
 	// 78: PTY-owner Pi quota routing and transcript-owned resume models.
 	// 79: launch reuses the agent signing public key with a background refresh.
 	// 80: antigravity bypass-active also sets toolPermission=always-proceed via --settings.
-	SupervisorSpawnSurface = 80
+	// 81: antigravity curated KnownModels; an explicit agy model outside it falls open at launch.
+	SupervisorSpawnSurface = 81
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -714,7 +715,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "36e8f63cb008d49b8e65de99098359087eff94b3ebc53cddd14344c4ca9e98e5"
+	SpawnSurfaceDigest  = "1651db97673723729f68df28c4fd48e4930577ac7cdc7db5f8ac36458335b515"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 
