@@ -890,6 +890,7 @@ func (d *DB) createHeraTables() error {
 		return fmt.Errorf("creating hera tables: %w", err)
 	}
 	d.conn.Exec(`ALTER TABLE hera_messages ADD COLUMN takk_notice_id INTEGER`)                 //nolint:errcheck
+	d.conn.Exec(`ALTER TABLE hera_messages ADD COLUMN board_attachments BLOB`)                 //nolint:errcheck
 	d.conn.Exec(`ALTER TABLE hera_archive_records ADD COLUMN branch TEXT NOT NULL DEFAULT ''`) //nolint:errcheck
 	// Records written before the column existed, whose task still does.
 	d.conn.Exec(`UPDATE hera_archive_records SET branch=COALESCE((SELECT t.branch FROM tasks t WHERE t.id=hera_archive_records.task_id),'') WHERE branch=''`) //nolint:errcheck

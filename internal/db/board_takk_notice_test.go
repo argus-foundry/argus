@@ -12,6 +12,10 @@ func TestTakkNoticeBatchDedupesBeforeAndAfterRead(t *testing.T) {
 	role := mkRole(t, d, mkOrch(t, d, "notice replay").ID, "coord", HeraKindCoordinator)
 	now := time.Now()
 	batch := []HeraMessage{{Body: "First feedback", Tldr: "First"}, {Body: "Second feedback", Tldr: "Second"}}
+	batch[0].BoardAttachments = []BoardReplyAttachment{
+		{BoardID: 14, ItemID: 2332, ActionID: "answer", PrincipalID: "argus-human", AttachmentID: "screen", MediaType: "image/png", Size: 123},
+		{BoardID: 14, ItemID: 2332, ActionID: "answer", PrincipalID: "argus-human", AttachmentID: "second", Position: 1, MediaType: "image/jpeg", Size: 456},
+	}
 	testutil.ErrorIs(t, d.InsertTakkBoardNotice(role.ID, 0, now, batch), ErrHeraBoardInvalid)
 	testutil.Error(t, d.InsertTakkBoardNotice(9999, 23, now, batch))
 	found, err := d.HasTakkBoardNotice(23)
@@ -23,6 +27,7 @@ func TestTakkNoticeBatchDedupesBeforeAndAfterRead(t *testing.T) {
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(messages), 2)
 	testutil.Equal(t, messages[0].Body, batch[0].Body)
+	testutil.DeepEqual(t, messages[0].BoardAttachments, batch[0].BoardAttachments)
 	testutil.Equal(t, messages[1].Body, batch[1].Body)
 	for _, message := range messages {
 		count, err := d.MarkHeraMessagesRead(role.ID, []int64{message.ID})
