@@ -19,6 +19,7 @@ type MergeCandidate struct {
 	MergedAt    string // RFC3339; empty when State != "MERGED"
 	CreatedAt   string // RFC3339
 	URL         string
+	HeadRefOID  string
 }
 
 type mergeCandidateJSON struct {
@@ -27,6 +28,7 @@ type mergeCandidateJSON struct {
 	MergedAt    string `json:"mergedAt"`
 	CreatedAt   string `json:"createdAt"`
 	URL         string `json:"url"`
+	HeadRefOID  string `json:"headRefOid"`
 }
 
 type mergeCandidateConnection struct {
@@ -109,7 +111,7 @@ func buildMergeCandidateQuery(owner, name string, branches map[string]string) st
 	fmt.Fprintf(&b, "  repo: repository(owner: %q, name: %q) {\n", owner, name)
 	for _, p := range pairs {
 		fmt.Fprintf(&b,
-			"    %s: pullRequests(headRefName: %q, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { state baseRefName mergedAt createdAt url } }\n",
+			"    %s: pullRequests(headRefName: %q, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { state baseRefName mergedAt createdAt url headRefOid } }\n",
 			p.alias, p.branch)
 	}
 	b.WriteString("  }\n")

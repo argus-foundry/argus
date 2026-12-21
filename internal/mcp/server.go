@@ -264,9 +264,10 @@ type Server struct {
 	residentBackground sync.WaitGroup
 	heraSpawn          HeraSpawner        // optional; set via SetHeraService (born-bound spawn)
 	heraArchiveRunner  hera.ArchiveRunner // optional; set via SetHeraArchiver (add-hera-auto-archive)
-	heraGitCheck       hera.GitCheck      // optional; nil refuses any role with git work
-	heraHandoffCheck   hera.HandoffCheck  // optional; nil disables handed-off archives (add-hera-handoff-archive)
-	heraRevive         HeraReviver        // optional; set via SetHeraReviver (PULL-revive, add-hera-revive)
+	heraArchiveReclaim func(context.Context, int64, int64, string) string
+	heraGitCheck       hera.GitCheck     // optional; nil refuses any role with git work
+	heraHandoffCheck   hera.HandoffCheck // optional; nil disables handed-off archives (add-hera-handoff-archive)
+	heraRevive         HeraReviver       // optional; set via SetHeraReviver (PULL-revive, add-hera-revive)
 	// heraGraduationPreflight is set via SetHeraGraduationPreflight.
 	heraGraduationPreflight func(*model.Task) error
 	// heraReapPoke asks the daemon's reap nudge watcher for a debounced sweep
@@ -3273,6 +3274,11 @@ func writeError(w http.ResponseWriter, id interface{}, code int, msg string) {
 func (s *Server) SetHeraArchiver(r hera.ArchiveRunner, g hera.GitCheck) {
 	s.heraArchiveRunner = r
 	s.heraGitCheck = g
+}
+
+// SetHeraArchiveReclaim wires daemon-owned cleanup for coordinator archives.
+func (s *Server) SetHeraArchiveReclaim(reclaim func(context.Context, int64, int64, string) string) {
+	s.heraArchiveReclaim = reclaim
 }
 
 // SetHeraHandoff wires the handed-off archive check (add-hera-handoff-archive).

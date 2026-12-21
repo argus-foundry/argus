@@ -932,12 +932,14 @@ func TestHeraCoordinatorOrientation_ArchiveChecklist(t *testing.T) {
 		"force=true needs role_name and a reason, never in a sweep",
 		"hera_unarchive(role_name=...)",
 		"handed off",
-		"refusals are normal",
+		"Refusals are normal",
+		"Reclaim needs a clean, landed branch and session retirement",
+		"retries deferred reclaim in your subtree",
 	} {
 		t.Run(rule, func(t *testing.T) { testutil.Contains(t, got, rule) })
 	}
 	dispatch, _, ok := strings.Cut(got, "\n\n")
 	testutil.Equal(t, ok, true)
 	testutil.Equal(t, strings.Contains(dispatch, "hera_archive"), false)
-	testutil.Equal(t, len(got) < 7800, true) // 7510 on master before the checklist (net -9)
+	testutil.Equal(t, len(got) < 7900, true)
 }

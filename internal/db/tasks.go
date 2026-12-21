@@ -822,7 +822,7 @@ func (d *DB) PruneCompleted() (pruned []*model.Task, skippedHeraBound int, err e
 	if err != nil {
 		return nil, 0, err
 	}
-	return d.pruneTasksLocked(ids, false)
+	return d.pruneTasksLocked(ids, false, 0)
 }
 
 // PruneTasks deletes exactly the given task IDs, re-verifying at delete time
@@ -838,7 +838,7 @@ func (d *DB) PruneCompleted() (pruned []*model.Task, skippedHeraBound int, err e
 func (d *DB) PruneTasks(ids []string) (pruned []*model.Task, skippedHeraBound int, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.pruneTasksLocked(ids, false)
+	return d.pruneTasksLocked(ids, false, 0)
 }
 
 // PruneHeraReclaimedTask is for reclaim callers after verifying owner
@@ -846,7 +846,7 @@ func (d *DB) PruneTasks(ids []string) (pruned []*model.Task, skippedHeraBound in
 func (d *DB) PruneHeraReclaimedTask(id string) (pruned []*model.Task, skippedHeraBound int, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.pruneTasksLocked([]string{id}, true)
+	return d.pruneTasksLocked([]string{id}, true, 0)
 }
 
 // StuckTaskCandidate pairs a task matching the merge-safety review's
@@ -968,7 +968,7 @@ func (d *DB) taskIDsWhereLocked(whereSQL string) ([]string, error) {
 // pruneTasksLocked assumes d.mu is already held. It selects, from exactly
 // the given ids, those with no live Hera binding, returns them, and deletes
 // them in the same pass every existing caller relies on for atomicity.
-func (d *DB) pruneTasksLocked(ids []string, reclaim bool) (pruned []*model.Task, skippedHeraBound int, err error) {
+func (d *DB) pruneTasksLocked(ids []string, reclaim bool, archivedRoleID int64) (pruned []*model.Task, skippedHeraBound int, err error) {
 	if len(ids) == 0 {
 		return nil, 0, nil
 	}
@@ -994,6 +994,13 @@ func (d *DB) pruneTasksLocked(ids []string, reclaim bool) (pruned []*model.Task,
 		return nil, 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if archivedRoleID != 0 {
+		if _, err := tx.Exec(`UPDATE hera_bindings SET ended_at=?, end_reason=?
+			WHERE role_id=? AND argus_task_id=? AND ended_at IS NULL`, formatTime(time.Now()), HeraEndReasonAccepted, archivedRoleID, ids[0]); err != nil {
+			return nil, 0, err
+		}
+		notLiveHeraBound += ` AND archived=1 AND pinned=0`
+	}
 
 	//nolint:gosec // G202: inClause is a fixed list of `?` literals and notLiveHeraBound is a constant; ids are bound parameters.
 	selectQ := `SELECT ` + taskColumns + ` FROM tasks WHERE ` + inClause + ` AND ` + notLiveHeraBound

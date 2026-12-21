@@ -62,11 +62,11 @@ const HeraTreeUpdatesLimit = 200
 func (d *DB) SubtreeOrchIDs(rootOrchID int64) ([]int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.heraSubtreeOrchIDs(rootOrchID)
+	return d.heraSubtreeOrchIDs(rootOrchID, false)
 }
 
 // heraSubtreeOrchIDs is the unlocked BFS body; callers hold d.mu.
-func (d *DB) heraSubtreeOrchIDs(rootOrchID int64) ([]int64, error) {
+func (d *DB) heraSubtreeOrchIDs(rootOrchID int64, includeArchived bool) ([]int64, error) {
 	seen := map[int64]struct{}{rootOrchID: {}}
 	frontier := []int64{rootOrchID}
 	result := []int64{rootOrchID}
@@ -78,6 +78,7 @@ func (d *DB) heraSubtreeOrchIDs(rootOrchID int64) ([]int64, error) {
 			placeholders[i] = "?"
 			args[i] = id
 		}
+		args = append(args, includeArchived)
 		//nolint:gosec // G201: placeholders are a fixed list of `?` literals; ids are bound params.
 		query := fmt.Sprintf(`
 SELECT DISTINCT child_orch.id
@@ -85,8 +86,8 @@ FROM hera_orch_links link
 JOIN hera_orchestrators child_orch ON child_orch.id = link.child_orchestrator_id
 JOIN hera_roles parent_role ON parent_role.id = link.parent_role_id
 WHERE link.parent_orchestrator_id IN (%s)
-  AND child_orch.archived_at IS NULL
-  AND parent_role.archived_at IS NULL`, strings.Join(placeholders, ","))
+  AND child_orch.nuked_at IS NULL AND parent_role.nuked_at IS NULL
+  AND (child_orch.archived_at IS NULL AND parent_role.archived_at IS NULL OR ?)`, strings.Join(placeholders, ","))
 
 		rows, err := d.conn.Query(query, args...)
 		if err != nil {
@@ -126,7 +127,7 @@ func (d *DB) HeraTreeUpdatesSince(rootOrchID, since int64) ([]HeraMessageTLDR, i
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	orchIDs, err := d.heraSubtreeOrchIDs(rootOrchID)
+	orchIDs, err := d.heraSubtreeOrchIDs(rootOrchID, false)
 	if err != nil {
 		return nil, since, err
 	}
