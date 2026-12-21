@@ -86,7 +86,7 @@ func (d *DB) PublishHeraBoardChanged(roleID, itemID int64, op string, count int)
 func (d *DB) PendingHeraBoardNotices() ([]*HeraMessage, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	rows, err := d.conn.Query(`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at
+	rows, err := d.conn.Query(`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at, board_attachments
  FROM hera_messages WHERE from_role_id=to_role_id AND read_at IS NULL
  AND delivery_mode IN ('pending','queued_no_binding')
  AND EXISTS (SELECT 1 FROM hera_bindings WHERE role_id=to_role_id AND ended_at IS NULL)

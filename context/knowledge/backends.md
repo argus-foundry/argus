@@ -16,7 +16,7 @@ commands get `customFamily`. To add one, follow `.agents/skills/add-backend/SKIL
 | Resume availability | exact account transcript | — | — | — | — | — | — | — |
 | Account move | transcript copy | thread row + rollout copy | — | — | — | — | — | — |
 | Prompt | `-- <p>` | `-- <p>` | positional | `--prompt` (config) | `--prompt-interactive` (family default) | `-- <p>` | `-- <p>` | `-- <p>` |
-| Model | `--model` (curated aliases) | `--model` (curated) | `--model` | `OPENCODE_CONFIG_CONTENT` | `--model` (custom only) | `--model` (custom only) | `--model` (fuzzy) | none |
+| Model | `--model` (curated aliases) | `--model` (curated) | `--model` | `OPENCODE_CONFIG_CONTENT` | `--model` (curated, synced with `agy models`) | `--model` (custom only) | `--model` (fuzzy) | none |
 | Permission | `defaults.permission_mode` → `--permission-mode …` | baked into command | — | `--auto` launch flag | mode → `--mode …` / `--dangerously-skip-permissions --settings '{"toolPermission":"always-proceed"}'` | mode → `--force` / `--plan` | mode → `--approval-mode write` / `always-ask` (default, plan) / `yolo` | — |
 | MCP | `--mcp-config` per launch | `-c mcp_servers.argus.url` per launch | global `~/.pi/agent/mcp.json` | global `opencode.json` | global `~/.gemini/config/mcp_config.json` | global `~/.cursor/mcp.json` (+`--approve-mcps` in command) | `--plugin-dir` generated Claude-style plugin (`.mcp.json`) per launch | — |
 | Skills | `--add-dir ~/.argus/skills` | Argus-only `CODEX_HOME` overlay | `--skill <dir>` | `OPENCODE_CONFIG_CONTENT` | global `~/.gemini/config/skills.json` entry | — | `--config` overlay (`skills.customDirectories`) | — |

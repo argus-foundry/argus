@@ -37,6 +37,7 @@ type HeraBoardFYIActionReceipt struct {
 	Item               *HeraBoardItem               `json:"item"`
 	CreatedAt          time.Time                    `json:"created_at"`
 	AnnotationOutcomes []HeraBoardAnnotationOutcome `json:"annotation_outcomes,omitempty"`
+	Attachments        []BoardReplyAttachment       `json:"attachments,omitempty"`
 }
 
 type HeraBoardKindCounts struct {

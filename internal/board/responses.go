@@ -74,10 +74,10 @@ func (s *takkStore) HeraBoardFYIReceipt(roleID int64, actionID string) (*db.Hera
 	if err != nil {
 		return nil, itemError("get feedback receipt", err)
 	}
-	return projectReceipt(roleID, r)
+	return projectReceipt(roleID, b.ID, r)
 }
 
-func projectReceipt(roleID int64, r client.Receipt) (*db.HeraBoardFYIActionReceipt, error) {
+func projectReceipt(roleID, boardID int64, r client.Receipt) (*db.HeraBoardFYIActionReceipt, error) {
 	i, err := projectItem(roleID, r.Item)
 	if err != nil {
 		return nil, err
@@ -94,6 +94,7 @@ func projectReceipt(roleID int64, r client.Receipt) (*db.HeraBoardFYIActionRecei
 	return &db.HeraBoardFYIActionReceipt{
 		HeraBoardFYIAction: a, RoleID: roleID, Outcome: r.Result, Item: i, CreatedAt: r.At,
 		Fingerprint: feedbackFingerprint(a, i.Kind == "decision"), AnnotationOutcomes: annotationOutcomes(r.AnnotationOutcomes),
+		Attachments: replyAttachments(boardID, r),
 	}, nil
 }
 

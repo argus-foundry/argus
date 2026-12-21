@@ -98,6 +98,8 @@ type ToolCallResult struct {
 
 // Content is a single content item in a tool call result.
 type Content struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	MIMEType string `json:"mimeType,omitempty"`
 }

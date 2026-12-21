@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/config"
@@ -52,4 +53,11 @@ func TestBackendModels(t *testing.T) {
 		got[0] = "mutated"
 		testutil.Equal(t, src[0], "a") // caller's slice untouched
 	})
+}
+
+func TestKnownModels_AgyLatest(t *testing.T) {
+	got := KnownModels("agy")
+	for _, want := range []string{"gemini-4-neon-high", "gemini-4-carbon-medium", "gemini-helium-xhigh", "gemini-4-hydrogen-low", "gemini-pro-orchestrator"} {
+		testutil.Equal(t, slices.Contains(got, want), true)
+	}
 }

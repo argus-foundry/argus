@@ -151,15 +151,8 @@ func (s *takkStore) drainNotice(ctx context.Context, b client.Board, notice clie
 	}
 	if !stored {
 		messages, err := s.renderNotice(ctx, role, b, notice)
-		switch {
-		case errors.Is(err, db.ErrHeraBoardInvalid), errors.Is(err, errInvalidStoredTask):
-			uxlog.Log("[board] Takk notice fallback notice=%d role=%d: %v", notice.ID, role, err)
-			messages = []db.HeraMessage{fallbackNotice(notice)}
-		case err != nil:
+		if err != nil {
 			return err
-		case len(messages) == 0:
-			uxlog.Log("[board] Takk notice has unrecognized feedback notice=%d role=%d", notice.ID, role)
-			messages = []db.HeraMessage{fallbackNotice(notice)}
 		}
 		if err := s.database.InsertTakkBoardNotice(role, notice.ID, notice.At, messages); err != nil {
 			return err
@@ -188,32 +181,78 @@ func fallbackNotice(notice client.Notice) db.HeraMessage {
 }
 
 func (s *takkStore) renderNotice(ctx context.Context, roleID int64, b client.Board, notice client.Notice) ([]db.HeraMessage, error) {
-	var rows []db.HeraMessage
-	var decisions []db.BoardDecisionFeedback
-	var comments []*db.HeraBoardFYIActionReceipt
-	add := func(body, tldr string) { rows = append(rows, db.HeraMessage{Body: body, Tldr: tldr}) }
+	receipts := make([]client.Receipt, 0, len(notice.Feedback))
+	var missing bool
 	for _, feedback := range notice.Feedback {
 		r, err := s.client.GetReceipt(ctx, b.ID, feedback.ActionID, feedback.PrincipalID)
 		if err != nil {
 			if apiCode(err, "not_found") {
-				return nil, fmt.Errorf("%w: receipt %s is missing", db.ErrHeraBoardInvalid, feedback.ActionID)
+				missing = true
+				continue
 			}
 			return nil, unavailable("read notice receipt", err)
 		}
+		receipts = append(receipts, r)
+	}
+	if !missing {
+		messages, err := s.renderReceiptMessages(ctx, roleID, b, receipts)
+		switch {
+		case errors.Is(err, db.ErrHeraBoardInvalid), errors.Is(err, errInvalidStoredTask):
+			uxlog.Log("[board] Takk notice fallback notice=%d role=%d: %v", notice.ID, roleID, err)
+		case err != nil:
+			return nil, err
+		case len(messages) > 0:
+			return messages, nil
+		default:
+			uxlog.Log("[board] Takk notice has unrecognized feedback notice=%d role=%d", notice.ID, roleID)
+		}
+	} else {
+		uxlog.Log("[board] Takk notice missing receipt notice=%d role=%d", notice.ID, roleID)
+	}
+	fallback := fallbackNotice(notice)
+	for _, receipt := range receipts {
+		fallback.BoardAttachments = append(fallback.BoardAttachments, replyAttachments(b.ID, receipt)...)
+	}
+	return []db.HeraMessage{fallback}, nil
+}
+
+func replyAttachments(boardID int64, r client.Receipt) []db.BoardReplyAttachment {
+	var refs []db.BoardReplyAttachment
+	for position, attachment := range r.Attachments {
+		refs = append(refs, db.BoardReplyAttachment{
+			BoardID: boardID, ItemID: r.Item.ID, PrincipalID: r.PrincipalID, ActionID: r.ActionID,
+			AttachmentID: attachment.ID, Position: position, MediaType: attachment.MediaType, Size: attachment.Size,
+		})
+	}
+	return refs
+}
+
+func (s *takkStore) renderReceiptMessages(ctx context.Context, roleID int64, b client.Board, receipts []client.Receipt) ([]db.HeraMessage, error) {
+	var rows []db.HeraMessage
+	var decisions []db.BoardDecisionFeedback
+	var comments []*db.HeraBoardFYIActionReceipt
+	var decisionImages, fyiImages []db.BoardReplyAttachment
+	add := func(body, tldr string) *db.HeraMessage {
+		rows = append(rows, db.HeraMessage{Body: body, Tldr: tldr})
+		return &rows[len(rows)-1]
+	}
+	for _, r := range receipts {
+		refs := replyAttachments(b.ID, r)
 		i, err := s.projectOwnedItem(roleID, r.Item)
 		if err != nil {
 			return nil, err
 		}
 		if i.ResidentApproval {
 			add(fmt.Sprintf("[argus] Board feedback on deferred call #%d did not grant permission. Use Approve or Deny in Argus to decide the exact call.", i.ID),
-				fmt.Sprintf("Deferred call #%d requires an Argus approval decision", i.ID))
+				fmt.Sprintf("Deferred call #%d requires an Argus approval decision", i.ID)).BoardAttachments = refs
 			continue
 		}
 		switch i.Kind {
 		case "decision":
 			switch r.Action {
 			case "dismiss", "drop":
-				add(db.RenderBoardDroppedDecision(i, i.ResolutionNote))
+				add(db.RenderBoardDroppedDecision(i, i.ResolutionNote)).BoardAttachments = refs
+				continue
 			case "answer", "comment":
 				actionID := r.ActionID
 				if strings.HasPrefix(actionID, legacyAnswerPrefix) {
@@ -223,6 +262,8 @@ func (s *takkStore) renderNotice(ctx context.Context, roleID int64, b client.Boa
 					Item: i, Action: r.Action, ChoiceLabel: db.BoardDecisionChoiceLabel(i, r.Choice, r.Note),
 					Note: r.Note, ActionID: actionID, Annotations: annotationsFromTakk(r.Annotations),
 				})
+				decisionImages = append(decisionImages, refs...)
+				continue
 			}
 		case "fyi":
 			if r.Action == "comment" || r.Action == "comment_and_dismiss" {
@@ -231,12 +272,18 @@ func (s *takkStore) renderNotice(ctx context.Context, roleID int64, b client.Boa
 						Action: r.Action, Note: r.Note, Annotations: annotationsFromTakk(r.Annotations)},
 					Item: i,
 				})
+				fyiImages = append(fyiImages, refs...)
+				continue
 			}
 		case "action", "todo":
 			if r.PrincipalID != s.humanID {
 				i.ResolvedBy = "agent"
 			}
-			add(db.RenderBoardWorkNotice(i, r.Action, r.Note))
+			add(db.RenderBoardWorkNotice(i, r.Action, r.Note)).BoardAttachments = refs
+			continue
+		}
+		if len(refs) > 0 {
+			add(db.RenderBoardWorkNotice(i, r.Action, r.Note)).BoardAttachments = refs
 		}
 	}
 	if len(decisions)+len(comments) == 0 {
@@ -252,14 +299,14 @@ func (s *takkStore) renderNotice(ctx context.Context, roleID int64, b client.Boa
 		if err != nil {
 			return nil, err
 		}
-		add(body, tldr)
+		add(body, tldr).BoardAttachments = decisionImages
 	}
 	if len(comments) > 0 {
 		body, tldr, err := db.RenderBoardFYISummary(roleID, comments, openDecisions, openFYIs)
 		if err != nil {
 			return nil, err
 		}
-		add(body, tldr)
+		add(body, tldr).BoardAttachments = fyiImages
 	}
 	return rows, nil
 }
