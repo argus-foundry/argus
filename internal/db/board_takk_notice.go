@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -27,10 +28,18 @@ func (d *DB) InsertTakkBoardNotice(roleID, noticeID int64, sentAt time.Time, mes
 			if n == 0 {
 				key = noticeID
 			}
+			var refs []byte
+			if len(m.BoardAttachments) > 0 {
+				var err error
+				refs, err = json.Marshal(m.BoardAttachments)
+				if err != nil {
+					return fmt.Errorf("encode board attachments: %w", err)
+				}
+			}
 			result, err := tx.Exec(`INSERT INTO hera_messages
-				(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode,takk_notice_id)
-				VALUES(?,?,?,?,?,?,?) ON CONFLICT(takk_notice_id) DO NOTHING`,
-				roleID, roleID, m.Body, m.Tldr, formatTime(sentAt), HeraDeliveryPending, key)
+				(from_role_id,to_role_id,body,tldr,sent_at,delivery_mode,takk_notice_id,board_attachments)
+				VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(takk_notice_id) DO NOTHING`,
+				roleID, roleID, m.Body, m.Tldr, formatTime(sentAt), HeraDeliveryPending, key, refs)
 			if err != nil {
 				return err
 			}

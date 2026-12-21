@@ -129,6 +129,9 @@ func (s *Service) Deliver(msg *db.HeraMessage) {
 	if fromRoleID == toRoleID && strings.HasPrefix(msg.Body, "[argus] ") {
 		doorbellLine = fmt.Sprintf("[argus] %s · read: hera_inbox", msg.Tldr)
 	}
+	if len(msg.BoardAttachments) > 0 {
+		doorbellLine += " " + db.BoardImageMarker
+	}
 	deliveryID := heraDeliveryID(msg.ID)
 	s.notifier.ReliableNotify(binding.ArgusTaskID, doorbellLine, deliveryID, notify.NotifyOpts{})
 

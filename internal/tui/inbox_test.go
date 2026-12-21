@@ -44,6 +44,27 @@ func TestLoadInboxBoardSender(t *testing.T) {
 	testutil.True(t, entries[0].Unread)
 }
 
+func TestLoadInboxBoardImageMarker(t *testing.T) {
+	f := seedInbox(t)
+	testutil.NoError(t, f.d.InsertTakkBoardNotice(f.workerID, 99, time.Now(), []db.HeraMessage{{
+		Body: "See screenshot", Tldr: "Board reply",
+		BoardAttachments: []db.BoardReplyAttachment{{ItemID: 1, AttachmentID: "image"}},
+	}}))
+	entries, err := loadInboxEntries(f.d, f.recv.ID)
+	testutil.NoError(t, err)
+	found := false
+	for _, entry := range entries {
+		if entry.Body == "See screenshot\n\n[image attached]" {
+			found = true
+			testutil.True(t, entry.Unread)
+		}
+	}
+	testutil.True(t, found)
+	unread, err := f.d.HeraInbox(f.workerID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(unread), 2)
+}
+
 // seedInbox gives task "recv" two task messages (one acked), one system
 // message, and one hera message addressed to the worker role it is bound to.
 func seedInbox(t *testing.T) inboxFixture {

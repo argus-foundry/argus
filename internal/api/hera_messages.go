@@ -108,7 +108,7 @@ func (s *Server) handleTaskHeraMessages(w http.ResponseWriter, r *http.Request) 
 			ID: m.ID, Source: "hera",
 			FromRoleID: m.FromRoleID, FromName: m.SenderName(roleName(m.FromRoleID)),
 			ToRoleID: m.ToRoleID, ToName: roleName(m.ToRoleID),
-			Body: stripTermControls(m.Body, true), Tldr: stripTermControls(m.Tldr, false),
+			Body: stripTermControls(m.HistoryBody(), true), Tldr: stripTermControls(m.Tldr, false),
 			InReplyTo: m.InReplyTo, SentAt: m.SentAt, ReadAt: m.ReadAt,
 			DeliveryMode: m.DeliveryMode, DeliveredAt: m.DeliveredAt,
 		})
