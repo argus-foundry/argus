@@ -936,8 +936,16 @@ var families = []*Family{
 		ResumeFlag:         "--conversation",
 		Capture:            captureAntigravity,
 		RecaptureEveryExit: true,
-		ModelDelivery:      ModelFlag,
-		SkillDelivery:      SkillsGlobal,
+		// Synced with `agy models` (agy 1.6.1).
+		KnownModels: []string{
+			"gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low",
+			"gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low",
+			"gemini-helium-high", "gemini-helium-xhigh", "gemini-helium-medium", "gemini-helium-low",
+			"gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+			"gemini-pro-orchestrator-neon", "gemini-pro-orchestrator",
+		},
+		ModelDelivery: ModelFlag,
+		SkillDelivery: SkillsGlobal,
 		// agy reads prompts only from -p/--print, -i/--prompt-interactive, or
 		// stdin; a positional or `--` prompt is a hard error.
 		DefaultPromptFlag: "--prompt-interactive",

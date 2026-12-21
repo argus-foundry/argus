@@ -201,7 +201,7 @@ var heraToolDefs = []Tool{
 	},
 	{
 		Name:        "hera_inbox",
-		Description: "Read unread messages addressed to the caller's hera role. Marks messages as read (cancels pending PTY and bridge doorbell claims). Bridge transport acknowledgment alone does not read mail. Returns oldest first. Set timeout_seconds from 1 to 120 to block server-side until a message arrives or the timeout elapses; omitted or zero returns immediately.",
+		Description: "Read unread messages addressed to the caller's hera role. Includes Decide reply images as image blocks with text identifying the associated item and message. Marks messages as read (cancels pending PTY and bridge doorbell claims). Bridge transport acknowledgment alone does not read mail. Returns oldest first. Set timeout_seconds from 1 to 120 to block server-side until a message arrives or the timeout elapses; omitted or zero returns immediately.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -333,7 +333,7 @@ var heraToolDefs = []Tool{
 	},
 	{
 		Name:        "hera_get_messages",
-		Description: "Fetch full message bodies by ID. Use after hera_tree_updates to drill into messages of interest. Access is restricted to messages within the caller's orchestrator subtree; inaccessible or missing IDs get a per-ID error field rather than a top-level error.",
+		Description: "Fetch full message bodies and Decide reply images by ID. Use after hera_tree_updates to drill into messages of interest. Access is restricted to messages within the caller's orchestrator subtree; inaccessible or missing IDs get a per-ID error field rather than a top-level error.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -1604,9 +1604,9 @@ func (s *Server) toolHeraInbox(id interface{}, args json.RawMessage) *Response {
 		}
 		fmt.Fprintf(&b, "sent_at: %s\n", m.SentAt.Format(time.RFC3339))
 		fmt.Fprintf(&b, "tldr: %s\n", m.Tldr)
-		fmt.Fprintf(&b, "body:\n%s\n", m.Body)
+		fmt.Fprintf(&b, "body:\n%s\n", m.HistoryBody())
 	}
-	return toolResult(id, b.String())
+	return s.heraMessageResult(id, b.String(), msgs)
 }
 
 func (s *Server) toolHeraMarkRead(id interface{}, args json.RawMessage) *Response {
@@ -2400,6 +2400,7 @@ func (s *Server) toolHeraGetMessages(id interface{}, args json.RawMessage) *Resp
 
 	type msgEntry = map[string]interface{}
 	results := make([]msgEntry, 0, len(p.IDs))
+	var withImages []*db.HeraMessage
 	for _, reqID := range p.IDs {
 		m := byID[reqID]
 		if m == nil {
@@ -2437,16 +2438,19 @@ func (s *Server) toolHeraGetMessages(id interface{}, args json.RawMessage) *Resp
 			"to_orchestrator":   toOrch,
 			"sent_at":           m.SentAt.Format(time.RFC3339),
 			"tldr":              m.Tldr,
-			"body":              m.Body,
+			"body":              m.HistoryBody(),
 		}
 		if m.InReplyTo != nil {
 			entry["in_reply_to"] = *m.InReplyTo
 		}
 		results = append(results, entry)
+		if len(m.BoardAttachments) > 0 {
+			withImages = append(withImages, m)
+		}
 	}
 
 	out, _ := json.Marshal(map[string]interface{}{"messages": results})
-	return toolResult(id, string(out))
+	return s.heraMessageResult(id, string(out), withImages)
 }
 
 // heraRoleInSubtree reports whether role is non-nil and its orchestrator is in
