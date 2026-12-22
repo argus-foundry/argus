@@ -23,6 +23,31 @@ test.describe('terminal', () => {
     expect(rows).toBeGreaterThan(0);
   });
 
+  test('clicks a cited file in terminal output and previews it', async ({ page }, testInfo) => {
+    await login(page);
+    await page.locator('.task-item').first().click();
+    await expect(page.locator('.term-status.live')).toBeVisible();
+    const position = await page.evaluate(async () => {
+      const term = (window as any).term;
+      const path = (window as any).currentTask.worktree_path + '/viewer-report.md';
+      await new Promise<void>(resolve => term.write('\x1b[2J\x1b[H📄 `' + path + '`', resolve));
+      const rect = document.querySelector('#term .xterm-screen')!.getBoundingClientRect();
+      return { x: rect.x + rect.width / term.cols * 7.5, y: rect.y + rect.height / term.rows * 0.5 };
+    });
+    const raw = page.waitForResponse(response => response.url().includes('/api/local-files/raw?'));
+    if (testInfo.project.use.hasTouch) {
+      await page.touchscreen.tap(position.x, position.y);
+    } else {
+      await page.mouse.move(position.x, position.y);
+      await page.mouse.click(position.x, position.y);
+    }
+    const response = await raw;
+    expect(response.ok()).toBe(true);
+    expect(new URL(response.url()).searchParams.has('token')).toBe(false);
+    const dialog = page.getByRole('dialog', { name: 'viewer-report.md' });
+    await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Report from the test task' })).toBeVisible();
+  });
+
   test('SSE stream connects and shows live status', async ({ page }) => {
     await login(page);
     await page.locator('.task-item').first().click();

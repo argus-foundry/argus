@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -48,10 +49,11 @@ type Server struct {
 	db    *db.DB
 	board board.Store
 
-	takkDecideProxy http.Handler
-	takkDecideError string
-	boardDisabled   bool // [board] enabled = false
-	takkNavigation  *takkDecideNavigation
+	takkDecideProxy   *httputil.ReverseProxy
+	takkDecideError   string
+	boardDisabled     bool // [board] enabled = false
+	takkNavigation    *takkDecideNavigation
+	localFileSessions localFileSessions
 
 	// Archive guard seams (SetArchiveGuard): the same verdict inputs hera_archive uses.
 	archiveRunner  hera.ArchiveRunner
@@ -319,7 +321,7 @@ func (s *Server) httpHandler() http.Handler {
 	)
 
 	// Add CORS headers for mobile browser access over Tailscale.
-	return s.takkDecideMiddleware(corsMiddleware(handler))
+	return s.takkDecideMiddleware(corsMiddleware(s.localFileMiddleware(mux, handler)))
 }
 
 // ListenAndServe starts HTTP on loopback and, when available, Tailscale.

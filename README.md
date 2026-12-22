@@ -1132,6 +1132,17 @@ Every authenticated token has the same permissions **except** a small master-onl
 | `GET`  | `/api/tasks/{id}/artifacts`               | List artifacts the agent registered via `artifact_register` (name, title, type, size)                                |
 | `GET`  | `/api/tasks/{id}/artifacts/{filename...}` | Serve one artifact's raw bytes (`filename` may be a nested `folder/x.png`; `?thumb=1` returns a ≤320px JPEG thumbnail for images/video, 404 if none). Scoped to the registered manifest set (no path traversal); HTML served in a sandbox. |
 | `POST` | `/api/artifacts/publish`                  | Publish an HTML page to claude.ai as a configured account (what `argus artifact publish` calls). Multipart form: `account` (required), `title`, `update` (existing artifact link), `file` (the page, ≤16 MiB). `200` with `{"status":"published","url":…}` or `{"status":"unavailable","available_accounts":[…]}`; `400` invalid page / no `[artifact_tokens]` entry; `502` endpoint failure (incl. an expired token). |
+
+#### Local file viewer
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/local-files/meta?path=…` | Describe an absolute or `~/` file path in an agent folder. Previews are limited to 25 MiB. Larger files report `kind: "other"` and `too_large: true`. |
+| `GET` | `/api/local-files/raw?path=…` | Serve the file inline or let the viewer download it, up to 200 MiB. Denials and missing files return a JSON `reason`. |
+| `POST` | `/api/local-files/session` | Exchange a Bearer header for a 15-minute viewer cookie. |
+| `DELETE` | `/api/local-files/session` | Clear the web app's viewer session. |
+
+File reads accept an Argus Bearer header or an Argus web or Decide viewer cookie. The routes serve existing task worktrees, task scratch and image directories, and Argus artifact storage. Secret paths are refused.
 | `POST` | `/api/git/sign`                           | Sign an agent commit with the agent signing key (what the `argus -Y sign` Git signing helper calls when `[git] agent_commit_signing = "agent-key"`). JSON `{"namespace":"git","data":<base64>,"task_id":…}`. `200` with `{"signature":<armored SSHSIG>}`; `400` bad body or any namespace other than `git`; `503` signing not configured or the key is unresolved or mismatched (named cause in `error`). Loopback callers with the master token only; device tokens and Tailscale or proxied callers get `403`. Logs task and outcome only. |
 
 #### Maintenance
