@@ -83,6 +83,14 @@ func main() {
 	if err := os.MkdirAll(projDir, 0o750); err != nil {
 		log.Fatalf("mkdir proj: %v", err)
 	}
+	for name, body := range map[string]string{
+		"viewer-report.md": "# Report from the test task\n",
+		"viewer-page.html": "<!doctype html><h1>Report in HTML</h1>\n",
+	} {
+		if err := os.WriteFile(filepath.Join(projDir, name), []byte(body), 0o600); err != nil {
+			log.Fatalf("write test viewer file %s: %v", name, err)
+		}
+	}
 	if err := initTestRepo(projDir); err != nil {
 		log.Fatalf("init test repo: %v", err)
 	}

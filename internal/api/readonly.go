@@ -30,6 +30,8 @@ const (
 var readOnlyDenied = map[string]bool{
 	"GET /api/events/stream":     true,
 	"GET /api/tasks/{id}/stream": true,
+	"GET " + localFileMetaPath:   true, // Human browser surface, not a daemon filesystem API for agents.
+	"GET " + localFileRawPath:    true,
 }
 
 // readOnlyMux is the router ReadOnlyGet dispatches through. routes() only
@@ -76,7 +78,7 @@ func (s *Server) ReadOnlyGet(ctx context.Context, rawPath string) (res mcp.APIGe
 		return mcp.APIGetResult{Status: http.StatusNotFound, ContentType: "application/json", Body: []byte(`{"error":"no such GET route"}`)}, nil
 	}
 	if readOnlyDenied[pattern] {
-		return res, fmt.Errorf("route %q is a stream and cannot be read through argus_api_get", pattern)
+		return res, fmt.Errorf("route %q cannot be read through argus_api_get", pattern)
 	}
 
 	rec := httptest.NewRecorder()

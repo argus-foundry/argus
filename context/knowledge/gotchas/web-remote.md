@@ -437,3 +437,10 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 - **Let CSS activate native viewport splits without JavaScript posture events.** The iPhone Duo stopped reacting when split styles waited for a JavaScript class. Projects observes a CSS marker to follow the native layout. Use `?segments-debug=1` to compare the CSS media queries, computed segment edges, and JavaScript rectangles on a device without Web Inspector.
 
 - **Let CSS own fold motion and refit the terminal after pane width and offset transitions.** The Duo can change the media query without a timely JavaScript event. The CSS marker still requests a fit for reduced motion and the debug overlay records which events reached the page.
+
+## Local file viewer
+
+- **Each local-file request repeats confinement on the descriptor it serves.** Keep the written and resolved secret checks, component-wise no-follow open, and hard-link refusal on the raw path too. The raw response stays no-store and active document types are sandboxed.
+- **Use a viewer cookie for raw navigations.** An iframe or download link cannot carry a Bearer header. The web app exchanges its header for an HttpOnly cookie scoped to the viewer, with a short lifetime and device-token revocation checked on every read.
+- **Hit-test file paths on the terminal viewport and reuse its tap guard.** The scroll layer overlays the xterm renderer, and the mobile tap handler cancels native follow-up mouse events. Reassemble wrapped rows and use cell widths when mapping the pointer to a path.
+- **The optional loopback workspace serves its path-copy controls from its own vendor directory.** Its development proxy drops cookies by design. Keep those assets separate from the Takk viewer used by the Argus web app.
