@@ -1,0 +1,6 @@
+{
+  "name": "argus-fold",
+  "version": "0.1.0",
+  "description": "PROTOTYPE: folds Argus worker noise out of a Hera coordinator's conversation. Display only.",
+  "types": "./types/index.d.ts"
+}
