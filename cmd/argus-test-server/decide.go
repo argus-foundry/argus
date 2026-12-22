@@ -73,7 +73,7 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", "Choose whether to ship.", &db.HeraBoardStructure{
+	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", "Choose whether to ship. See the [release notes](https://example.com/releases).", &db.HeraBoardStructure{
 		Options: []db.HeraBoardOption{
 			{ID: "ship", Label: "Ship", Summary: "Release now"},
 			{ID: "wait", Label: "Wait", Summary: "Review first"},
