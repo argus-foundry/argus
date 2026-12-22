@@ -1,0 +1,35 @@
+# typed delivery, expanded (top of the view)
+❯ PERSON QUESTION 0: what is up with the foo?
+
+⏺ ANSWER 0: the foo is fine.
+
+✻ Crunched for 1s · done Monday, Nov 30 at 4:00 PM
+
+▾ Argus managed 6 things (click or /argus-fold)
+
+❯ [hera from worker-0] status=working: invented update 0.0.
+
+  Ran 1 shell command
+
+⏺ Noted update 0.0. The foo check passed.
+
+✻ Crunched for 1s · done Monday, Nov 30 at 4:00 PM
+
+❯ [hera from worker-1] status=working: invented update 0.1.
+
+  Ran 1 shell command
+
+⏺ Noted update 0.1. The foo check passed.
+
+✻ Cooked for 1s · done Monday, Nov 30 at 4:00 PM
+
+❯ [hera from worker-2] status=working: invented update 0.2.
+
+  Ran 1 shell command
+
+⏺ Noted update 0.2. The foo check passed.
+
+✻ Cogitated for 1s · done Monday, Nov 30 at 4:00 PM
+
+❯ [hera from worker-3] status=working: inv Jump to bottom (click) ↓
+

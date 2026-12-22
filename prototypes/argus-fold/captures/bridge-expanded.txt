@@ -1,0 +1,34 @@
+# bridge delivery, expanded (top of the view)
+❯ PERSON QUESTION 0: what is up with the foo?
+
+⏺ ANSWER 0: the foo is fine.
+
+✻ Baked for 1s · done Monday, Nov 30 at 4:00 PM
+
+› Prompt from the argus-bridge plugin
+
+▾ Argus managed 6 things (click or /argus-fold)
+❯ The argus-bridge plugin sent a message:
+  [argus-delivery:0-0]
+  [hera from worker-0] status=working: invented update 0.0.
+
+  Ran 1 shell command
+
+⏺ Noted update 0.0. The foo check passed.
+
+✻ Baked for 1s · done Monday, Nov 30 at 4:00 PM
+
+› Prompt from the argus-bridge plugin
+❯ The argus-bridge plugin sent a message:
+  [argus-delivery:0-1]
+  [hera from worker-1] status=working: invented update 0.1.
+
+  Ran 1 shell command
+
+⏺ Noted update 0.1. The foo check passed.
+
+✻ Sautéed for 1s · done Monday, Nov 30 at 4:00 PM
+
+› Prompt from the argus-bridge plugin
+❯ The argus-bridge plugin sent a message:  Jump to bottom (click) ↓
+

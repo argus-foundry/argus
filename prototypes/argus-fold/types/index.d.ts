@@ -9,6 +9,7 @@ declare module 'claude-code' {
       /** Keyed by run id, which is the requestId of the row that draws the summary. */
       run: StateFamily<Run>
       open: Open
+      full: boolean
     }
   }
 }

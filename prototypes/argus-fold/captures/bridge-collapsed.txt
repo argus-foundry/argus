@@ -1,0 +1,41 @@
+# bridge delivery, collapsed (invented fixture)
+❯ PERSON QUESTION 0: what is up with the foo?
+
+⏺ ANSWER 0: the foo is fine.
+
+✻ Baked for 1s · done Monday, Nov 30 at 4:00 PM
+
+› Prompt from the argus-bridge plugin
+
+▸ Argus managed 6 things (click or /argus-fold)
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+❯ PERSON QUESTION 1: what is up with the foo?
+
+⏺ ANSWER 1: the foo is fine.
+
+✻ Worked for 1s · done Monday, Nov 30 at 4:00 PM
+
+› Prompt from the argus-bridge plugin
+
+▸ Argus managed 6 things (click or /argus-fold)
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+
+› Prompt from the argus-bridge plugin
+                                                                                          ◐ medium · /effort

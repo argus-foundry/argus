@@ -14,8 +14,16 @@ const rowAtom = atom({ plugin: 'argus-fold', key: 'row' } as const, '')
 const runAtom = atom({ plugin: 'argus-fold', key: 'run' } as const, { count: 0, needs: 0 })
 const openAtom = atom({ plugin: 'argus-fold', key: 'open' } as const, { all: false, runs: {} } as Open)
 
+/**
+ * Whether the view shows rows in full (ctrl+o, --verbose). Reply rows carry no
+ * such flag, so they follow what their neighbours in the run report.
+ */
+const fullAtom = atom({ plugin: 'argus-fold', key: 'full' } as const, false)
+
 /** The transcript is read in chunks under the 4 MiB limit of one read. */
 const CHUNK = 4 * 1024 * 1024 - 1024
+/** Only the newest part of a long transcript is replayed; older rows stay as drawn. */
+const REPLAY = 8 * CHUNK
 
 let state: FoldState = initial()
 
@@ -63,7 +71,8 @@ async function rebuild($: Engine): Promise<void> {
     try {
       const { size } = await $.fs.stat(transcriptPath)
       let rest = ''
-      for (let offset = 0; offset < size; offset += CHUNK) {
+      // Starting mid-file, the first piece is half a row: it fails to parse and is skipped.
+      for (let offset = Math.max(0, size - REPLAY); offset < size; offset += CHUNK) {
         const parts = (rest + (await $.fs.read(transcriptPath, { offset, length: Math.min(CHUNK, size - offset) }))).split('\n')
         rest = parts.pop() ?? ''
         for (const line of parts) lines += feed(next, line)
@@ -96,7 +105,11 @@ const isOpen = (open: Open, run: string) => open.runs[run] ?? open.all
 /** The row as drawn, folded if it belongs to a run. `whole` is ctrl+o: never fold. */
 async function folded($: Engine, e: RenderInput, rest: () => Promise<any>, key: string, whole: boolean | undefined) {
   const run = await read($, memberOf(rowAtom, { requestId: key }))
-  if (whole || !run) return rest()
+  if (!run) return rest()
+  const full = await read($, fullAtom)
+  // A drawing may not write state, so the report goes through a timer.
+  if (whole !== undefined && whole !== full) $.clock.after(0, () => void update($, fullAtom, () => whole))
+  if (whole ?? full) return rest()
   const open = isOpen(await read($, openAtom), run)
   const { Box, Button } = $.ui.resolve(e)
   if (run !== key) return open ? rest() : <Box />
@@ -162,14 +175,16 @@ export const register: Register = on => {
     }
     return folded($, e, () => next(e), e.requestId, e.props.isExpanded)
   })
-  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => folded($, e, () => next(e), e.requestId, false))
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => folded($, e, () => next(e), e.requestId, undefined))
   on('ui.render', { component: 'ToolUse' }, ($, e, next) => folded($, e, () => next(e), e.props.tool_use_id, e.props.isExpanded))
   on('ui.render', { component: 'ToolResult' }, ($, e, next) => folded($, e, () => next(e), e.props.tool_use_id, e.props.isExpanded))
-  on('ui.render', { component: 'ToolProgress' }, ($, e, next) => folded($, e, () => next(e), e.props.tool_use_id, false))
+  on('ui.render', { component: 'ToolProgress' }, ($, e, next) => folded($, e, () => next(e), e.props.tool_use_id, undefined))
   on('ui.render', { component: 'TurnDuration' }, ($, e, next) => folded($, e, () => next(e), e.requestId, e.props.isExpanded))
 
   // A group of reads is one line: folded only when every call in it is noise.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    // The non-fullscreen ctrl+o transcript unfolds groups itself.
+    if (e.props.isExpanded) return next(e)
     let run = ''
     for (const call of e.props.calls) {
       run = await read($, memberOf(rowAtom, { requestId: String((call as any).tool_use_id) }))
