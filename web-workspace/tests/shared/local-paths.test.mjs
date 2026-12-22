@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../../../internal/api/static/vendor/local-paths.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../../vendor/local-paths.js',import.meta.url),'utf8');
 
 class Node {
   constructor(tag,text=''){this.tag=tag;this.text=text;this.children=[];this.attrs={};}

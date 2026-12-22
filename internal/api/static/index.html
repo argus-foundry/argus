@@ -14,6 +14,8 @@
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/xterm-addon-fit.js"></script>
 <script src="/vendor/projects.js"></script>
+<link rel="stylesheet" href="/vendor/local-paths.css">
+<script src="/vendor/local-paths.js"></script>
 <style>
 :root {
   --bg: #0d1117;
@@ -1807,6 +1809,19 @@ function clampShareField(s) {
 })();
 
 let TOKEN = localStorage.getItem('argus-token') || '';
+const LOCAL_FILES_BASE = '/api/local-files';
+const TERMINAL_QUOTED_FILE = new RegExp('(^|[\\s([{])\\x60((?:~/|/(?!/))[^\\x60\\r\\n"]+)\\x60', 'g');
+window.LocalPaths?.configure({
+  baseURL: LOCAL_FILES_BASE,
+  renderMarkdown: (text, doc) => {
+    const preview = doc.createElement('iframe');
+    preview.className = 'local-file-frame';
+    preview.title = 'Markdown preview';
+    preview.setAttribute('sandbox', '');
+    preview.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${MD_CSS}</style>${renderMarkdownToHTML(text)}`;
+    return preview;
+  },
+});
 let currentTask = null;
 let tasks = [];
 let actionBusy = false;
@@ -2078,6 +2093,7 @@ let composeScrollRecoveryTimer = null;
 let composeScrollRecoveryPending = false;
 let termViewportEl = null;
 let termTouchEl = null;
+let terminalFileSessionRequest = null;
 // Tracks whether a chunk is currently in xterm's parser (term.write
 // callback hasn't fired yet). Defined here with the other gate state
 // for locality. See queueWrite below for the serialization rationale.
@@ -2160,7 +2176,9 @@ function onTermTouchEnd(e) {
     // true — a non-tap means the user scrolled, and preventing defaults on a
     // scroll-end could break momentum on some UAs.
     if (e && e.cancelable) e.preventDefault();
-    focusInputOrTerm();
+    const filePath = t && terminalFilePathAt(t.clientX, t.clientY);
+    if (filePath) openTerminalFile(term, filePath);
+    else focusInputOrTerm();
     // No scroll happened, so nothing else will trigger a drain — kick
     // it now so a pending viewport sync from earlier isn't stuck queued.
     drainIfSettled();
@@ -2375,6 +2393,7 @@ async function api(path, opts = {}) {
 }
 
 function logout() {
+  if (TOKEN) fetch(LOCAL_FILES_BASE + '/session', { method: 'DELETE', keepalive: true }).catch(() => {});
   localStorage.removeItem('argus-token');
   TOKEN = '';
   configWarningRequest?.abort();
@@ -3004,6 +3023,87 @@ function isInteractive(t) {
   return typeof t.live === 'boolean' ? t.live : !t.idle;
 }
 
+function terminalFilePathAt(clientX, clientY) {
+  if (!term || !window.LocalPaths) return null;
+  const rect = term.element.querySelector('.xterm-screen')?.getBoundingClientRect();
+  if (!rect?.width || !rect.height || clientX < rect.left || clientX >= rect.right ||
+      clientY < rect.top || clientY >= rect.bottom) return null;
+  const buffer = term.buffer.active;
+  const rowAtPoint = buffer.viewportY + Math.floor((clientY - rect.top) * term.rows / rect.height);
+  const colAtPoint = Math.floor((clientX - rect.left) * term.cols / rect.width);
+  let first = rowAtPoint;
+  // Reassemble the logical line, including wraps, and locate the actual
+  // character at the pointer. String offsets differ from terminal columns
+  // for emoji, combining characters, and double-width text.
+  while (first > 0 && buffer.getLine(first)?.isWrapped && rowAtPoint - first < 127) first--;
+  if (buffer.getLine(first)?.isWrapped) return null;
+  let text = '';
+  let offset = -1;
+  const cell = buffer.getNullCell();
+  for (let row = first; row - first < 128; row++) {
+    const line = buffer.getLine(row);
+    if (!line) break;
+    const next = buffer.getLine(row + 1);
+    for (let col = 0; col < term.cols; col++) {
+      if (!line.getCell(col, cell)) break;
+      const width = cell.getWidth();
+      if (width === 0) continue;
+      const chars = cell.getChars();
+      // A double-width character can leave one unused cell at a wrap.
+      if (!chars && col === term.cols - 1 && next?.isWrapped && next.getCell(0)?.getWidth() === 2) break;
+      if (row === rowAtPoint && col <= colAtPoint && colAtPoint < col + width) {
+        offset = text.length;
+      }
+      text += chars || ' ';
+    }
+    if (!next?.isWrapped) break;
+    if (row - first === 127) return null;
+  }
+  if (offset < 0) return null;
+  // Normalize literal path-only backticks into the shared scanner's quoted
+  // form while preserving the offset into the original terminal text.
+  const scanText = text.replace(TERMINAL_QUOTED_FILE, '$1"$2"');
+  for (const { path, start, end } of window.LocalPaths.scan(scanText)) {
+    if (offset >= start && offset < end) return path;
+  }
+  return null;
+}
+
+async function openTerminalFile(terminal, path) {
+  const token = TOKEN;
+  const opener = terminal.textarea;
+  terminalFileSessionRequest?.abort();
+  const request = new AbortController();
+  terminalFileSessionRequest = request;
+  try {
+    const response = await fetch(LOCAL_FILES_BASE + '/session', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      credentials: 'same-origin',
+      signal: request.signal,
+    });
+    if (request.signal.aborted || TOKEN !== token || terminal !== term) return;
+    if (response.ok) {
+      window.LocalPaths.open(path, opener);
+      return;
+    }
+  } catch {} finally {
+    if (terminalFileSessionRequest === request) terminalFileSessionRequest = null;
+  }
+  if (!request.signal.aborted) showToast('Could not start the file viewer');
+}
+
+function onTermFileClick(event) {
+  // Touch activation goes through onTermTouchEnd to preserve scroll gestures.
+  if (!term || event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || term.hasSelection()) return;
+  const path = terminalFilePathAt(event.clientX, event.clientY);
+  if (path) openTerminalFile(term, path);
+}
+
+function onTermFileHover(event) {
+  event.currentTarget.style.cursor = terminalFilePathAt(event.clientX, event.clientY) ? 'pointer' : '';
+}
+
 function setupTerm() {
   const TerminalCtor = (window.Terminal || (window.xterm && window.xterm.Terminal));
   const FitCtor = (window.FitAddon && window.FitAddon.FitAddon) || window.FitAddon;
@@ -3062,6 +3162,8 @@ function setupTerm() {
   // browsers. See onTermScroll/onTermScrollEnd above.
   termViewportEl = document.querySelector('#term .xterm-viewport');
   if (termViewportEl) {
+    termViewportEl.addEventListener('click', onTermFileClick);
+    termViewportEl.addEventListener('mousemove', onTermFileHover, { passive: true });
     termViewportEl.addEventListener('scroll', onTermScroll, { passive: true });
     if (HAS_NATIVE_SCROLLEND) {
       termViewportEl.addEventListener('scrollend', onTermScrollEnd, { passive: true });
@@ -3451,6 +3553,8 @@ function setFontSize(n) {
 }
 
 function destroyTerm() {
+  terminalFileSessionRequest?.abort();
+  terminalFileSessionRequest = null;
   if (term) {
     try { term.dispose(); } catch(e) {}
     term = null;
@@ -3489,6 +3593,8 @@ function destroyTerm() {
     termTouchEl = null;
   }
   if (termViewportEl) {
+    termViewportEl.removeEventListener('click', onTermFileClick);
+    termViewportEl.removeEventListener('mousemove', onTermFileHover);
     termViewportEl.removeEventListener('scroll', onTermScroll);
     if (HAS_NATIVE_SCROLLEND) {
       termViewportEl.removeEventListener('scrollend', onTermScrollEnd);

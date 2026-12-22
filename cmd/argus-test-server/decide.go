@@ -28,6 +28,7 @@ func newTakkDecideFixture(database *db.DB, srv *api.Server, home string, port in
 		TrustedOrigins:        []string{fmt.Sprintf("http://127.0.0.1:%d", port)},
 		TrustForwardedHeaders: true,
 		TaskBoards:            &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},
+		LocalFilesBaseURL:     api.LocalFilesBaseURL,
 	})
 	if err != nil {
 		return nil, err
@@ -62,7 +63,7 @@ func newTakkDecideFixture(database *db.DB, srv *api.Server, home string, port in
 	return &takkDecideFixture{database: database, store: store, close: closeFixture}, nil
 }
 
-func (f *takkDecideFixture) seed(w http.ResponseWriter, _ *http.Request) {
+func (f *takkDecideFixture) seed(w http.ResponseWriter, r *http.Request) {
 	orch, err := f.database.HeraOrchestratorByName("demo-orch")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -73,7 +74,11 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", "Choose whether to ship. See the [release notes](https://example.com/releases).", &db.HeraBoardStructure{
+	body := "Choose whether to ship. See the [release notes](https://example.com/releases)."
+	if r.URL.Query().Get("file") == "1" {
+		body += "\n\n- ~/test-proj/viewer-report.md\n- ~/test-proj/viewer-page.html"
+	}
+	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", body, &db.HeraBoardStructure{
 		Options: []db.HeraBoardOption{
 			{ID: "ship", Label: "Ship", Summary: "Release now"},
 			{ID: "wait", Label: "Wait", Summary: "Review first"},

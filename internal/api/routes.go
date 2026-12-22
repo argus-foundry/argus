@@ -181,6 +181,9 @@ func (s *Server) routes() *http.ServeMux {
 	// `argus artifact publish` and any REST client). Authenticated like the
 	// rest of /api/*; see internal/api/artifacts_publish.go.
 	mux.HandleFunc("POST /api/artifacts/publish", s.handlePublishArtifact)
+	mux.HandleFunc("GET "+localFileMetaPath, s.handleLocalFile)
+	mux.HandleFunc("GET "+localFileRawPath, s.handleLocalFile)
+	mux.HandleFunc("POST "+localFileSessionPath, s.handleLocalFileSession)
 	// Sign an agent commit with the agent signing key (the `argus -Y sign`
 	// helper). Authenticated like the rest of /api/*; see internal/api/git_sign.go.
 	mux.HandleFunc("POST /api/git/sign", s.handleGitSign)

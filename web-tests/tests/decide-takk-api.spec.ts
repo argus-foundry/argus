@@ -6,6 +6,30 @@ const origin = `http://127.0.0.1:${port}`;
 const control = `http://127.0.0.1:${port + 10}`;
 const headers = { Authorization: 'Bearer test-token' };
 
+test('opens a task file using only the Decide viewer cookie', async ({ page, request }) => {
+  const fixture = await request.post(control + '/test/takk-decision?file=1');
+  await expect(fixture).toBeOK();
+  const { role_id, item_id } = await fixture.json();
+  const link = await request.post(origin + '/api/hera/roles/' + role_id + '/board/decision-link', {
+    headers,
+    data: { focus_item_id: item_id },
+  });
+  await expect(link).toBeOK();
+  await page.goto(origin + (await link.json()).url);
+  const card = page.locator('#decision-' + item_id);
+  await card.getByRole('link', { name: '~/test-proj/viewer-report.md', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('article')).toContainText('Report from the test task');
+  const cookies = await page.context().cookies(origin + '/api/local-files/raw');
+  expect(cookies.map(cookie => cookie.name)).toContain('argus_decide_file_viewer');
+  expect(cookies.map(cookie => cookie.name)).not.toContain('board_review');
+  expect(await page.evaluate(() => localStorage.getItem('argus-token'))).toBeNull();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await card.getByRole('link', { name: '~/test-proj/viewer-page.html', exact: true }).click();
+  await expect(dialog.locator('iframe')).toHaveAttribute('sandbox', '');
+  await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Report in HTML' })).toBeVisible();
+});
+
 test('answers a decision through the Argus proxy and reopens it in history', async ({ page, request }) => {
   const fixture = await request.post(control + '/test/takk-decision');
   expect(fixture.ok(), await fixture.text()).toBe(true);
@@ -78,7 +102,7 @@ test('picks up a decision posted while the browser session is open', async ({ pa
 
 test('pastes a screenshot into the Projects board frame and reads the receipt image', async ({ page, request }) => {
   test.skip(page.viewportSize()!.width < 1000, 'Projects frames Decide on wide layouts');
-  const fixture = await request.post(control + '/test/takk-decision');
+  const fixture = await request.post(control + '/test/takk-decision?file=1');
   await expect(fixture).toBeOK();
   const { item_id } = await fixture.json();
 
@@ -89,6 +113,10 @@ test('pastes a screenshot into the Projects board frame and reads the receipt im
   await page.locator('#pj-tree [data-a="board"]').filter({ hasText: 'demo-orch' }).click();
   const frame = page.frameLocator('#pj-pane iframe');
   const card = frame.locator('#decision-' + item_id);
+  await card.getByRole('link', { name: '~/test-proj/viewer-report.md', exact: true }).click();
+  const viewer = frame.getByRole('dialog', { name: 'viewer-report.md' });
+  await expect(viewer.locator('article')).toContainText('Report from the test task');
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
   await card.getByText('Ship', { exact: true }).click();
   await expect(card).toHaveClass(/\bcollapsed\b/);
   await expect(frame.locator('body')).not.toHaveAttribute('data-answering', '');
