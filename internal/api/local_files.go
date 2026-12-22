@@ -48,10 +48,17 @@ type localFileMeta struct {
 	TooLarge  bool   `json:"too_large,omitempty"`
 }
 
+// claudeSessionScratchpad matches the start of a path below claude-<uid> that
+// is inside Claude Code's session scratchpad.
+var claudeSessionScratchpad = regexp.MustCompile(`^s/[0-9]+/scratchpad(/|$)`)
+
 // localFileRoots maps written root spellings to physical directories. Trusted
 // base aliases (such as /tmp on macOS) are valid. A task scratch directory,
 // worktree, or artifact root cannot itself redirect the scope via a symlink.
-func localFileRoots(home string, tempDirs []string, uid int, tasks []*model.Task, cfg config.Config) map[string]string {
+//
+// requested is the path being opened. Scratchpads are numerous and their ids
+// map to no task, so only the one that path names is added as a root.
+func localFileRoots(home string, tempDirs []string, uid int, tasks []*model.Task, cfg config.Config, requested string) map[string]string {
 	roots := make(map[string]string)
 	add := func(base, relative string) {
 		if !filepath.IsAbs(base) {
@@ -71,6 +78,20 @@ func localFileRoots(home string, tempDirs []string, uid int, tasks []*model.Task
 		}
 	}
 	add(home, filepath.Join(".argus", "artifacts"))
+	claudeDir := "claude-" + strconv.Itoa(uid)
+	requested = filepath.Clean(requested)
+	for _, tempDir := range tempDirs {
+		realTemp, err := filepath.EvalSymlinks(tempDir)
+		if err != nil {
+			continue
+		}
+		for _, base := range []string{tempDir, realTemp} {
+			rest, ok := strings.CutPrefix(requested, filepath.Join(base, claudeDir)+"/")
+			if match := claudeSessionScratchpad.FindString(rest); ok && match != "" {
+				add(tempDir, filepath.Join(claudeDir, match))
+			}
+		}
+	}
 	for _, task := range tasks {
 		if worktree := filepath.Clean(task.Worktree); filepath.IsAbs(worktree) && worktree != "/" {
 			add(filepath.Dir(worktree), filepath.Base(worktree))
@@ -81,7 +102,7 @@ func localFileRoots(home string, tempDirs []string, uid int, tasks []*model.Task
 				return '-'
 			}, worktree)
 			for _, tempDir := range tempDirs {
-				add(tempDir, filepath.Join("claude-"+strconv.Itoa(uid), slug))
+				add(tempDir, filepath.Join(claudeDir, slug))
 			}
 		}
 		if codexImageSession.MatchString(task.SessionID) && backendkind.Of(cfg.Backends[task.Backend].Command) == backendkind.Codex {
@@ -269,8 +290,8 @@ func (s *Server) handleLocalFile(w http.ResponseWriter, r *http.Request) {
 	if resident != nil {
 		tasks = append(tasks, resident)
 	}
-	roots := localFileRoots(home, []string{"/tmp", os.TempDir()}, os.Getuid(), tasks, s.db.Config())
 	path := r.URL.Query().Get("path")
+	roots := localFileRoots(home, []string{"/tmp", os.TempDir()}, os.Getuid(), tasks, s.db.Config(), path)
 	real, status, reason := resolveLocalFile(path, home, roots)
 	if status != http.StatusOK {
 		writeLocalFileError(w, r, status, reason)

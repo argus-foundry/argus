@@ -42,7 +42,7 @@ func TestLocalFileRoots(t *testing.T) {
 		{Worktree: "relative"},
 	}
 	cfg := config.Config{Backends: map[string]config.Backend{"codex": {Command: "codex"}}}
-	roots := localFileRoots(home, []string{temp}, 501, tasks, cfg)
+	roots := localFileRoots(home, []string{temp}, 501, tasks, cfg, "")
 	real := func(p string) string {
 		t.Helper()
 		path, err := filepath.EvalSymlinks(p)
@@ -61,6 +61,61 @@ func TestLocalFileRoots(t *testing.T) {
 	testutil.Equal(t, localFileRoot(roots, filepath.Join(real(codexHome), "auth.json")), "")
 	testutil.Equal(t, localFileRoot(roots, filepath.Join(real(codexHome), "generated_images", "unrelated", "output.png")), "")
 	testutil.Equal(t, localFileRoot(roots, filepath.Join(overlay, "generated_images", sessionID, "output.png")), real(images))
+}
+
+func TestLocalFileScratchpad(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	physical, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.NoError(t, err)
+	// Stands in for macOS's /tmp -> /private/tmp alias.
+	alias := filepath.Join(home, "tmp")
+	testutil.NoError(t, os.Symlink(physical, alias))
+	claude := filepath.Join(physical, "claude-501")
+	scratch := filepath.Join(claude, "s", "336222383282", "scratchpad")
+	write := func(path string) string {
+		t.Helper()
+		testutil.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		testutil.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+		return path
+	}
+	image := write(filepath.Join(scratch, "2332.png"))
+	report := write(filepath.Join(scratch, "sub", "viewer-test.md"))
+	outside := write(filepath.Join(claude, "s", "336222383282", "other", "report.txt"))
+	wrongParent := write(filepath.Join(claude, "x", "scratchpad", "report.txt"))
+	wrongID := write(filepath.Join(claude, "s", "12a", "scratchpad", "report.txt"))
+	zshrc := write(filepath.Join(home, ".zshrc"))
+	secret := write(filepath.Join(scratch, ".env"))
+	testutil.NoError(t, os.Symlink(outside, filepath.Join(scratch, "escape.txt")))
+	testutil.NoError(t, os.Symlink(secret, filepath.Join(scratch, "alias.txt")))
+	// A scratchpad that is itself a link must not move the scope.
+	testutil.NoError(t, os.MkdirAll(filepath.Join(claude, "s", "999"), 0o700))
+	testutil.NoError(t, os.Symlink(home, filepath.Join(claude, "s", "999", "scratchpad")))
+
+	for _, tc := range []struct {
+		name, path, reason string
+		code               int
+	}{
+		{"image", image, "", 200},
+		{"nested markdown", report, "", 200},
+		{"written temp alias", filepath.Join(alias, "claude-501", "s", "336222383282", "scratchpad", "2332.png"), "", 200},
+		{"zshrc", zshrc, localFileOutside, 403},
+		{"sibling of scratchpad", outside, localFileOutside, 403},
+		{"not under s", wrongParent, localFileOutside, 403},
+		{"non-numeric id", wrongID, localFileOutside, 403},
+		{"session dir", filepath.Dir(scratch), localFileOutside, 403},
+		{"symlink escape", filepath.Join(scratch, "escape.txt"), localFileOutside, 403},
+		{"linked scratchpad", filepath.Join(claude, "s", "999", "scratchpad", ".zshrc"), localFileOutside, 403},
+		{"secret", secret, localFileSecret, 403},
+		{"secret through link", filepath.Join(scratch, "alias.txt"), localFileSecret, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			roots := localFileRoots(home, []string{alias}, 501, nil, config.Config{}, tc.path)
+			_, code, reason := resolveLocalFile(tc.path, home, roots)
+			testutil.Equal(t, code, tc.code)
+			testutil.Equal(t, reason, tc.reason)
+		})
+	}
 }
 
 func TestLocalFileRoutes(t *testing.T) {
