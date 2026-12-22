@@ -31,6 +31,7 @@ test('answers a decision through the Argus proxy and reopens it in history', asy
   expect(navigation.headers()['cache-control']).toBe('no-store');
   const card = page.locator('#decision-' + item_id);
   await expect(card).toContainText('Approve the release');
+  await expect(card.getByRole('link', { name: 'release notes', exact: true })).toHaveAttribute('href', 'https://example.com/releases');
   // Takk folds the header tools into a menu at 720px and below.
   const menu = page.locator('#header-menu-btn');
   const folded = page.viewportSize()!.width <= 720;
