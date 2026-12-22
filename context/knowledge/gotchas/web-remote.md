@@ -441,6 +441,7 @@ Non-obvious invariants for the SPA + REST API + push notifications stack.
 ## Local file viewer
 
 - **Each local-file request repeats confinement on the descriptor it serves.** Keep the written and resolved secret checks, component-wise no-follow open, and hard-link refusal on the raw path too. The raw response stays no-store and active document types are sandboxed.
+- **Claude's session scratchpad carries no worktree slug.** `claude-<uid>/s/<digits>/scratchpad` is matched from the requested path, exact shape only. The id maps to no task, so every scratchpad of this user is readable; never widen it to `s/<id>` or `claude-<uid>`.
 - **Use a viewer cookie for raw navigations.** An iframe or download link cannot carry a Bearer header. The web app exchanges its header for an HttpOnly cookie scoped to the viewer, with a short lifetime and device-token revocation checked on every read.
 - **Hit-test file paths on the terminal viewport and reuse its tap guard.** The scroll layer overlays the xterm renderer, and the mobile tap handler cancels native follow-up mouse events. Reassemble wrapped rows and use cell widths when mapping the pointer to a path.
 - **The optional loopback workspace serves its path-copy controls from its own vendor directory.** Its development proxy drops cookies by design. Keep those assets separate from the Takk viewer used by the Argus web app.
