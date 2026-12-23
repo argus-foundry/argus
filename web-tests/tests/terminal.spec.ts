@@ -30,7 +30,7 @@ test.describe('terminal', () => {
     await expect(page.locator('.term-status.live')).toBeVisible();
     const position = await page.evaluate(async (name) => {
       const term = (window as any).term;
-      const path = (window as any).currentTask.worktree_path + '/' + name;
+      const path = name.startsWith('~/') ? name : (window as any).currentTask.worktree_path + '/' + name;
       await new Promise<void>(resolve => term.write('\x1b[2J\x1b[H📄 `' + path + '`', resolve));
       const rect = document.querySelector('#term .xterm-screen')!.getBoundingClientRect();
       return { x: rect.x + rect.width / term.cols * 7.5, y: rect.y + rect.height / term.rows * 0.5 };
@@ -45,7 +45,7 @@ test.describe('terminal', () => {
     const response = await raw;
     expect(response.ok()).toBe(true);
     expect(new URL(response.url()).searchParams.has('token')).toBe(false);
-    return page.getByRole('dialog', { name });
+    return page.getByRole('dialog', { name: name.split('/').pop() });
   }
 
   // The dialog stays inside the viewport and the page does not scroll sideways.
@@ -82,6 +82,11 @@ test.describe('terminal', () => {
     await expect(copyPath).toBeHidden();
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toBeHidden();
+  });
+
+  test('opens a hidden-folder path from a configured write folder', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, '~/.sketch/staging/foo/report.html');
+    await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Staged sketch report' })).toBeVisible();
   });
 
   test('bounds the cells added to short table rows', async ({ page }) => {

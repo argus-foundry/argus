@@ -39,6 +39,10 @@ test('opens a task file using only the Decide viewer cookie', async ({ page, req
   const pane = dialog.locator('.local-file-image-pane');
   expect((await image.boundingBox())!.width).toBeGreaterThan((await pane.boundingBox())!.width - 20);
   await page.screenshot({ path: test.info().outputPath('decide-zoom.png') });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  // A file in a configured write folder, under a hidden directory.
+  await card.getByRole('link', { name: '~/.sketch/staging/foo/report.html', exact: true }).click();
+  await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Staged sketch report' })).toBeVisible();
 });
 
 test('answers a decision through the Argus proxy and reopens it in history', async ({ page, request }) => {

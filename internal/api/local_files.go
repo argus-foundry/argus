@@ -32,6 +32,7 @@ const (
 	localFileDownloadMax = 200 << 20
 	localFileOutside     = "outside the agent's folders"
 	localFileSecret      = "secret files are never shown"
+	localFileDenyRead    = "blocked by deny_read"
 	localFileNotRegular  = "not a regular file"
 )
 
@@ -127,6 +128,7 @@ func localFileRoots(home string, tempDirs []string, uid int, tasks []*model.Task
 			}
 		}
 	}
+	addExtraWriteRoots(roots, home, tempDirs, cfg)
 	return roots
 }
 
@@ -144,28 +146,6 @@ func localFileRoot(roots map[string]string, path string) string {
 
 func withinLocalFileRoot(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
-}
-
-func localFileSecretPath(path string) bool {
-	for segment := range strings.SplitSeq(strings.ToLower(path), string(filepath.Separator)) {
-		switch segment {
-		case ".ssh", ".gnupg", ".aws", ".git", ".npmrc", ".pypirc", ".netrc", ".htpasswd",
-			"secrets.yml", "secrets.yaml", "secrets.json", "credentials.json", "auth.json":
-			return true
-		}
-		if strings.HasPrefix(segment, ".env") || strings.HasPrefix(segment, ".credentials") {
-			return true
-		}
-		switch filepath.Ext(segment) {
-		case ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks":
-			return true
-		}
-		switch strings.TrimSuffix(segment, ".pub") {
-		case "id_rsa", "id_ed25519", "id_ed25519_sk", "id_ecdsa", "id_ecdsa_sk", "id_dsa":
-			return true
-		}
-	}
-	return strings.Contains(strings.ToLower(filepath.Base(path)), "token")
 }
 
 // openResolvedLocalFile walks physical components without following symlinks.
@@ -192,7 +172,7 @@ func openResolvedLocalFile(path string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil //nolint:gosec // G115: successful Open/Openat return nonnegative descriptors.
 }
 
-func resolveLocalFile(path, home string, roots map[string]string) (string, int, string) {
+func resolveLocalFile(path, home string, roots map[string]string, denied []string) (string, int, string) {
 	if strings.HasPrefix(path, "~/") {
 		path = home + path[1:]
 	}
@@ -208,6 +188,9 @@ func resolveLocalFile(path, home string, roots map[string]string) (string, int, 
 		}
 	}
 	path = filepath.Clean(path)
+	if localFileDenied(path, denied) {
+		return "", http.StatusForbidden, localFileDenyRead
+	}
 	root := localFileRoot(roots, path)
 	if root == "" {
 		return "", http.StatusForbidden, localFileOutside
@@ -221,6 +204,9 @@ func resolveLocalFile(path, home string, roots map[string]string) (string, int, 
 	}
 	if localFileSecretPath(real) {
 		return "", http.StatusForbidden, localFileSecret
+	}
+	if localFileDenied(real, denied) {
+		return "", http.StatusForbidden, localFileDenyRead
 	}
 	if !withinLocalFileRoot(real, root) {
 		return "", http.StatusForbidden, localFileOutside
@@ -291,8 +277,9 @@ func (s *Server) handleLocalFile(w http.ResponseWriter, r *http.Request) {
 		tasks = append(tasks, resident)
 	}
 	path := r.URL.Query().Get("path")
-	roots := localFileRoots(home, []string{"/tmp", os.TempDir()}, os.Getuid(), tasks, s.db.Config(), path)
-	real, status, reason := resolveLocalFile(path, home, roots)
+	cfg := s.db.Config()
+	roots := localFileRoots(home, []string{"/tmp", os.TempDir()}, os.Getuid(), tasks, cfg, path)
+	real, status, reason := resolveLocalFile(path, home, roots, agent.SandboxDenyReadPaths(nil, cfg))
 	if status != http.StatusOK {
 		writeLocalFileError(w, r, status, reason)
 		return

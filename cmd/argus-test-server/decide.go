@@ -76,7 +76,7 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, r *http.Request) {
 	}
 	body := "Choose whether to ship. See the [release notes](https://example.com/releases)."
 	if r.URL.Query().Get("file") == "1" {
-		body += "\n\n- ~/test-proj/viewer-report.md\n- ~/test-proj/viewer-page.html\n- ~/test-proj/viewer-shot.png"
+		body += "\n\n- ~/test-proj/viewer-report.md\n- ~/test-proj/viewer-page.html\n- ~/test-proj/viewer-shot.png\n- ~/.sketch/staging/foo/report.html"
 	}
 	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", body, &db.HeraBoardStructure{
 		Options: []db.HeraBoardOption{
