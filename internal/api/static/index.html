@@ -5626,6 +5626,9 @@ function renderMarkdownToHTML(src) {
     return row.map(cell => cell.trim());
   };
   const blockStart = /^(\x60{3}|#{1,6}\s|\s*>|\s*[-*+]\s|\s*\d+\.\s)/;
+  // Padding short rows is bounded per document: a wide header over many short
+  // rows would otherwise grow into millions of cells.
+  let padding = 1000;
   // Returns the table starting at line n, or null. A table needs a header row
   // and a delimiter row with the same number of cells.
   const tableAt = n => {
@@ -5633,8 +5636,8 @@ function renderMarkdownToHTML(src) {
     const head = cells(lines[n]), rule = cells(lines[n + 1] || '');
     if (!head?.length || rule?.length !== head.length || !rule.every(c => /^:?-+:?$/.test(c))) return null;
     const align = rule.map(c => c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : '');
-    const tr = (tag, row) => '<tr>' + head.map((_, i) =>
-      `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ''}>${inline(row[i] || '')}</${tag}>`).join('') + '</tr>';
+    const tr = (tag, row) => '<tr>' + row.map((cell, i) =>
+      `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ''}>${inline(cell)}</${tag}>`).join('') + '</tr>';
     const rows = [];
     let end = n + 2;
     for (; end < lines.length && !blockStart.test(lines[end]); end++) {
@@ -5642,6 +5645,7 @@ function renderMarkdownToHTML(src) {
       if (!row) break;
       // Extra cells join the last column so no text is lost.
       if (row.length > head.length) row.push(row.splice(head.length - 1).join(' | '));
+      for (; row.length < head.length && padding; padding--) row.push('');
       rows.push(tr('td', row));
     }
     return { end, html: `<div class="md-table"><table><thead>${tr('th', head)}</thead><tbody>${rows.join('')}</tbody></table></div>` };

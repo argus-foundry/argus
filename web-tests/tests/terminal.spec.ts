@@ -83,6 +83,17 @@ test.describe('terminal', () => {
     await expect(dialog).toBeHidden();
   });
 
+  test('bounds the cells added to short table rows', async ({ page }) => {
+    await login(page);
+    const cells = await page.evaluate(() => {
+      const columns = 500;
+      const source = '|a'.repeat(columns) + '|\n' + '|-'.repeat(columns) + '|\n' + '|x|\n'.repeat(500);
+      return (window as any).renderMarkdownToHTML(source).split('<td').length - 1;
+    });
+    // 500 written cells plus the padding limit.
+    expect(cells).toBe(1500);
+  });
+
   test('zooms a tall image to the full width of the viewer', async ({ page }, testInfo) => {
     const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-shot.png');
     const image = dialog.getByRole('img', { name: 'viewer-shot.png' });
