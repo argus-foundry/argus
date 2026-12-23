@@ -1,5 +1,5 @@
 globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
-  const tokens = /\x60[^\x60]+\x60|\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s<>"'\x60]+|"(?:~\/|\/(?!\/))[^"\r\n\x60<>]+"|'(?:~\/|\/(?!\/))[^'\r\n\x60<>]+'|(?:~\/|\/(?!\/))[^\s<>"'\x60*]+/g;
+  const tokens = /\x60[^\x60]+\x60|\b[a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/[^\s<>"'\x60]+|"(?:~\/|\/(?!\/))[^"\r\n\x60<>]+"|'(?:~\/|\/(?!\/))[^'\r\n\x60<>]+'|(?:~\/|\/(?!\/))[^\s<>"'\x60*]+/g;
   const brackets = {')': '(', ']': '[', '}': '{'};
   let notice, noticeTimer;
   let baseURL = '', renderMarkdown;
@@ -88,6 +88,13 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     return node;
   }
 
+  function copyControl(path, doc) {
+    const button = action(doc.createElement('button'), 'Copy path', path);
+    button.type = 'button';
+    button.addEventListener('click', () => copy(doc, path));
+    return button;
+  }
+
   function renderPath(doc, path) {
     const group = doc.createElement('span');
     group.className = 'local-path';
@@ -107,10 +114,7 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     } else {
       group.append(doc.createTextNode(path));
     }
-    const button = action(doc.createElement('button'), 'Copy path', path);
-    button.type = 'button';
-    button.addEventListener('click', () => copy(doc, path));
-    group.append(button);
+    group.append(copyControl(path, doc));
     return group;
   }
 
@@ -473,5 +477,8 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
       (start === 1 && end === text.length - 1 && /["']/.test(text[0]) && text[end] === text[0]);
   }
 
-  return {append, configure, scan, open, whole};
+  // Whether this page can open `path`, which may hold spaces.
+  const openable = (path, doc) => !!endpoint(doc, 'meta', path);
+
+  return {append, configure, scan, open, whole, openable, copyControl};
 })();
