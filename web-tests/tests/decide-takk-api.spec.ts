@@ -20,6 +20,9 @@ test('opens a task file using only the Decide viewer cookie', async ({ page, req
   await card.getByRole('link', { name: '~/test-proj/viewer-report.md', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('article')).toContainText('Report from the test task');
+  await expect(dialog.getByRole('columnheader')).toHaveText(['Check', 'Result', 'Notes']);
+  await expect(dialog.locator('article pre code')).toHaveText('code block line');
+  await page.screenshot({ path: test.info().outputPath('decide-markdown.png') });
   const cookies = await page.context().cookies(origin + '/api/local-files/raw');
   expect(cookies.map(cookie => cookie.name)).toContain('argus_decide_file_viewer');
   expect(cookies.map(cookie => cookie.name)).not.toContain('board_review');
@@ -28,6 +31,14 @@ test('opens a task file using only the Decide viewer cookie', async ({ page, req
   await card.getByRole('link', { name: '~/test-proj/viewer-page.html', exact: true }).click();
   await expect(dialog.locator('iframe')).toHaveAttribute('sandbox', '');
   await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Report in HTML' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await card.getByRole('link', { name: '~/test-proj/viewer-shot.png', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(dialog.getByRole('button', { name: 'Zoom out' })).toBeVisible();
+  const image = dialog.getByRole('img', { name: 'viewer-shot.png' });
+  const pane = dialog.locator('.local-file-image-pane');
+  expect((await image.boundingBox())!.width).toBeGreaterThan((await pane.boundingBox())!.width - 20);
+  await page.screenshot({ path: test.info().outputPath('decide-zoom.png') });
 });
 
 test('answers a decision through the Argus proxy and reopens it in history', async ({ page, request }) => {

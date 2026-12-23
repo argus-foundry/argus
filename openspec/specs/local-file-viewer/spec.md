@@ -3,9 +3,7 @@
 ## Purpose
 
 Allow Aaron to preview files shared by agents in the Argus web app and Decide over Tailscale.
-
 ## Requirements
-
 ### Requirement: Authenticated local file access
 
 Argus SHALL serve read-only `GET /api/local-files/meta` and `GET /api/local-files/raw` on its existing listeners. Each request SHALL require an Argus Bearer token or an HttpOnly, SameSite Strict, viewer-scoped cookie. `POST /api/local-files/session` SHALL exchange an Argus Bearer token for a short-lived viewer session that follows token revocation. `DELETE /api/local-files/session` SHALL clear that viewer session on web logout. Decide's ticket exchange SHALL issue a separate viewer cookie that follows the origin-bound review session's expiry and revocation. Viewer routes SHALL refuse query-string tokens. Error responses SHALL provide a JSON `reason` and every file request SHALL log the requested path, outcome, and reason.
@@ -79,3 +77,14 @@ The Argus web terminal SHALL offer the shared viewer when Aaron activates an abs
 
 - **WHEN** an agent prints the full path to a shareable report and Aaron activates it in the task view
 - **THEN** Argus opens the file modal on the report
+
+### Requirement: Web Markdown previews render tables
+
+The Argus web app SHALL render a Markdown pipe table (a header row followed by a delimiter row with the same number of cells) as a table, honoring center and right column alignment. An escaped pipe, or a pipe inside inline code, SHALL NOT divide cells. A table wider than the preview SHALL scroll inside its own box. Empty cells added to short rows SHALL be limited to 1,000 per document.
+
+#### Scenario: Preview a report with a table
+
+- **WHEN** Aaron opens a Markdown file containing a pipe table in the web app
+- **THEN** the preview shows column headings and rows as a table
+- **AND** the page does not scroll sideways
+

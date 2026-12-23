@@ -135,41 +135,95 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     return link;
   }
 
+  function setMenu(viewer, open, refocus) {
+    viewer.menu.hidden = viewer.scrim.hidden = !open;
+    viewer.toggle.setAttribute('aria-expanded', String(open));
+    if (open) viewer.copyPath.focus();
+    else if (refocus) viewer.toggle.focus();
+  }
+
+  function copyStatus(doc) {
+    const status = element(doc, 'span', 'local-file-copy-status');
+    status.setAttribute('role', 'status');
+    return status;
+  }
+
   function createViewer(doc) {
     const dialog = element(doc, 'dialog', 'local-file-viewer');
     const title = element(doc, 'h2', 'local-file-name');
     title.id = 'local-file-viewer-title';
     dialog.setAttribute('aria-labelledby', title.id);
-    const header = element(doc, 'header', 'local-file-header');
-    const actions = element(doc, 'div', 'local-file-actions');
+    const header = element(doc, 'div', 'local-file-header');
+    const toggle = button(doc, '⋯', () => setMenu(viewer, viewer.menu.hidden, true));
+    toggle.className = 'local-file-icon';
+    toggle.setAttribute('aria-label', 'File details');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', 'local-file-menu');
+    // Each image preview supplies what this does.
+    const zoom = button(doc, '⊕', () => viewer.toggleZoom());
+    zoom.className = 'local-file-icon';
+    zoom.hidden = true;
+    const close = button(doc, '✕', () => dialog.close());
+    close.className = 'local-file-icon';
+    close.setAttribute('aria-label', 'Close');
+    // The menu shares a grid cell with the content, so the dialog grows to fit it.
+    const main = element(doc, 'div', 'local-file-main');
+    // Frame and image presses don't reach the dialog, so catch them above the content.
+    const scrim = element(doc, 'div', 'local-file-scrim');
+    const menu = element(doc, 'div', 'local-file-menu');
+    menu.id = 'local-file-menu';
+    scrim.hidden = menu.hidden = true;
     const path = element(doc, 'div', 'local-file-path');
-    const openRaw = rawLink(doc, 'Open in new tab');
-    const status = element(doc, 'span', 'local-file-copy-status');
-    status.setAttribute('role', 'status');
+    const facts = element(doc, 'div', 'local-file-facts');
+    const status = copyStatus(doc);
     const copyPath = button(doc, 'Copy path', () => copy(doc, path.textContent, status));
-    const close = button(doc, 'Close', () => dialog.close());
+    const openRaw = rawLink(doc, 'Open in new tab');
+    const tools = element(doc, 'div', 'local-file-tools');
     const body = element(doc, 'div', 'local-file-body');
-    const viewer = {dialog, title, path, openRaw, close, status, body};
-    actions.append(copyPath, openRaw, close);
-    header.append(title, path, actions, status);
-    dialog.append(header, body);
+    const viewer = {dialog, title, zoom, toggle, close, scrim, menu, path, facts, status, copyPath, openRaw, tools, body};
+    menu.append(path, facts, copyPath, openRaw, tools, status);
+    header.append(title, zoom, toggle, close);
+    main.append(scrim, menu, body);
+    dialog.append(header, main);
     dialog.addEventListener('close', () => {
       // A close event can arrive after the host reopens the dialog.
       if (dialog.open) return;
       viewer.request?.abort();
+      setMenu(viewer, false);
       body.replaceChildren();
+      tools.replaceChildren();
       if (viewer.opener?.isConnected) viewer.opener.focus({preventScroll: true});
       viewer.opener = null;
     });
-    let backdropPress = false;
-    dialog.addEventListener('pointerdown', event => { backdropPress = event.target === dialog; });
+    const inMenu = node => menu.contains(node) || toggle.contains(node);
+    // Where the press started: a drag, such as selecting the path, can end elsewhere.
+    let backdropPress = false, menuPress = false;
+    dialog.addEventListener('pointerdown', event => {
+      backdropPress = event.target === dialog;
+      menuPress = inMenu(event.target);
+    });
     dialog.addEventListener('click', event => {
       if (backdropPress && event.target === dialog) dialog.close();
+      else if (!menu.hidden && !menuPress && !inMenu(event.target)) {
+        setMenu(viewer, false, true);
+      }
     });
+    dialog.addEventListener('focusin', event => {
+      const target = event.target;
+      if (!menu.hidden && target !== dialog && !inMenu(target)) setMenu(viewer, false);
+    });
+    // Escape closes the menu first. `cancel` covers close requests with no key press.
+    const dismissMenu = event => {
+      if (menu.hidden) return;
+      event.preventDefault();
+      setMenu(viewer, false, true);
+    };
+    dialog.addEventListener('cancel', dismissMenu);
     dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') dismissMenu(event);
       if (event.key !== 'Tab') return;
       const stops = [...dialog.querySelectorAll('a[href], button, [tabindex="0"]')]
-        .filter(node => !node.hidden && !node.disabled);
+        .filter(node => !node.closest('[hidden]') && !node.disabled);
       const first = stops[0], last = stops.at(-1);
       const active = doc.activeElement;
       if (event.shiftKey ? active === first : active === last) {
@@ -185,19 +239,34 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
   function message(viewer, text) {
     const node = element(viewer.body.ownerDocument, 'p', 'local-file-message', text);
     node.setAttribute('role', 'status');
+    viewer.tools.replaceChildren();
+    viewer.zoom.hidden = true;
     viewer.body.replaceChildren(node);
+  }
+
+  // A state with no content to show keeps the path one press away.
+  function unavailable(viewer, text, ...links) {
+    const doc = viewer.body.ownerDocument;
+    message(viewer, text);
+    const actions = element(doc, 'div', 'local-file-actions');
+    const status = copyStatus(doc);
+    actions.append(...links, button(doc, 'Copy path', () => copy(doc, viewer.path.textContent, status)), status);
+    viewer.body.append(actions);
+  }
+
+  function sizeText(size) {
+    if (!Number.isFinite(size) || size < 0) return '';
+    return new Intl.NumberFormat(undefined, {style: 'unit', unit: 'byte'}).format(size);
   }
 
   function download(viewer, file, raw, reason) {
     const doc = viewer.body.ownerDocument;
     const link = rawLink(doc, 'Open / download');
     link.href = raw;
-    message(viewer, reason || 'Preview unavailable for this file type.');
-    if (Number.isFinite(file.size) && file.size >= 0) {
-      const size = new Intl.NumberFormat(undefined, {style: 'unit', unit: 'byte'}).format(file.size);
-      viewer.body.append(element(doc, 'p', 'local-file-size', size));
-    }
-    viewer.body.append(link);
+    unavailable(viewer, reason || 'Preview unavailable for this file type.', link);
+    const size = sizeText(file.size);
+    if (size) viewer.body.lastChild.before(element(doc, 'p', 'local-file-size', size));
+    viewer.body.prepend(element(doc, 'p', 'local-file-full-name', viewer.title.textContent));
   }
 
   async function reason(response) {
@@ -212,20 +281,55 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     pane.setAttribute('aria-label', 'Image preview');
     const image = element(doc, 'img', 'local-file-image');
     image.alt = file.name || viewer.title.textContent;
-    const toggle = () => {
-      const zoomed = pane.classList.toggle('zoomed');
-      zoom.textContent = zoomed ? 'Zoom out' : 'Zoom in';
-      zoom.setAttribute('aria-pressed', String(zoomed));
-      if (!zoomed) pane.scrollTo(0, 0);
+    const show = zoomed => {
+      pane.classList.toggle('zoomed', zoomed);
+      const label = zoomed ? 'Zoom out' : 'Zoom in';
+      viewer.zoom.textContent = zoomed ? '⊖' : '⊕';
+      viewer.zoom.setAttribute('aria-label', label);
+      viewer.zoom.title = label;
     };
-    const zoom = button(doc, 'Zoom in', toggle);
-    zoom.setAttribute('aria-pressed', 'false');
-    image.addEventListener('click', () => { if (!pane.classList.contains('zoomed')) toggle(); });
+    // Zoom means full width, so it only helps a picture that fits narrower than that.
+    const measure = () => {
+      const zoomable = image.naturalWidth > 0 &&
+        pane.offsetWidth * image.naturalHeight / image.naturalWidth > pane.offsetHeight + 1;
+      if (!zoomable) show(false);
+      pane.classList.toggle('zoomable', zoomable);
+      viewer.zoom.hidden = !zoomable;
+    };
+    const toggle = point => {
+      if (!pane.classList.contains('zoomable')) return;
+      setMenu(viewer, false);
+      if (pane.classList.contains('zoomed')) {
+        show(false);
+        pane.scrollTop = 0;
+        return;
+      }
+      // How far down the picture, inside its letterboxed fit, the press landed.
+      let down = 0, offset = 0;
+      if (point) {
+        const box = image.getBoundingClientRect();
+        const height = image.naturalHeight *
+          Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight);
+        offset = point.clientY - box.top;
+        down = Math.min(1, Math.max(0, (offset - (box.height - height) / 2) / height));
+      }
+      show(true);
+      pane.scrollTop = down * image.offsetHeight - offset;
+    };
+    viewer.toggleZoom = () => toggle();
+    image.addEventListener('click', toggle);
+    image.addEventListener('load', measure);
+    // Covers window resizes and rotation.
+    const resized = new doc.defaultView.ResizeObserver(measure);
+    resized.observe(pane);
+    request.signal.addEventListener('abort', () => resized.disconnect(), {once: true});
+    show(false);
     image.addEventListener('error', () => {
-      if (!request.signal.aborted) message(viewer, 'The image could not be displayed.');
+      if (!request.signal.aborted) unavailable(viewer, 'The image could not be displayed.');
     });
     pane.append(image);
-    viewer.body.replaceChildren(zoom, pane);
+    viewer.tools.replaceChildren();
+    viewer.body.replaceChildren(pane);
     image.src = source;
   }
 
@@ -236,9 +340,11 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     pre.setAttribute('aria-label', 'File content');
     const wrap = button(doc, 'Wrap lines', () => {
       wrap.setAttribute('aria-pressed', String(pre.classList.toggle('wrapped')));
+      setMenu(viewer, false, true);
     });
     wrap.setAttribute('aria-pressed', 'false');
-    viewer.body.replaceChildren(wrap, pre);
+    viewer.tools.replaceChildren(wrap);
+    viewer.body.replaceChildren(pre);
   }
 
   async function preview(viewer, file, raw, request, fetchFile) {
@@ -262,7 +368,7 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
       if (response.status === 413) download(viewer, file, raw, detail || 'Too large to preview.');
       else {
         viewer.openRaw.hidden = true;
-        message(viewer, detail || 'This file could not be opened.');
+        unavailable(viewer, detail || 'This file could not be opened.');
       }
       return;
     }
@@ -296,6 +402,8 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     viewer.title.textContent = path.split('/').filter(Boolean).at(-1) || path;
     viewer.path.textContent = path;
     viewer.status.textContent = '';
+    viewer.facts.replaceChildren();
+    setMenu(viewer, false);
     viewer.openRaw.href = raw;
     viewer.openRaw.hidden = true;
     message(viewer, 'Loading preview…');
@@ -312,6 +420,8 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
       viewer.title.textContent = file.name || viewer.title.textContent;
       // Keep using the original path for both endpoint requests.
       if (file.allowed === true && file.path) viewer.path.textContent = file.path;
+      viewer.facts.replaceChildren(...[sizeText(file.size), file.media_type]
+        .filter(Boolean).map(fact => element(doc, 'span', 'local-file-fact', fact)));
       if (response.status === 413 && file.allowed !== false) {
         viewer.openRaw.hidden = false;
         download(viewer, file, raw, file.reason || 'Too large to preview.');
@@ -320,10 +430,10 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
         if (file.too_large) download(viewer, file, raw, file.reason || 'Too large to preview.');
         else await preview(viewer, file, raw, request, fetchFile);
       } else {
-        message(viewer, file.reason || 'This file could not be opened.');
+        unavailable(viewer, file.reason || 'This file could not be opened.');
       }
     } catch {
-      if (!request.signal.aborted) message(viewer, 'This file could not be opened.');
+      if (!request.signal.aborted) unavailable(viewer, 'This file could not be opened.');
     }
   }
 
