@@ -1,0 +1,3 @@
+- [x] Bump Takk to v1.13.1 and vendor `local-paths.js`
+- [x] Bump `SW_VERSION`
+- [x] Browser tests for the backticked path and one-press close

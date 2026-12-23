@@ -43,6 +43,20 @@ test('opens a task file using only the Decide viewer cookie', async ({ page, req
   // A file in a configured write folder, under a hidden directory.
   await card.getByRole('link', { name: '~/.sketch/staging/foo/report.html', exact: true }).click();
   await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Staged sketch report' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  // An absolute path in backticks is a link inside its code span.
+  await card.locator('code').getByRole('link', { name: /^\/.*\/viewer-note\.txt$/ }).click();
+  await expect(dialog).toContainText('short note');
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  const before = (await close.boundingBox())!.y;
+  await dialog.getByRole('button', { name: 'File details' }).click();
+  await expect(dialog.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible();
+  expect((await close.boundingBox())!.y).toBeLessThan(before - 1);
+  await page.screenshot({ path: test.info().outputPath('decide-close-menu.png') });
+  // One press, with the menu still open.
+  if (test.info().project.use.hasTouch) await close.tap();
+  else await close.click();
+  await expect(dialog).toBeHidden();
 });
 
 test('answers a decision through the Argus proxy and reopens it in history', async ({ page, request }) => {

@@ -91,6 +91,8 @@ func main() {
 			"| Check | Result | Notes |\n|:--|--:|---|\n| `a|b` | 12 | one \\| two |\n| second | 3 | a-long-unbroken-value-that-needs-the-table-to-scroll-sideways |\n\n" +
 			"```\ncode block line\n```\n",
 		"viewer-page.html": "<!doctype html><h1>Report in HTML</h1>\n",
+		// Shorter than the open details menu, so the menu makes the dialog taller.
+		"viewer-note.txt": "short note\n",
 	} {
 		if err := os.WriteFile(filepath.Join(projDir, name), []byte(body), 0o600); err != nil {
 			log.Fatalf("write test viewer file %s: %v", name, err)

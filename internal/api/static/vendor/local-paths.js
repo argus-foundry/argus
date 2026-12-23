@@ -166,6 +166,9 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     const close = button(doc, '✕', () => dialog.close());
     close.className = 'local-file-icon';
     close.setAttribute('aria-label', 'Close');
+    // A press must not focus this: that closes the menu, which can shrink the
+    // dialog and move the button before the click lands.
+    close.addEventListener('mousedown', event => event.preventDefault());
     // The menu shares a grid cell with the content, so the dialog grows to fit it.
     const main = element(doc, 'div', 'local-file-main');
     // Frame and image presses don't reach the dialog, so catch them above the content.
@@ -461,5 +464,14 @@ globalThis.BoardLocalPaths = globalThis.LocalPaths = (() => {
     parent.append(doc.createTextNode(text.slice(at)));
   }
 
-  return {append, configure, scan, open};
+  // Whether all of `text` is one path, bare or quoted, that this page can open.
+  function whole(text, doc) {
+    const [found] = scan(text);
+    if (!found || !endpoint(doc, 'meta', found.path)) return false;
+    const {start, end} = found;
+    return (start === 0 && end === text.length) ||
+      (start === 1 && end === text.length - 1 && /["']/.test(text[0]) && text[end] === text[0]);
+  }
+
+  return {append, configure, scan, open, whole};
 })();
