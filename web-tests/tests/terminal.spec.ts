@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { resetServer } from './_helpers';
 
 test.beforeEach(async () => { await resetServer(); });
@@ -23,19 +23,19 @@ test.describe('terminal', () => {
     expect(rows).toBeGreaterThan(0);
   });
 
-  test('clicks a cited file in terminal output and previews it', async ({ page }, testInfo) => {
+  async function openCitedFile(page: Page, hasTouch: boolean | undefined, name: string) {
     await login(page);
     await page.locator('.task-item').first().click();
     await expect(page.locator('.term-status.live')).toBeVisible();
-    const position = await page.evaluate(async () => {
+    const position = await page.evaluate(async (name) => {
       const term = (window as any).term;
-      const path = (window as any).currentTask.worktree_path + '/viewer-report.md';
+      const path = (window as any).currentTask.worktree_path + '/' + name;
       await new Promise<void>(resolve => term.write('\x1b[2J\x1b[H📄 `' + path + '`', resolve));
       const rect = document.querySelector('#term .xterm-screen')!.getBoundingClientRect();
       return { x: rect.x + rect.width / term.cols * 7.5, y: rect.y + rect.height / term.rows * 0.5 };
-    });
+    }, name);
     const raw = page.waitForResponse(response => response.url().includes('/api/local-files/raw?'));
-    if (testInfo.project.use.hasTouch) {
+    if (hasTouch) {
       await page.touchscreen.tap(position.x, position.y);
     } else {
       await page.mouse.move(position.x, position.y);
@@ -44,8 +44,56 @@ test.describe('terminal', () => {
     const response = await raw;
     expect(response.ok()).toBe(true);
     expect(new URL(response.url()).searchParams.has('token')).toBe(false);
-    const dialog = page.getByRole('dialog', { name: 'viewer-report.md' });
-    await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Report from the test task' })).toBeVisible();
+    return page.getByRole('dialog', { name });
+  }
+
+  // The dialog stays inside the viewport and the page does not scroll sideways.
+  async function expectDialogFits(page: Page, dialog: Locator) {
+    const box = (await dialog.boundingBox())!;
+    const width = page.viewportSize()!.width;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(Math.abs(box.x - (width - box.x - box.width))).toBeLessThan(2);
+  }
+
+  test('clicks a cited file in terminal output and previews it', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-report.md');
+    const preview = dialog.frameLocator('iframe');
+    await expect(preview.getByRole('heading', { name: 'Report from the test task' })).toBeVisible();
+    await expect(preview.getByRole('columnheader')).toHaveText(['Check', 'Result', 'Notes']);
+    await expect(preview.getByRole('cell').first()).toHaveText('a|b');
+    await expect(preview.getByRole('cell', { name: 'one | two' })).toBeVisible();
+    await expect(preview.getByRole('cell', { name: '12' })).toHaveCSS('text-align', 'right');
+    await expect(preview.locator('pre code')).toHaveText('code block line');
+    // A wide table scrolls in its own box, not the whole preview.
+    expect(await preview.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expectDialogFits(page, dialog);
+    await page.screenshot({ path: testInfo.outputPath('viewer-markdown.png') });
+
+    // Content first: the path and actions sit behind the details button.
+    const copyPath = dialog.getByRole('button', { name: 'Copy path', exact: true });
+    await expect(copyPath).toBeHidden();
+    await dialog.getByRole('button', { name: 'File details' }).click();
+    await expect(copyPath).toBeVisible();
+    await expect(dialog.getByRole('link', { name: 'Open in new tab' })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('viewer-menu.png') });
+    await page.keyboard.press('Escape');
+    await expect(copyPath).toBeHidden();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test('zooms a tall image to the full width of the viewer', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-shot.png');
+    const image = dialog.getByRole('img', { name: 'viewer-shot.png' });
+    const pane = dialog.locator('.local-file-image-pane');
+    await dialog.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(dialog.getByRole('button', { name: 'Zoom out' })).toBeVisible();
+    const [imageWidth, paneWidth] = [(await image.boundingBox())!.width, (await pane.boundingBox())!.width];
+    expect(imageWidth).toBeGreaterThan(paneWidth - 20);
+    expect(await pane.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expectDialogFits(page, dialog);
+    await page.screenshot({ path: testInfo.outputPath('viewer-zoom.png') });
   });
 
   test('SSE stream connects and shows live status', async ({ page }) => {

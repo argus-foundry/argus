@@ -5588,7 +5588,10 @@ const MD_CSS = `
   a { color: #4ea1ff; }
   blockquote { border-left: 3px solid #444; margin: 0 0 1em; padding: .2em 1em; color: #aaa; }
   ul,ol { padding-left: 1.4em; }
-  table { border-collapse: collapse; } th,td { border: 1px solid #333; padding: 6px 10px; }
+  .md-table { overflow-x: auto; margin: 0 0 1em; }
+  table { border-collapse: collapse; min-width: 100%; }
+  th,td { border: 1px solid #333; padding: 6px 10px; text-align: left; vertical-align: top; min-width: 7em; }
+  th { background: #262626; }
   img { max-width: 100%; }
   hr { border: 0; border-top: 1px solid #333; margin: 1.5em 0; }
 `;
@@ -5608,9 +5611,45 @@ function renderMarkdownToHTML(src) {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let inCode = false, codeBuf = [], listType = null, para = [];
+  // Pipe tables. An escaped pipe, or one inside inline code, does not divide.
+  const cells = line => {
+    const text = line.trim();
+    const parts = text.match(new RegExp('(?:\\x60[^\\x60]*\\x60|\\\\\\||[^|])+|\\|', 'g')) || [];
+    const row = [''];
+    for (const part of parts) {
+      if (part === '|') row.push('');
+      else row[row.length - 1] += part.replace(/\\\|/g, '|');
+    }
+    if (row.length < 2) return null;
+    if (text.startsWith('|')) row.shift();
+    if (row[row.length - 1] === '') row.pop();
+    return row.map(cell => cell.trim());
+  };
+  const blockStart = /^(\x60{3}|#{1,6}\s|\s*>|\s*[-*+]\s|\s*\d+\.\s)/;
+  // Returns the table starting at line n, or null. A table needs a header row
+  // and a delimiter row with the same number of cells.
+  const tableAt = n => {
+    if (blockStart.test(lines[n])) return null;
+    const head = cells(lines[n]), rule = cells(lines[n + 1] || '');
+    if (!head?.length || rule?.length !== head.length || !rule.every(c => /^:?-+:?$/.test(c))) return null;
+    const align = rule.map(c => c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : '');
+    const tr = (tag, row) => '<tr>' + head.map((_, i) =>
+      `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ''}>${inline(row[i] || '')}</${tag}>`).join('') + '</tr>';
+    const rows = [];
+    let end = n + 2;
+    for (; end < lines.length && !blockStart.test(lines[end]); end++) {
+      const row = cells(lines[end]);
+      if (!row) break;
+      // Extra cells join the last column so no text is lost.
+      if (row.length > head.length) row.push(row.splice(head.length - 1).join(' | '));
+      rows.push(tr('td', row));
+    }
+    return { end, html: `<div class="md-table"><table><thead>${tr('th', head)}</thead><tbody>${rows.join('')}</tbody></table></div>` };
+  };
   const flushPara = () => { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } };
   const closeList = () => { if (listType) { out.push(listType === 'ul' ? '</ul>' : '</ol>'); listType = null; } };
-  for (const line of lines) {
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
     if (line.startsWith('```')) {
       if (inCode) { out.push('<pre><code>' + escHtml(codeBuf.join('\n')) + '</code></pre>'); codeBuf = []; inCode = false; }
       else { flushPara(); closeList(); inCode = true; }
@@ -5618,6 +5657,8 @@ function renderMarkdownToHTML(src) {
     }
     if (inCode) { codeBuf.push(line); continue; }
     if (/^\s*$/.test(line)) { flushPara(); closeList(); continue; }
+    const table = tableAt(n);
+    if (table) { flushPara(); closeList(); out.push(table.html); n = table.end - 1; continue; }
     let m;
     if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { flushPara(); closeList(); const lvl = m[1].length; out.push(`<h${lvl}>${inline(m[2])}</h${lvl}>`); continue; }
     if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { flushPara(); closeList(); out.push('<hr>'); continue; }
