@@ -89,6 +89,19 @@ test.describe('terminal', () => {
     await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Staged sketch report' })).toBeVisible();
   });
 
+  test('closes a short preview on one press while its details menu is open', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-note.txt');
+    await expect(dialog).toContainText('short note');
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    const before = (await close.boundingBox())!.y;
+    await dialog.getByRole('button', { name: 'File details' }).click();
+    await expect(dialog.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible();
+    expect((await close.boundingBox())!.y).toBeLessThan(before - 1);
+    if (testInfo.project.use.hasTouch) await close.tap();
+    else await close.click();
+    await expect(dialog).toBeHidden();
+  });
+
   test('bounds the cells added to short table rows', async ({ page }) => {
     await login(page);
     const cells = await page.evaluate(() => {
