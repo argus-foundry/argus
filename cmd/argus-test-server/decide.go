@@ -80,6 +80,14 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, r *http.Request) {
 		body += "\n\n- ~/test-proj/viewer-report.md\n- ~/test-proj/viewer-page.html\n- ~/test-proj/viewer-shot.png\n- ~/.sketch/staging/foo/report.html"
 		body += "\n- `" + filepath.Join(os.Getenv("HOME"), "test-proj", "viewer-note.txt") + "`"
 	}
+	if r.URL.Query().Get("markdown") == "1" {
+		body = "Check the *italic* and _underscored_ words.\n\n" +
+			"| Check | Result | Notes |\n|:--|--:|---|\n| build | pass | a-long-unbroken-value-that-needs-the-table-to-scroll-sideways |\n\n" +
+			"> [!WARNING]\n> Do not deploy yet.\n\n" +
+			"- outer\n  - inner\n    1. innermost\n\n" +
+			"<details>\n<summary>Evidence</summary>\n\nHidden evidence line.\n\n</details>\n\n" +
+			"See `" + filepath.Join(os.Getenv("HOME"), "test-proj", "viewer-note.txt") + "`"
+	}
 	item, err := f.store.PostHeraBoardItem(role.ID, "decision", "Approve the release", body, &db.HeraBoardStructure{
 		Options: []db.HeraBoardOption{
 			{ID: "ship", Label: "Ship", Summary: "Release now"},
