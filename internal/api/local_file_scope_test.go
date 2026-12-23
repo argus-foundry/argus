@@ -259,8 +259,11 @@ func TestLocalFileExtraWriteTempTree(t *testing.T) {
 	home := t.TempDir()
 	s, d := testServer(t)
 	t.Setenv("HOME", home)
-	testutil.NoError(t, d.SetConfigValue("sandbox.extra_write", "/private/tmp"))
-	f, err := os.CreateTemp("/private/tmp", "argus-viewer-*.md")
+	// The physical temp tree: /private/tmp on macOS, /tmp on Linux.
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	testutil.NoError(t, err)
+	testutil.NoError(t, d.SetConfigValue("sandbox.extra_write", tmp))
+	f, err := os.CreateTemp(tmp, "argus-viewer-*.md")
 	testutil.NoError(t, err)
 	f.Close()
 	defer os.Remove(f.Name()) //nolint:errcheck // best-effort cleanup
