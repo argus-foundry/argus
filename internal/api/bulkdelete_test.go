@@ -207,6 +207,19 @@ func TestBulkDelete_SuccessAndPartialFailure(t *testing.T) {
 		testutil.True(t, err != nil)
 	}
 
+	// The job reads as complete just before its final event is emitted.
+	sawComplete := func() bool {
+		for _, ev := range sink.events() {
+			if ev.Type == model.EventTypeTaskDeleteJobUpdated && strings.Contains(string(ev.Payload), `"status":"complete"`) {
+				return true
+			}
+		}
+		return false
+	}
+	for deadline := time.Now().Add(5 * time.Second); !sawComplete() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
 	var deleted, jobEvents int
 	var last map[string]any
 	for _, ev := range sink.events() {

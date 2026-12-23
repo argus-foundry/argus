@@ -343,7 +343,8 @@ const (
 	// 79: launch reuses the agent signing public key with a background refresh.
 	// 80: antigravity bypass-active also sets toolPermission=always-proceed via --settings.
 	// 81: antigravity curated KnownModels; an explicit agy model outside it falls open at launch.
-	SupervisorSpawnSurface = 81
+	// 82: materialized Hera skills describe the Markdown Decide renders in board bodies.
+	SupervisorSpawnSurface = 82
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -715,7 +716,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "015cf7dbf1bcba015ac24cac3c66048deaf910a84bf90b234122133fae768bbd"
+	SpawnSurfaceDigest  = "bc22282756c537b90eadb1107bd8971109946672590c97b6271cb7c7c2f1fb39"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 
