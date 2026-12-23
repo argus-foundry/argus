@@ -12,9 +12,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
+	"image"
+	"image/png"
 	"log"
 	"net/http"
 	"os"
@@ -84,12 +87,26 @@ func main() {
 		log.Fatalf("mkdir proj: %v", err)
 	}
 	for name, body := range map[string]string{
-		"viewer-report.md": "# Report from the test task\n",
+		"viewer-report.md": "# Report from the test task\n\n## Results\n\n" +
+			"| Check | Result | Notes |\n|:--|--:|---|\n| `a|b` | 12 | one \\| two |\n| second | 3 | a-long-unbroken-value-that-needs-the-table-to-scroll-sideways |\n\n" +
+			"```\ncode block line\n```\n",
 		"viewer-page.html": "<!doctype html><h1>Report in HTML</h1>\n",
 	} {
 		if err := os.WriteFile(filepath.Join(projDir, name), []byte(body), 0o600); err != nil {
 			log.Fatalf("write test viewer file %s: %v", name, err)
 		}
+	}
+	// Taller than any preview at full width, so the viewer offers zoom.
+	var shot bytes.Buffer
+	img := image.NewGray(image.Rect(0, 0, 400, 2400))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i / 400 / 10)
+	}
+	if err := png.Encode(&shot, img); err != nil {
+		log.Fatalf("encode test viewer image: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "viewer-shot.png"), shot.Bytes(), 0o600); err != nil {
+		log.Fatalf("write test viewer image: %v", err)
 	}
 	if err := initTestRepo(projDir); err != nil {
 		log.Fatalf("init test repo: %v", err)
