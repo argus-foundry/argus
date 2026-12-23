@@ -111,7 +111,7 @@ func TestLocalFileScratchpad(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			roots := localFileRoots(home, []string{alias}, 501, nil, config.Config{}, tc.path)
-			_, code, reason := resolveLocalFile(tc.path, home, roots)
+			_, code, reason := resolveLocalFile(tc.path, home, roots, nil)
 			testutil.Equal(t, code, tc.code)
 			testutil.Equal(t, reason, tc.reason)
 		})
