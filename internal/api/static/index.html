@@ -39,6 +39,21 @@ body {
 }
 .container { max-width: 600px; margin: 0 auto; padding: 0 12px; }
 
+/* The vendored file viewer (vendor/local-paths.css) reads Takk's theme names
+   and falls back to the system's light colors without them. */
+.local-file-viewer, .local-path-notice, .local-path-copy {
+  --sheet-bg: var(--surface);
+  --ink: var(--text);
+  --muted: var(--text-dim);
+  --line: var(--border);
+  --hover: rgba(255, 255, 255, .08);
+  --local-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+  color-scheme: dark;
+}
+.local-file-markdown .local-file-frame { background: var(--surface); }
+/* --border is too faint on --surface to mark a button. */
+.local-file-viewer .local-file-control { border-color: var(--text-dim); }
+
 /* Header */
 header {
   background: var(--surface); border-bottom: 1px solid var(--border);
@@ -1818,7 +1833,10 @@ window.LocalPaths?.configure({
     preview.className = 'local-file-frame';
     preview.title = 'Markdown preview';
     preview.setAttribute('sandbox', '');
-    preview.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${MD_CSS}</style>${renderMarkdownToHTML(text)}`;
+    // The sandboxed frame cannot read the page's variables, so pass the values.
+    const theme = getComputedStyle(document.documentElement);
+    const colors = `body { background: ${theme.getPropertyValue('--surface')}; color: ${theme.getPropertyValue('--text')}; }`;
+    preview.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${MD_CSS}${colors}</style>${renderMarkdownToHTML(text)}`;
     return preview;
   },
 });

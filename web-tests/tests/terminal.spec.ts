@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { resetServer } from './_helpers';
+import { truncateSync, writeFileSync } from 'node:fs';
 
 test.beforeEach(async () => { await resetServer(); });
 
@@ -92,6 +93,56 @@ test.describe('terminal', () => {
     });
     // 500 written cells plus the padding limit.
     expect(cells).toBe(1500);
+  });
+
+  test('draws every viewer state in the web app theme', async ({ page }, testInfo) => {
+    test.setTimeout(150_000);
+    // A light system preference must not turn the dark app's viewer white.
+    await page.emulateMedia({ colorScheme: 'light' });
+    await login(page);
+    await page.locator('.task-item').first().click();
+    await expect(page.locator('.term-status.live')).toBeVisible();
+    const root = await page.evaluate(() => (window as any).currentTask.worktree_path as string);
+    writeFileSync(root + '/theme-notes.txt', 'plain text line\n');
+    writeFileSync(root + '/theme-doc.pdf', '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
+    writeFileSync(root + '/.env', 'X=1\n');
+    writeFileSync(root + '/theme-large.bin', '');
+    truncateSync(root + '/theme-large.bin', 26 * 1024 * 1024);
+    const surface = 'rgb(22, 27, 34)';
+    const ink = 'rgb(230, 237, 243)';
+
+    const states: [string, string, (d: Locator) => Locator][] = [
+      ['markdown', 'viewer-report.md', d => d.frameLocator('iframe').getByRole('heading', { name: 'Results' })],
+      ['text', 'theme-notes.txt', d => d.getByText('plain text line')],
+      ['image', 'viewer-shot.png', d => d.getByRole('img', { name: 'viewer-shot.png' })],
+      ['pdf', 'theme-doc.pdf', d => d.locator('iframe')],
+      ['refused', '.env', d => d.getByText('secret files are never shown')],
+      ['too-large', 'theme-large.bin', d => d.getByRole('link', { name: 'Open / download' })],
+    ];
+    for (const [state, name, ready] of states) {
+      await page.evaluate(path => (window as any).openTerminalFile((window as any).term, path), root + '/' + name);
+      const dialog = page.getByRole('dialog', { name });
+      await expect(ready(dialog)).toBeVisible();
+      await expectDialogFits(page, dialog);
+      await page.screenshot({ path: testInfo.outputPath(`theme-${state}.png`) });
+      await expect.soft(dialog).toHaveCSS('background-color', surface);
+      await expect.soft(dialog).toHaveCSS('color', ink);
+      if (state === 'markdown') {
+        await expect.soft(dialog.frameLocator('iframe').locator('body')).toHaveCSS('background-color', surface);
+        await expect.soft(dialog.frameLocator('iframe').locator('body')).toHaveCSS('color', ink);
+      }
+      await dialog.getByRole('button', { name: 'File details' }).click();
+      const menu = dialog.locator('.local-file-menu');
+      await expect(menu).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`theme-${state}-menu.png`) });
+      await expect.soft(menu).toHaveCSS('background-image', `linear-gradient(${surface}, ${surface}), none`);
+      await expect.soft(menu.getByRole('button', { name: 'Copy path' })).toHaveCSS('border-top-color', 'rgb(125, 133, 144)');
+      // Close the menu first: a short preview shrinks with it, moving the ✕.
+      await dialog.getByRole('button', { name: 'File details' }).click();
+      await expect(menu).toBeHidden();
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toBeHidden();
+    }
   });
 
   test('zooms a tall image to the full width of the viewer', async ({ page }, testInfo) => {
