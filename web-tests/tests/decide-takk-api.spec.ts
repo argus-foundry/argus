@@ -59,6 +59,32 @@ test('opens a task file using only the Decide viewer cookie', async ({ page, req
   await expect(dialog).toBeHidden();
 });
 
+test('renders Markdown in a decision body', async ({ page, request }) => {
+  const fixture = await request.post(control + '/test/takk-decision?markdown=1');
+  await expect(fixture).toBeOK();
+  const { role_id, item_id } = await fixture.json();
+  const link = await request.post(origin + '/api/hera/roles/' + role_id + '/board/decision-link', {
+    headers,
+    data: { focus_item_id: item_id },
+  });
+  await expect(link).toBeOK();
+  await page.goto(origin + (await link.json()).url);
+  const card = page.locator('#decision-' + item_id);
+  await expect(card.locator('.md em')).toHaveText(['italic', 'underscored']);
+  await expect(card.getByRole('columnheader')).toHaveText(['Check', 'Result', 'Notes']);
+  await expect(card.locator('.md-alert-warning')).toContainText('Do not deploy yet.');
+  await expect(card.locator('.md ul ul ol li')).toHaveText('innermost');
+  const evidence = card.getByText('Hidden evidence line.');
+  await expect(evidence).toBeHidden();
+  await card.locator('.md summary').click();
+  await expect(evidence).toBeVisible();
+  // The table scrolls inside itself; the page does not.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: test.info().outputPath('decide-full-markdown.png'), fullPage: true });
+  await card.locator('code').getByRole('link', { name: /^\/.*\/viewer-note\.txt$/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('short note');
+});
+
 test('answers a decision through the Argus proxy and reopens it in history', async ({ page, request }) => {
   const fixture = await request.post(control + '/test/takk-decision');
   expect(fixture.ok(), await fixture.text()).toBe(true);
