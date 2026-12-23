@@ -35,9 +35,11 @@ func addExtraWriteRoots(roots map[string]string, home string, tempDirs []string,
 			protected = append(protected, real)
 		}
 	}
+	// Aliases the system or the user's home setup own, not an agent.
+	trusted := append([]string{home, "/tmp", "/var", "/etc"}, tempDirs...)
 	slices.Sort(entries)
 	for _, entry := range slices.Compact(entries) {
-		written, real, reason := extraWriteRoot(entry, home, protected)
+		written, real, reason := extraWriteRoot(entry, home, protected, trusted)
 		if reason != "" {
 			localFileLog("[local-files] skipped extra_write entry %q: %s", entry, reason)
 			continue
@@ -48,9 +50,29 @@ func addExtraWriteRoots(roots map[string]string, home string, tempDirs []string,
 	}
 }
 
+// canonicalEntry resolves only the trusted base of path: the longest of
+// trusted that contains it.
+func canonicalEntry(path string, trusted []string) string {
+	base := ""
+	for _, dir := range trusted {
+		dir = filepath.Clean(dir)
+		if len(dir) > len(base) && withinLocalFileRoot(path, dir) {
+			base = dir
+		}
+	}
+	if base == "" {
+		return path
+	}
+	real, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return path
+	}
+	return real + path[len(base):]
+}
+
 // extraWriteRoot validates one entry, returning its written and physical
 // spellings or why it is skipped. A blank entry returns nothing.
-func extraWriteRoot(entry, home string, protected []string) (written, real, reason string) {
+func extraWriteRoot(entry, home string, protected, trusted []string) (written, real, reason string) {
 	written = strings.TrimSpace(entry)
 	if written == "" {
 		return "", "", ""
@@ -65,19 +87,17 @@ func extraWriteRoot(entry, home string, protected []string) (written, real, reas
 	if written == "/" {
 		return "", "", "too broad"
 	}
-	realParent, err := filepath.EvalSymlinks(filepath.Dir(written))
+	real = canonicalEntry(written, trusted)
+	info, err := os.Lstat(real)
 	if err != nil {
 		return "", "", "does not exist"
 	}
-	real = filepath.Join(realParent, filepath.Base(written))
-	info, err := os.Lstat(real)
-	switch {
-	case err != nil:
-		return "", "", "does not exist"
-	// An agent that can write the entry could otherwise repoint the scope.
-	case info.Mode()&os.ModeSymlink != 0:
-		return "", "", "is a symlink"
-	case !info.IsDir() && !info.Mode().IsRegular():
+	// An agent that can write any folder on the way could otherwise repoint
+	// the scope, so no component below a trusted base may be a symlink.
+	if resolved, err := filepath.EvalSymlinks(real); err != nil || resolved != real {
+		return "", "", "passes through a symlink"
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
 		return "", "", "not a file or directory"
 	}
 	for _, path := range []string{written, real} {

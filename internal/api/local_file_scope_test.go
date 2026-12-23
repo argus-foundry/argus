@@ -7,10 +7,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 func writeScopeFile(t *testing.T, path string) string {
@@ -161,6 +163,149 @@ func TestLocalFileSecretVariants(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			testutil.Equal(t, localFileSecretPath("/x/"+tc.path), tc.secret)
+		})
+	}
+}
+
+func TestExtraWriteRootChecks(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.NoError(t, err)
+	home := filepath.Join(base, "users", "me")
+	t.Setenv("HOME", home)
+	temp := filepath.Join(base, "scratch", "tmp")
+	testutil.NoError(t, os.MkdirAll(temp, 0o700))
+	testutil.NoError(t, os.MkdirAll(home+"/.sketch", 0o700))
+	testutil.NoError(t, unix.Mkfifo(home+"/pipe", 0o600))
+	testutil.NoError(t, os.Symlink(temp, base+"/tmpalias"))
+	testutil.NoError(t, os.Symlink("/", base+"/rootlink"))
+	roots := func(entry string, temps ...string) map[string]string {
+		m := map[string]string{}
+		addExtraWriteRoots(m, home, temps, config.Config{Sandbox: config.SandboxConfig{ExtraWrite: []string{entry}}})
+		return m
+	}
+	for name, tc := range map[string]struct {
+		entry string
+		temps []string
+	}{
+		"temp given as alias":       {temp, []string{base + "/tmpalias"}},
+		"system child through link": {base + "/rootlink/usr", nil},
+		"fifo":                      {"~/pipe", nil},
+	} {
+		t.Run(name, func(t *testing.T) { testutil.Equal(t, len(roots(tc.entry, tc.temps...)), 0) })
+	}
+	t.Run("padded", func(t *testing.T) { testutil.True(t, len(roots("  ~/.sketch \n")) > 0) })
+	t.Run("both spellings", func(t *testing.T) {
+		alias := base + "/h"
+		testutil.NoError(t, os.Symlink(home, alias))
+		got := map[string]string{}
+		addExtraWriteRoots(got, alias, nil, config.Config{Sandbox: config.SandboxConfig{ExtraWrite: []string{"~/.sketch"}}})
+		testutil.Equal(t, got[alias+"/.sketch"], home+"/.sketch")
+		testutil.Equal(t, got[home+"/.sketch"], home+"/.sketch")
+	})
+}
+
+func TestLocalFileDeniedFoldsCase(t *testing.T) {
+	// Lexical only: nothing exists, so file identity cannot rescue case folding.
+	testutil.True(t, localFileDenied("/nope/PRIVATE/x", []string{"/nope/private"}))
+}
+
+func TestLocalFileExtraWriteRefusals(t *testing.T) {
+	home := t.TempDir()
+	s, d := testServer(t)
+	t.Setenv("HOME", home)
+	writeScopeFile(t, home+"/out/ok.md")
+	writeScopeFile(t, home+"/out/private/keep.md")
+	testutil.NoError(t, os.Symlink(home+"/out/ok.md", home+"/out/private/link.md"))
+	testutil.NoError(t, d.SetConfigValue("sandbox.extra_write", "~/out,/private/tmp,/tmp"))
+	testutil.NoError(t, d.SetConfigValue("sandbox.deny_read", "~/out/private"))
+	f, err := os.CreateTemp("/tmp", "argus-viewer-*.md")
+	testutil.NoError(t, err)
+	f.Close()
+	defer os.Remove(f.Name())
+	h := s.httpHandler()
+	for _, p := range []string{"~/out/private/link.md", "~/out/private/missing.md", f.Name()} {
+		t.Run(p, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/local-files/meta?path="+url.QueryEscape(p), nil)
+			req.Header.Set("Authorization", "Bearer test-token")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			testutil.Equal(t, w.Code, 403)
+		})
+	}
+}
+
+func TestLocalFileSecretSuffixes(t *testing.T) {
+	for _, p := range []string{
+		"a/server.key.orig", "a/server.key.original", "a/server.key.save", "a/server.key.saved", "a/server.key.prev",
+		"a/server.key.previous", "a/server.key.disabled", "a/server.key.swo", "a/server.key.tmp", "a/server.key.tgz",
+		"a/server.key.zip", "a/server.key.tar", "a/server.key.bz2", "a/server.key.xz", "a/server.key.zst",
+		"a/server.key.gpg", "a/server.key.age", "a/server.key.enc", "a/server.key#", "a/#server.key#",
+		"a/secrets.toml", "a/secrets.ini", "a/secrets.conf", "a/secrets.cfg", "a/secrets.properties",
+		"a/secrets.xml", "a/secrets.txt", "a/secrets.plist", "a/secrets.csv", "a/secrets.sh", "a/secrets.tfvars",
+		"a/credential.json", "a/.id_rsa.swp", "a/id_rsa.pub",
+	} {
+		t.Run(p, func(t *testing.T) { testutil.True(t, localFileSecretPath("/x/"+p)) })
+	}
+	for _, p := range []string{"a/secrets.sample.yml", "a/secrets.template.yml", "a/auth.yml", "a/auth.md"} {
+		t.Run(p, func(t *testing.T) { testutil.False(t, localFileSecretPath("/x/"+p)) })
+	}
+	testutil.True(t, localFileSecretPath("/x/API-TOKEN"))
+}
+
+func TestLocalFileExtraWriteTempTree(t *testing.T) {
+	for _, p := range []string{"#auth.json#", "#id_rsa#", ".secrets", ".secret"} {
+		t.Run(p, func(t *testing.T) { testutil.True(t, localFileSecretPath("/x/"+p)) })
+	}
+	home := t.TempDir()
+	s, d := testServer(t)
+	t.Setenv("HOME", home)
+	testutil.NoError(t, d.SetConfigValue("sandbox.extra_write", "/private/tmp"))
+	f, err := os.CreateTemp("/private/tmp", "argus-viewer-*.md")
+	testutil.NoError(t, err)
+	f.Close()
+	defer os.Remove(f.Name())
+	req := httptest.NewRequest(http.MethodGet, "/api/local-files/meta?path="+url.QueryEscape(f.Name()), nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	w := httptest.NewRecorder()
+	s.httpHandler().ServeHTTP(w, req)
+	testutil.Equal(t, w.Code, 403)
+}
+
+func TestExtraWriteRootRejectsSymlinkedParent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeScopeFile(t, home+"/private/foo/a.md")
+	testutil.NoError(t, os.MkdirAll(home+"/.sketch", 0o700))
+	testutil.NoError(t, os.Symlink(home+"/private", home+"/.sketch/staging"))
+	roots := map[string]string{}
+	addExtraWriteRoots(roots, home, nil, config.Config{Sandbox: config.SandboxConfig{ExtraWrite: []string{"~/.sketch/staging/foo"}}})
+	testutil.Equal(t, len(roots), 0)
+}
+
+func TestLocalFileSecretVariantSpellings(t *testing.T) {
+	for _, p := range []string{
+		"credential\u017f.json", "\u017fecrets.yml", "auth.j\u017fon", "id_r\u017fa", ".\u017f\u017fh/config",
+		"credentials.json.prod", "credentials.json.dist", "credentials.prod", "secrets.env.local", "secrets.yml.local",
+		"secrets.yml.j2", "server.key.bak2", "server.key.backup1", "server.key.20260102T1200Z", "server.key.production",
+		"secrets.json.orig2", "id_rsa.bk", "auth.json.bk", "clientSecret.json", "credentials2.json", "credentials.db",
+		"credentials.json.2026-01-02T10:00:00Z",
+	} {
+		t.Run(p, func(t *testing.T) { testutil.True(t, localFileSecretPath("/x/"+p)) })
+	}
+	for _, p := range []string{"query.key.ts", "secrets.json.md", ".github/ci.yml", "secretary.json"} {
+		t.Run(p, func(t *testing.T) { testutil.False(t, localFileSecretPath("/x/"+p)) })
+	}
+}
+
+func TestResolveLocalFileRefusesOverlongPaths(t *testing.T) {
+	for name, path := range map[string]string{
+		"component": "/x/" + strings.Repeat("a", 256),
+		"total":     "/x" + strings.Repeat("/a.1", 1100),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, code, reason := resolveLocalFile(path, "/x", map[string]string{"/x": "/x"}, nil)
+			testutil.Equal(t, code, http.StatusForbidden)
+			testutil.Equal(t, reason, localFileOutside)
 		})
 	}
 }

@@ -148,6 +148,19 @@ func withinLocalFileRoot(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
+// tooLongLocalPath reports a path no filesystem would accept.
+func tooLongLocalPath(path string) bool {
+	if len(path) > 4096 {
+		return true
+	}
+	for component := range strings.SplitSeq(path, "/") {
+		if len(component) > 255 {
+			return true
+		}
+	}
+	return false
+}
+
 // openResolvedLocalFile walks physical components without following symlinks.
 // EvalSymlinks alone would let a directory be swapped after the scope check.
 // O_NONBLOCK keeps special files from blocking before the mode check.
@@ -175,6 +188,10 @@ func openResolvedLocalFile(path string) (*os.File, error) {
 func resolveLocalFile(path, home string, roots map[string]string, denied []string) (string, int, string) {
 	if strings.HasPrefix(path, "~/") {
 		path = home + path[1:]
+	}
+	// Bounds the name matching below, whose cost grows with length.
+	if tooLongLocalPath(path) {
+		return "", http.StatusForbidden, localFileOutside
 	}
 	if localFileSecretPath(path) {
 		return "", http.StatusForbidden, localFileSecret

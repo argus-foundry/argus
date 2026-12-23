@@ -35,7 +35,7 @@ A Claude session scratchpad SHALL be exactly `<temp>/claude-<uid>/s/<digits>/scr
 
 ### Requirement: Configured write folders are readable
 
-Argus SHALL allow every `sandbox.extra_write` entry of the live merged configuration, global and of every project, written as `~/...` or absolute. It SHALL NOT add the sandbox's temp roots. An entry naming a file SHALL allow that file only. Argus SHALL skip and log an entry that is relative, contains `..`, is missing, is itself a symlink, is neither a directory nor a regular file, is a direct child of `/`, is inside `/System`, or equals or contains the home directory, `~/.argus`, `~/.config`, `~/Library` or a system temp directory.
+Argus SHALL allow every `sandbox.extra_write` entry of the live merged configuration, global and of every project, written as `~/...` or absolute. It SHALL NOT add the sandbox's temp roots. An entry naming a file SHALL allow that file only. Argus SHALL skip and log an entry that is relative, contains `..`, is missing, passes through a symlink below the home directory, a temp directory or a system alias, is neither a directory nor a regular file, is a direct child of `/`, is inside `/System`, or equals or contains the home directory, `~/.argus`, `~/.config`, `~/Library` or a system temp directory.
 
 #### Scenario: Open a report in a configured folder
 
@@ -63,7 +63,7 @@ Argus SHALL refuse any file under the sandbox's built-in read denials or under a
 
 ### Requirement: Secret variants are refused
 
-Before matching secret names, Argus SHALL ignore trailing backup, date, number, compression and encryption suffixes, so a backup of a secret file is a secret file. A file of a data or script type, or with no extension, whose name contains the word `credential(s)` or `secret(s)` SHALL be refused, as SHALL a `.json` file whose name starts with the word `auth`. Names marked `example`, `sample` or `template` are exempt from this word rule. The extensionless form applies to the file name only, and documents such as Markdown, HTML and source code are not matched by the word rule.
+Before matching secret names, Argus SHALL ignore trailing backup, date, number, compression and encryption suffixes, so a backup of a secret file is a secret file. A secret name followed by further dot suffixes SHALL also be refused unless the file is a document, image or source file. Names SHALL be matched after full Unicode case folding. A file of a data or script type, or with no extension, whose name contains a word ending in `credential(s)` or `secret(s)` SHALL be refused, as SHALL a `.json` file whose name starts with the word `auth`. Names marked `example`, `sample` or `template` are exempt from this word rule. The extensionless form applies to the file name only, and documents such as Markdown, HTML and source code are not matched by the word rule.
 
 #### Scenario: Credential backup
 

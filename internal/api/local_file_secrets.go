@@ -5,18 +5,26 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/cases"
 )
 
 // secretBackupSuffix is one trailing marker of a copy of a file: editor and
 // backup words, dates and counters, compression and encryption.
-var secretBackupSuffix = regexp.MustCompile(`(~|#|[._ -](bak|backup|old|orig|original|save|saved|copy|prev|previous|disabled|swp|swo|tmp|gz|tgz|zip|tar|bz2|xz|zst|gpg|age|enc)|[._ -]\(?[0-9][0-9._t-]*\)?)$`)
+var secretBackupSuffix = regexp.MustCompile(`(~|#|[._ -](bk|bak[0-9]*|backup[0-9]*|old|orig|original|save|saved|copy|prev|previous|disabled|swp|swo|tmp|gz|tgz|zip|tar|bz2|xz|zst|gpg|age|enc)|[._ -]\(?[0-9][0-9._t-]*\)?)$`)
 
 // secretDataExtensions are the file types that hold credential values. The
 // word rule ignores other types so documents and source code stay readable.
-var secretDataExtensions = []string{"", ".json", ".yml", ".yaml", ".toml", ".ini", ".conf", ".cfg", ".env", ".properties", ".xml", ".txt", ".plist", ".csv", ".sh", ".tfvars"}
+var secretDataExtensions = []string{"", ".json", ".yml", ".yaml", ".toml", ".ini", ".conf", ".cfg", ".env", ".properties", ".xml", ".txt", ".plist", ".csv", ".sh", ".tfvars", ".db", ".sqlite", ".local", ".dev", ".test", ".staging", ".prod", ".production", ".dist"}
+
+// secretDocumentExtensions are documents, images and source files, where a
+// secret name in the middle (query.key.ts) says nothing about the content.
+var secretDocumentExtensions = []string{".md", ".markdown", ".html", ".htm", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rb", ".rs", ".swift", ".java"}
 
 func localFileSecretPath(path string) bool {
-	segments := strings.Split(strings.ToLower(path), string(filepath.Separator))
+	// The macOS filesystem folds more than ToLower does: a long s opens "s".
+	folded := cases.Fold().String(path)
+	segments := strings.Split(folded, string(filepath.Separator))
 	for i, segment := range segments {
 		original := segment
 		for {
@@ -27,11 +35,26 @@ func localFileSecretPath(path string) bool {
 			original = shorter
 		}
 		original = strings.TrimPrefix(original, "#")
-		if secretName(segment) || secretName(original) || secretWords(original, i == len(segments)-1) {
+		if secretName(segment) || secretName(original) || secretStem(segment) || secretWords(original, i == len(segments)-1) {
 			return true
 		}
 	}
-	return strings.Contains(strings.ToLower(filepath.Base(path)), "token")
+	return strings.Contains(filepath.Base(folded), "token")
+}
+
+// secretStem matches a secret name followed by further dot suffixes, such as
+// secrets.yml.local or server.key.production.
+func secretStem(name string) bool {
+	if slices.Contains(secretDocumentExtensions, filepath.Ext(name)) {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		// .env and .git prefixes are handled by the whole name.
+		if name[i] == '.' && secretName(name[:i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // secretName matches the fixed secret names and key file types.
@@ -77,10 +100,9 @@ func secretWords(name string, final bool) bool {
 		return true
 	}
 	return slices.ContainsFunc(words, func(word string) bool {
-		switch word {
-		case "credential", "credentials", "secret", "secrets":
-			return true
-		}
-		return false
+		// Suffix match covers clientSecret and awscredentials; digits are counters.
+		word = strings.TrimRight(word, "0123456789")
+		return strings.HasSuffix(word, "credential") || strings.HasSuffix(word, "credentials") ||
+			strings.HasSuffix(word, "secret") || strings.HasSuffix(word, "secrets")
 	})
 }
