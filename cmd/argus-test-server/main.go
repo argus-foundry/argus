@@ -111,6 +111,17 @@ func main() {
 	if err := initTestRepo(projDir); err != nil {
 		log.Fatalf("init test repo: %v", err)
 	}
+	// A configured write folder under a hidden directory, outside every worktree.
+	sketchDir := filepath.Join(tmpHome, ".sketch", "staging", "foo")
+	if err := os.MkdirAll(sketchDir, 0o700); err != nil {
+		log.Fatalf("mkdir sketch fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sketchDir, "report.html"), []byte("<h1>Staged sketch report</h1>"), 0o600); err != nil {
+		log.Fatalf("write sketch fixture: %v", err)
+	}
+	if err := d.SetConfigValue("sandbox.extra_write", "~/.sketch"); err != nil {
+		log.Fatalf("set extra_write: %v", err)
+	}
 	if err := d.SetProject("test-proj", config.Project{Path: projDir, Branch: "HEAD"}); err != nil {
 		log.Fatalf("set project: %v", err)
 	}

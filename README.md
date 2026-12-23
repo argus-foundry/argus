@@ -1137,7 +1137,7 @@ Every authenticated token has the same permissions **except** a small master-onl
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/local-files/meta?path=…` | Describe an absolute or `~/` file path in an agent folder. Previews are limited to 25 MiB. Larger files report `kind: "other"` and `too_large: true`. |
+| `GET` | `/api/local-files/meta?path=…` | Describe an absolute or `~/` file path in an agent folder or a configured `sandbox.extra_write` entry. `deny_read` paths, secret files and overly broad entries are refused. Previews are limited to 25 MiB. Larger files report `kind: "other"` and `too_large: true`. |
 | `GET` | `/api/local-files/raw?path=…` | Serve the file inline or let the viewer download it, up to 200 MiB. Denials and missing files return a JSON `reason`. |
 | `POST` | `/api/local-files/session` | Exchange a Bearer header for a 15-minute viewer cookie. |
 | `DELETE` | `/api/local-files/session` | Clear the web app's viewer session. |
