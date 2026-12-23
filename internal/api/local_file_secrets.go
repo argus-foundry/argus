@@ -19,7 +19,7 @@ var secretDataExtensions = []string{"", ".json", ".yml", ".yaml", ".toml", ".ini
 
 // secretDocumentExtensions are documents, images and source files, where a
 // secret name in the middle (query.key.ts) says nothing about the content.
-var secretDocumentExtensions = []string{".md", ".markdown", ".html", ".htm", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rb", ".rs", ".swift", ".java"}
+var secretDocumentExtensions = []string{".md", ".markdown", ".html", ".htm", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rb", ".rs", ".swift", ".java", ".cs", ".c", ".h", ".kt", ".php", ".sql", ".css", ".scss", ".vue", ".snap"}
 
 func localFileSecretPath(path string) bool {
 	// The macOS filesystem folds more than ToLower does: a long s opens "s".

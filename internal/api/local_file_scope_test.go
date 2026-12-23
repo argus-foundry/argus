@@ -221,7 +221,7 @@ func TestLocalFileExtraWriteRefusals(t *testing.T) {
 	f, err := os.CreateTemp("/tmp", "argus-viewer-*.md")
 	testutil.NoError(t, err)
 	f.Close()
-	defer os.Remove(f.Name())
+	defer os.Remove(f.Name()) //nolint:errcheck // best-effort cleanup
 	h := s.httpHandler()
 	for _, p := range []string{"~/out/private/link.md", "~/out/private/missing.md", f.Name()} {
 		t.Run(p, func(t *testing.T) {
@@ -263,7 +263,7 @@ func TestLocalFileExtraWriteTempTree(t *testing.T) {
 	f, err := os.CreateTemp("/private/tmp", "argus-viewer-*.md")
 	testutil.NoError(t, err)
 	f.Close()
-	defer os.Remove(f.Name())
+	defer os.Remove(f.Name()) //nolint:errcheck // best-effort cleanup
 	req := httptest.NewRequest(http.MethodGet, "/api/local-files/meta?path="+url.QueryEscape(f.Name()), nil)
 	req.Header.Set("Authorization", "Bearer test-token")
 	w := httptest.NewRecorder()
@@ -292,7 +292,7 @@ func TestLocalFileSecretVariantSpellings(t *testing.T) {
 	} {
 		t.Run(p, func(t *testing.T) { testutil.True(t, localFileSecretPath("/x/"+p)) })
 	}
-	for _, p := range []string{"query.key.ts", "secrets.json.md", ".github/ci.yml", "secretary.json"} {
+	for _, p := range []string{"query.key.ts", "primary.key.css", "query.key.sql", "secrets.json.md", ".github/ci.yml", "secretary.json"} {
 		t.Run(p, func(t *testing.T) { testutil.False(t, localFileSecretPath("/x/"+p)) })
 	}
 }
