@@ -344,7 +344,8 @@ const (
 	// 80: antigravity bypass-active also sets toolPermission=always-proceed via --settings.
 	// 81: antigravity curated KnownModels; an explicit agy model outside it falls open at launch.
 	// 82: materialized Hera skills describe the Markdown Decide renders in board bodies.
-	SupervisorSpawnSurface = 82
+	// 83: the materialized Hera skill explains sent-back board actions.
+	SupervisorSpawnSurface = 83
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -716,7 +717,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "bc22282756c537b90eadb1107bd8971109946672590c97b6271cb7c7c2f1fb39"
+	SpawnSurfaceDigest  = "e1365afb82e099db775d14277c59539a0ccffc231293b91dd56f8f4acb3c903b"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 

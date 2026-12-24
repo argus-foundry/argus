@@ -279,6 +279,10 @@ func (s *takkStore) renderReceiptMessages(ctx context.Context, roleID int64, b c
 			if r.PrincipalID != s.humanID {
 				i.ResolvedBy = "agent"
 			}
+			if r.Action == "send_back" {
+				add(db.RenderBoardSendBackNotice(i, r.Note, annotationsFromTakk(r.Annotations), len(refs))).BoardAttachments = refs
+				continue
+			}
 			add(db.RenderBoardWorkNotice(i, r.Action, r.Note)).BoardAttachments = refs
 			continue
 		}
