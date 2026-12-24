@@ -81,7 +81,7 @@ PIDFILE="$ARGUS_DIR/daemon.pid"
 DAEMON_LOG="$ARGUS_DIR/daemon.log"
 DOMAIN="gui/$(id -u)"
 PLIST="${ARGUS_LAUNCHD_PLIST:-$HOME/Library/LaunchAgents/$LABEL.plist}"
-STOPPED=0         # set while rollback holds the daemon down
+STOPPED=0         # set while rollback has the launchd job unloaded
 
 DRY_RUN=0
 ASSUME_YES=0
@@ -105,7 +105,7 @@ warn() { log "WARNING: $*"; }
 die() {
 	log "ERROR: $*"
 	if [ "$STOPPED" -eq 1 ]; then
-		log "The daemon is NOT running. Fix the problem and re-run the rollback, or start it with: launchctl bootstrap $DOMAIN $PLIST"
+		log "Rollback did not finish and left the daemon stopped. Fix the problem above and run the rollback again."
 	fi
 	if [ -n "$LOG" ]; then log "Log: $LOG"; fi
 	exit 1
@@ -192,7 +192,7 @@ running_tuis() {
 }
 
 db_snapshot() { # SRC DEST — consistent copy of a live WAL database
-	run sqlite3 "$1" ".backup '$2'" || return 1
+	run sqlite3 -cmd '.timeout 5000' "$1" ".backup '$2'" || return 1
 	[ "$DRY_RUN" -eq 1 ] && return 0
 	chmod 600 "$2" || return 1
 	local ok
@@ -271,6 +271,7 @@ restore_takk() {
 				die "restored board failed its integrity check; the board was not touched"
 		fi
 	fi
+	[ "$DRY_RUN" -eq 1 ] || [ -z "$(board_holders)" ] || die "the board database was opened during the restore; the board was not touched"
 	if [ -e "$TAKK_DIR" ]; then run mv "$TAKK_DIR" "$aside" || die "could not move $TAKK_DIR aside"; fi
 	if ! run mv "$stage/takk" "$TAKK_DIR"; then
 		[ -e "$aside" ] && run mv "$aside" "$TAKK_DIR"
@@ -292,6 +293,7 @@ stop_daemon() {
 	run "$BACKUP_DEST" daemon stop || warn "daemon stop reported an error"
 	[ "$DRY_RUN" -eq 1 ] && return 0
 	wait_daemon_gone || die "daemon is still running; nothing was restored."
+	lock_daemon
 	local i
 	for i in $(seq 1 10); do
 		[ -z "$(board_holders)" ] && return 0
@@ -300,11 +302,26 @@ stop_daemon() {
 	die "the board database is still open by pid(s): $(board_holders | tr '\n' ' ')"
 }
 
+# An open TUI forks a new daemon when pings fail, which launchd knows nothing
+# about. Holding the daemon's own singleton lock makes that daemon exit.
+lock_daemon() {
+	exec 8>>"$ARGUS_DIR/daemon.lock" || die "cannot open $ARGUS_DIR/daemon.lock"
+	local i
+	for i in $(seq 1 15); do
+		perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX | LOCK_NB) or exit 1' && return 0
+		sleep 1
+	done
+	die "another daemon holds $ARGUS_DIR/daemon.lock; quit open Argus TUIs"
+}
+
+unlock_daemon() { exec 8>&-; }
+
 start_daemon() {
 	# A daemon started without the board creates an empty one, silently.
 	if [ "$DRY_RUN" -eq 0 ] && [ -n "${BACKUP_TAKK_SCHEMA:-}" ] && [ ! -f "$TAKK_DIR/board.sqlite" ]; then
 		die "$TAKK_DIR/board.sqlite is missing; not starting the daemon"
 	fi
+	unlock_daemon
 	if [ -f "$PLIST" ] && ! launchd_loaded; then
 		local i
 		for i in $(seq 1 10); do
@@ -467,7 +484,6 @@ do_backup() {
 	pid=$(daemon_pid || true)
 	[ -f "$DAEMON_LOG" ] && offset=$(wc -c <"$DAEMON_LOG" | tr -d ' ')
 	run cp -p "$dest" "$dir/argus.bin" || { log "binary backup failed"; return 1; }
-	db_snapshot "$DB" "$dir/data.sql" || { log "database backup failed"; return 1; }
 	if [ -e "$TAKK_DIR" ]; then
 		takk_existed=1
 		if [ -f "$TAKK_DIR/board.sqlite" ]; then
@@ -482,6 +498,8 @@ do_backup() {
 			run tar -C "$ARGUS_DIR" -czf "$dir/takk.tgz" takk || { log "takk backup failed"; return 1; }
 		fi
 	fi
+	# After the board: a notice delivered in between is then in data.sql too.
+	db_snapshot "$DB" "$dir/data.sql" || { log "database backup failed"; return 1; }
 	if [ "$DRY_RUN" -eq 0 ]; then
 		cat >"$dir/manifest.env" <<-EOF
 			# written by deploy-takk-board.sh at $(ts)
@@ -616,7 +634,7 @@ offer_rollback() {
 # ---------- rollback ----------
 
 cmd_rollback() {
-	need sqlite3; need shasum; need launchctl; need lsof
+	need sqlite3; need shasum; need launchctl; need lsof; need perl
 	local dir=${FROM_DIR:-${IRIS_DEPLOY_DIR:-}}
 	if [ -z "$dir" ]; then
 		dir=$(ls -1d "$BACKUP_ROOT"/takk-deploy-* 2>/dev/null | sort | tail -1)
@@ -689,6 +707,15 @@ cmd_rollback() {
 		log "binary restored (sha256 $BACKUP_BIN_SHA)"
 	fi
 
+	if [ -z "${BACKUP_TAKK_SCHEMA:-}" ] && [ "${BACKUP_TAKK_EXISTED:-0}" = "1" ] && tar -tzf "$dir/takk.tgz" takk/board.sqlite >/dev/null 2>&1; then
+		local old
+		old=$(mktemp -d) || die "cannot create a temporary directory"
+		tar -C "$old" -xzf "$dir/takk.tgz" takk || die "cannot read the backed-up board"
+		BACKUP_TAKK_SCHEMA=$(takk_schema "$old/takk/board.sqlite")
+		rm -rf "$old"
+		[ -n "$BACKUP_TAKK_SCHEMA" ] || die "cannot read the schema version of the backed-up board"
+	fi
+
 	local takk_now="" takk_upgraded=0
 	if [ -f "$TAKK_DIR/board.sqlite" ]; then
 		takk_now=$(takk_schema "$TAKK_DIR/board.sqlite")
@@ -701,8 +728,8 @@ cmd_rollback() {
 	fi
 	if [ "$DB_MODE" = "restore" ]; then
 		step "4/5 Restore database"
-		run rm -f "$DB-wal" "$DB-shm" "$DB-journal"
-		run cp -p "$dir/data.sql" "$DB" || die "database copy failed! Current-state snapshot is at $snap/data.sql"
+		# Through SQLite, not cp: the session-supervisor keeps the file open.
+		run sqlite3 -cmd '.timeout 5000' "$DB" ".restore '$dir/data.sql'" || die "database copy failed! Current-state snapshot is at $snap/data.sql"
 		restore_takk "$dir" "$stamp"
 	elif [ "$takk_upgraded" -eq 1 ]; then
 		step "4/5 Keep data.sql, restore the Takk board"

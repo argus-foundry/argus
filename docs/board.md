@@ -133,6 +133,7 @@ upgraded database** (`unsupported schema version N`). Neither the daemon nor Tak
 install-and-restart leaves no way back. Either use the deploy script below, or back up by hand before installing:
 
 ```bash
+# Quit every Argus TUI first: an open one restarts the daemon.
 umask 077                                                        # the backup holds the board's admin token
 launchctl bootout gui/$(id -u)/com.drn.argus.daemon               # so launchd cannot restart it mid-copy
 argus daemon stop
@@ -145,6 +146,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.drn.argus.daemon.pli
 To go back to the previous build:
 
 ```bash
+# Quit every Argus TUI first.
 umask 077
 launchctl bootout gui/$(id -u)/com.drn.argus.daemon
 argus daemon stop
@@ -258,7 +260,7 @@ After a good deploy, quit and relaunch any open Argus TUI windows so they pick u
 ### What `rollback` does
 
 It first **snapshots the current state** into `<backup dir>/pre-rollback-<timestamp>/` (so the rollback itself can be
-undone). It unloads the launchd job and stops the daemon first, reinstalls the backed-up binary (checksum-verified),
+undone). It unloads the launchd job, stops the daemon and holds its lock first (so an open TUI cannot start another), reinstalls the backed-up binary (checksum-verified),
 then loads and starts the job again. You choose what happens to the database:
 
 - `--keep-db` (the safe default for a failed deploy, and what iris's automatic rollback uses): keep today's `data.sql`.

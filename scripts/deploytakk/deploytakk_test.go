@@ -5,6 +5,7 @@
 package deploytakk
 
 import (
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -425,7 +426,7 @@ func TestRollback_FailedRestoreKeepsTheBoard(t *testing.T) {
 				out, err := f.run(f.iris(), "rollback", "--yes")
 				testutil.True(t, err != nil)
 				testutil.Contains(t, out, tc.want)
-				testutil.Contains(t, out, "daemon is NOT running")
+				testutil.Contains(t, out, "left the daemon stopped")
 				testutil.Equal(t, f.takkSQL(board, "SELECT COUNT(*) FROM items;"), "2")
 			}
 			testutil.True(t, !strings.Contains(f.fakeLog(), "kickstart"))
@@ -451,6 +452,88 @@ func TestRollback_RestoredBoardHasNoStrayJournal(t *testing.T) {
 	stray, err := filepath.Glob(filepath.Join(f.argusDir, "takk.restoring-*"))
 	testutil.NoError(t, err)
 	testutil.Equal(t, len(stray), 0)
+}
+
+// A daemon an open TUI forks must not get in while files are swapped.
+func TestRollback_DaemonLockKeepsOtherDaemonsOut(t *testing.T) {
+	t.Run("held by another daemon", func(t *testing.T) {
+		f, board := upgradedBoard(t)
+		lock, err := os.OpenFile(filepath.Join(f.argusDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		testutil.NoError(t, err)
+		defer lock.Close()
+		testutil.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+		out, err := f.run(f.iris(), "rollback", "--yes")
+		testutil.True(t, err != nil)
+		testutil.Contains(t, out, "another daemon holds")
+		testutil.Equal(t, f.takkSQL(board, "SELECT COUNT(*) FROM items;"), "2")
+	})
+	t.Run("held by rollback until the restart", func(t *testing.T) {
+		f, _ := upgradedBoard(t)
+		// Both fakes try to take the lock at the moment they run.
+		probe := `perl -MFcntl=:flock -e 'open(my $f, ">>", "$ENV{ARGUS_DIR}/daemon.lock"); exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)' && s=free || s=held`
+		fb := filepath.Join(f.home, "fakebin")
+		testutil.NoError(t, os.WriteFile(filepath.Join(fb, "tar"),
+			[]byte("#!/bin/sh\n"+probe+"\necho \"tar $s $*\" >> \"$FAKE_LOG\"\nexec /usr/bin/tar \"$@\"\n"), 0o755))
+		testutil.NoError(t, os.WriteFile(filepath.Join(fb, "launchctl"),
+			[]byte(strings.Replace(fakeLaunchctl, "kickstart)", "kickstart)\n  "+probe+"; echo \"kickstart $s\" >> \"$FAKE_LOG\"", 1)), 0o755))
+		_, err := f.run(f.iris(), "rollback", "--yes")
+		testutil.NoError(t, err)
+		testutil.Contains(t, f.fakeLog(), "tar held -C")
+		testutil.Contains(t, f.fakeLog(), "kickstart free")
+	})
+}
+
+// The session-supervisor keeps data.sql open across a database restore.
+func TestRollback_RestoreDBWithTheDatabaseOpen(t *testing.T) {
+	f := newFixture(t)
+	db := filepath.Join(f.argusDir, "data.sql")
+	f.takkSQL(db, "PRAGMA journal_mode=WAL;")
+	_, err := f.run(f.iris(), "backup", "--yes")
+	testutil.NoError(t, err)
+
+	holder := exec.Command("sqlite3", db)
+	stdin, err := holder.StdinPipe()
+	testutil.NoError(t, err)
+	stdout, err := holder.StdoutPipe()
+	testutil.NoError(t, err)
+	testutil.NoError(t, holder.Start())
+	t.Cleanup(func() { _ = stdin.Close(); _ = holder.Wait() })
+	ask := func(sql string) string {
+		_, err := io.WriteString(stdin, sql+"\n")
+		testutil.NoError(t, err)
+		buf := make([]byte, 64)
+		n, err := stdout.Read(buf)
+		testutil.NoError(t, err)
+		return strings.TrimSpace(string(buf[:n]))
+	}
+	testutil.Equal(t, ask("INSERT INTO tasks VALUES(2); SELECT COUNT(*) FROM tasks;"), "2")
+
+	_, err = f.run(f.iris(), "rollback", "--yes", "--restore-db")
+	testutil.NoError(t, err)
+	testutil.Equal(t, ask("SELECT COUNT(*) FROM tasks;"), "1")
+	testutil.Equal(t, f.takkSQL(db, "SELECT COUNT(*) FROM tasks;"), "1")
+}
+
+// A backup made before the manifest recorded the board schema.
+func TestRollback_OlderManifestStillRestoresAnUpgradedBoard(t *testing.T) {
+	f, board := upgradedBoard(t)
+	manifest := filepath.Join(f.deployDir, "manifest.env")
+	m, err := os.ReadFile(manifest)
+	testutil.NoError(t, err)
+	testutil.Contains(t, string(m), "BACKUP_TAKK_SCHEMA='8'")
+	testutil.NoError(t, os.WriteFile(manifest, []byte(strings.Replace(string(m), "BACKUP_TAKK_SCHEMA='8'\n", "", 1)), 0o600))
+	// The older script tarred the database and took no separate copy.
+	testutil.NoError(t, os.Rename(filepath.Join(f.deployDir, "board.sqlite"), filepath.Join(f.home, "old.sqlite")))
+	stage := filepath.Join(f.home, "old", "takk")
+	testutil.NoError(t, os.MkdirAll(stage, 0o700))
+	testutil.NoError(t, os.Rename(filepath.Join(f.home, "old.sqlite"), filepath.Join(stage, "board.sqlite")))
+	out, err := exec.Command("tar", "-C", filepath.Dir(stage), "-czf", filepath.Join(f.deployDir, "takk.tgz"), "takk").CombinedOutput()
+	testutil.NoError(t, err)
+	t.Logf("tar: %s", out)
+
+	_, err = f.run(f.iris(), "rollback", "--yes")
+	testutil.NoError(t, err)
+	testutil.Equal(t, f.takkSQL(board, "PRAGMA user_version;"), "8")
 }
 
 func mode(t *testing.T, path string) int {
