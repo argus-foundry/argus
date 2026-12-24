@@ -470,3 +470,8 @@
 - **The hook rides argv, not a `--plugin-dir` under `~/.argus/cache`, and the grant is config.toml-only.** The cache is writable by every sandboxed agent, and any REST/MCP/Settings write path for `allow_tasks` would let an agent grant itself. Grants match task ids, never names (agents can `task_rename`).
 - **A grant emits no output rather than `allow`,** so the user's own permission rules still apply. `onFailure: "block"` makes an unrunnable hook binary block Chrome calls (verified with claude 2.1.337).
 
+
+## Assistant webhooks
+
+- **`Config.Assistants` is `json:"-"` and must stay so.** `GET /api/config` serializes the whole config, and these targets hold bearer tokens and token-bearing URLs.
+- **Webhook errors and logs carry the host only, and the client refuses redirects.** `url.Error` embeds the full URL, and a followed 307 replays the note to another host.

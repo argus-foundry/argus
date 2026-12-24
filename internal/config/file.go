@@ -60,6 +60,7 @@ type FileLoader struct {
 	// accountSources mirrors the most recent Apply call's finding on which
 	// account settings the file defines (see AccountSources).
 	accountSources            AccountSources
+	assistantSources          AssistantSources
 	residentMaxWorkersDefined bool
 	boardPortDefined          bool
 	residentAccountsDefined   bool
@@ -110,6 +111,7 @@ func (l *FileLoader) Apply(base Config) Config {
 	if !ok {
 		l.backendRoutingTierDefined = false
 		l.accountSources = AccountSources{}
+		l.assistantSources = AssistantSources{}
 		l.residentMaxWorkersDefined = false
 		l.boardPortDefined = false
 		l.residentAccountsDefined = false
@@ -135,6 +137,7 @@ func (l *FileLoader) Apply(base Config) Config {
 	merged.ProjectArtifactAccounts = maps.Clone(base.ProjectArtifactAccounts)
 	merged.Resident.WorkerAccounts = maps.Clone(base.Resident.WorkerAccounts)
 	merged.ArtifactTokens = maps.Clone(base.ArtifactTokens)
+	merged.Assistants.Targets = maps.Clone(base.Assistants.Targets)
 
 	// The returned MetaData (which keys decoded) is intentionally discarded:
 	// unknown/misspelled keys are silently ignored so the file stays
@@ -148,6 +151,7 @@ func (l *FileLoader) Apply(base Config) Config {
 		l.err = fmt.Errorf("parsing %s: %w", l.path, derr)
 		l.backendRoutingTierDefined = false
 		l.accountSources = AccountSources{}
+		l.assistantSources = AssistantSources{}
 		l.residentMaxWorkersDefined = false
 		l.boardPortDefined = false
 		l.residentAccountsDefined = false
@@ -166,6 +170,7 @@ func (l *FileLoader) Apply(base Config) Config {
 	}
 	l.backendRoutingTierDefined = meta.IsDefined("backend_routing", "tier") && len(merged.BackendRouting.Tiers) > 0
 	l.accountSources = accountSourcesFrom(meta)
+	l.assistantSources = assistantSourcesFrom(meta)
 	l.residentMaxWorkersDefined = meta.IsDefined("resident", "max_workers")
 	l.boardPortDefined = meta.IsDefined("board", "port")
 	l.residentAccountsDefined = meta.IsDefined("resident", "accounts") || meta.IsDefined("resident", "account")
@@ -354,4 +359,33 @@ func (l *FileLoader) BoardPortDefined() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.boardPortDefined
+}
+
+// AssistantSources records which assistant keys config.toml defines.
+type AssistantSources struct {
+	Default bool
+	Targets map[string]bool
+}
+
+func assistantSourcesFrom(meta toml.MetaData) AssistantSources {
+	src := AssistantSources{Targets: map[string]bool{}}
+	for _, k := range meta.Keys() {
+		switch {
+		case len(k) >= 3 && k[0] == "assistants" && k[1] == "targets":
+			src.Targets[k[2]] = true
+		case len(k) == 2 && k[0] == "assistants" && k[1] == "default":
+			src.Default = true
+		}
+	}
+	return src
+}
+
+// AssistantSources reports the assistant keys of the last applied config.toml.
+func (l *FileLoader) AssistantSources() AssistantSources {
+	if l == nil {
+		return AssistantSources{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.assistantSources
 }

@@ -926,6 +926,12 @@ If the recipient has a live agent session the daemon also writes a single notifi
 | `schedule_delete`  | Remove a schedule by `id`. Tasks already created by previous fires are unaffected.                                                                                                                        |
 | `schedule_run_now` | Fire a schedule immediately, out of cycle. Bookkeeping is updated so the next regular tick will not double-fire. One-shot rows auto-disable. Does NOT send a push notification — only cron-tick fires do. |
 
+**Assistant notes** (listed only while an assistant target is configured; requires `kb.enabled`):
+
+| Tool | Description |
+|------|-------------|
+| `assistant_note_send` | POST a note to an external assistant's webhook. Params: `message` (required, ≤ 64 KiB), `agent` (default: the configured default assistant), `title`, `category`, `links` (≤ 20), plus `id` or `cwd` to attach the caller's task. See [`[assistants]`](#assistants). |
+
 **To-Do List** (served only while a backend is configured — see [Settings](#reference) → To-Do List; today's only backend is Things 3, macOS-only; requires `kb.enabled` like every other MCP tool family below, since that flag gates the MCP server's existence, not just the KB tools specifically):
 
 | Tool            | Description                                                                                                                        |
@@ -1738,6 +1744,33 @@ Supported resident approval requests become durable board items while Solo conti
 Resident workers use bypass-active mode and disallow `AskUserQuestion`, `EnterPlanMode`, and `ExitPlanMode` only while wrapped in the Argus sandbox. Launch, resume, kick and recycle refuse when confinement is unavailable. Questions go through `hera_send(status=blocked)`; the resident receives one prompt-backstop message per blocked episode. Codex 0.167.0 failed the unattended verification spike and is ineligible. Restart the supervisor after installing this behavior (spawn surface 43, stream surface 17).
 
 Disabling the resident leaves its workers running. Settings → Resident shows how many worker sessions remain; recycle, crash recovery and daemon bounce preserve the standing team and unread Hera messages.
+
+#### `[assistants]`
+
+External assistants that tasks can send notes to with `assistant_note_send`. Also editable live from Settings → Assistants (`n` add, `e` edit, `d` delete, or clear a secret; `→` cycles the default). A config.toml target wins over a Settings entry of the same name and is read-only in Settings.
+
+```toml
+[assistants]
+default = "lumi"
+
+[assistants.targets.lumi]
+webhook_url = "https://assistant.example/webhook"
+secret = "keychain://argus-lumi-webhook"
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `default` | string | `""` | Target used when `agent` is omitted or has no target of its own. |
+| `targets.<name>.webhook_url` | string | `""` | Absolute `http` or `https` URL, without userinfo. Use `https` off this machine: the token travels in the request. |
+| `targets.<name>.secret` | string | `""` | Bearer token, or a `keychain://`, `op://` or `env://` reference resolved by the daemon. Optional. |
+
+`agent` matches target names case-insensitively. A name with no target goes to the default with `"agent"` set to the requested name, so the assistant can route it. The request is a `POST` with `Content-Type: application/json`, `Authorization: Bearer <secret>`, a 10s timeout and no redirect following; any non-2xx status is an error. Body:
+
+```json
+{"agent": "lumi", "message": "…", "project": "…", "task_id": "…", "task_name": "…", "branch": "…", "status": "in_progress", "title": "…", "category": "…", "links": ["…"], "timestamp": "2026-01-01T00:00:00Z"}
+```
+
+Empty fields are omitted. A literal secret is stored unencrypted in `~/.argus/data.sql`, which local agents may be able to read; prefer a reference. Targets are never served over REST, so web, macOS and `--remote` cannot view or edit them.
 
 #### `[todo]`
 
