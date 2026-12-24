@@ -25,6 +25,7 @@ type TaskBoard struct {
 	OnDismiss   func(roleID, itemID int64)
 	OnDefer     func(*db.HeraBoardItem, bool)
 	OnComplete  func(*db.HeraBoardItem, string) // outcome "start" or "done"
+	OnSendBack  func(*db.HeraBoardItem)
 	OnCopy      func(*db.HeraBoardItem)
 	OnReply     func(*db.HeraBoardItem)
 	OnInfo      func(string)
@@ -157,6 +158,7 @@ func (b *TaskBoard) HandleKey(e *tcell.EventKey) {
 			dismiss:  b.OnDismiss,
 			deferred: b.OnDefer,
 			complete: b.OnComplete,
+			sendBack: b.OnSendBack,
 			copy:     b.OnCopy,
 			reply:    b.OnReply,
 			info:     b.OnInfo,

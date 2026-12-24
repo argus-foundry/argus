@@ -48,6 +48,8 @@ type HeraBoardKindCounts struct {
 	Todos        int `json:"todos"`
 	ReadyActions int `json:"ready_actions"`
 	Deferred     int `json:"deferred"`
+	// Returned counts sent-back items, which Takk reports outside Open.
+	Returned int `json:"returned"`
 }
 
 func ValidBoardActionID(id string) bool { return boardFYIActionID.MatchString(id) }

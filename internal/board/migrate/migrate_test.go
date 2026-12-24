@@ -236,7 +236,7 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	}{
 		{"decision", "answer", "resolved", teamID, 2, false},
 		{"fyi", "comment_and_dismiss", "resolved", teamID, 2, false},
-		{"action", "", "open", teamID, 1, false},
+		{"action", "", "open", teamID, 2, false},
 		{"todo", "", "started", teamID, 3, false},
 		{"argus/task", "dropped", "resolved", teamID, 1, false},
 		{"decision", "", "open", soloBoard.ID, 2, true},

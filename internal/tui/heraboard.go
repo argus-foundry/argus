@@ -164,11 +164,36 @@ func (a *App) answerHeraBoardDecision(item *db.HeraBoardItem, option db.HeraBoar
 // through the shared batch path at the revision the operator saw. It runs off
 // the UI thread; command text is never logged.
 func (a *App) completeHeraBoardItem(item *db.HeraBoardItem, outcome string) {
+	a.applyBoardAction(item, outcome, "")
+}
+
+// openBoardSendBack asks for the required reason, then returns the action to
+// its agent. It restores whichever page hosted the board.
+func (a *App) openBoardSendBack(item *db.HeraBoardItem) {
+	page, _ := a.pages.GetFrontPage()
+	mode, focus := a.mode, a.tapp.GetFocus()
+	a.openHeraInput(fmt.Sprintf("Send back #%d: why not done?", item.ID), "", func(reason string) {
+		go a.applyBoardAction(item, "send_back", reason)
+	})
+	a.heraInputReturn = func() {
+		a.mode = mode
+		a.pages.SwitchToPage(page)
+		a.tapp.SetFocus(focus)
+		if mode == modeAgent {
+			// Opening the modal stopped the PTY sync loop.
+			a.resumeAgentViewAfterSwitcher()
+		}
+	}
+}
+
+// applyBoardAction is the revision-checked human work action. The note is
+// never logged.
+func (a *App) applyBoardAction(item *db.HeraBoardItem, outcome, note string) {
 	actionID := fmt.Sprintf("tui-%d-%d", item.ID, time.Now().UnixNano())
 	result := ""
 	err := a.withBoardStore(func(store board.Store) error {
 		results, err := store.FYIHeraBoardItems(item.RoleID, []db.HeraBoardFYIAction{{
-			ActionID: actionID, ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Action: outcome,
+			ActionID: actionID, ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Action: outcome, Note: note,
 		}})
 		if err == nil && len(results) == 1 {
 			result = results[0].Outcome
@@ -183,6 +208,8 @@ func (a *App) completeHeraBoardItem(item *db.HeraBoardItem, outcome string) {
 			a.statusbar.SetError("Board update failed: " + err.Error())
 		case result == "resolved":
 			a.statusbar.SetInfo(fmt.Sprintf("#%d marked %s", item.ID, outcome))
+		case result == "sent_back":
+			a.statusbar.SetInfo(fmt.Sprintf("#%d sent back · agent notified", item.ID))
 		case result == "started":
 			a.statusbar.SetInfo(fmt.Sprintf("#%d started · agent notified", item.ID))
 		case result == "conflict":

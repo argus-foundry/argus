@@ -27,20 +27,23 @@ type HeraBoardItem struct {
 	Command          string              `json:"command"`
 	Structured       *HeraBoardStructure `json:"structured"`
 	ResolutionChoice string              `json:"resolution_choice"`
-	ID               int64               `json:"id"`
-	RoleID           int64               `json:"role_id"`
-	Kind             string              `json:"kind"`
-	Subject          string              `json:"subject"`
-	Body             string              `json:"body"`
-	CreatedAt        time.Time           `json:"created_at"`
-	UpdatedAt        time.Time           `json:"updated_at"`
-	Read             bool                `json:"read"`
-	DeferredAt       *time.Time          `json:"deferred_at"`
-	StartedAt        *time.Time          `json:"started_at,omitempty"`
-	Resolved         bool                `json:"resolved"`
-	ResolvedBy       string              `json:"resolved_by"`
-	ResolutionNote   string              `json:"resolution_note"`
-	ResidentApproval bool                `json:"resident_approval,omitempty"`
+	// SentBack is set while the human has returned an action to its agent. It is
+	// not done and never counts as resolved.
+	SentBack         *HeraBoardSentBack `json:"sent_back,omitempty"`
+	ID               int64              `json:"id"`
+	RoleID           int64              `json:"role_id"`
+	Kind             string             `json:"kind"`
+	Subject          string             `json:"subject"`
+	Body             string             `json:"body"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+	Read             bool               `json:"read"`
+	DeferredAt       *time.Time         `json:"deferred_at"`
+	StartedAt        *time.Time         `json:"started_at,omitempty"`
+	Resolved         bool               `json:"resolved"`
+	ResolvedBy       string             `json:"resolved_by"`
+	ResolutionNote   string             `json:"resolution_note"`
+	ResidentApproval bool               `json:"resident_approval,omitempty"`
 	// ApprovalState is the resident approval state (pending, approved,
 	// consumed, denied, stale, expired, withdrawn, superseded); empty for an
 	// ordinary item.

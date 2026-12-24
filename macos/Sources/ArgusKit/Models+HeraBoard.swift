@@ -37,6 +37,42 @@ public struct HeraBoardStructure: Sendable, Equatable, Decodable {
     enum CodingKeys: String, CodingKey { case options, recommended, reason }
 }
 
+/// Why the human returned an action without doing it (`db.HeraBoardSentBack`).
+public struct HeraBoardSentBack: Sendable, Equatable, Decodable {
+    /// The parts of an annotation a reason can be read from.
+    public struct Annotation: Sendable, Equatable, Decodable {
+        public let type: String?
+        public let quote: String?
+        public let comment: String?
+    }
+
+    public let note: String
+    public let annotations: [Annotation]
+    public let images: Int
+
+    /// Never empty, mirroring the daemon's `Reason()`.
+    public var reason: String {
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if !trim(note).isEmpty { return trim(note) }
+        if let comment = annotations.lazy.map({ trim($0.comment ?? "") }).first(where: { !$0.isEmpty }) {
+            return comment
+        }
+        if let quoted = annotations.first(where: { !trim($0.quote ?? "").isEmpty }) {
+            return "\(quoted.type ?? ""): \(trim(quoted.quote ?? ""))"
+        }
+        return images > 0 ? "see \(images) attached image(s)" : "no reason recorded"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        annotations = try c.decodeIfPresent([Annotation].self, forKey: .annotations) ?? []
+        images = try c.decodeIfPresent(Int.self, forKey: .images) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey { case note, annotations, images }
+}
+
 /// A curated human-attention item on a coordinator's board (`db.HeraBoardItem`).
 public struct HeraBoardItem: Sendable, Equatable, Identifiable, Decodable {
     public let id: Int64
@@ -64,6 +100,8 @@ public struct HeraBoardItem: Sendable, Equatable, Identifiable, Decodable {
     public let residentApproval: Bool
     /// Resident approval state; "" for an ordinary item.
     public let approvalState: String
+    /// Non-nil while the human has returned an action: it is not done.
+    public let sentBack: HeraBoardSentBack?
 
     public var isDeferred: Bool { deferredAt != nil }
 
@@ -89,6 +127,7 @@ public struct HeraBoardItem: Sendable, Equatable, Identifiable, Decodable {
         structured = try c.decodeIfPresent(HeraBoardStructure.self, forKey: .structured)
         residentApproval = try c.decodeIfPresent(Bool.self, forKey: .residentApproval) ?? false
         approvalState = try c.decodeIfPresent(String.self, forKey: .approvalState) ?? ""
+        sentBack = try c.decodeIfPresent(HeraBoardSentBack.self, forKey: .sentBack)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -103,6 +142,7 @@ public struct HeraBoardItem: Sendable, Equatable, Identifiable, Decodable {
         case triggerPending = "trigger_pending"
         case residentApproval = "resident_approval"
         case approvalState = "approval_state"
+        case sentBack = "sent_back"
     }
 }
 
@@ -281,6 +321,8 @@ public struct HeraBoardCoordinator: Sendable, Equatable, Identifiable, Decodable
     public let todos: Int
     public let readyActions: Int
     public let deferred: Int
+    /// Sent-back actions waiting on the agent; not part of ``total``.
+    public let returned: Int
 
     public var id: Int64 { roleID }
 
@@ -296,10 +338,11 @@ public struct HeraBoardCoordinator: Sendable, Equatable, Identifiable, Decodable
         todos = try c.decodeIfPresent(Int.self, forKey: .todos) ?? 0
         readyActions = try c.decodeIfPresent(Int.self, forKey: .readyActions) ?? 0
         deferred = try c.decodeIfPresent(Int.self, forKey: .deferred) ?? 0
+        returned = try c.decodeIfPresent(Int.self, forKey: .returned) ?? 0
     }
 
     enum CodingKeys: String, CodingKey {
-        case orchestrator, coordinator, decisions, fyis, actions, todos, deferred
+        case orchestrator, coordinator, decisions, fyis, actions, todos, deferred, returned
         case roleID = "role_id"
         case parentRoleID = "parent_role_id"
         case readyActions = "ready_actions"

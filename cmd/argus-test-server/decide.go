@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/api"
 	"github.com/argus-foundry/argus/internal/board"
@@ -75,6 +77,22 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if r.URL.Query().Get("items_left") == "1" {
+		f.seedItemsLeft(w)
+		return
+	}
+	if r.URL.Query().Get("action") == "1" {
+		blocking := true
+		item, err := f.store.PostHeraBoardItemWithMetadata(role.ID, "action", "Grant production access", "Add the deploy key to the host.",
+			db.HeraBoardMetadataPatch{Blocking: &blocking})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int64{"role_id": role.ID, "item_id": item.ID})
+		return
+	}
 	body := "Choose whether to ship. See the [release notes](https://example.com/releases)."
 	if r.URL.Query().Get("file") == "1" {
 		body += "\n\n- ~/test-proj/viewer-report.md\n- ~/test-proj/viewer-page.html\n- ~/test-proj/viewer-shot.png\n- ~/.sketch/staging/foo/report.html"
@@ -100,4 +118,72 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]int64{"role_id": role.ID, "item_id": item.ID})
+}
+
+// seedItemsLeft posts one item of each built-in kind on a board of its own, so
+// no other test's items are in the count.
+func (f *takkDecideFixture) seedItemsLeft(w http.ResponseWriter) {
+	orch, err := f.database.CreateHeraOrchestrator(fmt.Sprintf("items-left-%d", time.Now().UnixNano()), "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	role, err := f.database.CreateHeraRole(db.CreateHeraRoleInput{OrchestratorID: orch.ID, Name: "coordinator", Kind: db.HeraKindCoordinator})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	blocking, state := true, "pending"
+	ids := map[string]int64{"role_id": role.ID}
+	for _, kind := range []string{"decision", "fyi", "action", "todo", db.HeraBoardKindTask} {
+		var item *db.HeraBoardItem
+		var structure *db.HeraBoardStructure
+		patch := db.HeraBoardMetadataPatch{}
+		switch kind {
+		case "decision":
+			structure = &db.HeraBoardStructure{Options: []db.HeraBoardOption{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}}
+		case "action":
+			patch.Blocking = &blocking
+		case db.HeraBoardKindTask:
+			patch.Task = &db.HeraBoardTaskPatch{State: &state}
+		}
+		if structure != nil {
+			item, err = f.store.PostHeraBoardItem(role.ID, kind, "Items left "+kind, "", structure)
+		} else {
+			item, err = f.store.PostHeraBoardItemWithMetadata(role.ID, kind, "Items left "+kind, "", patch)
+		}
+		if err != nil {
+			http.Error(w, kind+": "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		ids[kind] = item.ID
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(ids)
+}
+
+// notices delivers pending board receipts and returns the coordinator's unread
+// mail, so a browser test can read what the agent was told.
+func (f *takkDecideFixture) notices(w http.ResponseWriter, r *http.Request) {
+	role, err := strconv.ParseInt(r.URL.Query().Get("role_id"), 10, 64)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	drainer, ok := f.store.(interface{ DrainNotices(context.Context) error })
+	if !ok {
+		http.Error(w, "board store cannot deliver notices", http.StatusInternalServerError)
+		return
+	}
+	if err := drainer.DrainNotices(r.Context()); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	messages, err := f.database.HeraInbox(role)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(messages)
 }

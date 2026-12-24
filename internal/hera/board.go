@@ -39,6 +39,8 @@ type BoardReader interface {
 
 const boardAnnotationRecovery = "Feedback includes COMMENT and DELETION annotations with quoted text and comments: address every annotation. DELETION is a suggestion, never an applied board edit; comment-only decisions remain open. Recover full shortened feedback at authenticated GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id} through the API proxy (master/device only, never a page session). Keep settled follow-up reflected on the board.\n"
 
+const boardSentBackRecovery = "Aaron can send an action back: it is NOT done and waits on you. Rewrite it (hera_board_update returns it to him), replace it, or withdraw it with hera_board_resolve outcome=dropped.\n"
+
 const BoardTasksUnavailable = "\nTasks board unavailable. Call hera_board_list(kind=\"task\") to recover open Tasks.\n"
 
 // BoardSummary restores the coordinator's maintenance context without marking read.
@@ -80,10 +82,12 @@ func boardSummary(store any, roleID int64, solo bool) string {
 	b.WriteString(boardAnnotationRecovery)
 	if solo {
 		b.WriteString("Use decision for choices, fyi for information, action for Aaron-only steps (explicit blocking true now or false for later), and board todo for future work. Verify action/todo triggers and update trigger_pending yourself. Pending items and all board todos stay quiet. Action command is copyable data, never executed. Resolve actions as done and board todos as done or dropped.\n")
+		b.WriteString(boardSentBackRecovery)
 		b.WriteString("Use scope=task with hera_board_list and hera_inbox to select this task's board and read Aaron's replies. Archiving the task closes remaining items.\n")
 		b.WriteString("On ‘Aaron said start todo #N’, check the todo and existing work, then carry out the approved work and resolve the item as done or dropped when settled.\n")
 	} else {
 		b.WriteString("Use decision for a choice Aaron needs to make now, fyi for information, action for an Aaron-only step (blocking true now or false for later), and todo for a story Aaron owns, including a choice he can revisit later. Track team-owned work as Tasks. Action and Todo triggers use trigger_pending. Verify and update readiness yourself. Pending triggers, Todos and Tasks stay quiet. The action command is copyable data. Board Todos are separate from Things 3 todo_* tools. Open Actions, Todos and Tasks prevent normal sub-coordinator archive.\n")
+		b.WriteString(boardSentBackRecovery)
 		b.WriteString("On ‘Aaron said start todo #N’, check the todo and existing work, dispatch the approved work, then resolve it done or dropped when settled. Started todos remain open until resolved.\n")
 	}
 	humanItems := 0
@@ -93,6 +97,9 @@ func boardSummary(store any, roleID int64, solo bool) string {
 		}
 		humanItems++
 		fmt.Fprintf(&b, "- #%d [%s] %s\n", i.ID, i.Kind, i.Subject)
+		if i.SentBack != nil {
+			fmt.Fprintf(&b, "  - SENT BACK, NOT done. Reason: %s\n", strconv.QuoteToGraphic(i.SentBack.Reason()))
+		}
 		if i.StartedAt != nil {
 			b.WriteString("  - Started by Aaron\n")
 		}

@@ -32,7 +32,7 @@ func (i *HeraBoardItem) AttentionUnread() bool {
 
 // QuietForAttention excludes quiet board work from all human-attention paths.
 func (i *HeraBoardItem) QuietForAttention() bool {
-	return i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
+	return i.SentBack != nil || i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
 }
 
 // MergeBoardWorkMetadata applies Argus's authored metadata rules.
@@ -91,7 +91,7 @@ func BoardWorkOutcome(kind, outcome string) bool {
 }
 
 func BoardHumanWorkAction(kind, action string) bool {
-	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || action == "comment"
+	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || kind == "action" && action == "send_back" || action == "comment"
 }
 
 func RenderBoardWorkNotice(i *HeraBoardItem, outcome, note string) (string, string) {
@@ -106,7 +106,11 @@ func RenderBoardWorkNotice(i *HeraBoardItem, outcome, note string) (string, stri
 		tldr = fmt.Sprintf("Aaron (board) commented on %s #%d", i.Kind, i.ID)
 	}
 	body := tldr + ": " + i.Subject
-	if outcome == "comment" {
+	switch {
+	case outcome != "comment":
+	case i.SentBack != nil:
+		body += " (still sent back, NOT done)"
+	default:
 		body += " (still open)"
 	}
 	if note != "" {
