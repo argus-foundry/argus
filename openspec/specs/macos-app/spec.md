@@ -909,3 +909,13 @@ The Settings window SHALL have an Accounts tab listing every account from `GET /
 
 - **WHEN** the user confirms deleting account "work" and the daemon answers 409 with task "t1" and the global default as references
 - **THEN** the Accounts pane shows "Still in use by tasks: t1; the global default. Clear those first." and the account stays listed
+
+### Requirement: Sidebar blocker mark
+
+The Hera sidebar SHALL show a warning symbol and number, described "N blocking", on a role with `board_blockers`, separate from the unread count, and SHALL treat such a role as ongoing.
+
+#### Scenario: Read blocker
+
+- **WHEN** a coordinator has one blocker and no unread items
+- **THEN** its row shows the warning symbol with 1 and no unread capsule
+

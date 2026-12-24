@@ -7,4 +7,4 @@
 - [x] Workspace rail and Inbox
 - [x] macOS sidebar
 - [x] README reference, gotcha
-- [ ] pre-pr, mac-build, mac-test, browser tests, review
+- [x] pre-pr, mac-build, mac-test, browser tests, review
