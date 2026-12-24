@@ -28,6 +28,8 @@ public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
 
     /// Unread board items addressed to this role; 0 from an older daemon.
     public let boardUnread: Int
+    /// Open blocking items on this role's board, read or unread; 0 when none.
+    public let boardBlockers: Int
     /// Diligence archetype, or "" when none.
     public let archetype: String
     /// `model_resolution.effective_model`; nil when unresolved.
@@ -50,6 +52,7 @@ public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
         case readyToClose = "ready_to_close"
         case needsInput = "needs_input"
         case boardUnread = "board_unread"
+        case boardBlockers = "board_blockers"
         case modelResolution = "model_resolution"
     }
 
@@ -61,7 +64,7 @@ public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
     public init(roleID: Int64, orchID: Int64, name: String, kind: String, status: String = "",
                 taskID: String = "", taskName: String = "", taskStatus: String = "",
                 live: Bool = false, readyToClose: Bool = false, archived: Bool = false,
-                needsInput: Bool = false, boardUnread: Int = 0, archetype: String = "",
+                needsInput: Bool = false, boardUnread: Int = 0, boardBlockers: Int = 0, archetype: String = "",
                 effectiveModel: String? = nil, context: HeraRoleContext? = nil) {
         self.roleID = roleID
         self.orchID = orchID
@@ -76,6 +79,7 @@ public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
         self.archived = archived
         self.needsInput = needsInput
         self.boardUnread = boardUnread
+        self.boardBlockers = boardBlockers
         self.archetype = archetype
         self.effectiveModel = effectiveModel
         self.context = context
@@ -96,6 +100,7 @@ public struct HeraRole: Sendable, Equatable, Identifiable, Decodable {
         archived = try c.decode(Bool.self, forKey: .archived)
         needsInput = try c.decode(Bool.self, forKey: .needsInput)
         boardUnread = try c.decodeIfPresent(Int.self, forKey: .boardUnread) ?? 0
+        boardBlockers = try c.decodeIfPresent(Int.self, forKey: .boardBlockers) ?? 0
         archetype = try c.decodeIfPresent(String.self, forKey: .archetype) ?? ""
         effectiveModel = try c.decodeIfPresent(ModelResolution.self, forKey: .modelResolution)?.effectiveModel
         context = try c.decodeIfPresent(HeraRoleContext.self, forKey: .context)
