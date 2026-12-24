@@ -189,6 +189,7 @@ running_tuis() {
 db_snapshot() { # SRC DEST — consistent copy of a live WAL database
 	run sqlite3 "$1" ".backup '$2'" || return 1
 	[ "$DRY_RUN" -eq 1 ] && return 0
+	chmod 600 "$2" || return 1
 	local ok
 	# .backup copies the source's WAL flag; a WAL file can't be opened
 	# read-only without its -shm, so make the copy a self-contained
@@ -404,6 +405,8 @@ do_backup() {
 	local dir=$1 config_changed=$2 deployed=$3 update=$4 dest bin_sha takk_existed=0 takk_version="" offset=0 pid
 	dest=$(install_dest)
 	[ -e "$dest" ] || { log "installed binary not found at $dest"; return 1; }
+	# The backup holds data.sql and the board's token: owner-only.
+	chmod 700 "$dir" || { log "cannot restrict permissions on $dir"; return 1; }
 	bin_sha=$(sha "$dest")
 	pid=$(daemon_pid || true)
 	[ -f "$DAEMON_LOG" ] && offset=$(wc -c <"$DAEMON_LOG" | tr -d ' ')
@@ -595,6 +598,7 @@ cmd_rollback() {
 	step "1/4 Snapshot current state (so this rollback can be undone)"
 	local snap="$dir/pre-rollback-$stamp"
 	run mkdir -p "$snap"
+	run chmod 700 "$snap" || die "cannot restrict permissions on $snap"
 	run cp -p "$BACKUP_DEST" "$snap/argus.bin" || die "could not snapshot current binary"
 	db_snapshot "$DB" "$snap/data.sql" || die "could not snapshot current database"
 	if [ -e "$TAKK_DIR" ]; then run tar -C "$ARGUS_DIR" -czf "$snap/takk.tgz" takk || die "could not snapshot takk"; fi

@@ -339,6 +339,8 @@ func TestRollback_TakkSchema(t *testing.T) {
 			_, err := f.run(f.iris(), "backup", "--yes")
 			testutil.NoError(t, err)
 			testutil.Equal(t, f.takkSQL(filepath.Join(f.deployDir, "board.sqlite"), "SELECT COUNT(*) FROM items;"), "1")
+			testutil.Equal(t, mode(t, f.deployDir), 0o700)
+			testutil.Equal(t, mode(t, filepath.Join(f.deployDir, "board.sqlite")), 0o600)
 			f.takkSQL(board, "INSERT INTO items VALUES(2); INSERT INTO notices(v) VALUES(2); UPDATE board_sequences SET value=2; "+tc.upgrade)
 
 			out, err := f.run(f.iris(), "rollback", "--yes", tc.flag)
@@ -355,7 +357,18 @@ func TestRollback_TakkSchema(t *testing.T) {
 			// Ids already handed out are never reissued.
 			testutil.Equal(t, f.takkSQL(board, "INSERT INTO notices(v) VALUES(3); SELECT MAX(id) FROM notices;"), "3")
 			testutil.Equal(t, f.takkSQL(board, "SELECT value FROM board_sequences WHERE name='item';"), "2")
+			snaps, err := filepath.Glob(filepath.Join(f.deployDir, "pre-rollback-*"))
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(snaps), 1)
+			testutil.Equal(t, mode(t, snaps[0]), 0o700)
 			t.Log(out)
 		})
 	}
+}
+
+func mode(t *testing.T, path string) int {
+	t.Helper()
+	info, err := os.Stat(path)
+	testutil.NoError(t, err)
+	return int(info.Mode().Perm())
 }
