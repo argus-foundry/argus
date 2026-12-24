@@ -72,6 +72,7 @@ body.pj-wide #pj-pane { display: flex; }
 #pj-tree .pj-more { width: 30px; height: 36px; flex: none; padding: 0; color: var(--text-dim); font-size: 17px; }
 #pj-tree .pj-join, .pj-join { flex: none; border: 1px solid var(--accent); color: var(--accent); border-radius: 8px; padding: 0 10px; min-height: 32px; font-size: 12px; font-weight: 700; background: none; }
 .pj-env { flex: none; font-size: 11px; font-weight: 700; border: 1px solid; border-radius: 8px; padding: 1px 6px; }
+.pj-blk { flex: none; font-size: 11px; font-weight: 700; border-radius: 8px; padding: 2px 6px; background: var(--tui-error); color: var(--bg, #000); white-space: nowrap; }
 .pj-env.critical { color: var(--tui-error); }
 .pj-env.warn { color: var(--tui-progress); }
 .pj-env.info { color: var(--tui-review); }
