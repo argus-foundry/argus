@@ -1920,6 +1920,8 @@ func (a *App) closeHeraOrchPicker() {
 func (a *App) openHeraInput(title, initial string, submit func(string)) {
 	a.heraInputModal = NewInputForm(title, initial)
 	a.heraInputSubmit = submit
+	a.heraInputReturn = nil
+	a.heraInputUnder = a.mode
 	a.mode = modeHeraInput
 	a.pages.AddPage("herainput", a.heraInputModal, true, true)
 	a.pages.SwitchToPage("herainput")
@@ -1952,6 +1954,11 @@ func (a *App) closeHeraInput() {
 	a.heraInputModal = nil
 	a.heraInputSubmit = nil
 	a.pages.RemovePage("herainput")
+	if back := a.heraInputReturn; back != nil {
+		a.heraInputReturn = nil
+		back()
+		return
+	}
 	a.pages.SwitchToPage("hera")
 	a.tapp.SetFocus(a.heraPage)
 }

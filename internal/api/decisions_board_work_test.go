@@ -157,3 +157,24 @@ func TestBoardTodoStartHTTP(t *testing.T) {
 	boardtest.Drain(t, s.board)
 	testutil.Equal(t, len(mustMsgs(t, d, c.ID)), 1)
 }
+
+func TestBoardSentBackActionIsNotCountedAsAnAction(t *testing.T) {
+	s, _, c, _, _ := boardRESTFixture(t)
+	blocking := true
+	item, err := s.board.PostHeraBoardItemWithMetadata(c.ID, "action", "grant", "body", db.HeraBoardMetadataPatch{Blocking: &blocking})
+	testutil.NoError(t, err)
+	raw, err := json.Marshal(map[string]any{"actions": []db.HeraBoardFYIAction{
+		{ActionID: "back", ItemID: item.ID, ExpectedUpdatedAt: item.UpdatedAt, Action: "send_back", Note: "no access"},
+	}})
+	testutil.NoError(t, err)
+	base := fmt.Sprintf("/api/hera/roles/%d/board", c.ID)
+	w := decideCall(t, s, "POST", base+"/fyi-actions", string(raw), "test-token")
+	testutil.Equal(t, w.Code, 200)
+	testutil.Contains(t, w.Body.String(), `"sent_back"`)
+
+	w = decideCall(t, s, "GET", "/api/hera/board/decision-counts", "", "test-token")
+	testutil.Contains(t, w.Body.String(), `"returned":1`)
+	w = decideCall(t, s, "GET", base+"/decide-items", "", "test-token")
+	testutil.Contains(t, w.Body.String(), `"actions":0`)
+	testutil.Contains(t, w.Body.String(), `"note":"no access"`)
+}

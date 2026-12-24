@@ -232,3 +232,46 @@ test('pastes a screenshot into the Projects board frame and reads the receipt im
   expect(image.headers()['content-type']).toBe('image/png');
   expect(createHash('sha256').update(await image.body()).digest()).toEqual(Buffer.from(screenshot.hash));
 });
+
+test('sends an action back through the Argus proxy and tells the agent it is not done', async ({ page, request }) => {
+  const fixture = await request.post(control + '/test/takk-decision?action=1');
+  await expect(fixture).toBeOK();
+  const { role_id, item_id } = await fixture.json();
+  const link = await request.post(origin + '/api/hera/roles/' + role_id + '/board/decision-link', {
+    headers,
+    data: { focus_item_id: item_id },
+  });
+  await expect(link).toBeOK();
+  await page.goto(origin + (await link.json()).url);
+  await page.locator('[data-tab="action"]').click();
+  const card = page.locator('#decision-' + item_id);
+  const sendBack = card.locator('[data-response="send_back"]');
+
+  // Without a reason nothing can be sent.
+  await sendBack.click();
+  await expect(card.getByRole('alert')).toContainText('Add a reason to send this back');
+  await expect(page.locator('#submit')).toBeDisabled();
+
+  const reason = 'I cannot do this: I have no access to that host.';
+  await page.locator('#note-' + item_id).fill(reason);
+  const submission = page.waitForResponse(response =>
+    response.request().method() === 'POST' && /\/api\/v1\/boards\/\d+\/responses$/.test(response.url()),
+  );
+  await page.locator('#submit').click();
+  const answer = await submission;
+  expect(answer.ok(), await answer.text()).toBe(true);
+  await expect(card.locator('.sent-back')).toContainText('Sent back — not done');
+  await expect(card.locator('.sent-back')).toContainText(reason);
+  await expect(card.locator('[data-act="defer"]')).toHaveCount(0);
+  const persisted = await page.request.get(`${origin}/api/v1/items/${item_id}`);
+  await expect(persisted).toBeOK();
+  expect(await persisted.json()).toMatchObject({ terminal: false });
+  const shots = process.env.ARGUS_SCREENSHOT_DIR;
+  if (shots) await page.screenshot({ path: `${shots}/decide-sent-back-${test.info().project.name}.png` });
+
+  await expect.poll(async () => {
+    const response = await request.get(`${control}/test/takk-notices?role_id=${role_id}`);
+    const messages: { tldr?: string; body?: string; Tldr?: string; Body?: string }[] = (await response.json()) ?? [];
+    return messages.map(m => `${m.tldr ?? m.Tldr}\n${m.body ?? m.Body}`).join('\n');
+  }).toMatch(new RegExp(`SENT BACK action #${item_id}: NOT done[\\s\\S]*Reason: ${reason}`));
+});

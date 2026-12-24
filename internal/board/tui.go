@@ -129,7 +129,7 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 	// Keep finished Tasks and human history even on boards with no open work.
 	populated := make(map[int64]client.BoardCount, len(counts.Boards))
 	for _, count := range counts.Boards {
-		if count.Open+count.Closed+count.Deferred > 0 {
+		if count.Open+count.Closed+count.Deferred+count.Returned > 0 {
 			populated[count.BoardID] = count
 		}
 	}
@@ -196,7 +196,7 @@ func (s *TUIStore) Refresh(ctx context.Context, previous *TUISnapshot) (*TUISnap
 // the server. The shared counts let empty sections skip their list calls.
 func (s *takkStore) readTUIItems(ctx context.Context, b client.Board, role int64, count client.BoardCount) ([]*db.HeraBoardItem, error) {
 	var items []*db.HeraBoardItem
-	if count.Open+count.Deferred > 0 {
+	if count.Open+count.Deferred+count.Returned > 0 {
 		// Keep locally resolved approval rows until their Takk close job
 		// reaches the service. They are still open in the wire projection.
 		open, err := s.listPages(ctx, b, role, client.ListFilter{}, boardListOptions{keepProjectedClosed: true})

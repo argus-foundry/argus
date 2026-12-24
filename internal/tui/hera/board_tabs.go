@@ -28,7 +28,7 @@ func (b *boardView) sourceItems() []*db.HeraBoardItem {
 func (b *boardView) counts() [5]int {
 	var counts [5]int
 	for _, item := range b.sourceItems() {
-		if item.Resolved || (!b.showDeferred && item.DeferredAt != nil) {
+		if item.Resolved || item.SentBack != nil || (!b.showDeferred && item.DeferredAt != nil) {
 			continue
 		}
 		if tab := slices.Index(boardTabKinds[:], item.Kind); tab >= 0 {
@@ -42,6 +42,12 @@ func (b *boardView) firstOpenTab() (int, bool) {
 	for tab, count := range b.counts() {
 		if count > 0 {
 			return tab, true
+		}
+	}
+	// Sent-back actions are not counted but stay reachable.
+	for _, item := range b.sourceItems() {
+		if item.SentBack != nil && !item.Resolved {
+			return slices.Index(boardTabKinds[:], item.Kind), true
 		}
 	}
 	return 0, false

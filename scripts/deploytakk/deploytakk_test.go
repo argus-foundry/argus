@@ -313,3 +313,49 @@ func TestUnknownCommandExitsNonZero(t *testing.T) {
 		t.Fatal("unknown command must exit non-zero")
 	}
 }
+
+func (f *fixture) takkSQL(path, sql string) string {
+	f.t.Helper()
+	out, err := exec.Command("sqlite3", path, sql).CombinedOutput()
+	testutil.NoError(f.t, err)
+	return strings.TrimSpace(string(out))
+}
+
+func TestRollback_TakkSchema(t *testing.T) {
+	for _, tc := range []struct {
+		name, upgrade, flag, rows string
+		aside                     bool
+	}{
+		{"an upgraded board is restored", "PRAGMA user_version=9;", "--keep-db", "1", true},
+		{"restore-db restores it too", "PRAGMA user_version=9;", "--restore-db", "1", true},
+		{"an unchanged schema keeps the board", "", "--keep-db", "2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			board := filepath.Join(f.argusDir, "takk", "board.sqlite")
+			f.takkSQL(board, "PRAGMA journal_mode=WAL; PRAGMA user_version=8; CREATE TABLE items(id INTEGER); INSERT INTO items VALUES(1);"+
+				"CREATE TABLE notices(id INTEGER PRIMARY KEY AUTOINCREMENT, v INTEGER); INSERT INTO notices(v) VALUES(1);"+
+				"CREATE TABLE board_sequences(name TEXT PRIMARY KEY, value INTEGER); INSERT INTO board_sequences VALUES('item',1);")
+			_, err := f.run(f.iris(), "backup", "--yes")
+			testutil.NoError(t, err)
+			testutil.Equal(t, f.takkSQL(filepath.Join(f.deployDir, "board.sqlite"), "SELECT COUNT(*) FROM items;"), "1")
+			f.takkSQL(board, "INSERT INTO items VALUES(2); INSERT INTO notices(v) VALUES(2); UPDATE board_sequences SET value=2; "+tc.upgrade)
+
+			out, err := f.run(f.iris(), "rollback", "--yes", tc.flag)
+			testutil.NoError(t, err)
+			testutil.Equal(t, f.takkSQL(board, "SELECT COUNT(*) FROM items;"), tc.rows)
+			testutil.Equal(t, f.takkSQL(board, "PRAGMA user_version;"), "8")
+			aside, err := filepath.Glob(filepath.Join(f.argusDir, "takk.rolledback-*"))
+			testutil.NoError(t, err)
+			testutil.Equal(t, len(aside) == 1, tc.aside)
+			if tc.aside {
+				testutil.Equal(t, f.takkSQL(filepath.Join(aside[0], "board.sqlite"), "SELECT COUNT(*) FROM items;"), "2")
+				testutil.Contains(t, out, "daemon stop")
+			}
+			// Ids already handed out are never reissued.
+			testutil.Equal(t, f.takkSQL(board, "INSERT INTO notices(v) VALUES(3); SELECT MAX(id) FROM notices;"), "3")
+			testutil.Equal(t, f.takkSQL(board, "SELECT value FROM board_sequences WHERE name='item';"), "2")
+			t.Log(out)
+		})
+	}
+}

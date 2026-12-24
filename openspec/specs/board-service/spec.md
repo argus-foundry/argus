@@ -414,3 +414,16 @@ Argus SHALL expose optional `change_note` and `reopen_answered` on `hera_board_u
 - **WHEN** a browser session sends an authored edit, lacks valid CSRF or targets a board outside its review scope
 - **THEN** Takk rejects the PATCH through the Argus proxy
 
+### Requirement: Rollback after a board schema upgrade
+
+The deploy rollback SHALL restore the backed-up board store when the live store's schema version is newer than the backup's, keeping the upgraded store aside, and the backup SHALL copy the board database consistently.
+
+#### Scenario: Keep-database rollback after an upgrade
+- **WHEN** rollback keeps today's database and the board store was upgraded since the backup
+- **THEN** the backed-up board store is restored and the upgraded one is renamed, not deleted
+- **AND** ids already issued by the upgraded store are not issued again, so later responses still reach the agent
+
+#### Scenario: No schema change
+- **WHEN** the board store's schema version matches the backup's
+- **THEN** rollback leaves the board store in place
+

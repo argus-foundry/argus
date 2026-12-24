@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {AgentMessages} from '../../tasks/messages/agent-messages.js';
-import {CoordinatorInbox,coordinatorRoles,replyText} from '../../tasks/messages/coordinator-inbox.js';
+import {CoordinatorInbox,coordinatorRoles,replyText,sentBackReason} from '../../tasks/messages/coordinator-inbox.js';
 test('history reads GET only, prepends older pages and deduplicates source plus id',async()=>{
  const calls=[],pages=[{messages:[{source:'hera',id:2}],next_before_id:2},{messages:[{source:'hera',id:1},{source:'hera',id:2}],next_before_id:null}];
  const view=new AgentMessages({json:async(path,options)=>{calls.push([path,options.method]);return pages.shift();}},null);view.render=()=>{};
@@ -55,4 +55,12 @@ test('deferral uses revision-checked PUT and retains unread state through restor
  const view=new CoordinatorInbox({json:async(path,options)=>{const body=JSON.parse(options.body);calls.push({path,method:options.method,body});return {item:{...item,deferred_at:body.deferred?stamp:null},unread_count:body.deferred?0:1};}},null);view.render=()=>{};view.select({id:'a'},{role_id:2});view.items=[item];
  assert.equal(view.showDeferred,false);await view.mutate(item,'defer',{deferred:true});assert.equal(view.items[0].deferred_at,stamp);assert.equal(view.items[0].read,false);assert.deepEqual(calls[0],{path:'/api/hera/roles/2/board/1/defer',method:'PUT',body:{deferred:true,expected_updated_at:'revision'}});
  await view.mutate(view.items[0],'defer',{deferred:false});assert.equal(view.items[0].deferred_at,null);assert.equal(view.items[0].read,false);assert.equal(view.role.board_unread,1);
+});
+
+test('a sent-back reason is never empty',()=>{
+ assert.equal(sentBackReason({note:' no access '}),'no access');
+ assert.equal(sentBackReason({annotations:[{type:'COMMENT',comment:'wrong host'}]}),'wrong host');
+ assert.equal(sentBackReason({annotations:[{type:'DELETION',quote:'step 2'}]}),'DELETION: step 2');
+ assert.equal(sentBackReason({images:2}),'see 2 attached image(s)');
+ assert.equal(sentBackReason({}),'no reason recorded');
 });
