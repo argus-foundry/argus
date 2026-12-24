@@ -1017,6 +1017,8 @@ button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
 #decide-blocking {font:11px ui-monospace,monospace;background:var(--red);color:#fff;border-radius:8px;padding:1px 5px;}
 #decide-blocking[hidden] {display:none;}
+/* The extra mark needs room: size this tab to its content so it cannot cover "+ New". */
+#decide-entry-button:has(#decide-blocking:not([hidden])) {flex:0 0 auto;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
 
 #tasks-view { width: 100%; }

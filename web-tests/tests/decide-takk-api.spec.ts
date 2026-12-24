@@ -293,3 +293,58 @@ test('counts only decisions, FYIs and actions as items left', async ({ page, req
   const shots = process.env.ARGUS_SCREENSHOT_DIR;
   if (shots) await page.screenshot({ path: `${shots}/decide-items-left-${test.info().project.name}.png` });
 });
+
+test('Argus marks a blocker until it is dealt with, read or not', async ({ page, request }) => {
+  const fixture = await request.post(control + '/test/takk-decision?action=1');
+  await expect(fixture).toBeOK();
+  const { role_id, item_id } = await fixture.json();
+  const board = `${origin}/api/hera/roles/${role_id}/board`;
+  const itemsOn = async (url: string) => (await (await request.get(url, { headers })).json()).items as
+    { id: number; updated_at: string; blocker?: boolean }[];
+  const put = async (url: string, data: object) => expect(await request.put(url, { headers, data })).toBeOK();
+  const counts = async () => await (await request.get(origin + '/api/hera/board/decision-counts', { headers })).json();
+
+  await page.addInitScript(() => localStorage.setItem('argus-token', 'test-token'));
+  const shot = async (state: string) => {
+    await page.screenshot({ path: test.info().outputPath(`blockers-${state}.png`) });
+  };
+  const open = async () => {
+    await page.goto(origin + '/');
+    await expect(page.locator('#decide-count')).toHaveText(/^\d+$/);
+    await page.locator('.tab[data-tab="hera"]').click();
+    return page.locator('#pj-tree .pj-row.coord', { hasText: 'demo-orch' });
+  };
+  const badge = page.locator('#decide-blocking');
+
+  let row = await open();
+  await expect(badge).toHaveAccessibleName(/^\d+ blocking$/);
+  await expect(row.locator('.pj-blk')).toHaveAccessibleName(/^\d+ blocking$/);
+  // The button holds both numbers without spilling over the next tab.
+  const spill = await page.locator('#decide-entry-button').evaluate(el => el.scrollWidth - el.clientWidth);
+  expect(spill).toBeLessThanOrEqual(0);
+  await shot('unread');
+
+  for (const item of await itemsOn(board)) {
+    const current = (await itemsOn(board)).find(i => i.id === item.id)!;
+    await put(`${board}/${item.id}/read-state`, { read: true, expected_updated_at: current.updated_at });
+  }
+  row = await open();
+  await expect(badge).toBeVisible();
+  await expect(row.locator('.pj-blk')).toBeVisible();
+  await expect(row.locator('.pj-env')).toHaveCount(0);
+  expect((await itemsOn(board)).find(i => i.id === item_id)!.blocker).toBe(true);
+  await shot('read');
+
+  // Defer every blocker on every board: nothing extra is left anywhere.
+  for (const owner of (await counts()).roles.filter((r: { blocking?: number }) => r.blocking)) {
+    const url = `${origin}/api/hera/roles/${owner.role_id}/board`;
+    for (const item of (await itemsOn(url)).filter(i => i.blocker)) {
+      await put(`${url}/${item.id}/defer`, { deferred: true, expected_updated_at: item.updated_at });
+    }
+  }
+  row = await open();
+  await expect(row).toBeVisible();
+  await expect(badge).toBeHidden();
+  await expect(row.locator('.pj-blk')).toHaveCount(0);
+  await shot('none');
+});
