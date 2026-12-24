@@ -125,6 +125,7 @@ func (f *fixture) run(extraEnv []string, args ...string) (string, error) {
 		"ARGUS_REPO=" + filepath.Join(f.home, "norepo"),
 		"ARGUS_TAKK_PORT=" + strconv.Itoa(f.port),
 		"ARGUS_VERIFY_TIMEOUT=6",
+		"ARGUS_LOCK_SETTLE=0",
 		"GOBIN=" + filepath.Dir(f.bin),
 		"GOFLAGS=",
 		"FAKE_LOG=" + f.flog,
@@ -461,7 +462,7 @@ func TestRollback_DaemonLockKeepsOtherDaemonsOut(t *testing.T) {
 		lock, err := os.OpenFile(filepath.Join(f.argusDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 		testutil.NoError(t, err)
 		defer lock.Close()
-		testutil.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+		testutil.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)) //nolint:gosec // G115: a file descriptor fits an int
 		out, err := f.run(f.iris(), "rollback", "--yes")
 		testutil.True(t, err != nil)
 		testutil.Contains(t, out, "another daemon holds")
@@ -514,6 +515,26 @@ func TestRollback_RestoreDBWithTheDatabaseOpen(t *testing.T) {
 	testutil.Equal(t, f.takkSQL(db, "SELECT COUNT(*) FROM tasks;"), "1")
 }
 
+// A damaged data.sql is what --restore-db is for.
+func TestRollback_DamagedDatabase(t *testing.T) {
+	for _, flag := range []string{"--keep-db", "--restore-db"} {
+		t.Run(flag, func(t *testing.T) {
+			f := newFixture(t)
+			db := filepath.Join(f.argusDir, "data.sql")
+			_, err := f.run(f.iris(), "backup", "--yes")
+			testutil.NoError(t, err)
+			testutil.NoError(t, os.WriteFile(db, []byte(strings.Repeat("junk", 2048)), 0o600))
+			out, err := f.run(f.iris(), "rollback", "--yes", flag)
+			testutil.NoError(t, err)
+			testutil.Contains(t, out, "raw copy")
+			testutil.Contains(t, f.fakeLog(), "launchctl kickstart")
+			if flag == "--restore-db" {
+				testutil.Equal(t, f.takkSQL(db, "SELECT COUNT(*) FROM tasks;"), "1")
+			}
+		})
+	}
+}
+
 // A backup made before the manifest recorded the board schema.
 func TestRollback_OlderManifestStillRestoresAnUpgradedBoard(t *testing.T) {
 	f, board := upgradedBoard(t)
@@ -531,9 +552,11 @@ func TestRollback_OlderManifestStillRestoresAnUpgradedBoard(t *testing.T) {
 	testutil.NoError(t, err)
 	t.Logf("tar: %s", out)
 
+	f.takkSQL(board, "INSERT INTO notices(v) VALUES(1); INSERT INTO notices(v) VALUES(2);")
 	_, err = f.run(f.iris(), "rollback", "--yes")
 	testutil.NoError(t, err)
 	testutil.Equal(t, f.takkSQL(board, "PRAGMA user_version;"), "8")
+	testutil.Equal(t, f.takkSQL(board, "INSERT INTO notices(v) VALUES(3); SELECT MAX(id) FROM notices;"), "3")
 }
 
 func mode(t *testing.T, path string) int {

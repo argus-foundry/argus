@@ -74,6 +74,8 @@ LABEL="${ARGUS_LAUNCHD_LABEL:-com.drn.argus.daemon}"
 CONFIG="$ARGUS_DIR/config.toml"
 TAKK_PORT="${ARGUS_TAKK_PORT:-}"
 VERIFY_TIMEOUT="${ARGUS_VERIFY_TIMEOUT:-180}"
+# Longer than a new daemon waits for daemon.lock, plus its startup.
+LOCK_SETTLE="${ARGUS_LOCK_SETTLE:-5}"
 BACKUP_ROOT="$ARGUS_DIR/backups"
 DB="$ARGUS_DIR/data.sql"
 TAKK_DIR="$ARGUS_DIR/takk"
@@ -262,6 +264,9 @@ restore_takk() {
 		# A journal left beside the snapshot would be replayed into it.
 		run rm -f "$board-wal" "$board-shm" "$board-journal"
 		run cp -p "$1/board.sqlite" "$board" || die "takk database copy failed; the board was not touched"
+	fi
+	# Older backups hold the database only inside the tarball.
+	if [ -f "$board" ]; then
 		if [ -f "$TAKK_DIR/board.sqlite" ]; then
 			carry_takk_ids "$TAKK_DIR/board.sqlite" "$board" ||
 				die "could not carry Takk id counters into the restored board; the board was not touched"
@@ -321,6 +326,9 @@ start_daemon() {
 	if [ "$DRY_RUN" -eq 0 ] && [ -n "${BACKUP_TAKK_SCHEMA:-}" ] && [ ! -f "$TAKK_DIR/board.sqlite" ]; then
 		die "$TAKK_DIR/board.sqlite is missing; not starting the daemon"
 	fi
+	# A TUI may have launched the new binary just before it was replaced; keep
+	# the lock until that daemon has given up.
+	[ "$DRY_RUN" -eq 1 ] || sleep "$LOCK_SETTLE"
 	unlock_daemon
 	if [ -f "$PLIST" ] && ! launchd_loaded; then
 		local i
@@ -694,7 +702,14 @@ cmd_rollback() {
 	run mkdir -p "$snap"
 	run chmod 700 "$snap" || die "cannot restrict permissions on $snap"
 	run cp -p "$BACKUP_DEST" "$snap/argus.bin" || die "could not snapshot current binary"
-	db_snapshot "$DB" "$snap/data.sql" || die "could not snapshot current database"
+	if ! db_snapshot "$DB" "$snap/data.sql"; then
+		# A damaged database is a reason to roll back, not to stop.
+		warn "data.sql failed its snapshot check; keeping a raw copy of it instead"
+		local f
+		for f in "$DB" "$DB-wal" "$DB-shm"; do
+			[ ! -e "$f" ] || run cp -p "$f" "$snap/" || die "could not copy $f"
+		done
+	fi
 	# Nothing has the board open now, so tar copies it consistently.
 	if [ -e "$TAKK_DIR" ]; then run tar -C "$ARGUS_DIR" -czf "$snap/takk.tgz" takk || die "could not snapshot takk"; fi
 
@@ -729,7 +744,12 @@ cmd_rollback() {
 	if [ "$DB_MODE" = "restore" ]; then
 		step "4/5 Restore database"
 		# Through SQLite, not cp: the session-supervisor keeps the file open.
-		run sqlite3 -cmd '.timeout 5000' "$DB" ".restore '$dir/data.sql'" || die "database copy failed! Current-state snapshot is at $snap/data.sql"
+		if ! run sqlite3 -cmd '.timeout 5000' "$DB" ".restore '$dir/data.sql'"; then
+			# Too damaged to restore into: replace the file. The raw copy is in $snap.
+			run rm -f "$DB" "$DB-wal" "$DB-shm" "$DB-journal"
+			run cp -p "$dir/data.sql" "$DB" || die "database copy failed! Current-state copy is in $snap"
+			warn "data.sql was replaced; restart the session-supervisor ('argus session-supervisor stop'), which still has the old file open."
+		fi
 		restore_takk "$dir" "$stamp"
 	elif [ "$takk_upgraded" -eq 1 ]; then
 		step "4/5 Keep data.sql, restore the Takk board"
@@ -748,6 +768,11 @@ cmd_rollback() {
 		local new_pid
 		new_pid=$(wait_new_pid "${old_pid:-none}") || die "daemon did not come back within 60s; check $ARGUS_DIR/launchd.log"
 		log "daemon running, pid $new_pid"
+		if [ -n "${BACKUP_TAKK_SCHEMA:-}" ]; then
+			takk_now=$(takk_schema "$TAKK_DIR/board.sqlite")
+			[ "${takk_now:-0}" -le "$BACKUP_TAKK_SCHEMA" ] ||
+				die "the board was upgraded again (schema $takk_now): quit every Argus TUI and re-run the rollback"
+		fi
 		argus doctor 2>&1 | tee -a "$LOG" | sed 's/^/  /'
 	fi
 	log ""
