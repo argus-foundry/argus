@@ -80,6 +80,8 @@ TAKK_DIR="$ARGUS_DIR/takk"
 PIDFILE="$ARGUS_DIR/daemon.pid"
 DAEMON_LOG="$ARGUS_DIR/daemon.log"
 DOMAIN="gui/$(id -u)"
+PLIST="${ARGUS_LAUNCHD_PLIST:-$HOME/Library/LaunchAgents/$LABEL.plist}"
+STOPPED=0         # set while rollback holds the daemon down
 
 DRY_RUN=0
 ASSUME_YES=0
@@ -102,6 +104,9 @@ step() { log ""; log "==> $*"; }
 warn() { log "WARNING: $*"; }
 die() {
 	log "ERROR: $*"
+	if [ "$STOPPED" -eq 1 ]; then
+		log "The daemon is NOT running. Fix the problem and re-run the rollback, or start it with: launchctl bootstrap $DOMAIN $PLIST"
+	fi
 	if [ -n "$LOG" ]; then log "Log: $LOG"; fi
 	exit 1
 }
@@ -225,39 +230,90 @@ port_owner() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR==2{print $
 takk_listening() { nc -z 127.0.0.1 "$TAKK_PORT" >/dev/null 2>&1; }
 
 # Schema version of a Takk database. A build cannot open a newer one.
-takk_schema() { [ -f "$1" ] && sqlite3 "$1" 'PRAGMA user_version;' 2>/dev/null; }
+takk_schema() { [ -f "$1" ] && sqlite3 -cmd '.timeout 5000' "$1" 'PRAGMA user_version;' 2>/dev/null; }
 
-# carry_takk_ids ASIDE_DB — data.sql remembers the Takk notice ids it has
-# delivered. A restored board must not hand them out again, or the agent never
-# hears the answers that reuse them.
+# carry_takk_ids CURRENT RESTORED — data.sql remembers the Takk notice ids it
+# has delivered. A restored board must not hand them out again, or the agent
+# never hears the answers that reuse them.
 carry_takk_ids() {
-	run sqlite3 "$TAKK_DIR/board.sqlite" "ATTACH '$1' AS up;
+	run sqlite3 -bail "$2" "ATTACH '$1' AS up;
+		BEGIN;
 		UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT u.seq FROM up.sqlite_sequence u WHERE u.name=sqlite_sequence.name),0));
 		INSERT INTO sqlite_sequence(name,seq) SELECT name,seq FROM up.sqlite_sequence WHERE name NOT IN (SELECT name FROM main.sqlite_sequence);
-		UPDATE board_sequences SET value=MAX(value,COALESCE((SELECT u.value FROM up.board_sequences u WHERE u.name=board_sequences.name),0)) WHERE name='item';" ||
-		warn "could not carry Takk id counters forward: agents may not be told about some later answers"
+		UPDATE board_sequences SET value=MAX(value,COALESCE((SELECT u.value FROM up.board_sequences u WHERE u.name=board_sequences.name),0)) WHERE name='item';
+		COMMIT;"
 }
 
-# restore_takk DIR STAMP — move the current Takk data aside and put back the
-# copy in DIR (the consistent database snapshot wins over the tarball's).
+# restore_takk DIR STAMP — put back the Takk data in DIR (the consistent
+# database snapshot wins over any database in the tarball). The old data is
+# assembled and checked beside the live directory, then swapped in, so a
+# failure leaves the live board where it was.
 restore_takk() {
-	if [ -e "$TAKK_DIR" ]; then
-		run mv "$TAKK_DIR" "$TAKK_DIR.rolledback-$2" || die "could not move $TAKK_DIR aside"
+	local stage="$TAKK_DIR.restoring-$2" aside="$TAKK_DIR.rolledback-$2" board
+	if [ "${BACKUP_TAKK_EXISTED:-0}" != "1" ]; then
+		if [ -e "$TAKK_DIR" ]; then run mv "$TAKK_DIR" "$aside" || die "could not move $TAKK_DIR aside"; fi
+		return 0
 	fi
-	[ "${BACKUP_TAKK_EXISTED:-0}" = "1" ] && [ -f "$1/takk.tgz" ] || return 0
-	run tar -C "$ARGUS_DIR" -xzf "$1/takk.tgz" || die "takk restore failed"
+	[ -f "$1/takk.tgz" ] || die "backup is missing $1/takk.tgz; the board was not touched"
+	run mkdir -p "$stage" || die "cannot create $stage"
+	run tar -C "$stage" -xzf "$1/takk.tgz" || die "takk restore failed; the board was not touched"
+	board="$stage/takk/board.sqlite"
 	if [ -f "$1/board.sqlite" ]; then
-		run rm -f "$TAKK_DIR/board.sqlite-wal" "$TAKK_DIR/board.sqlite-shm"
-		run cp -p "$1/board.sqlite" "$TAKK_DIR/board.sqlite" || die "takk database copy failed"
+		# A journal left beside the snapshot would be replayed into it.
+		run rm -f "$board-wal" "$board-shm" "$board-journal"
+		run cp -p "$1/board.sqlite" "$board" || die "takk database copy failed; the board was not touched"
+		if [ -f "$TAKK_DIR/board.sqlite" ]; then
+			carry_takk_ids "$TAKK_DIR/board.sqlite" "$board" ||
+				die "could not carry Takk id counters into the restored board; the board was not touched"
+		fi
+		if [ "$DRY_RUN" -eq 0 ]; then
+			[ "$(sqlite3 "$board" 'PRAGMA integrity_check;' 2>&1 | head -1)" = "ok" ] ||
+				die "restored board failed its integrity check; the board was not touched"
+		fi
 	fi
-	if [ -f "$TAKK_DIR.rolledback-$2/board.sqlite" ]; then carry_takk_ids "$TAKK_DIR.rolledback-$2/board.sqlite"; fi
+	if [ -e "$TAKK_DIR" ]; then run mv "$TAKK_DIR" "$aside" || die "could not move $TAKK_DIR aside"; fi
+	if ! run mv "$stage/takk" "$TAKK_DIR"; then
+		[ -e "$aside" ] && run mv "$aside" "$TAKK_DIR"
+		die "could not move the restored board into place"
+	fi
+	run rmdir "$stage"
 }
+
+# Processes that have the board database open.
+board_holders() { [ -f "$TAKK_DIR/board.sqlite" ] && lsof -t -- "$TAKK_DIR/board.sqlite" 2>/dev/null; }
 
 stop_daemon() {
-	# A graceful stop exits 0, and the launchd job only restarts on a
-	# non-zero exit, so the daemon stays down while files are swapped.
+	# Unload the job first: a crash-looping daemon is between restarts when
+	# `daemon stop` runs, and KeepAlive would bring it back mid-restore.
+	if [ -f "$PLIST" ] && launchd_loaded; then
+		run launchctl bootout "$DOMAIN/$LABEL" || warn "launchctl bootout reported an error"
+	fi
+	[ "$DRY_RUN" -eq 1 ] || STOPPED=1
 	run "$BACKUP_DEST" daemon stop || warn "daemon stop reported an error"
-	[ "$DRY_RUN" -eq 1 ] || wait_daemon_gone || die "daemon is still running; data NOT restored. Stop it and re-run."
+	[ "$DRY_RUN" -eq 1 ] && return 0
+	wait_daemon_gone || die "daemon is still running; nothing was restored."
+	local i
+	for i in $(seq 1 10); do
+		[ -z "$(board_holders)" ] && return 0
+		sleep 1
+	done
+	die "the board database is still open by pid(s): $(board_holders | tr '\n' ' ')"
+}
+
+start_daemon() {
+	# A daemon started without the board creates an empty one, silently.
+	if [ "$DRY_RUN" -eq 0 ] && [ -n "${BACKUP_TAKK_SCHEMA:-}" ] && [ ! -f "$TAKK_DIR/board.sqlite" ]; then
+		die "$TAKK_DIR/board.sqlite is missing; not starting the daemon"
+	fi
+	if [ -f "$PLIST" ] && ! launchd_loaded; then
+		local i
+		for i in $(seq 1 10); do
+			run launchctl bootstrap "$DOMAIN" "$PLIST" && break
+			sleep 1
+		done
+	fi
+	run launchctl kickstart -k "$DOMAIN/$LABEL" || die "launchctl kickstart failed"
+	STOPPED=0
 }
 
 # ---------- deploy ----------
@@ -414,10 +470,16 @@ do_backup() {
 	db_snapshot "$DB" "$dir/data.sql" || { log "database backup failed"; return 1; }
 	if [ -e "$TAKK_DIR" ]; then
 		takk_existed=1
-		run tar -C "$ARGUS_DIR" -czf "$dir/takk.tgz" takk || { log "takk backup failed"; return 1; }
 		if [ -f "$TAKK_DIR/board.sqlite" ]; then
+			# The daemon is writing: the database is copied by sqlite, not tar.
+			run tar -C "$ARGUS_DIR" --exclude 'takk/board.sqlite' --exclude 'takk/board.sqlite-*' -czf "$dir/takk.tgz" takk || { log "takk backup failed"; return 1; }
 			db_snapshot "$TAKK_DIR/board.sqlite" "$dir/board.sqlite" || { log "takk database backup failed"; return 1; }
-			takk_version=$(takk_schema "$TAKK_DIR/board.sqlite")
+			if [ "$DRY_RUN" -eq 0 ]; then
+				takk_version=$(takk_schema "$dir/board.sqlite")
+				[ -n "$takk_version" ] || { log "cannot read the schema version of the takk backup"; return 1; }
+			fi
+		else
+			run tar -C "$ARGUS_DIR" -czf "$dir/takk.tgz" takk || { log "takk backup failed"; return 1; }
 		fi
 	fi
 	if [ "$DRY_RUN" -eq 0 ]; then
@@ -554,7 +616,7 @@ offer_rollback() {
 # ---------- rollback ----------
 
 cmd_rollback() {
-	need sqlite3; need shasum; need launchctl
+	need sqlite3; need shasum; need launchctl; need lsof
 	local dir=${FROM_DIR:-${IRIS_DEPLOY_DIR:-}}
 	if [ -z "$dir" ]; then
 		dir=$(ls -1d "$BACKUP_ROOT"/takk-deploy-* 2>/dev/null | sort | tail -1)
@@ -595,15 +657,30 @@ cmd_rollback() {
 		log "note: deploy added '[board] port = ${BOARD_PORT:-?}' to $CONFIG; it is harmless to the old build and is left in place (original saved at $dir/config.toml)."
 	fi
 
-	step "1/4 Snapshot current state (so this rollback can be undone)"
+	local old_pid tuis
+	old_pid=$(daemon_pid || true)
+	if [ "$DB_MODE" = "restore" ]; then
+		tuis=$(running_tuis)
+		if [ -n "$tuis" ]; then
+			warn "these Argus TUIs have the database open; quit them first:"
+			printf '%s\n' "$tuis" | while IFS= read -r l; do log "  $l"; done
+			confirm "Have you quit them?" || die "aborted; nothing was changed. Re-run with --keep-db or after quitting TUIs."
+		fi
+	fi
+
+	step "1/5 Stop the daemon"
+	stop_daemon
+
+	step "2/5 Snapshot current state (so this rollback can be undone)"
 	local snap="$dir/pre-rollback-$stamp"
 	run mkdir -p "$snap"
 	run chmod 700 "$snap" || die "cannot restrict permissions on $snap"
 	run cp -p "$BACKUP_DEST" "$snap/argus.bin" || die "could not snapshot current binary"
 	db_snapshot "$DB" "$snap/data.sql" || die "could not snapshot current database"
+	# Nothing has the board open now, so tar copies it consistently.
 	if [ -e "$TAKK_DIR" ]; then run tar -C "$ARGUS_DIR" -czf "$snap/takk.tgz" takk || die "could not snapshot takk"; fi
 
-	step "2/4 Reinstall backed-up binary"
+	step "3/5 Reinstall backed-up binary"
 	local tmp="$BACKUP_DEST.rollback.$$"
 	run cp -p "$dir/argus.bin" "$tmp" || die "copy failed"
 	run mv -f "$tmp" "$BACKUP_DEST" || { rm -f "$tmp"; die "could not move binary into place"; }
@@ -612,41 +689,33 @@ cmd_rollback() {
 		log "binary restored (sha256 $BACKUP_BIN_SHA)"
 	fi
 
-	local old_pid takk_now takk_upgraded=0
-	old_pid=$(daemon_pid || true)
-	takk_now=$(takk_schema "$TAKK_DIR/board.sqlite")
-	if [ -n "${BACKUP_TAKK_SCHEMA:-}" ] && [ -n "$takk_now" ] && [ "$takk_now" -gt "$BACKUP_TAKK_SCHEMA" ]; then
+	local takk_now="" takk_upgraded=0
+	if [ -f "$TAKK_DIR/board.sqlite" ]; then
+		takk_now=$(takk_schema "$TAKK_DIR/board.sqlite")
+		[ -n "$takk_now" ] || die "cannot read the schema version of $TAKK_DIR/board.sqlite"
+	elif [ -n "${BACKUP_TAKK_SCHEMA:-}" ]; then
+		die "$TAKK_DIR/board.sqlite is missing. Move the newest takk.rolledback-* back to $TAKK_DIR and re-run."
+	fi
+	if [ -n "${BACKUP_TAKK_SCHEMA:-}" ] && [ "${takk_now:-0}" -gt "$BACKUP_TAKK_SCHEMA" ]; then
 		takk_upgraded=1
 	fi
 	if [ "$DB_MODE" = "restore" ]; then
-		step "3/4 Stop daemon and restore database"
-		local tuis
-		tuis=$(running_tuis)
-		if [ -n "$tuis" ]; then
-			warn "these Argus TUIs have the database open; quit them first:"
-			printf '%s\n' "$tuis" | while IFS= read -r l; do log "  $l"; done
-			confirm "Have you quit them? (No aborts; binary is already rolled back)" || die "aborted; binary rolled back, database untouched. Re-run with --keep-db or after quitting TUIs."
-		fi
-		stop_daemon
-		run rm -f "$DB-wal" "$DB-shm"
+		step "4/5 Restore database"
+		run rm -f "$DB-wal" "$DB-shm" "$DB-journal"
 		run cp -p "$dir/data.sql" "$DB" || die "database copy failed! Current-state snapshot is at $snap/data.sql"
 		restore_takk "$dir" "$stamp"
-		step "4/4 Start daemon"
-		run launchctl kickstart "$DOMAIN/$LABEL" || die "launchctl kickstart failed"
 	elif [ "$takk_upgraded" -eq 1 ]; then
-		step "3/4 Keep data.sql, restore the Takk board"
+		step "4/5 Keep data.sql, restore the Takk board"
 		warn "the Takk database was upgraded (schema $BACKUP_TAKK_SCHEMA -> $takk_now) and the old build cannot open it."
 		warn "restoring the board from $BACKUP_DB_TAKEN. Board changes since then are NOT in it; they stay in $TAKK_DIR.rolledback-$stamp."
-		stop_daemon
 		restore_takk "$dir" "$stamp"
-		step "4/4 Start daemon"
-		run launchctl kickstart "$DOMAIN/$LABEL" || die "launchctl kickstart failed"
 	else
-		step "3/4 Database kept as-is"
+		step "4/5 Database kept as-is"
 		log "Takk data in $TAKK_DIR is left in place."
-		step "4/4 Restart daemon"
-		run launchctl kickstart -k "$DOMAIN/$LABEL" || die "launchctl kickstart failed"
 	fi
+
+	step "5/5 Start daemon"
+	start_daemon
 
 	if [ "$DRY_RUN" -eq 0 ]; then
 		local new_pid

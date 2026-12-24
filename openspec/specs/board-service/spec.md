@@ -423,6 +423,10 @@ The deploy rollback SHALL restore the backed-up board store when the live store'
 - **THEN** the backed-up board store is restored and the upgraded one is renamed, not deleted
 - **AND** ids already issued by the upgraded store are not issued again, so later responses still reach the agent
 
+#### Scenario: A restore step fails
+- **WHEN** rollback cannot assemble or verify the backed-up board store
+- **THEN** the live store is left in place, the daemon is not started, and rollback reports failure
+
 #### Scenario: No schema change
 - **WHEN** the board store's schema version matches the backup's
 - **THEN** rollback leaves the board store in place

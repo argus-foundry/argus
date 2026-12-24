@@ -133,24 +133,33 @@ upgraded database** (`unsupported schema version N`). Neither the daemon nor Tak
 install-and-restart leaves no way back. Either use the deploy script below, or back up by hand before installing:
 
 ```bash
-argus daemon stop                                   # graceful; launchd does not respawn it
-tar -C ~/.argus -czf ~/argus-takk-backup.tgz takk   # safe because nothing has the database open
+umask 077                                                        # the backup holds the board's admin token
+launchctl bootout gui/$(id -u)/com.drn.argus.daemon               # so launchd cannot restart it mid-copy
+argus daemon stop
+lsof ~/.argus/takk/board.sqlite                                  # must print nothing before you continue
+tar -C ~/.argus -czf ~/argus-takk-backup.tgz takk
 # install the new build, then:
-launchctl kickstart gui/$(id -u)/com.drn.argus.daemon
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.drn.argus.daemon.plist
 ```
 
 To go back to the previous build:
 
 ```bash
+umask 077
+launchctl bootout gui/$(id -u)/com.drn.argus.daemon
 argus daemon stop
-mv ~/.argus/takk ~/.argus/takk.upgraded             # keeps anything posted since the backup
+lsof ~/.argus/takk/board.sqlite                                  # must print nothing
+mv ~/.argus/takk ~/.argus/takk.upgraded                          # keeps anything posted since the backup
 tar -C ~/.argus -xzf ~/argus-takk-backup.tgz
 # Argus remembers the notice ids it has delivered: never let the old board reuse them.
-sqlite3 ~/.argus/takk/board.sqlite "ATTACH '$HOME/.argus/takk.upgraded/board.sqlite' AS up;
+sqlite3 -bail ~/.argus/takk/board.sqlite "ATTACH '$HOME/.argus/takk.upgraded/board.sqlite' AS up;
+  BEGIN;
   UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT u.seq FROM up.sqlite_sequence u WHERE u.name=sqlite_sequence.name),0));
-  UPDATE board_sequences SET value=MAX(value,(SELECT u.value FROM up.board_sequences u WHERE u.name='item')) WHERE name='item';"
-# reinstall the previous Argus build, then:
-launchctl kickstart gui/$(id -u)/com.drn.argus.daemon
+  INSERT INTO sqlite_sequence(name,seq) SELECT name,seq FROM up.sqlite_sequence WHERE name NOT IN (SELECT name FROM main.sqlite_sequence);
+  UPDATE board_sequences SET value=MAX(value,COALESCE((SELECT u.value FROM up.board_sequences u WHERE u.name=board_sequences.name),0)) WHERE name='item';
+  COMMIT;"
+# only if that succeeded: reinstall the previous Argus build, then:
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.drn.argus.daemon.plist
 ```
 
 ## The deploy script: `scripts/deploy-takk-board.sh`
@@ -249,17 +258,20 @@ After a good deploy, quit and relaunch any open Argus TUI windows so they pick u
 ### What `rollback` does
 
 It first **snapshots the current state** into `<backup dir>/pre-rollback-<timestamp>/` (so the rollback itself can be
-undone), reinstalls the backed-up binary (checksum-verified), then restarts the daemon. You choose what happens to the
-database:
+undone). It unloads the launchd job and stops the daemon first, reinstalls the backed-up binary (checksum-verified),
+then loads and starts the job again. You choose what happens to the database:
 
 - `--keep-db` (the safe default for a failed deploy, and what iris's automatic rollback uses): keep today's `data.sql`.
   `~/.argus/takk` is left in place, **unless the new build upgraded the board's schema**. The old build cannot open an
-  upgraded database, so the script stops the daemon, renames the directory to `takk.rolledback-<timestamp>` and restores
-  the backed-up board. Board changes made since the backup are only in the renamed copy.
+  upgraded database, so the script restores the backed-up board and renames the upgraded one to
+  `takk.rolledback-<timestamp>`. Board changes made since the backup are only in the renamed copy.
 - `--restore-db`: put back the pre-deploy `data.sql`. **Every change since the backup is lost** (tasks, messages, board),
-  so use it only if the new build damaged the database. The script stops the daemon (`argus daemon stop`, which launchd
-  does not respawn), asks you to quit open TUIs, restores `data.sql`, moves `~/.argus/takk` aside to
-  `takk.rolledback-<timestamp>` (restoring `takk.tgz` if one existed) and starts the daemon again.
+  so use it only if the new build damaged the database. The script asks you to quit open TUIs, restores `data.sql`, moves
+  `~/.argus/takk` aside to `takk.rolledback-<timestamp>` and restores the backed-up one if there was one.
+
+The old board is assembled and checked beside the live one and swapped in last. If any step fails, the script exits
+non-zero with the live board where it was and **the daemon stopped**, so that no build can start on a missing or
+half-restored board. Fix what it names and run the rollback again.
 
 Its log is `<backup dir>/rollback-<timestamp>.log`. A `[board] port` line the deploy added to `config.toml` is harmless to
 the old build and is left in place (the original is saved in the backup dir).

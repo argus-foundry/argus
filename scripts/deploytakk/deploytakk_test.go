@@ -23,7 +23,9 @@ import (
 const fakeLaunchctl = `#!/bin/sh
 echo "launchctl $*" >> "$FAKE_LOG"
 case "$1" in
-print) exit 0 ;;
+print) [ ! -f "$ARGUS_DIR/unloaded" ] ;;
+bootout) : > "$ARGUS_DIR/unloaded" ;;
+bootstrap) rm -f "$ARGUS_DIR/unloaded" ;;
 kickstart)
   sleep 120 >/dev/null 2>&1 </dev/null &
   echo $! > "$ARGUS_DIR/daemon.pid"
@@ -267,6 +269,23 @@ func TestRollback_RestoresBinaryKeepsDBAndRestartsDaemon(t *testing.T) {
 	testutil.Contains(t, f.fakeLog(), "launchctl kickstart -k")
 }
 
+// An unloaded job cannot be respawned by launchd while files are swapped.
+func TestRollback_UnloadsTheJobAroundTheRestore(t *testing.T) {
+	f := newFixture(t)
+	plist := filepath.Join(f.home, "daemon.plist")
+	testutil.NoError(t, os.WriteFile(plist, []byte("x"), 0o644))
+	env := append(f.iris(), "ARGUS_LAUNCHD_PLIST="+plist)
+	_, err := f.run(env, "backup", "--yes")
+	testutil.NoError(t, err)
+	_, err = f.run(env, "rollback", "--yes")
+	testutil.NoError(t, err)
+	log := f.fakeLog()
+	out, in := strings.Index(log, "launchctl bootout"), strings.Index(log, "launchctl bootstrap")
+	stop := strings.Index(log, "argus daemon stop")
+	testutil.True(t, out >= 0 && in > out)
+	testutil.True(t, stop < 0 || (stop > out && stop < in))
+}
+
 func TestRollback_RestoreDBFlagRestoresSnapshot(t *testing.T) {
 	f := newFixture(t)
 	_, err := f.run(f.iris(), "backup", "--yes")
@@ -333,7 +352,7 @@ func TestRollback_TakkSchema(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			board := filepath.Join(f.argusDir, "takk", "board.sqlite")
-			f.takkSQL(board, "PRAGMA journal_mode=WAL; PRAGMA user_version=8; CREATE TABLE items(id INTEGER); INSERT INTO items VALUES(1);"+
+			f.takkSQL(board, "PRAGMA user_version=8; CREATE TABLE items(id INTEGER); INSERT INTO items VALUES(1);"+
 				"CREATE TABLE notices(id INTEGER PRIMARY KEY AUTOINCREMENT, v INTEGER); INSERT INTO notices(v) VALUES(1);"+
 				"CREATE TABLE board_sequences(name TEXT PRIMARY KEY, value INTEGER); INSERT INTO board_sequences VALUES('item',1);")
 			_, err := f.run(f.iris(), "backup", "--yes")
@@ -364,6 +383,74 @@ func TestRollback_TakkSchema(t *testing.T) {
 			t.Log(out)
 		})
 	}
+}
+
+// upgradedBoard backs up a schema-8 board, then upgrades it as a new build would.
+func upgradedBoard(t *testing.T) (f *fixture, board string) {
+	t.Helper()
+	f = newFixture(t)
+	board = filepath.Join(f.argusDir, "takk", "board.sqlite")
+	f.takkSQL(board, "PRAGMA user_version=8; CREATE TABLE items(id INTEGER); INSERT INTO items VALUES(1);"+
+		"CREATE TABLE notices(id INTEGER PRIMARY KEY AUTOINCREMENT, v INTEGER); CREATE TABLE board_sequences(name TEXT, value INTEGER);")
+	// A journal caught mid-commit must not reach the backup.
+	testutil.NoError(t, os.WriteFile(board+"-journal", nil, 0o600))
+	_, err := f.run(f.iris(), "backup", "--yes")
+	testutil.NoError(t, err)
+	f.takkSQL(board, "INSERT INTO items VALUES(2); PRAGMA user_version=9;")
+	return f, board
+}
+
+// A rollback that cannot finish leaves the live board where it was and the
+// daemon down, and running it again must not report success over no board.
+func TestRollback_FailedRestoreKeepsTheBoard(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, f *fixture, board string)
+		want   string
+	}{
+		{"corrupt tarball", func(t *testing.T, f *fixture, _ string) {
+			testutil.NoError(t, os.WriteFile(filepath.Join(f.deployDir, "takk.tgz"), []byte("junk"), 0o600))
+		}, "takk restore failed"},
+		{"ids cannot be carried", func(_ *testing.T, f *fixture, board string) {
+			f.takkSQL(board, "DROP TABLE board_sequences;")
+		}, "could not carry"},
+		{"missing tarball", func(t *testing.T, f *fixture, _ string) {
+			testutil.NoError(t, os.Remove(filepath.Join(f.deployDir, "takk.tgz")))
+		}, "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, board := upgradedBoard(t)
+			tc.damage(t, f, board)
+			for range 2 {
+				out, err := f.run(f.iris(), "rollback", "--yes")
+				testutil.True(t, err != nil)
+				testutil.Contains(t, out, tc.want)
+				testutil.Contains(t, out, "daemon is NOT running")
+				testutil.Equal(t, f.takkSQL(board, "SELECT COUNT(*) FROM items;"), "2")
+			}
+			testutil.True(t, !strings.Contains(f.fakeLog(), "kickstart"))
+		})
+	}
+}
+
+func TestRollback_RefusesAMissingBoard(t *testing.T) {
+	f, board := upgradedBoard(t)
+	testutil.NoError(t, os.Remove(board))
+	out, err := f.run(f.iris(), "rollback", "--yes")
+	testutil.True(t, err != nil)
+	testutil.Contains(t, out, "is missing")
+	testutil.True(t, !strings.Contains(f.fakeLog(), "kickstart"))
+}
+
+func TestRollback_RestoredBoardHasNoStrayJournal(t *testing.T) {
+	f, board := upgradedBoard(t)
+	_, err := f.run(f.iris(), "rollback", "--yes")
+	testutil.NoError(t, err)
+	testutil.True(t, !exists(board+"-journal"))
+	testutil.Equal(t, f.takkSQL(board, "SELECT COUNT(*) FROM items;"), "1")
+	stray, err := filepath.Glob(filepath.Join(f.argusDir, "takk.restoring-*"))
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(stray), 0)
 }
 
 func mode(t *testing.T, path string) int {
