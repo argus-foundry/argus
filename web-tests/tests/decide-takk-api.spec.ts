@@ -275,3 +275,21 @@ test('sends an action back through the Argus proxy and tells the agent it is not
     return messages.map(m => `${m.tldr ?? m.Tldr}\n${m.body ?? m.Body}`).join('\n');
   }).toMatch(new RegExp(`SENT BACK action #${item_id}: NOT done[\\s\\S]*Reason: ${reason}`));
 });
+
+test('counts only decisions, FYIs and actions as items left', async ({ page, request }) => {
+  const fixture = await request.post(control + '/test/takk-decision?items_left=1');
+  expect(fixture.ok(), await fixture.text()).toBe(true);
+  const { role_id, decision } = await fixture.json();
+  const link = await request.post(origin + '/api/hera/roles/' + role_id + '/board/decision-link', {
+    headers,
+    data: { focus_item_id: decision },
+  });
+  await expect(link).toBeOK();
+  await page.goto(origin + (await link.json()).url);
+  await expect(page.locator('#decision-' + decision)).toBeVisible();
+  // The todo and the task are on the board, and neither is waiting on the person.
+  await expect(page.locator('[data-tab="todo"] .count-badge')).toHaveText('1');
+  await expect(page.locator('.hero-stat')).toHaveAttribute('aria-label', '3 items left, 0 queued');
+  const shots = process.env.ARGUS_SCREENSHOT_DIR;
+  if (shots) await page.screenshot({ path: `${shots}/decide-items-left-${test.info().project.name}.png` });
+});
