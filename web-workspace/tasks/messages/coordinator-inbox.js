@@ -10,6 +10,10 @@ function boardText(tag,text){
 }
 
 export function coordinatorRoles(roster={},taskID){return (roster?.orchestrators||[]).flatMap(orch=>orch.roles||[]).filter(role=>role.kind==='coordinator'&&role.live&&!role.archived&&role.task_id===taskID).sort((a,b)=>a.role_id-b.role_id);}
+export function sentBackReason(sentBack){
+ const notes=sentBack.annotations||[],trim=value=>(value||'').trim(),quoted=notes.find(a=>trim(a.quote));
+ return trim(sentBack.note)||notes.map(a=>trim(a.comment)).find(Boolean)||(quoted?`${quoted.type}: ${trim(quoted.quote)}`:'')||(sentBack.images?`see ${sentBack.images} attached image(s)`:'no reason recorded');
+}
 export function replyText(draft,item){return `${draft}${draft?'\n\n':''}Reply to Inbox #${item.id}: ${item.subject}\n`;}
 export class CoordinatorInbox {
  constructor(api,panel,callbacks={}){Object.assign(this,{api,panel,callbacks,generation:0,items:[],expanded:new Set(),showDeferred:false});}
@@ -63,13 +67,15 @@ export class CoordinatorInbox {
   for(const item of visible){
    const entry=node('section','inbox-item');entry.dataset.itemId=String(item.id);
    const defer=button(item.deferred_at?'Restore':'Defer',()=>this.mutate(item,'defer',{deferred:!item.deferred_at}));defer.disabled=this.busy;defer.dataset.focusKey=`inbox-${item.id}-defer`;
-   const open=this.expanded.has(item.id),toggle=button(`${item.deferred_at?'Deferred · ':''}${item.read?'':'Unread · '}${item.subject}`,()=>{
+   const open=this.expanded.has(item.id),toggle=button(`${item.sent_back?'Sent back, not done · ':''}${item.deferred_at?'Deferred · ':''}${item.read?'':'Unread · '}${item.subject}`,()=>{
     if(open)this.expanded.delete(item.id);else this.expanded.add(item.id);
     if(!open&&!item.read)this.mutate(item,'read-state',{read:true});else this.render();
-   });toggle.dataset.focusKey=`inbox-${item.id}-open`;toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-controls',`inbox-body-${item.id}`);toggle.disabled=this.busy;entry.append(toggle,defer);
+   });toggle.dataset.focusKey=`inbox-${item.id}-open`;toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-controls',`inbox-body-${item.id}`);toggle.disabled=this.busy;entry.append(toggle);
+   if(!item.sent_back)entry.append(defer);
    if(open){
     const body=node('div');body.id=`inbox-body-${item.id}`;
     body.append(node('p','tool-note',`${item.kind} · ${item.updated_at}`),boardText('pre',item.body));
+    if(item.sent_back)body.append(boardText('p','Sent back, not done: '+sentBackReason(item.sent_back)));
     for(const option of item.structured?.options||[]){
      const detail=node('div','inbox-option');
      detail.append(boardText('strong',option.label));
@@ -82,9 +88,11 @@ export class CoordinatorInbox {
     if(item.resolution_note)body.append(boardText('p',item.resolution_note));
     const unread=button('Mark unread',()=>{this.expanded.delete(item.id);this.mutate(item,'read-state',{read:false});});
     const reply=button('Reply in composer',()=>this.callbacks.reply?.(this.task,item));
-    const dismiss=button('Dismiss',()=>this.mutate(item,'dismiss',{}));
-    for(const [index,action] of [unread,reply,dismiss].entries()){action.disabled=this.busy;action.dataset.focusKey=`inbox-${item.id}-${index}`;}
-    body.append(unread,reply,dismiss);entry.append(body);
+    const actions=[unread,reply];
+    // The daemon refuses dismiss for actions and todos.
+    if(item.kind!=='action'&&item.kind!=='todo')actions.push(button('Dismiss',()=>this.mutate(item,'dismiss',{})));
+    for(const [index,action] of actions.entries()){action.disabled=this.busy;action.dataset.focusKey=`inbox-${item.id}-${index}`;}
+    body.append(...actions);entry.append(body);
    }
    panel.append(entry);
   }

@@ -214,11 +214,11 @@ func (s *takkStore) humanBatch(roleID int64, actions []db.HeraBoardFYIAction, de
 			// Item revision conflicts always include the current item.
 			r.Outcome = "invalid"
 		}
-		if wire.Receipt != nil && (r.Outcome == "resolved" || r.Outcome == "started") && s.claimResponseEvent(b.ID, wire.ActionID) {
+		if wire.Receipt != nil && (r.Outcome == "resolved" || r.Outcome == "started" || r.Outcome == "sent_back") && s.claimResponseEvent(b.ID, wire.ActionID) {
 			switch r.Outcome {
 			case "resolved":
 				changes = append(changes, boardChange{r.ItemID, "resolved"})
-			case "started":
+			case "started", "sent_back":
 				changes = append(changes, boardChange{r.ItemID, "updated"})
 			}
 		}
@@ -322,6 +322,11 @@ func validFeedback(i *db.HeraBoardItem, a db.HeraBoardFYIAction) bool {
 	case "fyi":
 		return a.Action == "comment" || a.Action == "comment_and_dismiss" || a.Action == "dismiss" && len(a.Annotations) == 0
 	default:
+		if a.Action == "send_back" {
+			// Only an open action can be returned, and never without a reason.
+			return i.Kind == "action" && i.SentBack == nil && a.Choice == "" &&
+				(strings.TrimSpace(a.Note) != "" || len(a.Annotations) > 0)
+		}
 		return db.BoardHumanWorkAction(i.Kind, a.Action) && len(a.Annotations) == 0 && a.Choice == ""
 	}
 }
@@ -381,8 +386,18 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 		s.retryLifecycleJobs()
 		return s.projectOwnedItem(roleID, wire)
 	}
-	if outcome != "" && i.Kind != db.HeraBoardKindTask && !db.BoardWorkOutcome(i.Kind, outcome) {
-		return nil, fmt.Errorf("%w: outcome %q: not valid for kind %q (an action is done; a todo is done or dropped)", db.ErrHeraBoardInvalid, outcome, i.Kind)
+	// "dropped" on an action withdraws one the human sent back.
+	withdraw := i.Kind == "action" && outcome == "dropped"
+	if outcome != "" && i.Kind != db.HeraBoardKindTask && !withdraw && !db.BoardWorkOutcome(i.Kind, outcome) {
+		return nil, fmt.Errorf("%w: outcome %q: not valid for kind %q (an action is done, or dropped if sent back; a todo is done or dropped)", db.ErrHeraBoardInvalid, outcome, i.Kind)
+	}
+	if i.Kind == "action" && !i.Resolved && by == "agent" {
+		if i.SentBack != nil && outcome == "" {
+			return nil, fmt.Errorf("%w: item %d was sent back and is NOT done: rewrite it, or resolve it with outcome \"dropped\" to withdraw it (\"done\" only if the step really was carried out)", db.ErrHeraBoardInvalid, id)
+		}
+		if i.SentBack == nil && withdraw {
+			return nil, fmt.Errorf("%w: item %d: only a sent-back action can be dropped", db.ErrHeraBoardInvalid, id)
+		}
 	}
 	if i.Kind == db.HeraBoardKindTask {
 		if by != "agent" {
@@ -428,8 +443,11 @@ func (s *takkStore) resolveItem(roleID, id int64, by, outcome, note string, expe
 			return nil, fmt.Errorf("%w: item %d: an %s is completed with a work action, not a dismissal", db.ErrHeraBoardInvalid, id, i.Kind)
 		}
 		r.Action = outcome
-		if r.Action == "" {
+		switch {
+		case r.Action == "":
 			r.Action = "done"
+		case withdraw:
+			r.Action = "dismiss"
 		}
 	default:
 		r.Action = "dismiss"

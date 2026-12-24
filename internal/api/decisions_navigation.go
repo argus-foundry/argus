@@ -24,6 +24,7 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 		rows[n].Decisions = count.Decisions
 		rows[n].FYIs = count.FYIs
 		rows[n].Actions = count.Actions
+		rows[n].Returned = count.Returned
 		rows[n].Todos = count.Todos
 		rows[n].Tasks = count.Tasks
 		rows[n].ReadyActions = count.ReadyActions
@@ -164,7 +165,9 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		case "fyi":
 			fyis++
 		case "action":
-			actions++
+			if item.SentBack == nil {
+				actions++
+			}
 		case "todo":
 			todos++
 		case db.HeraBoardKindTask:

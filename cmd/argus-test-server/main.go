@@ -214,6 +214,7 @@ func main() {
 	// echo-bash task. The unauthenticated controls are on a separate loopback port.
 	resetMux := http.NewServeMux()
 	resetMux.HandleFunc("POST /test/takk-decision", takkFixture.seed)
+	resetMux.HandleFunc("GET /test/takk-notices", takkFixture.notices)
 	var resetMu sync.Mutex
 	resetMux.HandleFunc("POST /test/reset", func(w http.ResponseWriter, r *http.Request) {
 		resetMu.Lock()

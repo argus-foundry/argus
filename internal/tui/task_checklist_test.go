@@ -199,4 +199,6 @@ func TestChecklistBlocker(t *testing.T) {
 	}
 	testutil.Equal(t, checklistBlocker(items), "Action #4")
 	testutil.Equal(t, checklistBlocker(items[:3]), "")
+	items[3].SentBack = &db.HeraBoardSentBack{Note: "no access"}
+	testutil.Equal(t, checklistBlocker(items), "")
 }

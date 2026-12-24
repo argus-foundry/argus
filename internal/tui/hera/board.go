@@ -128,7 +128,7 @@ func (b *boardView) pickDecisionOption(index int, answer func(*db.HeraBoardItem,
 func (b *boardView) actionAvailable(act keymap.Action) bool {
 	tasks := b.isTasksTab()
 	switch act {
-	case keymap.ActBoardDismiss, keymap.ActBoardDefer, keymap.ActBoardShowDeferred, keymap.ActBoardCopy:
+	case keymap.ActBoardDismiss, keymap.ActBoardSendBack, keymap.ActBoardDefer, keymap.ActBoardShowDeferred, keymap.ActBoardCopy:
 		return !tasks
 	default:
 		return true
@@ -309,12 +309,19 @@ func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 			label(keymap.ActBoardDefer) + " defer",
 		}
 		deferred = []string{label(keymap.ActBoardShowDeferred) + " deferred"}
+		if item := b.selected(); item != nil && item.SentBack != nil {
+			itemActions = itemActions[:2]
+		}
 	}
 	var hints []string
 	if b.taskView {
 		// Item actions lead: a short panel keeps the leading rows.
 		if len(itemActions) > 0 {
-			hints = []string{itemActions[0], reply, itemActions[2], "⏎ expand", move, tabs, itemActions[1]}
+			hints = []string{itemActions[0], reply}
+			if len(itemActions) > 2 {
+				hints = append(hints, itemActions[2])
+			}
+			hints = append(hints, "⏎ expand", move, tabs, itemActions[1])
 		} else {
 			hints = []string{reply, "⏎ expand", move, tabs}
 		}
@@ -327,6 +334,9 @@ func (b *boardView) hints(keys *keymap.Keymap, focused bool) []string {
 		hints = append([]string{finished, tabs, move, "⏎ expand", reply}, itemActions...)
 		hints = append(append(hints, deferred...),
 			label(keymap.ActBoardDecide)+" decide", label(keymap.ActBoardToggle)+" plan", "ctrl+q back")
+	}
+	if (!b.taskView || b.canStart) && canSendBack(b.selected()) {
+		hints = append([]string{label(keymap.ActBoardSendBack) + " send back"}, hints...)
 	}
 	if (!b.taskView || b.canStart) && todoCanStart(b.selected()) {
 		hints = append([]string{label(keymap.ActBoardStart) + " Start it"}, hints...)
@@ -857,6 +867,7 @@ func (p *HeraPage) boardOps() boardOps {
 		dismiss:  p.OnBoardDismiss,
 		deferred: p.OnBoardDefer,
 		complete: p.OnBoardComplete,
+		sendBack: p.OnBoardSendBack,
 		copy:     p.OnBoardCopy,
 		reply:    p.replyToBoard,
 		approve:  p.OnApprovalDecision,
@@ -914,6 +925,8 @@ func boardKindLabel(i *db.HeraBoardItem) string {
 		return "todo started"
 	case i.DeferredAt != nil:
 		return i.Kind + " deferred"
+	case i.SentBack != nil:
+		return i.Kind + " sent back"
 	case i.Kind == "action" && i.Blocking:
 		return "action BLOCKING"
 	case (i.Kind == "action" || i.Kind == "todo") && i.TriggerPending:
@@ -924,7 +937,7 @@ func boardKindLabel(i *db.HeraBoardItem) string {
 
 func boardTone(i *db.HeraBoardItem) string {
 	switch {
-	case i.DeferredAt != nil:
+	case i.DeferredAt != nil || i.SentBack != nil:
 		return boardToneQuiet
 	case i.Kind == "action" && i.Blocking:
 		return boardToneBlocking
