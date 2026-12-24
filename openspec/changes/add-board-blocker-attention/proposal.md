@@ -16,6 +16,9 @@ Nothing is shown when there are no blockers. Unread counts, "Decide N" totals, n
 - A Done or Send back that is queued but not yet submitted on the Decide page lives only in that browser page; Argus clients keep counting the item until it is submitted.
 - Collapsed parent teams and kanban sections do not roll blockers up, matching unread attention.
 - The macOS Decide sheet and the terminal strip do not gain a blocker count.
+- A hidden team's row still shows its mark under the archive, while the Decide button and page leave hidden teams out.
+- The Decide button's blocker number comes from the daemon's attention cache, so it can trail its total by one notification tick after a response submitted on the Decide page.
+- The Tasks-tab resident marker does not show read blockers.
 
 ## Impact
 
