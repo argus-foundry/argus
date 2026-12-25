@@ -150,6 +150,20 @@ func (r *Rail) coordBoardLevel(orchID int64) heramodel.BoardLevel {
 	return heramodel.BoardLevelNone
 }
 
+// blockerMark is the warning glyph and count for a coordinator with blockers,
+// read or unread, or "" when there is nothing to show.
+func (r *Rail) blockerMark(orchID int64) string {
+	if !r.boardAuto {
+		return ""
+	}
+	if o := r.model.OrchByID(orchID); o != nil {
+		if c := o.CoordRole(); c != nil && c.BoardBlockers > 0 {
+			return fmt.Sprintf("\U000f0026%d", c.BoardBlockers)
+		}
+	}
+	return ""
+}
+
 func (r *Rail) coordMarker(orchID int64) rune {
 	if r.coordBoardLevel(orchID) != heramodel.BoardLevelNone {
 		return '\U000f01ee' // nf-md-email

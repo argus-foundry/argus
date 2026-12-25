@@ -523,8 +523,11 @@ const pjIcon = g => '<span class="pj-ico ' + g.cls + '" title="' + g.label + '" 
 function pjEnvelope(coord) {
   if (!coord) return '';
   if (coord.board_unavailable) return '<span class="pj-env off" title="Board unavailable">✉ ?</span>';
-  if (!coord.board_level) return '';
-  return '<span class="pj-env ' + escAttr(coord.board_level) + '" title="Unread board items">✉ ' + Number(coord.board_unread) + '</span>';
+  // A blocker keeps its own mark whether or not it has been read.
+  const n = Number(coord.board_blockers) || 0;
+  const blocked = n ? '<span class="pj-blk" role="img" aria-label="' + n + ' blocking" title="' + n + ' blocking">⚠︎ ' + n + '</span>' : '';
+  if (!coord.board_level) return blocked;
+  return blocked + '<span class="pj-env ' + escAttr(coord.board_level) + '" title="Unread board items">✉ ' + Number(coord.board_unread) + '</span>';
 }
 
 const pjIndent = depth => depth ? ' style="--pj-depth:' + Number(depth) + '"' : '';

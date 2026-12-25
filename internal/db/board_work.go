@@ -35,6 +35,24 @@ func (i *HeraBoardItem) QuietForAttention() bool {
 	return i.SentBack != nil || i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
 }
 
+// IsBlocker is the one blocker rule, matching Takk's Decide page: work is stuck
+// on an open blocking item, read or not, until it is dealt with.
+func (i *HeraBoardItem) IsBlocker() bool {
+	return i.Blocking && !i.Resolved && i.DeferredAt == nil && i.SentBack == nil &&
+		!i.KindQuiet && i.Kind != "todo" && i.Kind != HeraBoardKindTask
+}
+
+// CountHeraBoardBlockers counts the blockers in items.
+func CountHeraBoardBlockers(items []*HeraBoardItem) int {
+	n := 0
+	for _, i := range items {
+		if i.IsBlocker() {
+			n++
+		}
+	}
+	return n
+}
+
 // MergeBoardWorkMetadata applies Argus's authored metadata rules.
 func MergeBoardWorkMetadata(kind string, before *HeraBoardItem, p HeraBoardMetadataPatch) (BoardWorkMetadata, error) {
 	var m BoardWorkMetadata

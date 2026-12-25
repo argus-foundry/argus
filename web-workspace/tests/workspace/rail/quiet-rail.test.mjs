@@ -71,3 +71,13 @@ for (const reversed of [false,true]) test(`navigation ranks bindings with curren
  };
  check(2,'ready');task.idle=false;check(1,'working');task.idle=true;check(2,'ready');
 });
+
+test('a blocked coordinator row names its blockers and keeps its status icon',t=>{
+ fixture(t);
+ const task={id:'c',name:'Coord'};
+ const row=compactTaskRow({task,blockers:2,select(){}});
+ assert.equal(row.querySelector('.task-blockers').textContent,'⚠︎ 2');
+ assert.match(row.getAttribute('aria-label'),/2 blocking/);
+ assert.equal(row.children.length,compactTaskRow({task,select(){}}).children.length+1);
+ assert.equal(compactTaskRow({task,select(){}}).querySelector('.task-blockers'),null);
+});

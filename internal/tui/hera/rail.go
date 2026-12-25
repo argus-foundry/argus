@@ -139,6 +139,8 @@ func (r railRow) selectable() bool {
 // codepoint Hera's rail used for iconCoord).
 const heraIconCoord = rune(0x0F0E7B) // 󰹻
 
+var blockerStyle = tcell.StyleDefault.Foreground(theme.ColorError).Bold(true)
+
 // Preserve selection attributes while coloring the envelope by its most urgent
 // open item: red blocking action, orange decision/ready action, blue FYI only.
 func (r *Rail) coordMarkerStyle(orchID int64, style tcell.Style) tcell.Style {
@@ -2449,12 +2451,23 @@ func (r *Rail) drawOrchRow(screen tcell.Screen, x, y, w int, row railRow, select
 	if cost, any := r.model.SubtreeCostUSD(o.ID); any {
 		count += " · " + heramodel.FormatCostUSD(cost)
 	}
-	if len(label)+len(count) > remaining {
-		widget.DrawText(screen, col, y, remaining, label, nameStyle)
-		return
+	// The blocker mark keeps its place: the name shortens and the count drops first.
+	mark := r.blockerMark(o.ID)
+	markW := 0
+	if mark != "" {
+		markW = runewidth.StringWidth(mark) + 1
 	}
-	widget.DrawText(screen, col, y, remaining, label, nameStyle)
-	widget.DrawText(screen, x+w-len(count), y, len(count), count, theme.StyleDimmed)
+	countX := x + w - len(count)
+	if len(label)+len(count)+markW > remaining {
+		countX = x + w
+		widget.DrawText(screen, col, y, remaining-markW, label, nameStyle)
+	} else {
+		widget.DrawText(screen, col, y, remaining, label, nameStyle)
+		widget.DrawText(screen, countX, y, len(count), count, theme.StyleDimmed)
+	}
+	if mark != "" && remaining >= markW {
+		widget.DrawText(screen, countX-markW+1, y, markW-1, mark, blockerStyle)
+	}
 }
 
 func (r *Rail) drawRoleRow(screen tcell.Screen, x, y, w int, row railRow, selected bool, _ tcell.Style) {
@@ -2521,6 +2534,17 @@ func (r *Rail) drawRoleRow(screen tcell.Screen, x, y, w int, row railRow, select
 	if remaining <= 0 {
 		drawInd()
 		return
+	}
+
+	// A nested team's blockers surface on its bridging row, ahead of other tags.
+	if row.collOrchID > 0 {
+		if mark := r.blockerMark(row.collOrchID); mark != "" {
+			if mw := runewidth.StringWidth(mark); remaining > mw+1 {
+				widget.DrawText(screen, x+rightW-mw, y, mw, mark, blockerStyle)
+				rightW -= mw + 1
+				remaining -= mw + 1
+			}
+		}
 	}
 
 	// PR indicator: a managed row whose bound task has an open PR renders a

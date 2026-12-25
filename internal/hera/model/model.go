@@ -30,6 +30,7 @@ type RoleView struct {
 	BoardUnread              int
 	BoardLevel               BoardLevel // most urgent open attention item; drives the rail envelope color
 	BoardJump                int        // attention items matching envelope eligibility; ctrl+g targets need > 0
+	BoardBlockers            int        // open blocking items, read or unread (db.HeraBoardItem.IsBlocker)
 	RoleID                   int64
 	OrchID                   int64
 	Name                     string
@@ -1305,6 +1306,7 @@ func BuildModel(r HeraReader, needsInput map[string]bool, sessionIdle map[string
 					} else {
 						SortBoardItems(items)
 						rv.BoardItems = items
+						rv.BoardBlockers = db.CountHeraBoardBlockers(items)
 						for _, item := range items {
 							if BoardAttention(item) {
 								rv.BoardUnread++

@@ -74,6 +74,7 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 			return nil, unavailable("decode Task", fmt.Errorf("%w: %w", errInvalidStoredTask, err))
 		}
 	}
+	i.Blocker = i.IsBlocker()
 	return i, nil
 }
 
@@ -81,6 +82,10 @@ const boardNotePrefix = "[Argus dismissal note] "
 
 func (s *takkStore) projectNote(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 	item, err := projectItem(roleID, wire)
+	if err == nil {
+		_, item.KindQuiet = s.quietKinds.Load(kindVersion{wire.Kind, wire.KindVersion})
+		item.Blocker = item.IsBlocker()
+	}
 	if err != nil || !strings.HasPrefix(item.ResolutionNote, boardNotePrefix) {
 		return item, err
 	}
@@ -110,6 +115,11 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 	return s.listPages(ctx, b, roleID, filter, boardListOptions{})
 }
 
+type kindVersion struct {
+	key     string
+	version int
+}
+
 type boardListOptions struct {
 	firstPageOnly       bool
 	keepProjectedClosed bool
@@ -125,12 +135,19 @@ func (s *takkStore) listPages(ctx context.Context, b client.Board, roleID int64,
 		return nil, err
 	}
 	filter.IncludeDeferred = true
+	// Definitions say which custom kinds are quiet, and so never block.
+	filter.IncludeDefinitions = true
 	for {
 		requestCtx, cancel := boardContext(ctx)
 		page, err := s.client.ListItems(requestCtx, b.ID, filter)
 		cancel()
 		if err != nil {
 			return nil, unavailable("list board items", err)
+		}
+		for _, k := range page.Definitions {
+			if k.Quiet {
+				s.quietKinds.Store(kindVersion{k.Key, k.Version}, true)
+			}
 		}
 		for _, wire := range page.Items {
 			i, err := s.projectNote(roleID, wire)
@@ -259,7 +276,7 @@ func (s *takkStore) boardUnread(ctx context.Context, roleID int64) (int, string,
 		return 0, "", err
 	}
 	count, subject := attentionItems(items)
-	s.cacheAttention(roleID, count, subject, attentionLevel(items))
+	s.cacheAttention(roleID, count, subject, attentionLevel(items), db.CountHeraBoardBlockers(items))
 	return count, subject, nil
 }
 

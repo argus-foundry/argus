@@ -41,8 +41,8 @@ public struct HeraTreeNode: Sendable, Equatable, Identifiable {
 
 extension HeraRole {
     /// A role worth showing by default: it has a live session, wants the user, or has
-    /// unread board items. Everything else is finished or dead.
-    public var isOngoing: Bool { live || needsInput || boardUnread > 0 }
+    /// unread or blocking board items. Everything else is finished or dead.
+    public var isOngoing: Bool { live || needsInput || boardUnread > 0 || boardBlockers > 0 }
 }
 
 /// What the sidebar tree leaves out or folds away. The defaults keep every row, so a bare
