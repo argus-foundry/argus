@@ -2,6 +2,7 @@ import {captureFocus} from '../../shared/focus-recovery.js';
 import {$,node,button,preference,savePreference,notice} from '../../shared/dom.js';
 import {coordinatorContext,secondaryTask} from './split-policy.js';
 import {compactTaskRow} from '../rail/task-row.js';
+import {coordinatorRoles} from '../../tasks/messages/coordinator-inbox.js';
 import {log} from '../../core/api.js';
 
 export class SplitWorkspace {
@@ -71,11 +72,12 @@ export class SplitWorkspace {
   rosterEntries(coordinator){
     return [...(coordinator?.roles||[]),...(this.roster.freelance||[]).filter(role=>role.orch_id===coordinator?.id)].map(role=>({role:{...role,roster_stale:!!this.roster.stale},task:role.live?this.tasks.find(task=>task.id===role.task_id):null}));
   }
+  blockersFor(task){return coordinatorRoles(this.roster,task?.id).reduce((total,held)=>total+(held.board_blockers||0),0);}
   rosterRenderKey(coordinator){
     return JSON.stringify([coordinator?.id,coordinator?.name,this.task?.id,this.picker.value,
       this.rosterEntries(coordinator).map(({role,task})=>[
         role.role_id,role.name,role.kind,role.live,role.status,role.ready_to_close,role.archived,role.needs_input,role.context,role.roster_stale,
-        task?.id,task?.name,task?.status,task?.archived,task?.archive_pending,task?.needs_input,task?.live,task?.idle,task?.pr_state,task?.failure,
+        task?.id,task?.name,task?.status,task?.archived,task?.archive_pending,task?.needs_input,task?.live,task?.idle,task?.pr_state,task?.failure,this.blockersFor(task),
       ]),
     ]);
   }
@@ -100,7 +102,7 @@ export class SplitWorkspace {
     this.rosterRows.replaceChildren();
     const entries=this.rosterEntries(coordinator);
     for(const {role,task} of entries){
-      const row=compactTaskRow({task,role,selected:this.picker.value,needsInput:!task?.archived&&(task?.needs_input||role.needs_input||role.status==='blocked'),select:selected=>{const current=this.tasks.find(task=>task.id===selected.id);if(current)this.choose(current.id);}});
+      const row=compactTaskRow({blockers:this.blockersFor(task),task,role,selected:this.picker.value,needsInput:!task?.archived&&(task?.needs_input||role.needs_input||role.status==='blocked'),select:selected=>{const current=this.tasks.find(task=>task.id===selected.id);if(current)this.choose(current.id);}});
       if(task?.id===this.task.id)row.disabled=true;row.dataset.focusKey=String(role.role_id);this.rosterRows.append(row);
     }
     restore();

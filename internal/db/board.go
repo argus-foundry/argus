@@ -20,8 +20,12 @@ var (
 
 // HeraBoardItem is a curated human attention item, owned by a durable role.
 type HeraBoardItem struct {
-	Task             *HeraBoardTask      `json:"task,omitempty"`
-	Blocking         bool                `json:"blocking"`
+	Task     *HeraBoardTask `json:"task,omitempty"`
+	Blocking bool           `json:"blocking"`
+	// Blocker is IsBlocker as of projection, so clients never re-derive it.
+	Blocker bool `json:"blocker,omitempty"`
+	// KindQuiet is set when the item's kind definition is quiet.
+	KindQuiet        bool                `json:"-"`
 	Trigger          string              `json:"trigger"`
 	TriggerPending   bool                `json:"trigger_pending"`
 	Command          string              `json:"command"`

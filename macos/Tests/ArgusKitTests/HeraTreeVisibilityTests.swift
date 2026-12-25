@@ -5,11 +5,12 @@ import Testing
 @Suite("HeraTree visibility")
 struct HeraTreeVisibilityTests {
     private func role(_ id: Int64, orch: Int64, kind: String = "worker", live: Bool = false,
-                      needsInput: Bool = false, unread: Int = 0, archived: Bool = false) -> String {
+                      needsInput: Bool = false, unread: Int = 0, archived: Bool = false,
+                      blockers: Int = 0) -> String {
         """
         {"role_id":\(id),"orch_id":\(orch),"name":"r\(id)","kind":"\(kind)","status":"","task_id":"",
          "task_name":"","task_status":"","live":\(live),"ready_to_close":false,"archived":\(archived),
-         "needs_input":\(needsInput),"board_unread":\(unread)}
+         "needs_input":\(needsInput),"board_unread":\(unread),"board_blockers":\(blockers)}
         """
     }
 
@@ -39,6 +40,16 @@ struct HeraTreeVisibilityTests {
         let node = HeraTreeBuilder.build(r, options: .sidebar(showHidden: false)).sections[0].orchestrators[0]
         #expect(ids(node.children) == ["role-1", "role-2", "role-3"])
         #expect(ids(node.finished) == ["role-4", "role-5"])
+    }
+
+    @Test("A read blocker keeps a role in view, apart from unread")
+    func blockers() {
+        let r = roster([orch(1, roles: [role(1, orch: 1, kind: "coordinator", blockers: 2), role(2, orch: 1)])])
+        #expect(r.orchestrators[0].roles[0].boardBlockers == 2)
+        #expect(r.orchestrators[0].roles[0].boardUnread == 0)
+        #expect(r.orchestrators[0].roles[1].boardBlockers == 0)
+        let node = HeraTreeBuilder.build(r, options: .sidebar(showHidden: false)).sections[0].orchestrators[0]
+        #expect(ids(node.children) == ["role-1"])
     }
 
     @Test("Default options keep every role and fold nothing")

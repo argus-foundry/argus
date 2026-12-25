@@ -1015,6 +1015,10 @@ textarea.settings-input { min-height: 70px; resize: vertical; }
 .tab {min-width:0;padding-inline:10px;flex:1;text-align:center;white-space:nowrap;font:inherit;}
 button.tab {background:transparent;border:0;color:inherit;cursor:pointer;}
 #decide-count {font:11px ui-monospace,monospace;background:var(--accent,#4768dc);color:white;border-radius:3px;padding:1px 4px;}
+#decide-blocking {font:11px ui-monospace,monospace;background:var(--red);color:#fff;border-radius:8px;padding:1px 5px;}
+#decide-blocking[hidden] {display:none;}
+/* The extra mark needs room: size this tab to its content so it cannot cover "+ New". */
+#decide-entry-button:has(#decide-blocking:not([hidden])) {flex:0 0 auto;}
 @media(max-width:450px){.tab{padding-inline:6px;font-size:12px;}}
 
 #tasks-view { width: 100%; }
@@ -1154,7 +1158,7 @@ body.pj-tab #pj-pane {
   <div class="tabs">
     <div class="tab active" data-tab="tasks" onclick="switchTab('tasks')">Tasks</div>
     <div class="tab" data-tab="hera" onclick="switchTab('hera')">Projects</div>
-    <button class="tab" id="decide-entry-button" type="button" onclick="openDecide()">Decide <span id="decide-count" aria-label="Open responses">…</span></button>
+    <button class="tab" id="decide-entry-button" type="button" onclick="openDecide()">Decide <span id="decide-count" aria-label="Open responses">…</span> <span id="decide-blocking" role="img" hidden></span></button>
     <div class="tab" data-tab="create" onclick="switchTab('create')">+ New</div>
     <div class="tab" data-tab="settings" onclick="switchTab('settings')">Settings</div>
   </div>
@@ -8509,11 +8513,13 @@ async function refreshDecideCounts(){
   if(document.hidden||decideCountLoading)return;
   decideCountLoading=true;
   const badge=document.getElementById('decide-count');
+  const mark=n=>{const el=document.getElementById('decide-blocking');el.hidden=!n;el.textContent=n?'⚠︎ '+n:'';el.title=n?n+' blocking':'';n?el.setAttribute('aria-label',n+' blocking'):el.removeAttribute('aria-label');};
+  let blocking=0;
   try{const response=await api('/api/hera/board/decision-counts',{cache:'no-store'});
     if(response.status===503){const off=await response.clone().json().catch(()=>null);if(off&&off.code==='board_disabled'){badge.textContent='off';badge.title='Board disabled ([board] enabled = false)';return;}}
-    if(!response.ok)throw Error();const data=await response.json();if(!Number.isInteger(data.total)||data.total<0)throw Error();badge.textContent=String(data.total);badge.title=data.total+' open items needing a response';}
+    if(!response.ok)throw Error();const data=await response.json();if(!Number.isInteger(data.total)||data.total<0)throw Error();badge.textContent=String(data.total);badge.title=data.total+' open items needing a response';blocking=Number(data.blocking)||0;}
   catch{badge.textContent='?';badge.title='Board counts unavailable';}
-  finally{decideCountLoading=false;}
+  finally{mark(blocking);decideCountLoading=false;}
 }
 async function openDecide(){
   if(decideLaunching)return;decideLaunching=true;
