@@ -328,11 +328,12 @@ func cleanGitOutput(outputs ...[]byte) string {
 // branch (e.g. "argus/foo/coord-foo" beneath "argus/foo"), which makes branch
 // itself impossible to create. Case-insensitive because loose refs live on a
 // case-insensitive filesystem on macOS. Fails open: a real problem surfaces
-// from `git worktree add`.
+// from `git worktree add`. The pattern must be a glob: git ignores
+// --ignore-case when matching a plain path prefix.
 func branchIsNamespace(projectPath, branch string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "for-each-ref", "--ignore-case", "--count=1", "--format=%(refname)", "refs/heads/"+branch+"/")
+	cmd := exec.CommandContext(ctx, "git", "for-each-ref", "--ignore-case", "--count=1", "--format=%(refname)", "refs/heads/"+branch+"/**")
 	cmd.Dir = projectPath
 	out, err := cmd.Output()
 	if err != nil {

@@ -10,4 +10,4 @@
 
 - [x] 3.1 Update the worktree gotchas and knowledge index.
 - [ ] 3.2 Run `make pre-pr`.
-- [ ] 3.3 Archive the change into the base specs in this PR.
+- [x] 3.3 Archive the change into the base specs in this PR.
