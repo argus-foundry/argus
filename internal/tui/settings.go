@@ -72,6 +72,9 @@ const (
 	srTodo
 	srTodoProject
 	srTodoTag
+	srAssistantDefault
+	srAssistant
+	srAssistantField
 	srBackendTier
 	srSandboxPath
 	srSandboxProposal
@@ -122,6 +125,7 @@ const (
 	catBridge
 	catResident
 	catTodo
+	catAssistants
 	catAppearance
 	catLogs
 	// catPlugin is a sentinel: the rail can hold any number of plugin
@@ -166,6 +170,8 @@ func (c settingsCategory) Label() string {
 		return "Resident"
 	case catTodo:
 		return "To-Do List"
+	case catAssistants:
+		return "Assistants"
 	case catAppearance:
 		return "Appearance"
 	case catLogs:
@@ -183,7 +189,7 @@ func (c settingsCategory) Label() string {
 var builtinCategories = []settingsCategory{
 	catSystem, catSandbox, catProjects, catBackends, catBackendTiers, catAccounts, catUsageLimits,
 	catDefaults, catSchedules, catKnowledgeBase, catRemoteAPI, catHera, catBoard, catBridge, catResident, catTodo,
-	catAppearance, catLogs,
+	catAssistants, catAppearance, catLogs,
 }
 
 // settingsFocus is which sub-panel currently owns input within the settings view.
@@ -295,6 +301,12 @@ type SettingsView struct {
 	accountErr           string
 	acctEdit             accountEdit
 	pendingAccountDelete string // account whose delete awaits a confirming second `d`
+
+	assistants             config.AssistantsConfig
+	assistantSources       config.AssistantSources
+	asstEdit               assistantEdit
+	assistantErr           string
+	pendingAssistantDelete string
 
 	// Sandbox.
 	sandboxEnabled    bool
@@ -689,6 +701,7 @@ func (sv *SettingsView) Refresh() {
 	// attempt's outcome — an error about a rejected past selection must not
 	// linger next to a row now reflecting a different (e.g. externally
 	// changed) backend value.
+	sv.loadAssistants(cfg)
 	sv.todoBackend = cfg.Todo.Backend
 	sv.todoBackendErr = ""
 	if !sv.editingTodoProject {
@@ -1327,6 +1340,9 @@ func (sv *SettingsView) rebuildRows() {
 			sv.rows = append(sv.rows, settingsRow{kind: srInstallProfiles, label: installLabel, key: "_install_profiles"})
 		}
 
+	case catAssistants:
+		sv.rows = sv.assistantRows()
+
 	case catDefaults:
 		pmLabel := fmt.Sprintf("Permission mode: %s", config.PermissionModeLabel(sv.permissionMode))
 		sv.rows = append(sv.rows, settingsRow{kind: srPermissionMode, label: pmLabel, key: "_permission_mode"})
@@ -1480,6 +1496,8 @@ func (sv *SettingsView) PasteHandler() func(pastedText string, setFocus func(p t
 			sv.rebuildRows()
 		} else if sv.acctEdit.active {
 			sv.pasteAccountText(pastedText)
+		} else if sv.asstEdit.active {
+			sv.pasteAssistantText(pastedText)
 		} else if sv.editingTierIdx != -1 {
 			// Digits only, same constraint as the rune handler — a pasted
 			// threshold is still a percentage, not free text.
@@ -1505,7 +1523,7 @@ func (sv *SettingsView) FocusRightPane() { sv.setFocus(focusPane) }
 // IsEditing returns true when the user is inline-editing any field.
 func (sv *SettingsView) IsEditing() bool {
 	return sv.editingVault != "" || sv.editingSource || sv.editingBackendModel != "" || sv.activeEditKey != "" ||
-		sv.editingTodoProject || sv.editingTodoTag || sv.editingTierIdx != -1 || sv.editingSandboxIdx != -1 || sv.acctEdit.active || sv.resEdit.active
+		sv.editingTodoProject || sv.editingTodoTag || sv.editingTierIdx != -1 || sv.editingSandboxIdx != -1 || sv.acctEdit.active || sv.resEdit.active || sv.asstEdit.active
 }
 
 // SelectedProject returns the project at the cursor, or nil.
@@ -1833,6 +1851,9 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 	if sv.acctEdit.active {
 		return sv.handleAccountEditKey(ev)
 	}
+	if sv.asstEdit.active {
+		return sv.handleAssistantEditKey(ev)
+	}
 	if sv.editingTierIdx != -1 {
 		return sv.handleEditTierThresholdKey(ev)
 	}
@@ -1910,6 +1931,8 @@ func (sv *SettingsView) HandleKey(ev *tcell.EventKey) bool {
 			if sv.cycleBackendTierBackend(1) {
 				return true
 			}
+		case srAssistantDefault:
+			return sv.cycleDefaultAssistant()
 		case srAccountDefault, srProjectAccount:
 			return sv.cycleAccountRow()
 		}
@@ -2343,6 +2366,10 @@ func (sv *SettingsView) handleEnter() bool {
 	case srPermissionMode:
 		sv.cyclePermissionMode(1)
 		return true
+	case srAssistantDefault:
+		return sv.cycleDefaultAssistant()
+	case srAssistantField:
+		return sv.handleEditAssistantField()
 	case srTodo:
 		sv.cycleTodoBackend()
 		return true
@@ -2456,6 +2483,8 @@ func (sv *SettingsView) handleDeleteOrDefault() bool {
 		return sv.handleDeleteSandboxPath()
 	case srAccountDefault, srAccount, srAccountField, srProjectAccount:
 		return sv.handleDeleteAccountRow()
+	case srAssistantDefault, srAssistant, srAssistantField:
+		return sv.handleDeleteAssistantRow()
 	}
 	return false
 }
@@ -2527,6 +2556,8 @@ func (sv *SettingsView) handleNew() bool {
 		return sv.handleNewSandboxPath()
 	case catAccounts:
 		return sv.handleNewAccount()
+	case catAssistants:
+		return sv.handleNewAssistant()
 	}
 	return false
 }
@@ -2537,6 +2568,8 @@ func (sv *SettingsView) handleEdit() bool {
 		return sv.handleToggleProposalScope()
 	case srSandboxPath:
 		return sv.handleEditSandboxPath()
+	case srAssistantField:
+		return sv.handleEditAssistantField()
 	case srAccountField:
 		return sv.handleEditAccountField()
 	case srBackendTier:
@@ -3369,6 +3402,8 @@ func (sv *SettingsView) renderRowDetail(screen tcell.Screen, x, y, w, h int, row
 		sv.renderBackendTierDetail(screen, x, y, w, h)
 	case srAccountDefault, srAccount, srAccountField, srProjectAccount:
 		sv.renderAccountsDetail(screen, x, y, w, h, row)
+	case srAssistantDefault, srAssistant, srAssistantField:
+		sv.renderAssistantsDetail(screen, x, y, w, h, row)
 	case srKB:
 		sv.renderKBDetail(screen, x, y, w, h)
 	case srAPI:
