@@ -146,7 +146,9 @@ func WorktreeDir(projectName, taskName string) string {
 
 // CreateWorktree creates a git worktree at the deterministic path with branch
 // argus/<taskName>. If the path conflicts with an existing worktree for a
-// different task, appends -1, -2, etc. until a free slot is found. Returns
+// different task, or the branch name is already a parent of other branches
+// (a Hera orchestrator's "argus/<taskName>/..."), appends -1, -2, etc. until
+// a free slot is found. Returns
 // the worktree path, the final task name (which may have a suffix), and the
 // branch name (e.g. "argus/fix-bug").
 //
@@ -157,10 +159,10 @@ func WorktreeDir(projectName, taskName string) string {
 // namespace containing a "/" or other invalid character can't be mistaken
 // for the deliberate separator between the two segments. A leaf branch
 // (e.g. "argus/foo") and a namespaced branch requiring the same prefix as a
-// directory (e.g. "argus/foo/bar") cannot coexist as git refs; that
-// collision is not detected ahead of time and simply surfaces as an
-// ordinary git error from the `git worktree add` calls below (see
-// design.md).
+// directory (e.g. "argus/foo/bar") cannot coexist as git refs. Creating the
+// leaf is handled here by suffixing; a leaf blocking the namespace itself is
+// resolved by the caller (resolveOrchestratorBranchNamespace), otherwise it
+// surfaces as an ordinary git error.
 func CreateWorktree(projectPath, projectName, taskName, baseBranch, branchNamespace string) (wtPath, finalName, branchName string, err error) {
 	if baseBranch == "" {
 		baseBranch = "HEAD"
@@ -222,15 +224,20 @@ func CreateWorktree(projectPath, projectName, taskName, baseBranch, branchNamesp
 			continue
 		}
 
+		branch := "argus/" + candidate
+		if branchNamespace != "" {
+			branch = "argus/" + sanitizeBranchName(branchNamespace) + "/" + candidate
+		}
+		if branchIsNamespace(projectPath, branch) {
+			uxlog.Log("[worktree] branch %q is already a parent of other branches; trying next suffix", branch)
+			continue
+		}
+
 		// Ensure parent directory exists.
 		if mkErr := os.MkdirAll(filepath.Dir(wtDir), 0o755); mkErr != nil {
 			return "", "", "", fmt.Errorf("creating worktree parent dir: %w", mkErr)
 		}
 
-		branch := "argus/" + candidate
-		if branchNamespace != "" {
-			branch = "argus/" + sanitizeBranchName(branchNamespace) + "/" + candidate
-		}
 		var cmd *exec.Cmd
 		if emptyRepo {
 			// No start point exists yet (unborn HEAD) — create the branch as
@@ -315,4 +322,22 @@ func cleanGitOutput(outputs ...[]byte) string {
 		s = strings.ReplaceAll(s, "  ", " ")
 	}
 	return s
+}
+
+// branchIsNamespace reports whether local branches already exist beneath
+// branch (e.g. "argus/foo/coord-foo" beneath "argus/foo"), which makes branch
+// itself impossible to create. Case-insensitive because loose refs live on a
+// case-insensitive filesystem on macOS. Fails open: a real problem surfaces
+// from `git worktree add`.
+func branchIsNamespace(projectPath, branch string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "for-each-ref", "--ignore-case", "--count=1", "--format=%(refname)", "refs/heads/"+branch+"/")
+	cmd.Dir = projectPath
+	out, err := cmd.Output()
+	if err != nil {
+		uxlog.Log("[worktree] branch clash check failed for %q (continuing): %v", branch, err)
+		return false
+	}
+	return len(strings.TrimSpace(string(out))) > 0
 }
