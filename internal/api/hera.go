@@ -74,6 +74,7 @@ type heraRoleJSON struct {
 	ShowsNeedsInput bool   `json:"shows_needs_input"` // needs input or self-reported blocked
 	PRState         string `json:"pr_state"`          // "" when no PR is known
 	BoardLevel      string `json:"board_level"`       // coordinator only: "" | info | warn | critical
+	BoardBlockers   int    `json:"board_blockers,omitempty"`
 }
 
 type modelResolutionJSON struct {
@@ -254,6 +255,9 @@ func (s *Server) handleHera(w http.ResponseWriter, r *http.Request) {
 						rj.BoardUnread = count
 						if boardAuto && levels != nil {
 							rj.BoardLevel = boardLevelName(levels.HeraBoardRailLevel(rv.RoleID))
+						}
+						if boardAuto {
+							rj.BoardBlockers = s.board.HeraBoardRailBlockers(rv.RoleID)
 						}
 					}
 				}

@@ -99,3 +99,11 @@ test('team disclosure and agent activity use plain product copy',t=>{
  assert.equal(split.rosterSummary.textContent,'Team tasks');
  assert.equal(split.rosterRows.children[1].children.at(-1).getAttribute('aria-label'),'Agent working');
 });
+test('a blocker change redraws the picker row with its mark',t=>{
+  const {split,tasks,roster,flush,open}=fixture(t);open();
+  const before=split.rosterRows.replacements;
+  const blocked=structuredClone(roster);blocked.orchestrators.push({id:2,name:'Sub',roles:[{role_id:3,kind:'coordinator',live:true,task_id:'w',board_blockers:2}]});
+  split.update(tasks,blocked);flush();
+  assert.equal(split.rosterRows.replacements,before+1);
+  assert.ok(split.rosterRows.querySelectorAll().some(node=>node.attributes['aria-label']==='2 blocking'));
+});

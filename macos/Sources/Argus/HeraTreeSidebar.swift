@@ -319,6 +319,15 @@ private struct HeraTreeRoleRow: View {
                         .background(.green.opacity(0.15), in: Capsule())
                         .foregroundStyle(.green)
                 }
+                if role.boardBlockers > 0 {
+                    Label("\(role.boardBlockers)", systemImage: "exclamationmark.triangle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption2.monospacedDigit().bold())
+                        .foregroundStyle(.red)
+                        .help("\(role.boardBlockers) blocking")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(role.boardBlockers) blocking")
+                }
                 if role.boardUnread > 0 {
                     Text("\(role.boardUnread)")
                         .font(.caption2.monospacedDigit())

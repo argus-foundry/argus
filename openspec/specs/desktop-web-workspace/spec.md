@@ -1314,8 +1314,6 @@ The web terminal SHALL report `scrolled_up` (the xterm viewport is above the bot
 - **WHEN** the user switches task or the page is hidden while a deferral is pending
 - **THEN** the retry timer is cancelled and no further resize is posted
 
-
-
 ### Requirement: Authoritative input rejection
 The workspace SHALL recognize only sanitized coded task_archived 409 input responses, fence primary and split raw/composer input, retain drafts and attachments, reconcile through a fresh task snapshot, and show restore guidance. It SHALL never automatically replay rejected input.
 
@@ -1329,7 +1327,6 @@ Resume and restart SHALL offer explicit confirmation only for 409 hera_closeout 
 #### Scenario: Revival rejected or canceled
 - **WHEN** a closed-out task rejects an ordinary resume
 - **THEN** Cancel sends no forced request, and Confirm sends at most one forced request
-
 
 ### Requirement: Runtime independent of workflow
 The workspace SHALL use authoritative live/idle flags for busy indication and input readiness regardless of workflow status. Archive and pending-archive guards SHALL remain authoritative. session.runtime_changed SHALL apply runtime fields and request a fresh task snapshot. Absent sessions SHALL not be labeled idle.
@@ -1345,7 +1342,6 @@ The workspace SHALL combine task.failure with Hera role failure, render a plain 
 - **WHEN** task.failure_changed carries failure null
 - **THEN** the old standalone failure icon and reason disappear while any remaining Hera failure is preserved
 
-
 ### Requirement: Server-resolved team details
 Coordinator Info SHALL list each team's role archetype and model_resolution, including separate requested_model, effective_model, effort, profile and safe warning. current_config SHALL say resolved from current settings; planned_intent SHALL say planned. Null effective_model with cli_default SHALL say CLI default, unavailable SHALL say unavailable. Existing roster reconciliation and explicit Info refresh SHALL update only the selected team's details. Failed/auth reads SHALL visibly mark retained details stale or unavailable, never fresh.
 
@@ -1359,7 +1355,6 @@ Worker/freelance rows SHALL display server-provided percent with thresholds 40, 
 #### Scenario: Unknown denominator
 - **WHEN** context contains tokens with percent null
 - **THEN** the row shows tokens and unavailable percentage without inventing a window
-
 
 ### Requirement: Claude account usage in settings
 Agents settings SHALL use the existing authenticated accounts array to display each account's valid five-hour and weekly Claude usage with reset time. Missing, malformed or expired readings SHALL remain unavailable, never inferred as zero used. Usage SHALL be labeled Claude and SHALL NOT describe Codex quota. Refresh SHALL remain read-only and leave account editing to its named future CRUD scope.
@@ -1417,3 +1412,13 @@ The web workspace coordinator board SHALL apply the same local path detection, e
 
 - **WHEN** an operator expands a coordinator board item that cites a local path
 - **THEN** the path offers the corresponding browser and clipboard actions without changing board state
+
+### Requirement: Workspace blocker mark
+
+A workspace task row whose coordinator has blockers SHALL show a warning mark with the number, named "N blocking", that does not replace the status icon or the unread mailbox. The coordinator Inbox SHALL label each blocker "Blocking".
+
+#### Scenario: Read blocker
+
+- **WHEN** a coordinator has one read blocking action
+- **THEN** its task row shows the mark, its status icon stays visible and the Inbox labels the item
+

@@ -15,6 +15,7 @@ export function sentBackReason(sentBack){
  return trim(sentBack.note)||notes.map(a=>trim(a.comment)).find(Boolean)||(quoted?`${quoted.type}: ${trim(quoted.quote)}`:'')||(sentBack.images?`see ${sentBack.images} attached image(s)`:'no reason recorded');
 }
 export function replyText(draft,item){return `${draft}${draft?'\n\n':''}Reply to Inbox #${item.id}: ${item.subject}\n`;}
+export function itemTitle(item){return `${item.blocker?'Blocking · ':''}${item.sent_back?'Sent back, not done · ':''}${item.deferred_at?'Deferred · ':''}${item.read?'':'Unread · '}${item.subject}`;}
 export class CoordinatorInbox {
  constructor(api,panel,callbacks={}){Object.assign(this,{api,panel,callbacks,generation:0,items:[],expanded:new Set(),showDeferred:false});}
  select(task,role){this.destroy();this.task=task;this.role=role;this.items=[];this.error=null;this.expanded.clear();}
@@ -67,7 +68,7 @@ export class CoordinatorInbox {
   for(const item of visible){
    const entry=node('section','inbox-item');entry.dataset.itemId=String(item.id);
    const defer=button(item.deferred_at?'Restore':'Defer',()=>this.mutate(item,'defer',{deferred:!item.deferred_at}));defer.disabled=this.busy;defer.dataset.focusKey=`inbox-${item.id}-defer`;
-   const open=this.expanded.has(item.id),toggle=button(`${item.sent_back?'Sent back, not done · ':''}${item.deferred_at?'Deferred · ':''}${item.read?'':'Unread · '}${item.subject}`,()=>{
+   const open=this.expanded.has(item.id),toggle=button(itemTitle(item),()=>{
     if(open)this.expanded.delete(item.id);else this.expanded.add(item.id);
     if(!open&&!item.read)this.mutate(item,'read-state',{read:true});else this.render();
    });toggle.dataset.focusKey=`inbox-${item.id}-open`;toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-controls',`inbox-body-${item.id}`);toggle.disabled=this.busy;entry.append(toggle);

@@ -6,11 +6,12 @@ import vm from 'node:vm';
 const html=readFileSync(new URL('../../internal/api/static/index.html',import.meta.url),'utf8');
 function decideEntry() {
  const calls=[],badge={textContent:''},entry={disabled:false},location={origin:'https://argus.test',assign:url=>calls.push(String(url))};
- const context={URL,URLSearchParams,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({url:'/decide#ticket=ticket',total:3})};}};
+ const blocked={hidden:true,textContent:'',title:'',label:null,setAttribute(_,value){this.label=value;},removeAttribute(){this.label=null;}};
+ const context={URL,URLSearchParams,location,document:{hidden:false,getElementById:id=>id==='decide-count'?badge:id==='decide-blocking'?blocked:entry},showToast:text=>calls.push(text),api:async(path,opts)=>{calls.push({path,opts});return {ok:true,json:async()=>({url:'/decide#ticket=ticket',total:3})};}};
  context.saveLastView=()=>calls.push('save view');
  const script=html.match(/\/\* Decide entry \*\/([\s\S]*?)\/\* End Decide entry \*\//)?.[1];assert.ok(script);
  vm.runInNewContext(script,context);
- return {calls,badge,entry,context};
+ return {calls,badge,blocked,entry,context};
 }
 
 test('phone Decide launch uses authenticated API headers and current same-origin context',async()=>{
@@ -21,6 +22,16 @@ test('phone Decide launch uses authenticated API headers and current same-origin
  context.api=async()=>({ok:false});await context.refreshDecideCounts();assert.equal(badge.textContent,'?');
  await context.openDecide();assert.match(calls.at(-1),/retry/i);assert.equal(entry.disabled,false);
  context.api=async()=>({ok:true,json:async()=>({url:'https://evil.test/decide#ticket=x'})});await context.openDecide();assert.match(calls.at(-1),/retry/i);
+});
+
+test('the Decide button names blockers only while there are some',async()=>{
+ const {badge,blocked,context}=decideEntry();
+ const counts=body=>{context.api=async()=>({ok:true,json:async()=>body});return context.refreshDecideCounts();};
+ await counts({total:3,blocking:2});
+ assert.deepEqual([badge.textContent,blocked.hidden,blocked.textContent,blocked.label],['3',false,'⚠︎ 2','2 blocking']);
+ await counts({total:3});assert.deepEqual([blocked.hidden,blocked.textContent,blocked.label],[true,'',null]);
+ await counts({total:3,blocking:1});context.api=async()=>({ok:false});await context.refreshDecideCounts();
+ assert.equal(blocked.hidden,true);
 });
 
 test('Decide saves the Argus view before opening the Takk fragment URL',async()=>{

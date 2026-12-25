@@ -51,6 +51,7 @@ type takkStore struct {
 	attentionRefresh sync.Mutex
 	attentionCursor  string
 	attention        map[int64]boardAttention
+	quietKinds       sync.Map // kindVersion -> true
 	attentionErr     error
 	disabled         bool // [board] enabled = false: no listener, nothing to retry or log
 	attentionVersion uint64

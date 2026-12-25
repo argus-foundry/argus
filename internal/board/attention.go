@@ -4,15 +4,17 @@ import (
 	"context"
 	"maps"
 
+	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
 	"github.com/argus-foundry/argus/internal/uxlog"
 	"github.com/argus-foundry/takk/client"
 )
 
 type boardAttention struct {
-	count   int
-	subject string
-	level   heramodel.BoardLevel
+	count    int
+	subject  string
+	level    heramodel.BoardLevel
+	blockers int
 }
 
 // HeraBoardRailUnread is a memory-only read for REST roster and bridge polls.
@@ -32,10 +34,18 @@ func (s *takkStore) HeraBoardRailLevel(roleID int64) heramodel.BoardLevel {
 	return s.attention[roleID].level
 }
 
-func (s *takkStore) cacheAttention(roleID int64, count int, subject string, level heramodel.BoardLevel) {
+// HeraBoardRailBlockers is the cached number of blockers on a role's board,
+// read or unread. Memory-only, like HeraBoardRailUnread.
+func (s *takkStore) HeraBoardRailBlockers(roleID int64) int {
+	s.attentionMu.RLock()
+	defer s.attentionMu.RUnlock()
+	return s.attention[roleID].blockers
+}
+
+func (s *takkStore) cacheAttention(roleID int64, count int, subject string, level heramodel.BoardLevel, blockers int) {
 	s.attentionMu.Lock()
 	defer s.attentionMu.Unlock()
-	s.attention[roleID] = boardAttention{count, subject, level}
+	s.attention[roleID] = boardAttention{count, subject, level, blockers}
 	s.attentionVersion++
 }
 
@@ -79,7 +89,7 @@ func (s *takkStore) refreshAttention(ctx context.Context) {
 				break
 			}
 			count, subject := attentionItems(items)
-			next[role] = boardAttention{count, subject, attentionLevel(items)}
+			next[role] = boardAttention{count, subject, attentionLevel(items), db.CountHeraBoardBlockers(items)}
 		}
 	}
 	if err != nil {
