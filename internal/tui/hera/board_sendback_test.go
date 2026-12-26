@@ -3,6 +3,7 @@ package hera
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/db"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -56,8 +57,31 @@ func TestBoardSendBack(t *testing.T) {
 		testutil.Equal(t, p.board.openAttentionCount(), 0)
 	})
 
+	t.Run("open todo", func(t *testing.T) {
+		p, sent, _ := page(&db.HeraBoardItem{ID: 3, Kind: "todo", Subject: "Story"})
+		p.board.tab = 3
+		p.board.filter(0)
+		press(p, 'S')
+		testutil.Equal(t, *sent, 1)
+		testutil.Contains(t, strings.Join(p.board.footerHints(keymap.DefaultKeymap(), true), " "), "S send back")
+	})
+
+	t.Run("sent back todo can still be started", func(t *testing.T) {
+		todo := &db.HeraBoardItem{ID: 4, Kind: "todo", Subject: "Story", SentBack: &db.HeraBoardSentBack{Note: "no"}}
+		p, sent, _ := page(todo)
+		p.board.tab = 3
+		p.board.filter(0)
+		press(p, 'S')
+		testutil.Equal(t, *sent, 0)
+		testutil.Contains(t, strings.Join(p.board.footerHints(keymap.DefaultKeymap(), true), " "), "Start it")
+	})
+
 	t.Run("other kinds", func(t *testing.T) {
-		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "todo"}), false)
+		now := time.Now()
+		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "todo"}), true)
+		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "todo", StartedAt: &now}), false)
+		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "todo", SentBack: &db.HeraBoardSentBack{}}), false)
+		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "fyi"}), false)
 		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "action", Resolved: true}), false)
 		testutil.Equal(t, canSendBack(&db.HeraBoardItem{Kind: "action", ResidentApproval: true}), false)
 	})

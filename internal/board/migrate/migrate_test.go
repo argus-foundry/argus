@@ -201,7 +201,7 @@ func TestMigrationPreservesHistory(t *testing.T) {
 	got, err = conn.GetItem(ctx, todo.ID)
 	testutil.NoError(t, err)
 	testutil.Equal(t, got.State, "started")
-	testutil.Equal(t, got.KindVersion, 3)
+	testutil.Equal(t, got.KindVersion, 4)
 	testutil.Equal(t, got.StartedAt.Equal(*todo.StartedAt), true)
 
 	got, err = conn.GetItem(ctx, task.ID)
@@ -237,7 +237,7 @@ func TestMigrationPreservesHistory(t *testing.T) {
 		{"decision", "answer", "resolved", teamID, 2, false},
 		{"fyi", "comment_and_dismiss", "resolved", teamID, 2, false},
 		{"action", "", "open", teamID, 2, false},
-		{"todo", "", "started", teamID, 3, false},
+		{"todo", "", "started", teamID, 4, false},
 		{"argus/task", "dropped", "resolved", teamID, 1, false},
 		{"decision", "", "open", soloBoard.ID, 2, true},
 	} {
@@ -257,7 +257,7 @@ func TestMigrationPreservesHistory(t *testing.T) {
 			item := *sourceReceipt.Item
 			kind, version, state, outcome := item.Kind, 2, "resolved", sourceReceipt.Action
 			if kind == "todo" {
-				version, state, outcome = 3, "started", ""
+				version, state, outcome = 4, "started", ""
 			}
 			testutil.DeepEqual(t, got.Item.Fields, fieldsForReceipt(t, item))
 			got.Item.Fields = nil
@@ -561,4 +561,35 @@ func TestVerifyCountsRejectsUnexpectedDestinationData(t *testing.T) {
 			testutil.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+// Takk stores an open todo pinned to an older definition at version 4.
+func TestMigrationAcceptsRepinnedOpenTodo(t *testing.T) {
+	database := migrationDB(t)
+	role := migrationRole(t, database, "Old todo")
+	todo, err := migrationtest.Post(database, role.ID, "todo", "Story", "body")
+	testutil.NoError(t, err)
+	conn := migrationClient(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/kinds") || r.Method != http.MethodGet {
+				next.ServeHTTP(w, r)
+				return
+			}
+			recorded := httptest.NewRecorder()
+			next.ServeHTTP(recorded, r)
+			var list client.KindList
+			testutil.NoError(t, json.Unmarshal(recorded.Body.Bytes(), &list))
+			for n := range list.Kinds {
+				if list.Kinds[n].Key == "todo" {
+					list.Kinds[n].Version = 3
+				}
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		})
+	})
+	_, err = Run(t.Context(), database, conn, testTarget, "")
+	testutil.NoError(t, err)
+	got, err := conn.GetItem(t.Context(), todo.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, got.KindVersion, 4)
 }

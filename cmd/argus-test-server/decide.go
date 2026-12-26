@@ -81,6 +81,16 @@ func (f *takkDecideFixture) seed(w http.ResponseWriter, r *http.Request) {
 		f.seedItemsLeft(w)
 		return
 	}
+	if r.URL.Query().Get("todo") == "1" {
+		item, err := f.store.PostHeraBoardItem(role.ID, "todo", "Write the runbook", "Cover the rollback.")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int64{"role_id": role.ID, "item_id": item.ID})
+		return
+	}
 	if r.URL.Query().Get("action") == "1" {
 		blocking := true
 		item, err := f.store.PostHeraBoardItemWithMetadata(role.ID, "action", "Grant production access", "Add the deploy key to the host.",
@@ -158,6 +168,15 @@ func (f *takkDecideFixture) seedItemsLeft(w http.ResponseWriter) {
 		}
 		ids[kind] = item.ID
 	}
+	trigger := "after the release"
+	later := false
+	waiting, err := f.store.PostHeraBoardItemWithMetadata(role.ID, "action", "Items left waiting", "",
+		db.HeraBoardMetadataPatch{Blocking: &later, Trigger: &trigger})
+	if err != nil {
+		http.Error(w, "waiting action: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	ids["waiting"] = waiting.ID
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(ids)
 }
