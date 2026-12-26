@@ -1,9 +1,16 @@
 package daemon
 
 import (
+	"context"
+
 	"github.com/argus-foundry/argus/internal/agent"
 	"github.com/argus-foundry/argus/internal/hera"
 )
+
+func (d *Daemon) reclaimArchivedWorkers(ctx context.Context, rootID, roleID int64, callerTaskID string) string {
+	owner, _ := d.runner.(agent.HeraReclaimSessionOwner)
+	return hera.ReclaimArchivedWorkers(ctx, d.db, d.cfgFn(), owner, rootID, roleID, callerTaskID)
+}
 
 // heraArchiveRunner adapts the daemon's runner to hera.ArchiveRunner
 // (add-hera-auto-archive). Liveness/idle/prompt checks reuse HeraReviveRunner.

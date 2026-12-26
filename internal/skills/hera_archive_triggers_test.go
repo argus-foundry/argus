@@ -20,6 +20,8 @@ func TestBuiltinHeraArchiveTriggers(t *testing.T) {
 		"**Before going idle, and before reporting the orchestration finished:**",
 		"ready to archive",
 		"never archives on its own",
+		"retry deferred reclaim in your subtree",
+		"Handed-off Git resources stay until the daemon records the merge",
 	} {
 		t.Run(rule, func(t *testing.T) { testutil.Contains(t, string(raw), rule) })
 	}

@@ -345,7 +345,8 @@ const (
 	// 81: antigravity curated KnownModels; an explicit agy model outside it falls open at launch.
 	// 82: materialized Hera skills describe the Markdown Decide renders in board bodies.
 	// 83: the materialized Hera skill explains sent-back board actions.
-	SupervisorSpawnSurface = 83
+	// 84: newly launched Hera sessions receive coordinator archive reclaim guidance.
+	SupervisorSpawnSurface = 84
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -717,7 +718,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "cea27b4aa4830f75c18ece245fdcb4670912cf597935efc3444cedaa8934ba0b"
+	SpawnSurfaceDigest  = "ffa908b7e53cb4a0770504c5c4cb53ccefb578d445b64b597283b3638d4ddb2c"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 

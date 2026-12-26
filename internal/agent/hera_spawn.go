@@ -940,11 +940,11 @@ func heraCoordinatorOrientationBase(orchestrator string) string {
 			"hera_new_orchestrator is rejected on a non-Claude (e.g. Codex) backend. When opening pull "+
 			"requests, use mcp__argus__iris_gh_pr_create (not gh pr create directly) so argus records "+
 			"the PR URL and the hera rail shows the PR indicator.\n\n"+
-			"ARCHIVE FINISHED ROLES with hera_archive(cwd=$PWD, ...). It re-checks everything, refuses what isn't merged or handed off "+
-			"(PR open, CI not failing, pushed, clean), never deletes worktrees or branches; refusals are normal.\n"+
+			"ARCHIVE FINISHED ROLES with hera_archive(cwd=$PWD, ...). Archive merged or handed off work (open PR, CI not failing, pushed, clean). Refusals are normal.\n"+
 			"- A worker reports done and its PR is merged, or open with CI not failing: hera_accept, confirm it is winding down, then hera_archive(role_name=...) in the same turn.\n"+
 			"- Every hera_status / hera_inbox check or wake (including an [argus] \"ready to archive\" notice): sweep with hera_archive(dry_run=true), then archive what passes.\n"+
-			"- Before going idle, and before reporting the orchestration finished: sweep with hera_archive.\n"+
+			"- Before going idle, and before reporting the orchestration finished: sweep with hera_archive. It retries deferred reclaim in your subtree.\n"+
+			"- Reclaim needs a clean, landed branch and session retirement. Handed-off branches stay until the daemon records the merge.\n"+
 			"- force=true needs role_name and a reason, never in a sweep. A PR closed unmerged brings the role back with a board decision; hera_unarchive(role_name=...) hands one back.\n\n"+
 			"You are long-lived: unlike a worker spawned for one slice and then discarded, you "+
 			"personally accumulate every token you read, delegate, or relay for the entire life of "+

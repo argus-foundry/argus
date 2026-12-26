@@ -18,7 +18,7 @@ const graphQLMergeCandidates = `{
   "data": {
     "rateLimit": {"cost": 1, "remaining": 4999},
     "repo": {
-      "t1": {"nodes": [{"state": "MERGED", "baseRefName": "master", "mergedAt": "2026-06-16T07:42:20Z", "createdAt": "2026-06-16T07:00:00Z", "url": "https://github.com/argus-foundry/argus/pull/743"}]},
+      "t1": {"nodes": [{"state": "MERGED", "baseRefName": "master", "mergedAt": "2026-06-16T07:42:20Z", "createdAt": "2026-06-16T07:00:00Z", "url": "https://github.com/argus-foundry/argus/pull/743", "headRefOid": "recorded-head"}]},
       "t2": {"nodes": []},
       "t3": {"nodes": [
         {"state": "MERGED", "baseRefName": "master", "mergedAt": "2026-07-01T00:00:00Z", "createdAt": "2026-06-30T00:00:00Z", "url": "https://github.com/argus-foundry/argus/pull/800"},
@@ -47,6 +47,7 @@ func TestFetchMergeCandidatesBatch_ParsesPerBranchResults(t *testing.T) {
 	testutil.Equal(t, res["argus/one"][0].State, "MERGED")
 	testutil.Equal(t, res["argus/one"][0].BaseRefName, "master")
 	testutil.Equal(t, res["argus/one"][0].URL, "https://github.com/argus-foundry/argus/pull/743")
+	testutil.Equal(t, res["argus/one"][0].HeadRefOID, "recorded-head")
 
 	testutil.Equal(t, len(res["argus/none"]), 0)
 

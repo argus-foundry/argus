@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -13,6 +14,32 @@ import (
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 )
+
+func TestHeraArchiveInvokesReclaimOnlyForNormalCalls(t *testing.T) {
+	s, d := testHeraServer(t)
+	s.SetHeraArchiver(&archRunner{}, func(*model.Task) (bool, string) { return true, "" })
+	coord := seedCoordinator(t, s, d, "O", "/wt/coord")
+	_, worker := archWorkerRole(t, d, "O", "ready", model.StatusComplete)
+	archWorkerRole(t, d, "O", "forced", model.StatusComplete)
+	var calls []int64
+	s.SetHeraArchiveReclaim(func(_ context.Context, orchID, roleID int64, callerTaskID string) string {
+		testutil.Equal(t, orchID, worker.OrchestratorID)
+		testutil.Equal(t, callerTaskID, coord.ID)
+		calls = append(calls, roleID)
+		return "reclaim output"
+	})
+	for _, args := range []string{`,"dry_run":true`, `,"role_name":"forced","force":true,"reason":"test"`} {
+		_, failed := archCall(t, s, fmt.Sprintf(`{"cwd":%q%s}`, coord.Worktree, args))
+		testutil.Equal(t, failed, false)
+	}
+	testutil.Equal(t, len(calls), 0)
+	out, failed := archCall(t, s, fmt.Sprintf(`{"cwd":%q,"role_name":"ready"}`, coord.Worktree))
+	testutil.Equal(t, failed, false)
+	testutil.Contains(t, out, "reclaim output")
+	_, failed = archCall(t, s, fmt.Sprintf(`{"cwd":%q}`, coord.Worktree))
+	testutil.Equal(t, failed, false)
+	testutil.DeepEqual(t, calls, []int64{worker.ID, 0})
+}
 
 type archRunner struct{ stopped []string }
 

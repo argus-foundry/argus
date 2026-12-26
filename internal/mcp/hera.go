@@ -271,7 +271,7 @@ var heraToolDefs = []Tool{
 	},
 	{
 		Name:        "hera_archive",
-		Description: "Archive roles whose work is done so they leave the live views (add-hera-auto-archive, add-hera-handoff-archive). Two normal paths. MERGED: the task is complete, the role is not blocked, no not-yet-done plan node depends on it, a sub-coordinator has all child roles archived and no open decision/action/todo board items (open fyi items are pushed to your board), the role has sent no mail its recipient has not read, and its git work is confirmed landed with a clean worktree. HANDED OFF (no merge needed): the PR is open (draft ok) and its CI is not failing, the branch is pushed with local tip == remote tip == PR head, the worktree is clean, and the task is in_review or complete; the PR and the batch own the work from then on, the daemon keeps watching the PR (merge settles it; a close WITHOUT merge un-archives the role and posts a decision item on your board), and hera_unarchive hands it back. Unread mail to the role no longer blocks: it is marked read and ONE digest (sender + first line each) is forwarded to your inbox. Anything unconfirmed is refused with a reason (fail closed). Archiving marks the task archived, hides the role, and stops an IDLE session (a busy session is refused); it never deletes the worktree or branch. Omit role_name to sweep every role you coordinate; pass dry_run to only report. ESCAPE HATCH: force=true with a non-empty reason (single named role only, never a sweep) overrides the done/handoff/mail/dependent checks and records the reason durably; coordinators, pinned roles, resident roles, standing-team members and tasks bound to another live role stay refused. Top-level coordinators are not archivable here. Coordinator-only.",
+		Description: "Archive roles whose work is done so they leave the live views (add-hera-auto-archive, add-hera-handoff-archive). Two normal paths. MERGED: the task is complete, the role is not blocked, no not-yet-done plan node depends on it, a sub-coordinator has all child roles archived and no open decision/action/todo board items (open fyi items are pushed to your board), the role has sent no mail its recipient has not read, and its git work is confirmed landed with a clean worktree. HANDED OFF (no merge needed): the PR is open (draft ok) and its CI is not failing, the branch is pushed with local tip == remote tip == PR head, the worktree is clean, and the task is in_review or complete; the PR and the batch own the work from then on, the daemon keeps watching the PR (merge settles it; a close WITHOUT merge un-archives the role and posts a decision item on your board), and hera_unarchive hands it back. Unread mail to the role no longer blocks: it is marked read and ONE digest (sender + first line each) is forwarded to your inbox. Anything unconfirmed is refused with a reason (fail closed). Archiving marks the task archived, hides the role, and stops an IDLE session (a busy session is refused); a normal call reclaims clean, confirmed landed worktrees and branches after session retirement. Handed-off work stays until its merge is recorded. Omit role_name to sweep your roles and retry deferred reclaim in your subtree. Pass dry_run to only report. ESCAPE HATCH: force=true with a non-empty reason (single named role only, never a sweep) overrides the done/handoff/mail/dependent checks and records the reason durably; coordinators, pinned roles, resident roles, standing-team members and tasks bound to another live role stay refused. Top-level coordinators are not archivable here. Coordinator-only.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -2018,6 +2018,10 @@ func (s *Server) toolHeraArchive(id interface{}, args json.RawMessage) *Response
 	deadline := time.Now().Add(heraArchiveSweepBudget)
 	remaining := 0
 	for _, t := range targets {
+		if binding, err := store.HeraLiveBindingByRole(t.ID); err == nil && binding.ArgusTaskID == caller.task.ID {
+			results = append(results, hera.ArchiveRoleResult{Role: t.Name, Reason: "role is bound to your own task"})
+			continue
+		}
 		if time.Now().After(deadline) {
 			remaining++
 			continue
@@ -2035,6 +2039,20 @@ func (s *Server) toolHeraArchive(id interface{}, args json.RawMessage) *Response
 	out := hera.FormatArchiveResults(results, p.DryRun)
 	if remaining > 0 {
 		out += fmt.Sprintf("- **not evaluated**: %d role(s) left after the time budget; call hera_archive again\n", remaining)
+	}
+	if !p.DryRun && !p.Force && s.heraArchiveReclaim != nil {
+		var roleID int64
+		if strings.TrimSpace(p.RoleName) != "" {
+			if len(results) == 0 || !results[0].Archived {
+				return toolResult(id, out)
+			}
+			roleID = targets[0].ID
+		}
+		// A sweep can finish one archive beyond its 20-second scheduling budget.
+		// Give cleanup a separate bounded window without exceeding the MCP deadline.
+		ctx, cancel := context.WithDeadline(context.Background(), deadline.Add(25*time.Second))
+		defer cancel()
+		out += s.heraArchiveReclaim(ctx, caller.orch.ID, roleID, caller.task.ID)
 	}
 	return toolResult(id, out)
 }
