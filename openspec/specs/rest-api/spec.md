@@ -1706,6 +1706,7 @@ Role board reads and scoped Decide item reads SHALL include `kind: "task"` and a
 
 - **WHEN** a linked PR check status changes
 - **THEN** the role board and Decide reads expose new evidence with the same authored revision and the change event retains the same attention unread count
+
 ### Requirement: Safe launch policy projections
 The authenticated API SHALL serve cache-only `GET /api/launch-routing` (advisory project/backend/model/account/profile/archetype query), `GET /api/launch-routing/policies` (read-only settings summary) and `GET /api/tasks/{id}/launch-route` (last decision plus separately observed model when available). The single-task raw response MAY include an applied `launch_route` projection. A missing policy/record is represented by an empty state, and missing observations SHALL NOT be fabricated from config. The route metadata namespace `argus.launch_routing` SHALL be read-only to metadata clients. Credential paths and tokens SHALL NOT be included.
 
@@ -1744,4 +1745,18 @@ The API SHALL provide `POST /api/hera/orchestrators` accepting `{project, prompt
 #### Scenario: Board urgency
 - **WHEN** a coordinator has an unread blocking action
 - **THEN** its coordinator role reports `board_level` `critical`
+
+### Requirement: Blocker counts
+
+`GET /api/hera` SHALL carry `board_blockers` on a coordinator role with at least one blocker while `ui.coordinator_board` is on, and omit it otherwise. `GET /api/hera/board/decision-counts` SHALL carry `blocking` on each board that has blockers and as a total. Board item projections SHALL carry `blocker: true` on blockers. Existing counts SHALL be unchanged. Roster and badge reads SHALL use the daemon's cached attention and add no database work.
+
+#### Scenario: Read blocker
+
+- **WHEN** a coordinator's only blocking action has been read
+- **THEN** the roster reports `board_unread` 0 and `board_blockers` 1
+
+#### Scenario: No blockers
+
+- **WHEN** a board has no blockers
+- **THEN** no `board_blockers` or `blocking` field is sent for it
 

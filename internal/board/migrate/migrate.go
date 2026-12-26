@@ -382,7 +382,7 @@ func checkTarget(ctx context.Context, conn *client.Client, items []db.LegacyBoar
 	}
 	present := make(map[int64]bool, len(verification.previous))
 	for _, b := range counts.Boards {
-		if b.Open+b.Deferred+b.Closed == 0 {
+		if b.Open+b.Deferred+b.Closed+b.Returned == 0 {
 			continue
 		}
 		filter := client.ListFilter{IncludeClosed: true, IncludeDeferred: true, Limit: 20}
@@ -488,6 +488,11 @@ func importBatch(ctx context.Context, conn *client.Client, batch []client.Import
 		i := result.Items[n]
 		want := batch[n].Item
 		want.AttentionUnread = i.AttentionUnread
+		// Takk imports an open version 1 action as version 2, so a resumed
+		// migration with pinned older definitions still matches.
+		if want.Kind == "action" && want.KindVersion == 1 && !want.Terminal {
+			want.KindVersion = i.KindVersion
+		}
 		previouslyVerified := verification != nil && verification.previous[want.ID].RoleID != 0
 		if i.ID != want.ID || i.BoardID != want.BoardID || !previouslyVerified && !sameItem(i, want) {
 			return fmt.Errorf("imported Takk item %d differs from the legacy snapshot", want.ID)
@@ -527,7 +532,8 @@ func verifyCounts(ctx context.Context, conn *client.Client, boards map[int64]cli
 		for legacy, want := range expected.ByKind {
 			kind := takkKind(legacy)
 			c := actual.ByKind[kind]
-			got := Counts{Open: c.Open, Deferred: c.Deferred, Resolved: c.Closed}
+			// Takk counts sent-back items apart from Open; Argus treats them as open.
+			got := Counts{Open: c.Open + c.Returned, Deferred: c.Deferred, Resolved: c.Closed}
 			if got != want {
 				return fmt.Errorf("count mismatch for role %d kind %s: Argus %+v, Takk %+v", expected.RoleID, legacy, want, got)
 			}
@@ -538,7 +544,7 @@ func verifyCounts(ctx context.Context, conn *client.Client, boards map[int64]cli
 		}
 	}
 	for id, actual := range remaining {
-		if actual.Open+actual.Deferred+actual.Closed > 0 {
+		if actual.Open+actual.Deferred+actual.Closed+actual.Returned > 0 {
 			return fmt.Errorf("count mismatch: unexpected items on Takk board %d", id)
 		}
 	}

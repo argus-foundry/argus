@@ -20,27 +20,34 @@ var (
 
 // HeraBoardItem is a curated human attention item, owned by a durable role.
 type HeraBoardItem struct {
-	Task             *HeraBoardTask      `json:"task,omitempty"`
-	Blocking         bool                `json:"blocking"`
+	Task     *HeraBoardTask `json:"task,omitempty"`
+	Blocking bool           `json:"blocking"`
+	// Blocker is IsBlocker as of projection, so clients never re-derive it.
+	Blocker bool `json:"blocker,omitempty"`
+	// KindQuiet is set when the item's kind definition is quiet.
+	KindQuiet        bool                `json:"-"`
 	Trigger          string              `json:"trigger"`
 	TriggerPending   bool                `json:"trigger_pending"`
 	Command          string              `json:"command"`
 	Structured       *HeraBoardStructure `json:"structured"`
 	ResolutionChoice string              `json:"resolution_choice"`
-	ID               int64               `json:"id"`
-	RoleID           int64               `json:"role_id"`
-	Kind             string              `json:"kind"`
-	Subject          string              `json:"subject"`
-	Body             string              `json:"body"`
-	CreatedAt        time.Time           `json:"created_at"`
-	UpdatedAt        time.Time           `json:"updated_at"`
-	Read             bool                `json:"read"`
-	DeferredAt       *time.Time          `json:"deferred_at"`
-	StartedAt        *time.Time          `json:"started_at,omitempty"`
-	Resolved         bool                `json:"resolved"`
-	ResolvedBy       string              `json:"resolved_by"`
-	ResolutionNote   string              `json:"resolution_note"`
-	ResidentApproval bool                `json:"resident_approval,omitempty"`
+	// SentBack is set while the human has returned an action to its agent. It is
+	// not done and never counts as resolved.
+	SentBack         *HeraBoardSentBack `json:"sent_back,omitempty"`
+	ID               int64              `json:"id"`
+	RoleID           int64              `json:"role_id"`
+	Kind             string             `json:"kind"`
+	Subject          string             `json:"subject"`
+	Body             string             `json:"body"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+	Read             bool               `json:"read"`
+	DeferredAt       *time.Time         `json:"deferred_at"`
+	StartedAt        *time.Time         `json:"started_at,omitempty"`
+	Resolved         bool               `json:"resolved"`
+	ResolvedBy       string             `json:"resolved_by"`
+	ResolutionNote   string             `json:"resolution_note"`
+	ResidentApproval bool               `json:"resident_approval,omitempty"`
 	// ApprovalState is the resident approval state (pending, approved,
 	// consumed, denied, stale, expired, withdrawn, superseded); empty for an
 	// ordinary item.
@@ -86,7 +93,7 @@ func (d *DB) PublishHeraBoardChanged(roleID, itemID int64, op string, count int)
 func (d *DB) PendingHeraBoardNotices() ([]*HeraMessage, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	rows, err := d.conn.Query(`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at
+	rows, err := d.conn.Query(`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at, board_attachments
  FROM hera_messages WHERE from_role_id=to_role_id AND read_at IS NULL
  AND delivery_mode IN ('pending','queued_no_binding')
  AND EXISTS (SELECT 1 FROM hera_bindings WHERE role_id=to_role_id AND ended_at IS NULL)

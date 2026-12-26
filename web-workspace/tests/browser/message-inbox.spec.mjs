@@ -130,3 +130,14 @@ test('Inbox defers, hides, reveals unread and restores without marking read',asy
  await page.getByRole('button',{name:'Restore',exact:true}).click();await expect(page.getByRole('button',{name:'Unread · Choose path',exact:true})).toBeVisible();
  const writes=await page.evaluate(()=>calls.filter(c=>c.method!=='GET'));expect(writes.map(c=>[c.method,c.body.deferred])).toEqual([['PUT',true],['PUT',false]]);expect(errors).toEqual([]);
 });
+
+test('Inbox shows a sent-back action without Defer or Dismiss',async({page})=>{
+ const errors=await fixture(page);await page.getByRole('tab',{name:'Inbox',exact:true}).click();
+ await page.evaluate(()=>{const original=tools.api.json;tools.api.json=async(path,options)=>path.endsWith('/board')?{unread_count:0,items:[{id:8,kind:'action',subject:'Grant access',read:true,updated_at:'2026-12-02T10:00:00Z',sent_back:{note:'I have no access'}}]}:original(path,options);});
+ await page.getByRole('button',{name:'Refresh Inbox'}).click();
+ const item=page.getByRole('button',{name:'Sent back, not done · Grant access'});await item.click();
+ await expect(page.getByText('Sent back, not done: I have no access')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Defer',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Dismiss',exact:true})).toHaveCount(0);
+ expect(errors).toEqual([]);
+});

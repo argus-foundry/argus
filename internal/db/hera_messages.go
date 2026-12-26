@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -57,16 +58,39 @@ const (
 
 // HeraMessage is one message on the hera role-addressed bus.
 type HeraMessage struct {
-	ID           int64
-	FromRoleID   int64
-	ToRoleID     int64
-	Body         string
-	Tldr         string
-	InReplyTo    *int64
-	SentAt       time.Time
-	ReadAt       *time.Time
-	DeliveryMode string
-	DeliveredAt  *time.Time
+	ID               int64
+	FromRoleID       int64
+	ToRoleID         int64
+	Body             string
+	Tldr             string
+	InReplyTo        *int64
+	SentAt           time.Time
+	ReadAt           *time.Time
+	DeliveryMode     string
+	DeliveredAt      *time.Time
+	BoardAttachments []BoardReplyAttachment
+}
+
+// BoardReplyAttachment identifies an image owned by a Takk receipt.
+type BoardReplyAttachment struct {
+	BoardID      int64  `json:"board_id"`
+	ItemID       int64  `json:"item_id"`
+	PrincipalID  string `json:"principal_id"`
+	ActionID     string `json:"action_id"`
+	AttachmentID string `json:"attachment_id"`
+	Position     int    `json:"position"`
+	MediaType    string `json:"media_type"`
+	Size         int    `json:"size"`
+}
+
+const BoardImageMarker = "[image attached]"
+
+// HistoryBody identifies attachments in text-only inbox and history views.
+func (m *HeraMessage) HistoryBody() string {
+	if len(m.BoardAttachments) > 0 {
+		return m.Body + "\n\n" + BoardImageMarker
+	}
+	return m.Body
 }
 
 // SenderName labels reserved self-addressed board notices without inventing a
@@ -244,7 +268,7 @@ func (d *DB) HeraInbox(roleID int64) ([]*HeraMessage, error) {
 	defer d.mu.Unlock()
 
 	rows, err := d.conn.Query(
-		`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at
+		`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at, board_attachments
 		 FROM hera_messages
 		 WHERE to_role_id=? AND read_at IS NULL
 		 ORDER BY sent_at ASC, id ASC`,
@@ -307,7 +331,7 @@ func (d *DB) HeraMessagesForTask(taskID string, limit int) ([]*HeraMessage, erro
 	defer d.mu.Unlock()
 
 	rows, err := d.conn.Query(
-		`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at
+		`SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at, board_attachments
 		 FROM hera_messages
 		 WHERE to_role_id IN (SELECT role_id FROM hera_bindings WHERE argus_task_id=?)
 		 ORDER BY sent_at DESC, id DESC LIMIT ?`,
@@ -447,7 +471,7 @@ func (d *DB) HeraMessagesByIDs(ids []int64) ([]*HeraMessage, error) {
 	}
 
 	//nolint:gosec // G202: placeholders are a fixed list of `?` literals; IDs are bound parameters.
-	q := `SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at
+	q := `SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at, board_attachments
 	      FROM hera_messages WHERE id IN (` + strings.Join(placeholders, ",") + `)`
 	rows, err := d.conn.Query(q, args...)
 	if err != nil {
@@ -484,15 +508,16 @@ func (d *DB) MarkHeraMessageDelivered(id int64, mode string) error {
 
 // scanHeraMessage reads one HeraMessage from a row using the canonical column
 // order: id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at,
-// read_at, delivery_mode, delivered_at.
+// read_at, delivery_mode, delivered_at, board_attachments.
 func scanHeraMessage(s rowScanner) (*HeraMessage, error) {
 	var m HeraMessage
 	var inReplyTo sql.NullInt64
 	var sentAt, deliveryMode string
 	var readAt, deliveredAt sql.NullString
+	var refs []byte
 	if err := s.Scan(
 		&m.ID, &m.FromRoleID, &m.ToRoleID, &m.Body, &m.Tldr, &inReplyTo,
-		&sentAt, &readAt, &deliveryMode, &deliveredAt,
+		&sentAt, &readAt, &deliveryMode, &deliveredAt, &refs,
 	); err != nil {
 		return nil, fmt.Errorf("scan hera message: %w", err)
 	}
@@ -504,11 +529,16 @@ func scanHeraMessage(s rowScanner) (*HeraMessage, error) {
 	m.ReadAt = nullTimePtr(readAt)
 	m.DeliveryMode = deliveryMode
 	m.DeliveredAt = nullTimePtr(deliveredAt)
+	if len(refs) > 0 {
+		if err := json.Unmarshal(refs, &m.BoardAttachments); err != nil {
+			return nil, fmt.Errorf("decode board attachments: %w", err)
+		}
+	}
 	return &m, nil
 }
 
 func heraMessagesPageQuery(taskID string, limit int, beforeID int64) (string, []any) {
-	query := `SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at
+	query := `SELECT id, from_role_id, to_role_id, body, tldr, in_reply_to, sent_at, read_at, delivery_mode, delivered_at, board_attachments
  FROM hera_messages
  WHERE to_role_id IN (SELECT role_id FROM hera_bindings WHERE argus_task_id=?)`
 	args := []any{taskID}

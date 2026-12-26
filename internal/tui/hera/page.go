@@ -228,6 +228,7 @@ type HeraPage struct {
 	OnBoardDismiss     func(roleID, itemID int64)
 	OnBoardDefer       func(item *db.HeraBoardItem, deferred bool)
 	OnBoardComplete    func(item *db.HeraBoardItem, outcome string)
+	OnBoardSendBack    func(item *db.HeraBoardItem)
 	OnBoardCopy        func(item *db.HeraBoardItem)
 	OnApprovalDecision func(item *db.HeraBoardItem, approve bool)
 

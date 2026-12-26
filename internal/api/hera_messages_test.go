@@ -141,6 +141,15 @@ func TestHeraMessagesHistory(t *testing.T) {
 		testutil.Equal(t, p.Messages[0].Body, "hi[31m\nline")
 		testutil.Equal(t, p.Messages[0].Tldr, "tldr")
 	})
+	t.Run("shows board images in history without reading the message", func(t *testing.T) {
+		testutil.NoError(t, d.InsertTakkBoardNotice(w2.ID, 99, time.Now(), []db.HeraMessage{{
+			Body: "See screenshot", Tldr: "Board reply",
+			BoardAttachments: []db.BoardReplyAttachment{{ItemID: 1, AttachmentID: "image"}},
+		}}))
+		_, p := getMsgs(t, s, base+"?limit=1")
+		testutil.Equal(t, p.Messages[0].Body, "See screenshot\n\n[image attached]")
+		testutil.Nil(t, p.Messages[0].ReadAt)
+	})
 	t.Run("validation and status codes", func(t *testing.T) {
 		for _, q := range []string{"?limit=0", "?limit=501", "?limit=x", "?before_id=0", "?before_id=-3", "?before_id=x"} {
 			rr, _ := getMsgs(t, s, base+q)

@@ -24,9 +24,11 @@ func (s *Server) decisionNavigation() ([]heramodel.BoardCoordinator, error) {
 		rows[n].Decisions = count.Decisions
 		rows[n].FYIs = count.FYIs
 		rows[n].Actions = count.Actions
+		rows[n].Returned = count.Returned
 		rows[n].Todos = count.Todos
 		rows[n].Tasks = count.Tasks
 		rows[n].ReadyActions = count.ReadyActions
+		rows[n].Blocking = s.board.HeraBoardRailBlockers(rows[n].RoleID)
 	}
 	return rows, nil
 }
@@ -101,7 +103,7 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decisions, fyis, actions, todos, tasks := 0, 0, 0, 0, 0
-	readyActions := 0
+	readyActions, blocking := 0, 0
 	for _, row := range rows {
 		decisions += row.Decisions
 		fyis += row.FYIs
@@ -109,10 +111,15 @@ func (s *Server) handleDecisionCounts(w http.ResponseWriter, r *http.Request) {
 		todos += row.Todos
 		tasks += row.Tasks
 		readyActions += row.ReadyActions
+		blocking += row.Blocking
 	}
-	uxlog.Log("[decide] counts roles=%d decisions=%d fyis=%d", len(rows), decisions, fyis)
+	uxlog.Log("[decide] counts roles=%d decisions=%d fyis=%d blocking=%d", len(rows), decisions, fyis, blocking)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "ready_actions": readyActions, "total": decisions + fyis + readyActions})
+	out := map[string]any{"roles": rows, "decisions": decisions, "fyis": fyis, "actions": actions, "todos": todos, "tasks": tasks, "ready_actions": readyActions, "total": decisions + fyis + readyActions}
+	if blocking > 0 {
+		out["blocking"] = blocking
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +171,9 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		case "fyi":
 			fyis++
 		case "action":
-			actions++
+			if item.SentBack == nil {
+				actions++
+			}
 		case "todo":
 			todos++
 		case db.HeraBoardKindTask:

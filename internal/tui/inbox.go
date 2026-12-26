@@ -177,7 +177,7 @@ func heraInboxEntry(m *db.HeraMessage, from, to string) modal.InboxEntry {
 		Summary:  m.Tldr,
 		Unread:   m.ReadAt == nil,
 		Delivery: m.DeliveryMode,
-		Body:     m.Body,
+		Body:     m.HistoryBody(),
 	}
 	if m.ReadAt != nil {
 		e.ReadAt = *m.ReadAt

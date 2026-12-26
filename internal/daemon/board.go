@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argus-foundry/argus/internal/api"
 	"github.com/argus-foundry/argus/internal/board"
 	"github.com/argus-foundry/argus/internal/board/migrate"
 	"github.com/argus-foundry/argus/internal/board/takkconn"
@@ -98,8 +99,9 @@ func startBoardWith(ctx context.Context, cfg config.BoardConfig, dir string, sto
 		// human adds in Takk Settings reach agents without Argus writing per-board lists.
 		Settings:       embed.Settings{AllowOverride: true, EnabledKinds: []string{"decision", "fyi", "action", "todo", board.TaskKind}},
 		TrustedOrigins: trustedOrigins, TrustForwardedHeaders: len(trustedOrigins) != 0,
-		SettingsPage: page,
-		TaskBoards:   &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},
+		SettingsPage:      page,
+		TaskBoards:        &embed.TaskBoards{Kind: board.TaskKind, ExternalKeyPrefix: board.TaskBoardKeyPrefix},
+		LocalFilesBaseURL: api.LocalFilesBaseURL,
 	})
 	if err != nil {
 		_ = ln.Close()

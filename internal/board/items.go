@@ -39,6 +39,12 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 		Structured:     field[*db.HeraBoardStructure](wire.Fields, "options"),
 		ResolutionNote: wire.Note, ResolutionChoice: wire.Choice,
 	}
+	if sb := wire.SentBack; sb != nil && !wire.Terminal {
+		i.SentBack = &db.HeraBoardSentBack{
+			By: sb.By, Note: sb.Note, Annotations: annotationsFromTakk(sb.Annotations),
+			Images: len(sb.AttachmentIDs), At: sb.At,
+		}
+	}
 	if wire.Terminal {
 		i.ResolvedBy = resolvedBy(wire)
 		// The Takk action preset records done for task-archive closure.
@@ -55,6 +61,11 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 			if i.ResolutionChoice == "" {
 				i.ResolutionChoice = wire.Outcome
 			}
+			// Takk withdraws a sent-back action with dismiss; Argus calls
+			// every "closed, not done" work outcome dropped.
+			if wire.Kind == "action" && i.ResolutionChoice == "dismiss" {
+				i.ResolutionChoice = "dropped"
+			}
 		}
 	}
 	if wire.Kind == takkTaskKind {
@@ -63,6 +74,7 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 			return nil, unavailable("decode Task", fmt.Errorf("%w: %w", errInvalidStoredTask, err))
 		}
 	}
+	i.Blocker = i.IsBlocker()
 	return i, nil
 }
 
@@ -70,6 +82,10 @@ const boardNotePrefix = "[Argus dismissal note] "
 
 func (s *takkStore) projectNote(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 	item, err := projectItem(roleID, wire)
+	if err == nil {
+		_, item.KindQuiet = s.quietKinds.Load(kindVersion{wire.Kind, wire.KindVersion})
+		item.Blocker = item.IsBlocker()
+	}
 	if err != nil || !strings.HasPrefix(item.ResolutionNote, boardNotePrefix) {
 		return item, err
 	}
@@ -99,6 +115,11 @@ func (s *takkStore) list(ctx context.Context, b client.Board, roleID int64, filt
 	return s.listPages(ctx, b, roleID, filter, boardListOptions{})
 }
 
+type kindVersion struct {
+	key     string
+	version int
+}
+
 type boardListOptions struct {
 	firstPageOnly       bool
 	keepProjectedClosed bool
@@ -114,12 +135,19 @@ func (s *takkStore) listPages(ctx context.Context, b client.Board, roleID int64,
 		return nil, err
 	}
 	filter.IncludeDeferred = true
+	// Definitions say which custom kinds are quiet, and so never block.
+	filter.IncludeDefinitions = true
 	for {
 		requestCtx, cancel := boardContext(ctx)
 		page, err := s.client.ListItems(requestCtx, b.ID, filter)
 		cancel()
 		if err != nil {
 			return nil, unavailable("list board items", err)
+		}
+		for _, k := range page.Definitions {
+			if k.Quiet {
+				s.quietKinds.Store(kindVersion{k.Key, k.Version}, true)
+			}
 		}
 		for _, wire := range page.Items {
 			i, err := s.projectNote(roleID, wire)
@@ -157,7 +185,7 @@ func (s *takkStore) listRoleInContext(ctx context.Context, roleID int64, closed 
 
 func listRank(i *db.HeraBoardItem, tui bool) int {
 	switch {
-	case (tui || !i.Resolved) && i.Kind == "action" && i.Blocking:
+	case (tui || !i.Resolved) && i.Kind == "action" && i.Blocking && i.SentBack == nil:
 		return 0
 	case i.TriggerPending || i.Kind == "todo" || i.Kind == db.HeraBoardKindTask:
 		return 2
@@ -248,7 +276,7 @@ func (s *takkStore) boardUnread(ctx context.Context, roleID int64) (int, string,
 		return 0, "", err
 	}
 	count, subject := attentionItems(items)
-	s.cacheAttention(roleID, count, subject, attentionLevel(items))
+	s.cacheAttention(roleID, count, subject, attentionLevel(items), db.CountHeraBoardBlockers(items))
 	return count, subject, nil
 }
 
@@ -279,7 +307,7 @@ func attentionLevel(items []*db.HeraBoardItem) heramodel.BoardLevel {
 }
 
 func unreadBefore(a, b *db.HeraBoardItem) bool {
-	if x, y := a.Kind == "action" && a.Blocking, b.Kind == "action" && b.Blocking; x != y {
+	if x, y := a.Kind == "action" && a.Blocking && a.SentBack == nil, b.Kind == "action" && b.Blocking && b.SentBack == nil; x != y {
 		return x
 	}
 	return a.UpdatedAt.After(b.UpdatedAt) || (a.UpdatedAt.Equal(b.UpdatedAt) && a.ID > b.ID)
@@ -317,7 +345,7 @@ func (s *takkStore) HeraBoardOpenCounts() (map[int64]db.HeraBoardKindCounts, err
 	counts := make(map[int64]db.HeraBoardKindCounts)
 	for _, c := range snapshot.Boards {
 		b, known := boards[c.BoardID]
-		if !known || c.Open+c.Deferred == 0 {
+		if !known || c.Open+c.Deferred+c.Returned == 0 {
 			continue
 		}
 		role, _ := RoleForExternalKey(b.ExternalKey)
@@ -325,7 +353,7 @@ func (s *takkStore) HeraBoardOpenCounts() (map[int64]db.HeraBoardKindCounts, err
 		kinds := db.HeraBoardKindCounts{
 			Decisions: c.ByKind["decision"].Open, FYIs: c.ByKind["fyi"].Open,
 			Actions: c.ByKind["action"].Open, Todos: c.ByKind["todo"].Open,
-			Tasks: task.Open + task.Deferred, Deferred: c.Deferred, ReadyActions: c.ByKind["action"].Ready,
+			Tasks: task.Open + task.Deferred + task.Returned, Deferred: c.Deferred, Returned: c.Returned, ReadyActions: c.ByKind["action"].Ready,
 		}
 		counts[role] = kinds
 	}

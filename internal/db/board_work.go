@@ -32,7 +32,25 @@ func (i *HeraBoardItem) AttentionUnread() bool {
 
 // QuietForAttention excludes quiet board work from all human-attention paths.
 func (i *HeraBoardItem) QuietForAttention() bool {
-	return i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
+	return i.SentBack != nil || i.DeferredAt != nil || i.TriggerPending || i.Kind == "todo" || i.Kind == HeraBoardKindTask
+}
+
+// IsBlocker is the one blocker rule, matching Takk's Decide page: work is stuck
+// on an open blocking item, read or not, until it is dealt with.
+func (i *HeraBoardItem) IsBlocker() bool {
+	return i.Blocking && !i.Resolved && i.DeferredAt == nil && i.SentBack == nil &&
+		!i.KindQuiet && i.Kind != "todo" && i.Kind != HeraBoardKindTask
+}
+
+// CountHeraBoardBlockers counts the blockers in items.
+func CountHeraBoardBlockers(items []*HeraBoardItem) int {
+	n := 0
+	for _, i := range items {
+		if i.IsBlocker() {
+			n++
+		}
+	}
+	return n
 }
 
 // MergeBoardWorkMetadata applies Argus's authored metadata rules.
@@ -91,7 +109,7 @@ func BoardWorkOutcome(kind, outcome string) bool {
 }
 
 func BoardHumanWorkAction(kind, action string) bool {
-	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || action == "comment"
+	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || kind == "action" && action == "send_back" || action == "comment"
 }
 
 func RenderBoardWorkNotice(i *HeraBoardItem, outcome, note string) (string, string) {
@@ -106,7 +124,11 @@ func RenderBoardWorkNotice(i *HeraBoardItem, outcome, note string) (string, stri
 		tldr = fmt.Sprintf("Aaron (board) commented on %s #%d", i.Kind, i.ID)
 	}
 	body := tldr + ": " + i.Subject
-	if outcome == "comment" {
+	switch {
+	case outcome != "comment":
+	case i.SentBack != nil:
+		body += " (still sent back, NOT done)"
+	default:
 		body += " (still open)"
 	}
 	if note != "" {

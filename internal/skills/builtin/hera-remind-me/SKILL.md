@@ -30,6 +30,7 @@ Write it so it makes sense weeks from now without this conversation:
   - **When**: the trigger condition, or "no trigger, at Aaron's convenience".
   - **Why**: one sentence on why it matters or what breaks if it's skipped.
   - **Refs**: any PR, branch, task, file path or command it depends on. Leave this out if there are none.
+  - Put code, globs, paths with symbols and Windows paths or regexes in backticks. Other Markdown is optional; keep the body short.
 - **kind** — Use `todo` for a story Aaron owns, including a choice to revisit later. Use `task` for team-owned work at any stage. Use `action` with `blocking: false` for a later step only Aaron can run, or `blocking: true` when work is stuck until he acts now. Use `decision` for a choice Aaron needs to make now and `fyi` for information.
 - **task.state** — Supply the team's current state on a Task post. Use `pending` for planned work and `deferred` for deliberately parked work. For `blocked`, supply `task.blocker` with its primary reason and detail. Tasks stay quiet even when blocked on Aaron. Post a separate Action or Decision when he needs to act.
 - **trigger / trigger_pending**: use typed trigger text for action/todo conditions; a trigger defaults to pending on post. Set `trigger_pending: false` only after verifying the condition. Pending items and all board todos remain visible without ringing Aaron's attention.

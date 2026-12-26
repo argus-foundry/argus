@@ -142,6 +142,7 @@ test('serves only client assets and allowed existing vendor files', async t => {
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), type);
   }
+  assert.match(await (await fetch(`${url}/vendor/local-paths.js`)).text(), /globalThis\.ArgusLocalPaths/);
   for (const resource of ['/dev-server.mjs', '/vendor/not-listed.js', '/%2e%2e%2fAGENTS.md']) {
     assert.equal((await fetch(url + resource)).status, 404);
   }

@@ -269,6 +269,19 @@ func TestServiceSend_DoorbellLineFormat(t *testing.T) {
 	testutil.Equal(t, line, "[hera from my-coordinator] msg #1 — short summary · read: hera_inbox")
 }
 
+func TestBoardImageDoorbell(t *testing.T) {
+	store := newFakeStore()
+	store.addRole(10, "coord")
+	store.addBinding(10, "task-xyz")
+	nudger := &fakeNotifier{}
+	New(store, nudger).Deliver(&db.HeraMessage{
+		ID: 5, FromRoleID: 10, ToRoleID: 10, Tldr: "Board reply", Body: "See screenshot",
+		BoardAttachments: []db.BoardReplyAttachment{{ItemID: 2332, AttachmentID: "image"}},
+	})
+	testutil.Equal(t, len(nudger.notifyCalls), 1)
+	testutil.Equal(t, nudger.notifyCalls[0].text, "[hera from Aaron (board)] msg #5 — Board reply · read: hera_inbox [image attached]")
+}
+
 func TestServiceSend_FallbackRoleNameOnLookupFailure(t *testing.T) {
 	store := newFakeStore()
 	// Do NOT add role 10 → HeraRole lookup will fail.

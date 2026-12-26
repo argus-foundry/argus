@@ -100,7 +100,7 @@ func (a *App) applyTaskChecklist(id string, steps []transcriptstate.Step) {
 
 func checklistBlocker(items []*db.HeraBoardItem) string {
 	for _, item := range items {
-		if item.Resolved || item.DeferredAt != nil || item.TriggerPending {
+		if item.Resolved || item.DeferredAt != nil || item.TriggerPending || item.SentBack != nil {
 			continue
 		}
 		switch {

@@ -73,7 +73,11 @@ func (b *boardView) cardLines(item *db.HeraBoardItem, width int) []boardLine {
 	if item.Read {
 		mark = '○'
 	}
-	meta := fmt.Sprintf("%s #%d · %c Open", kind, item.ID, mark)
+	status := "Open"
+	if item.SentBack != nil {
+		status = "Sent back"
+	}
+	meta := fmt.Sprintf("%s #%d · %c %s", kind, item.ID, mark, status)
 	lines := []boardLine{{text: meta, tone: boardTone(item), unreadMark: !item.Read}}
 	subject := boardText(item.Subject)
 	title := widget.WrapPreservingLines(subject, width)
@@ -82,6 +86,16 @@ func (b *boardView) cardLines(item *db.HeraBoardItem, width int) []boardLine {
 	}
 	for _, row := range title {
 		lines = append(lines, boardLine{text: row, bold: true, ink: theme.ColorBoardWhite})
+	}
+	if item.SentBack != nil {
+		reason := "↩ Not done: " + boardText(item.SentBack.Reason())
+		rows := widget.WrapPreservingLines(reason, width)
+		if !expanded {
+			rows = []string{runewidth.Truncate(strings.ReplaceAll(reason, "\n", " "), width, "…")}
+		}
+		for _, row := range rows {
+			lines = append(lines, boardLine{text: row, ink: theme.ColorBoardReason, italic: true})
+		}
 	}
 	if expanded {
 		if item.ResidentApproval {

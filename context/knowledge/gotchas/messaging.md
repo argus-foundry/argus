@@ -331,6 +331,8 @@ true)` and `db.Delete(id)`; entrypoints that go through `db.Update`
 
 - **Takk commits feedback and its receipt together.** Argus drains the resulting notice into Hera mail and acknowledges it after the local commit. Replay receipts by action ID without regenerating mail.
 
+- **Commit reply image references with the notice before acknowledging Takk.** Fetch the bytes only after Hera message authorization so Takk redaction still takes effect. Archive digests must carry the same references when they forward unread notices.
+
 - **Human board deferral never rewrites `updated_at` or `is_read`; material agent edits retain `deferred_at`.** Apply attention suppression to both SQL summaries and `AttentionUnread`, publish the mutation event after releasing the DB lock, and leave explicit resolution available. Deferred items stay in MCP lists and full board snapshots; Decide defaults to hidden and requests `include_deferred=true` for its local visibility toggle.
 
 - **Board Tasks stay quiet in both the SQL unread summary and the shared attention predicate.** A Task blocked on Aaron still needs a separate Action or Decision to trigger landing, mailbox badges or needs-input jumps. Coordinator-authored Deferred remains open work for counts and both normal sub-coordinator archive guards.

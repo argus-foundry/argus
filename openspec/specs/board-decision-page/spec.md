@@ -264,7 +264,7 @@ Launch, exchange, count fetch, mixed-item read, answer and FYI action paths SHAL
 
 ### Requirement: Safe decision reference links
 
-HTTP and HTTPS URLs in decision subjects, situation/body, option summary, upside, downside and recommendation reason SHALL render as clickable anchors with target="_blank" and rel="noopener noreferrer". Other schemes including javascript and data SHALL remain text. Terminal sentence punctuation such as periods, commas and unmatched closing parentheses SHALL remain outside the destination. Links SHALL be built using DOM APIs and textContent or text nodes, never innerHTML with decision text. Existing paragraphs, lists, bold and backtick code rendering SHALL remain supported; code spans SHALL NOT contain generated links. Hostile HTML SHALL remain text. Rendering links SHALL NOT issue external requests or weaken launch fragment stripping or credential storage boundaries.
+HTTP and HTTPS URLs in decision subjects, situation/body, option summary, upside, downside and recommendation reason SHALL render as clickable anchors with target="_blank" and rel="noopener noreferrer". Other schemes including javascript and data SHALL remain text. Terminal sentence punctuation such as periods, commas and unmatched closing parentheses SHALL remain outside the destination. Links SHALL be built using DOM APIs and textContent or text nodes, never innerHTML with decision text. Existing paragraphs, lists, bold and backtick code rendering SHALL remain supported; code spans SHALL NOT contain generated URL links. With the local file viewer configured, an inline code span whose whole content is one local file path SHALL link that path; every other code span and every fenced code block SHALL stay literal. Hostile HTML SHALL remain text. Rendering links SHALL NOT issue external requests or weaken launch fragment stripping or credential storage boundaries.
 
 #### Scenario: References and punctuation
 
@@ -280,6 +280,11 @@ HTTP and HTTPS URLs in decision subjects, situation/body, option summary, upside
 
 - **WHEN** a reference is followed by an HTML event-handler payload
 - **THEN** the payload stays literal text and no handler executes or external resource loads
+
+#### Scenario: Path in backticks
+
+- **WHEN** decision text includes a code span holding one absolute file path
+- **THEN** the path opens the file viewer and the span's text is unchanged
 
 ### Requirement: Finish successful submissions
 
@@ -717,27 +722,37 @@ Native Decide launchers SHALL use a shared opener. On macOS it SHALL attempt to 
 
 ### Requirement: Local paths are actionable in Decide
 
-The Decide page SHALL identify absolute and home-relative local paths in rendered decision, FYI and action bodies, option summary and tradeoffs, and rendered notes. It SHALL preserve ordinary text and current link, code and annotation behavior. An absolute path SHALL have a file URL with individually encoded path segments and a Copy path action. A home-relative path without a known absolute home SHALL offer Copy path with the original text.
+The Decide page SHALL identify absolute and home-relative local paths in rendered decision, FYI and action bodies, option summary and tradeoffs, and rendered notes. It SHALL preserve ordinary text and current link, code and annotation behavior. Each recognized path SHALL offer Copy path. When embedded in Argus, activating a recognized path SHALL use the configured local-files API and open the shared file viewer.
 
 #### Scenario: Copy an absolute screenshot location
 
-- **WHEN** a card contains `/Users/aaron/.sketch/qa/bp-search-scope/`
-- **THEN** the path has a file URL and a Copy path action
+- **WHEN** a card contains an absolute path
+- **THEN** Decide offers a Copy path action for the original path
 
 #### Scenario: Open from an HTTP page
 
-- **WHEN** an operator activates a file link on an HTTP(S) Decide page
-- **THEN** the browser copies the encoded file URL and tells the operator to paste it into the address bar
+- **WHEN** an operator activates an allowed absolute screenshot path on an HTTP(S) Decide page embedded in Argus
+- **THEN** the modal shows the screenshot
 
 #### Scenario: Home is unavailable
 
-- **WHEN** a note cites `~/Screenshots/shot.png` and the page has no absolute home value
+- **WHEN** a note cites a home-relative path and the page has no configured file viewer
 - **THEN** the operator can copy the written path
 
 #### Scenario: Clipboard is blocked
 
 - **WHEN** the browser refuses an automatic copy
 - **THEN** Decide presents selectable text for manual copy
+
+#### Scenario: Open a home-relative path
+
+- **WHEN** a rendered note cites a shareable path beginning with `~/`
+- **THEN** the Argus daemon resolves the home directory and the modal opens that file
+
+#### Scenario: Report an unavailable file
+
+- **WHEN** the daemon denies a requested file or the file is absent
+- **THEN** the modal explains the response and preserves the Copy path action
 
 ### Requirement: Read-only Tasks in Decide
 
@@ -924,3 +939,29 @@ The Argus Decide proxy SHALL forward `GET /api/v1/search` under the existing exa
 
 - **WHEN** a non-GET request or a sub-path of the search route is sent
 - **THEN** Argus returns 404
+
+### Requirement: Markdown in item bodies
+
+Decide item bodies SHALL render the Markdown the pinned Takk release supports, including italics, pipe tables, alert quotes, nested lists and attribute-free `<details>` blocks. Other HTML SHALL remain text and images SHALL NOT load. Wide content SHALL NOT make the page scroll sideways on a phone.
+
+#### Scenario: Formatted body on desktop and phone
+
+- **WHEN** an item body has italics, a table, an alert, a nested list and a details block
+- **THEN** each renders as formatting at desktop and phone widths
+
+### Requirement: Items left counts what waits on the person
+The Decide page through Argus SHALL count only open, non-deferred decisions, FYIs and actions that have not been sent back as items left, never todos or tasks.
+
+#### Scenario: A board with one item of each kind
+- **WHEN** a board holds one open decision, FYI, action, todo and task
+- **THEN** the page says three items are left
+
+### Requirement: Decide button names blockers
+
+While any visible board has blockers, the web app's Decide button SHALL show a warning mark with their number and the accessible name "N blocking", beside the unchanged total. It SHALL show nothing extra when there are none or counts are unavailable.
+
+#### Scenario: Blocker present
+
+- **WHEN** one board has one blocking action
+- **THEN** the Decide button shows the total and "1 blocking"
+

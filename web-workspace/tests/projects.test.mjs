@@ -103,7 +103,27 @@ test('board attention shows on the project row',()=>{
   const html=extra=>pjRowHTML({type:'orch',key:'o:1',orch:o,role:{...o.roles[0],...extra},depth:0});
   assert.match(html({board_level:'critical',board_unread:3}),/pj-env critical[^>]*>✉ 3/);
   assert.match(html({board_unavailable:true}),/Board unavailable/);
-  assert.doesNotMatch(html({board_unread:0}),/pj-env/);
+  assert.doesNotMatch(html({board_unread:0}),/pj-env|pj-blk/);
+});
+
+test('a blocker marks the team even when everything is read',()=>{
+  next=1;
+  const o=orch(1,'p',[]);
+  const html=extra=>pjRowHTML({type:'orch',key:'o:1',orch:o,role:{...o.roles[0],...extra},depth:0});
+  const read=html({board_unread:0,board_blockers:2});
+  assert.match(read,/class="pj-blk" role="img" aria-label="2 blocking"[^>]*>⚠︎ 2</);
+  assert.doesNotMatch(read,/pj-env/);
+  const both=html({board_level:'critical',board_unread:3,board_blockers:1});
+  assert.match(both,/✉ 3/);
+  assert.match(both,/aria-label="1 blocking"/);
+});
+
+test('a nested team\'s blocker shows on its bridging row',()=>{
+  next=1;
+  const sub=role('sub');
+  const child=orch(2,'sub-team',[],{bridge_parent_orch_id:1,bridge_parent_role_id:sub.role_id});
+  child.roles[0].board_blockers=1;
+  assert.match(pjRowHTML({type:'role',key:'r:1',role:sub,child,depth:1}),/aria-label="1 blocking"/);
 });
 
 test('a promoted sub-coordinator waits once, on its bridging row',()=>{

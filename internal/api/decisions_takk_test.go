@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/argus-foundry/argus/internal/board/boardtest"
 	"github.com/argus-foundry/argus/internal/db"
 	heramodel "github.com/argus-foundry/argus/internal/hera/model"
+	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
 	"github.com/argus-foundry/takk/client"
 )
@@ -518,7 +521,12 @@ func TestTakkDecisionLinkWithoutBoards(t *testing.T) {
 }
 
 func TestTakkDecisionLinkRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	s, database := testServer(t)
+	file := filepath.Join(home, "file.txt")
+	testutil.NoError(t, os.WriteFile(file, []byte("shared file"), 0o600))
+	testutil.NoError(t, database.Add(&model.Task{ID: "viewer", Name: "Viewer", Worktree: home}))
 	const host = "argus.tail.ts.net"
 	const origin = "https://" + host
 	store, upstream := boardtest.Takk(t, database, takkDecideOrigins(7743, net.ParseIP("100.65.0.2"), host)...)
@@ -604,9 +612,16 @@ func TestTakkDecisionLinkRoundTrip(t *testing.T) {
 			testutil.Contains(t, w.Body.String(), `"principal_id":"argus-human"`)
 			testutil.Contains(t, w.Body.String(), `"return_link":{"url":"/","label":"Back to Argus"}`)
 			cookies := w.Result().Cookies()
-			testutil.Equal(t, len(cookies), 1)
+			testutil.Equal(t, len(cookies), 2)
 			cookie := cookies[0]
 			testutil.True(t, cookie.Secure && cookie.HttpOnly)
+			fileCookie := cookies[1]
+			testutil.Equal(t, fileCookie.Name, localFileDecideCookie)
+			testutil.Equal(t, fileCookie.Path, LocalFilesBaseURL)
+			testutil.Equal(t, fileCookie.SameSite, http.SameSiteStrictMode)
+			testutil.True(t, fileCookie.Secure && fileCookie.HttpOnly)
+			testutil.Equal(t, fileCookie.Expires, cookie.Expires)
+			testutil.Equal(t, fileCookie.MaxAge, cookie.MaxAge)
 			testutil.Equal(t, call("POST", "/api/v1/human-sessions", body, origin, "", nil).Code, 401)
 			w = call("GET", "/api/v1/boards", "", "", "", cookie)
 			testutil.Equal(t, w.Code, 200)
@@ -631,6 +646,16 @@ func TestTakkDecisionLinkRoundTrip(t *testing.T) {
 			w = call("GET", fmt.Sprintf("/api/v1/items/%d", secret.ID), "", "", "", cookie)
 			testutil.True(t, w.Code == 403 || w.Code == 404)
 			testutil.Equal(t, call("GET", "/api/tasks", "", "", "", cookie).Code, 401)
+			localPath := "/api/local-files/raw?path=" + url.QueryEscape(file)
+			testutil.Equal(t, call("GET", localPath, "", "", "", cookie).Code, 401)
+			w = call("GET", localPath, "", "", "", fileCookie)
+			testutil.Equal(t, w.Code, 200)
+			testutil.Equal(t, w.Body.String(), "shared file")
+			testutil.Equal(t, call("GET", "/api/tasks", "", "", "", fileCookie).Code, 401)
+			testutil.Equal(t, call("GET", localPath, "", "https://untrusted.example", "", fileCookie).Code, 403)
+			expired := *fileCookie
+			expired.Value = "invalid"
+			testutil.Equal(t, call("GET", localPath, "", "", "", &expired).Code, 401)
 		})
 	}
 	upstream.Close()

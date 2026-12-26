@@ -7,6 +7,15 @@ import { fileURLToPath } from 'node:url';
 const clientRoot = path.dirname(fileURLToPath(import.meta.url));
 const staticRoot = path.resolve(clientRoot, '../internal/api/static');
 const vendorRoot = path.join(staticRoot, 'vendor');
+const workspaceVendorRoot = path.join(clientRoot, 'vendor');
+// This proxy drops cookies. Its path controls keep the desktop copy flow.
+const vendorRoots = new Map([
+  ['xterm.js', vendorRoot],
+  ['xterm.css', vendorRoot],
+  ['xterm-addon-fit.js', vendorRoot],
+  ['local-paths.js', workspaceVendorRoot],
+  ['local-paths.css', workspaceVendorRoot],
+]);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
@@ -65,11 +74,9 @@ async function serve(request, response) {
   try { pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname); }
   catch { return end(response, 400, 'Invalid path.'); }
   const vendor = pathname.startsWith('/vendor/');
-  const root = vendor ? vendorRoot : clientRoot;
   const relative = vendor ? pathname.slice('/vendor/'.length) : pathname === '/' ? 'index.html' : pathname.slice(1);
-  if (vendor && !['xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'local-paths.js', 'local-paths.css'].includes(relative)) {
-    return end(response, 404, 'Not found.');
-  }
+  const root = vendor ? vendorRoots.get(relative) : clientRoot;
+  if (!root) return end(response, 404, 'Not found.');
   const candidate = path.resolve(root, relative);
   if (!candidate.startsWith(`${root}${path.sep}`) || !types[path.extname(candidate)]) {
     return end(response, 404, 'Not found.');

@@ -248,6 +248,7 @@ func (a *App) wireTaskBoardItems() {
 	panel.OnDefer = a.heraPage.OnBoardDefer
 	panel.OnComplete = a.heraPage.OnBoardComplete
 	panel.OnCopy = a.heraPage.OnBoardCopy
+	panel.OnSendBack = a.heraPage.OnBoardSendBack
 	panel.OnReply = a.replyFromTaskBoard
 	panel.OnInfo = a.statusbar.SetInfo
 }

@@ -308,6 +308,9 @@ type Server struct {
 	// once per poll interval forever. Only a NEW/changed error re-logs.
 	todoErrMu   sync.Mutex
 	lastTodoErr string
+
+	// assistantConfig backs assistant_note_send; set via SetAssistants.
+	assistantConfig TodoConfigStore
 }
 
 // TodoConfigStore resolves the currently active to-do-backend config.
@@ -1215,6 +1218,9 @@ func (s *Server) handleToolsList(req *Request) *Response {
 	if s.accountMoveEnabled() {
 		tools = append(tools, accountMoveToolDefs...)
 	}
+	if s.assistantToolsActive() {
+		tools = append(tools, assistantToolDefs...)
+	}
 	if s.todoToolsActive() {
 		tools = append(tools, todoToolDefs...)
 	}
@@ -1333,6 +1339,8 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		return s.toolTaskMessageAck(req.ID, params.Arguments)
 	case "task_ask":
 		return s.toolTaskAsk(req.ID, params.Arguments)
+	case "assistant_note_send":
+		return s.toolAssistantNoteSend(req.ID, params.Arguments)
 	case "artifact_register":
 		return s.toolArtifactRegister(req.ID, params.Arguments)
 	case "artifact_publish":
@@ -1511,7 +1519,7 @@ func builtinToolDefs() []Tool {
 	for _, defs := range [][]Tool{toolDefs, taskToolDefs, taskRecycleToolDefs, todoToolDefs, clipboardToolDefs,
 		sandboxProposalToolDefs, scheduleToolDefs, messagingToolDefs, artifactToolDefs, artifactOpenToolDefs,
 		artifactPublishToolDefs, heraToolDefs, profileToolDefs, apiGetToolDefs, accountMoveToolDefs, residentTimerToolDefs,
-		voiceToolDefs, lumiToolDefs} {
+		voiceToolDefs, lumiToolDefs, assistantToolDefs} {
 		out = append(out, defs...)
 	}
 	return append(out, residentDeleteTool, residentGraduateTool)

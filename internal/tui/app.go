@@ -153,7 +153,11 @@ type App struct {
 	heraInputModal         *RenameTaskForm
 	heraConfirmModal       *modal.ConfirmModal
 	heraInputSubmit        func(string) // called with the field value on input-modal submit
-	heraConfirmDo          func()       // called on confirm-modal accept
+	// heraInputReturn restores a non-Hera host after the input closes;
+	// heraInputUnder is the mode the input modal covers.
+	heraInputReturn func()
+	heraInputUnder  viewMode
+	heraConfirmDo   func() // called on confirm-modal accept
 	// heraConfirmReturnTasks makes closeHeraConfirm return to the Tasks tab
 	// (graduation-pending abandon escape opened from Tasks-list delete/archive).
 	heraConfirmReturnTasks bool
@@ -1189,6 +1193,7 @@ func (a *App) buildUI() {
 		a.taskBoard.panel.OnAnswer = a.heraPage.OnBoardAnswer
 		a.heraPage.OnBoardDefer = func(item *db.HeraBoardItem, deferred bool) { go a.deferHeraBoardItem(item, deferred) }
 		a.heraPage.OnBoardCopy = a.copyBoardCommand
+		a.heraPage.OnBoardSendBack = a.openBoardSendBack
 		a.wireTaskBoardItems()
 		a.heraPage.OnApprovalDecision = a.confirmResidentApproval
 		// Persist + restore the rail's fold/selection state across restarts
@@ -2554,8 +2559,11 @@ func (a *App) HandleSessionExitOwned(taskID string, info daemon.ExitInfo, owner 
 func (a *App) isViewingTaskSession(taskID string) bool {
 	a.mu.Lock()
 	mode := a.mode
-	if mode == modeJumpSwitcher {
+	switch mode {
+	case modeJumpSwitcher:
 		mode = a.jumpSwitcherReturnMode
+	case modeHeraInput:
+		mode = a.heraInputUnder
 	}
 	viewingAgent := mode == modeAgent && a.agentState.TaskID == taskID
 	viewingAgent = viewingAgent || (a.tasksRailViewing && a.agentState.TaskID == taskID)
@@ -2834,7 +2842,8 @@ func (a *App) handleSessionExitUI(taskID string, cleanExit, pendingRestart bool)
 	// clear the session so the user sees the exited state and can resume in place
 	// rather than being bounced to the list with no explanation.
 	a.mu.Lock()
-	viewing := (a.mode == modeAgent || a.tasksRailViewing) && a.agentState.TaskID == taskID
+	underInput := a.mode == modeHeraInput && a.heraInputUnder == modeAgent
+	viewing := (a.mode == modeAgent || underInput || a.tasksRailViewing) && a.agentState.TaskID == taskID
 	a.mu.Unlock()
 	if viewing {
 		if cleanExit {

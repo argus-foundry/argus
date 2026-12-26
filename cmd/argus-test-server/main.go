@@ -12,9 +12,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
+	"image"
+	"image/png"
 	"log"
 	"net/http"
 	"os"
@@ -83,8 +86,43 @@ func main() {
 	if err := os.MkdirAll(projDir, 0o750); err != nil {
 		log.Fatalf("mkdir proj: %v", err)
 	}
+	for name, body := range map[string]string{
+		"viewer-report.md": "# Report from the test task\n\n## Results\n\n" +
+			"| Check | Result | Notes |\n|:--|--:|---|\n| `a|b` | 12 | one \\| two |\n| second | 3 | a-long-unbroken-value-that-needs-the-table-to-scroll-sideways |\n\n" +
+			"```\ncode block line\n```\n",
+		"viewer-page.html": "<!doctype html><h1>Report in HTML</h1>\n",
+		// Shorter than the open details menu, so the menu makes the dialog taller.
+		"viewer-note.txt": "short note\n",
+	} {
+		if err := os.WriteFile(filepath.Join(projDir, name), []byte(body), 0o600); err != nil {
+			log.Fatalf("write test viewer file %s: %v", name, err)
+		}
+	}
+	// Taller than any preview at full width, so the viewer offers zoom.
+	var shot bytes.Buffer
+	img := image.NewGray(image.Rect(0, 0, 400, 2400))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i / 400 / 10)
+	}
+	if err := png.Encode(&shot, img); err != nil {
+		log.Fatalf("encode test viewer image: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "viewer-shot.png"), shot.Bytes(), 0o600); err != nil {
+		log.Fatalf("write test viewer image: %v", err)
+	}
 	if err := initTestRepo(projDir); err != nil {
 		log.Fatalf("init test repo: %v", err)
+	}
+	// A configured write folder under a hidden directory, outside every worktree.
+	sketchDir := filepath.Join(tmpHome, ".sketch", "staging", "foo")
+	if err := os.MkdirAll(sketchDir, 0o700); err != nil {
+		log.Fatalf("mkdir sketch fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sketchDir, "report.html"), []byte("<h1>Staged sketch report</h1>"), 0o600); err != nil {
+		log.Fatalf("write sketch fixture: %v", err)
+	}
+	if err := d.SetConfigValue("sandbox.extra_write", "~/.sketch"); err != nil {
+		log.Fatalf("set extra_write: %v", err)
 	}
 	if err := d.SetProject("test-proj", config.Project{Path: projDir, Branch: "HEAD"}); err != nil {
 		log.Fatalf("set project: %v", err)
@@ -176,6 +214,7 @@ func main() {
 	// echo-bash task. The unauthenticated controls are on a separate loopback port.
 	resetMux := http.NewServeMux()
 	resetMux.HandleFunc("POST /test/takk-decision", takkFixture.seed)
+	resetMux.HandleFunc("GET /test/takk-notices", takkFixture.notices)
 	var resetMu sync.Mutex
 	resetMux.HandleFunc("POST /test/reset", func(w http.ResponseWriter, r *http.Request) {
 		resetMu.Lock()

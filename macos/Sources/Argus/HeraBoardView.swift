@@ -176,7 +176,11 @@ private struct HeraBoardEntryView: View {
             if let status = entry.status {
                 HeraBoardStatusText(status: status, compact: true)
             }
-            if item.blocking { tag("blocking", .red) }
+            if item.sentBack != nil {
+                tag("sent back", .orange)
+            } else if item.blocking {
+                tag("blocking", .red)
+            }
             if item.triggerPending { tag("waiting", .secondary) }
             if item.isDeferred { tag("deferred", .secondary) }
             if entry.draft.isDirty && entry.status == nil { tag("draft", .accentColor) }
@@ -220,15 +224,19 @@ private struct HeraBoardItemMenu: View {
             _Concurrency.Task { await app.setBoardItemRead(roleID: roleID, item, read: !item.read) }
         }
         .disabled(!open)
-        Button(item.isDeferred ? "Restore" : "Defer") {
-            _Concurrency.Task { await app.setBoardItemDeferred(roleID: roleID, item, deferred: !item.isDeferred) }
+        if item.isDeferrable {
+            Button(item.isDeferred ? "Restore" : "Defer") {
+                _Concurrency.Task { await app.setBoardItemDeferred(roleID: roleID, item, deferred: !item.isDeferred) }
+            }
+            .disabled(!open)
         }
-        .disabled(!open)
-        Divider()
-        Button("Dismiss\u{2026}", role: .destructive) {
-            app.pendingConfirmation = .dismissBoardItem(roleID: roleID, item)
+        if item.isDismissable {
+            Divider()
+            Button("Dismiss\u{2026}", role: .destructive) {
+                app.pendingConfirmation = .dismissBoardItem(roleID: roleID, item)
+            }
+            .disabled(!open || entry.draft.isLocked)
         }
-        .disabled(!open || entry.draft.isLocked)
     }
 }
 
@@ -255,6 +263,17 @@ private struct HeraBoardItemDetail: View {
                 .font(.callout)
                 .padding(8)
                 .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+            }
+            if let sentBack = item.sentBack {
+                Label {
+                    Text("Sent back, not done: \(sentBack.reason)")
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                .font(.callout)
+                .foregroundStyle(.orange)
             }
             if !item.body.isEmpty {
                 Text(Self.rendered(item.body))

@@ -193,7 +193,7 @@ func authMiddleware(token string, database *db.DB, pm *push.Manager, next http.H
 			provided = t
 		} else {
 			logGitSignAuthFailure(r, "missing or invalid Authorization header")
-			http.Error(w, `{"error":"missing or invalid Authorization header"}`, http.StatusUnauthorized)
+			writeAPIAuthFailure(w, r, "missing or invalid Authorization header")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1 {
@@ -222,8 +222,16 @@ func authMiddleware(token string, database *db.DB, pm *push.Manager, next http.H
 			}
 		}
 		logGitSignAuthFailure(r, "invalid token")
-		http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+		writeAPIAuthFailure(w, r, "invalid token")
 	})
+}
+
+func writeAPIAuthFailure(w http.ResponseWriter, r *http.Request, reason string) {
+	if localFileRoute(r.URL.Path) {
+		writeLocalFileError(w, r, http.StatusUnauthorized, reason)
+		return
+	}
+	http.Error(w, `{"error":"`+reason+`"}`, http.StatusUnauthorized)
 }
 
 // recordVAPIDOrigin extracts an https origin from the request and pushes it

@@ -45,6 +45,26 @@ struct HeraBoardSessionTests {
 
     // MARK: Ordering and attention
 
+    @Test("a sent-back action is quiet, not blocking, and offers no defer or dismiss")
+    func sentBack() throws {
+        let json = #"{"id":9,"role_id":3,"kind":"action","subject":"S","blocking":true,"sent_back":{"by":"a","annotations":[{"type":"COMMENT","quote":"q","comment":"no access"}],"at":"2026-12-02T10:00:00Z"}}"#
+        let item = try JSONDecoder().decode(HeraBoardItem.self, from: Data(json.utf8))
+        #expect(item.sentBack?.reason == "no access")
+        #expect(item.attentionUnread == false)
+        #expect(item.isDeferrable == false)
+        #expect(item.isDismissable == false)
+        #expect(HeraBoardOrdering.band(item) == 1)
+    }
+
+    @Test("dismiss is offered only for kinds the daemon accepts")
+    func dismissable() {
+        #expect(Self.makeItem(1, kind: "decision").isDismissable)
+        #expect(Self.makeItem(2, kind: "fyi").isDismissable)
+        #expect(!Self.makeItem(3, kind: "action").isDismissable)
+        #expect(!Self.makeItem(4, kind: "todo").isDismissable)
+        #expect(Self.makeItem(3, kind: "action").isDeferrable)
+    }
+
     @Test("items order by band then id")
     func ordering() {
         let items = [Self.makeItem(5, kind: "todo"), Self.makeItem(4), Self.makeItem(3, kind: "action", blocking: true),

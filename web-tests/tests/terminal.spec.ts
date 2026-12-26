@@ -1,5 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { resetServer } from './_helpers';
+import { truncateSync, writeFileSync } from 'node:fs';
 
 test.beforeEach(async () => { await resetServer(); });
 
@@ -21,6 +22,158 @@ test.describe('terminal', () => {
     const rows = await page.evaluate(() => (window as any).term?.rows ?? 0);
     expect(cols).toBeGreaterThan(0);
     expect(rows).toBeGreaterThan(0);
+  });
+
+  async function openCitedFile(page: Page, hasTouch: boolean | undefined, name: string) {
+    await login(page);
+    await page.locator('.task-item').first().click();
+    await expect(page.locator('.term-status.live')).toBeVisible();
+    const position = await page.evaluate(async (name) => {
+      const term = (window as any).term;
+      const path = name.startsWith('~/') ? name : (window as any).currentTask.worktree_path + '/' + name;
+      await new Promise<void>(resolve => term.write('\x1b[2J\x1b[H📄 `' + path + '`', resolve));
+      const rect = document.querySelector('#term .xterm-screen')!.getBoundingClientRect();
+      return { x: rect.x + rect.width / term.cols * 7.5, y: rect.y + rect.height / term.rows * 0.5 };
+    }, name);
+    const raw = page.waitForResponse(response => response.url().includes('/api/local-files/raw?'));
+    if (hasTouch) {
+      await page.touchscreen.tap(position.x, position.y);
+    } else {
+      await page.mouse.move(position.x, position.y);
+      await page.mouse.click(position.x, position.y);
+    }
+    const response = await raw;
+    expect(response.ok()).toBe(true);
+    expect(new URL(response.url()).searchParams.has('token')).toBe(false);
+    return page.getByRole('dialog', { name: name.split('/').pop() });
+  }
+
+  // The dialog stays inside the viewport and the page does not scroll sideways.
+  async function expectDialogFits(page: Page, dialog: Locator) {
+    const box = (await dialog.boundingBox())!;
+    const width = page.viewportSize()!.width;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(Math.abs(box.x - (width - box.x - box.width))).toBeLessThan(2);
+  }
+
+  test('clicks a cited file in terminal output and previews it', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-report.md');
+    const preview = dialog.frameLocator('iframe');
+    await expect(preview.getByRole('heading', { name: 'Report from the test task' })).toBeVisible();
+    await expect(preview.getByRole('columnheader')).toHaveText(['Check', 'Result', 'Notes']);
+    await expect(preview.getByRole('cell').first()).toHaveText('a|b');
+    await expect(preview.getByRole('cell', { name: 'one | two' })).toBeVisible();
+    await expect(preview.getByRole('cell', { name: '12' })).toHaveCSS('text-align', 'right');
+    await expect(preview.locator('pre code')).toHaveText('code block line');
+    // A wide table scrolls in its own box, not the whole preview.
+    expect(await preview.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expectDialogFits(page, dialog);
+    await page.screenshot({ path: testInfo.outputPath('viewer-markdown.png') });
+
+    // Content first: the path and actions sit behind the details button.
+    const copyPath = dialog.getByRole('button', { name: 'Copy path', exact: true });
+    await expect(copyPath).toBeHidden();
+    await dialog.getByRole('button', { name: 'File details' }).click();
+    await expect(copyPath).toBeVisible();
+    await expect(dialog.getByRole('link', { name: 'Open in new tab' })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('viewer-menu.png') });
+    await page.keyboard.press('Escape');
+    await expect(copyPath).toBeHidden();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test('opens a hidden-folder path from a configured write folder', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, '~/.sketch/staging/foo/report.html');
+    await expect(dialog.frameLocator('iframe').getByRole('heading', { name: 'Staged sketch report' })).toBeVisible();
+  });
+
+  test('closes a short preview on one press while its details menu is open', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-note.txt');
+    await expect(dialog).toContainText('short note');
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    const before = (await close.boundingBox())!.y;
+    await dialog.getByRole('button', { name: 'File details' }).click();
+    await expect(dialog.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible();
+    expect((await close.boundingBox())!.y).toBeLessThan(before - 1);
+    if (testInfo.project.use.hasTouch) await close.tap();
+    else await close.click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test('bounds the cells added to short table rows', async ({ page }) => {
+    await login(page);
+    const cells = await page.evaluate(() => {
+      const columns = 500;
+      const source = '|a'.repeat(columns) + '|\n' + '|-'.repeat(columns) + '|\n' + '|x|\n'.repeat(500);
+      return (window as any).renderMarkdownToHTML(source).split('<td').length - 1;
+    });
+    // 500 written cells plus the padding limit.
+    expect(cells).toBe(1500);
+  });
+
+  test('draws every viewer state in the web app theme', async ({ page }, testInfo) => {
+    test.setTimeout(150_000);
+    // A light system preference must not turn the dark app's viewer white.
+    await page.emulateMedia({ colorScheme: 'light' });
+    await login(page);
+    await page.locator('.task-item').first().click();
+    await expect(page.locator('.term-status.live')).toBeVisible();
+    const root = await page.evaluate(() => (window as any).currentTask.worktree_path as string);
+    writeFileSync(root + '/theme-notes.txt', 'plain text line\n');
+    writeFileSync(root + '/theme-doc.pdf', '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
+    writeFileSync(root + '/.env', 'X=1\n');
+    writeFileSync(root + '/theme-large.bin', '');
+    truncateSync(root + '/theme-large.bin', 26 * 1024 * 1024);
+    const surface = 'rgb(22, 27, 34)';
+    const ink = 'rgb(230, 237, 243)';
+
+    const states: [string, string, (d: Locator) => Locator][] = [
+      ['markdown', 'viewer-report.md', d => d.frameLocator('iframe').getByRole('heading', { name: 'Results' })],
+      ['text', 'theme-notes.txt', d => d.getByText('plain text line')],
+      ['image', 'viewer-shot.png', d => d.getByRole('img', { name: 'viewer-shot.png' })],
+      ['pdf', 'theme-doc.pdf', d => d.locator('iframe')],
+      ['refused', '.env', d => d.getByText('secret files are never shown')],
+      ['too-large', 'theme-large.bin', d => d.getByRole('link', { name: 'Open / download' })],
+    ];
+    for (const [state, name, ready] of states) {
+      await page.evaluate(path => (window as any).openTerminalFile((window as any).term, path), root + '/' + name);
+      const dialog = page.getByRole('dialog', { name });
+      await expect(ready(dialog)).toBeVisible();
+      await expectDialogFits(page, dialog);
+      await page.screenshot({ path: testInfo.outputPath(`theme-${state}.png`) });
+      await expect.soft(dialog).toHaveCSS('background-color', surface);
+      await expect.soft(dialog).toHaveCSS('color', ink);
+      if (state === 'markdown') {
+        await expect.soft(dialog.frameLocator('iframe').locator('body')).toHaveCSS('background-color', surface);
+        await expect.soft(dialog.frameLocator('iframe').locator('body')).toHaveCSS('color', ink);
+      }
+      await dialog.getByRole('button', { name: 'File details' }).click();
+      const menu = dialog.locator('.local-file-menu');
+      await expect(menu).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`theme-${state}-menu.png`) });
+      await expect.soft(menu).toHaveCSS('background-image', `linear-gradient(${surface}, ${surface}), none`);
+      await expect.soft(menu.getByRole('button', { name: 'Copy path' })).toHaveCSS('border-top-color', 'rgb(125, 133, 144)');
+      // Close the menu first: a short preview shrinks with it, moving the ✕.
+      await dialog.getByRole('button', { name: 'File details' }).click();
+      await expect(menu).toBeHidden();
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toBeHidden();
+    }
+  });
+
+  test('zooms a tall image to the full width of the viewer', async ({ page }, testInfo) => {
+    const dialog = await openCitedFile(page, testInfo.project.use.hasTouch, 'viewer-shot.png');
+    const image = dialog.getByRole('img', { name: 'viewer-shot.png' });
+    const pane = dialog.locator('.local-file-image-pane');
+    await dialog.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(dialog.getByRole('button', { name: 'Zoom out' })).toBeVisible();
+    const [imageWidth, paneWidth] = [(await image.boundingBox())!.width, (await pane.boundingBox())!.width];
+    expect(imageWidth).toBeGreaterThan(paneWidth - 20);
+    expect(await pane.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expectDialogFits(page, dialog);
+    await page.screenshot({ path: testInfo.outputPath('viewer-zoom.png') });
   });
 
   test('SSE stream connects and shows live status', async ({ page }) => {

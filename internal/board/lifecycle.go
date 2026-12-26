@@ -31,9 +31,9 @@ func (s *takkStore) ArchiveBoardSnapshot() (db.ArchiveBoardSnapshot, error) {
 		}
 		role, _ := RoleForExternalKey(b.ExternalKey)
 		fyis := count.ByKind["fyi"]
-		boardsForArchive.FYIs[role] = fyis.Open + fyis.Deferred
+		boardsForArchive.FYIs[role] = fyis.Open + fyis.Deferred + fyis.Returned
 		for _, kind := range []string{"decision", "action", "todo", takkTaskKind} {
-			if c := count.ByKind[kind]; c.Open+c.Deferred > 0 {
+			if c := count.ByKind[kind]; c.Open+c.Deferred+c.Returned > 0 {
 				boardsForArchive.Blocks[role] = "open " + strings.TrimPrefix(kind, "argus/") + " board item"
 				break
 			}
@@ -202,6 +202,9 @@ func (s *takkStore) archiveItem(ctx context.Context, item *db.HeraBoardItem) err
 	switch item.Kind {
 	case "action":
 		action = "done"
+		if item.SentBack != nil {
+			action = "dismiss"
+		}
 	case "todo", db.HeraBoardKindTask:
 		action = "dropped"
 	}
@@ -215,6 +218,10 @@ func (s *takkStore) resolveLifecycleItem(ctx context.Context, role, id int64, ac
 	}
 	if wire.Terminal {
 		return nil
+	}
+	// A send back can land after the caller chose its action.
+	if action == "done" && wire.State == "returned" {
+		action = "dismiss"
 	}
 	r := client.Response{ActionID: rand.Text(), ItemID: id, ExpectedRevision: wire.Revision, Action: action, Note: note}
 	if note == "Task archived" {

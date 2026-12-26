@@ -20,6 +20,7 @@ type boardOps struct {
 	dismiss  func(roleID, itemID int64)
 	deferred func(*db.HeraBoardItem, bool)
 	complete func(*db.HeraBoardItem, string)
+	sendBack func(*db.HeraBoardItem)
 	copy     func(*db.HeraBoardItem)
 	reply    func(*db.HeraBoardItem)
 	approve  func(*db.HeraBoardItem, bool)
@@ -48,7 +49,9 @@ func (b *boardView) itemKey(act keymap.Action, key tcell.Key, i *db.HeraBoardIte
 		}
 		uxlog.Log("[board] expansion role=%d item=%d expanded=%v", i.RoleID, i.ID, b.expandedID == i.ID)
 	case act == keymap.ActBoardDefer:
-		if i.Kind != db.HeraBoardKindTask && !i.Resolved && ops.deferred != nil {
+		if i.SentBack != nil {
+			ops.notify("Sent back: it is waiting on the agent and cannot be deferred")
+		} else if i.Kind != db.HeraBoardKindTask && !i.Resolved && ops.deferred != nil {
 			ops.deferred(i, i.DeferredAt == nil)
 		}
 	case act == keymap.ActBoardReply:
@@ -56,6 +59,14 @@ func (b *boardView) itemKey(act keymap.Action, key tcell.Key, i *db.HeraBoardIte
 			b.decideApproval(i, true, ops)
 		} else if ops.reply != nil {
 			ops.reply(i)
+		}
+	case act == keymap.ActBoardSendBack:
+		switch {
+		case !canSendBack(i):
+			ops.notify("Send back applies to open actions")
+		case ops.sendBack != nil:
+			uxlog.Log("[board] send back prompt role=%d item=%d", i.RoleID, i.ID)
+			ops.sendBack(i)
 		}
 	case act == keymap.ActBoardStart:
 		completeBoardItem(i, "start", ops)
@@ -97,6 +108,12 @@ func (b *boardView) decideApproval(i *db.HeraBoardItem, approve bool, ops boardO
 		uxlog.Log("[board] approval requested role=%d item=%d approve=%v", i.RoleID, i.ID, approve)
 		ops.approve(i, approve)
 	}
+}
+
+// canSendBack reports whether an item can be returned to its agent: an open
+// action that is not already sent back and is not a resident approval.
+func canSendBack(i *db.HeraBoardItem) bool {
+	return i != nil && i.Kind == "action" && !i.Resolved && i.SentBack == nil && !i.ResidentApproval
 }
 
 // completeBoardItem requests a work action for the selected item at its

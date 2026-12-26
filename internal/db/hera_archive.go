@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -456,7 +457,7 @@ const maxDigestLine = 200
 // archive transaction (design D6). A digest that cannot be stored refuses the
 // archive, so mail is never marked read without its summary being delivered.
 func archiveForwardMail(tx *sql.Tx, role *HeraRole, in ArchiveUnitInput) (*HeraMessage, error) {
-	rows, err := tx.Query(`SELECT m.id, COALESCE(fr.name,''), m.body FROM hera_messages m
+	rows, err := tx.Query(`SELECT m.id, COALESCE(fr.name,''), m.body, m.board_attachments FROM hera_messages m
 		LEFT JOIN hera_roles fr ON fr.id=m.from_role_id
 		WHERE m.to_role_id=? AND m.read_at IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM hera_merge_notices n WHERE n.message_id=m.id) ORDER BY m.id`, role.ID)
@@ -464,12 +465,22 @@ func archiveForwardMail(tx *sql.Tx, role *HeraRole, in ArchiveUnitInput) (*HeraM
 		return nil, archiveRefuse("inbox unreadable (%v)", err)
 	}
 	var lines []string
+	var attachments []BoardReplyAttachment
 	for rows.Next() {
 		var id int64
 		var from, body string
-		if err := rows.Scan(&id, &from, &body); err != nil {
+		var refs []byte
+		if err := rows.Scan(&id, &from, &body, &refs); err != nil {
 			rows.Close()
 			return nil, archiveRefuse("inbox unreadable (%v)", err)
+		}
+		if len(refs) > 0 {
+			var messageAttachments []BoardReplyAttachment
+			if err := json.Unmarshal(refs, &messageAttachments); err != nil {
+				rows.Close()
+				return nil, archiveRefuse("board attachments unreadable (%v)", err)
+			}
+			attachments = append(attachments, messageAttachments...)
 		}
 		first := strings.TrimSpace(strings.SplitN(body, "\n", 2)[0])
 		lines = append(lines, fmt.Sprintf("- #%d from %s: %s", id, from, TruncateUTF8(first, maxDigestLine)))
@@ -497,6 +508,16 @@ func archiveForwardMail(tx *sql.Tx, role *HeraRole, in ArchiveUnitInput) (*HeraM
 	msg, err := insertHeraMessage(tx, role.ID, coord, body, tldr, nil)
 	if err != nil {
 		return nil, archiveRefuse("cannot forward unread mail to the coordinator (%v)", err)
+	}
+	if len(attachments) > 0 {
+		refs, err := json.Marshal(attachments)
+		if err != nil {
+			return nil, archiveRefuse("cannot encode forwarded board attachments (%v)", err)
+		}
+		if _, err := tx.Exec(`UPDATE hera_messages SET board_attachments=? WHERE id=?`, refs, msg.ID); err != nil {
+			return nil, archiveRefuse("cannot forward board attachments (%v)", err)
+		}
+		msg.BoardAttachments = attachments
 	}
 	if _, err := tx.Exec(`UPDATE hera_messages SET read_at=? WHERE to_role_id=? AND read_at IS NULL AND id<>?
 		AND NOT EXISTS (SELECT 1 FROM hera_merge_notices n WHERE n.message_id=hera_messages.id)`, formatTime(time.Now()), role.ID, msg.ID); err != nil {

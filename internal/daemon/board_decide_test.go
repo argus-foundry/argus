@@ -88,8 +88,12 @@ func TestDaemonDecideWithTakk(t *testing.T) {
 			fragment, err := url.ParseQuery(dest.Fragment)
 			testutil.NoError(t, err)
 			_, cookies := call("POST", "/api/v1/human-sessions", fmt.Sprintf(`{"ticket":%q}`, fragment.Get("ticket")), "", http.StatusCreated)
-			testutil.Equal(t, len(cookies), 1)
+			testutil.Equal(t, len(cookies), 2)
 			testutil.Equal(t, cookies[0].Name, "board_review")
+			testutil.Equal(t, cookies[0].Path, "/api/v1/")
+			testutil.Equal(t, cookies[1].Name, "argus_decide_file_viewer")
+			testutil.Equal(t, cookies[1].Path, "/api/local-files")
+			testutil.Equal(t, cookies[1].SameSite, http.SameSiteStrictMode)
 			call("POST", "/api/hera/board/decision-session", "{}", "", http.StatusNotFound)
 		})
 	}

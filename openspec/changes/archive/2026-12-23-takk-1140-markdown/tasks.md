@@ -1,0 +1,5 @@
+- [x] Bump Takk to v1.14.0 and vendor `local-paths.js`
+- [x] Bump `SW_VERSION`
+- [x] Board formatting guidance in the `hera` and `hera-remind-me` skills
+- [x] Browser test for Markdown bodies and the backticked path
+- [ ] Follow-up `board-markdown-client-parity` (TUI, macOS, Theia Inbox, web file previews)

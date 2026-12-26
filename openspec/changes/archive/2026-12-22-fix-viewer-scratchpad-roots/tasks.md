@@ -1,0 +1,3 @@
+- [x] Tests for allowed and refused scratchpad paths
+- [x] Allow the session scratchpad root
+- [x] Gotcha note and share-files skill

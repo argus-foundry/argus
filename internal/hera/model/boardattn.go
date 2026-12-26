@@ -51,7 +51,7 @@ func BoardJumpable(i *db.HeraBoardItem) bool {
 
 func boardBand(i *db.HeraBoardItem) int {
 	switch {
-	case i.Kind == "action" && i.Blocking && !i.Resolved:
+	case i.Kind == "action" && i.Blocking && !i.Resolved && i.SentBack == nil:
 		return 0
 	case BoardQuiet(i):
 		return 2

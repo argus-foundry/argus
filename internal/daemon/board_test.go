@@ -44,6 +44,11 @@ func TestEmbeddedBoardLifecycle(t *testing.T) {
 		resp, err := http.Get(endpoint.URL + path)
 		testutil.NoError(t, err)
 		testutil.Equal(t, resp.StatusCode, http.StatusOK)
+		if path == "/decide" {
+			body, err := io.ReadAll(resp.Body)
+			testutil.NoError(t, err)
+			testutil.Contains(t, string(body), `data-local-files-base-url="/api/local-files"`)
+		}
 		testutil.NoError(t, resp.Body.Close())
 	}
 	info, err := os.Stat(filepath.Join(dir, takkconn.TokenFileName))

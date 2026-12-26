@@ -19,6 +19,7 @@ import (
 // remain in Argus, while items are owned by Takk.
 type Store interface {
 	HeraBoardRailUnread(int64) (int, string, error)
+	HeraBoardRailBlockers(int64) int
 	RequestResidentApproval(db.ApprovalCall, time.Time) (*db.ResidentApproval, bool, error)
 	DecideResidentApproval(int64, time.Time, string, bool, time.Time) error
 	SweepResidentApprovals(string, time.Time) (int, error)

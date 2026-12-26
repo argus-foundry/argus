@@ -101,7 +101,7 @@ private struct DecideCoordinatorRow: View {
             if row.readyActions > 0 { count(row.readyActions, .purple, "ready actions") }
         }
         .opacity(row.total == 0 ? 0.55 : 1)
-        .help("\(row.decisions) decisions, \(row.fyis) FYIs, \(row.actions) actions, \(row.todos) todos, \(row.deferred) deferred")
+        .help("\(row.decisions) decisions, \(row.fyis) FYIs, \(row.actions) actions, \(row.todos) todos, \(row.deferred) deferred, \(row.returned) sent back")
     }
 
     private func count(_ value: Int, _ color: Color, _ label: String) -> some View {

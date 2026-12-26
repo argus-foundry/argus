@@ -18,6 +18,8 @@ type BoardCoordinator struct {
 	Tasks        int    `json:"tasks"`
 	ReadyActions int    `json:"ready_actions"`
 	Deferred     int    `json:"deferred"`
+	Returned     int    `json:"returned"`
+	Blocking     int    `json:"blocking,omitempty"`
 }
 
 // BoardNavigation shares the rail's canonical parent and section ordering.

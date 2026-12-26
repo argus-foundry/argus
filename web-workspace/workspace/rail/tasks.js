@@ -65,7 +65,7 @@ export class TaskNavigation {
       this.projects.map(project => project.name), this.selected, this.selection?.active,[...this.selection?.ids||[]],
       [...this.pinned], [...coordinatorMap].map(([id,orch])=>[id,orch.id,orch.root,orch.kanban_status,orch.pinned,this.actions.heraKanban?.pending.has(orch.id)]),
       [...this.roles || []].map(([id, role]) => [id, role.role_id, role.name, role.kind, role.live, role.status, role.ready_to_close, role.archived, role.needs_input, role.context, role.roster_stale]),
-      (this.roster.orchestrators||[]).flatMap(orch=>(orch.roles||[]).filter(role=>role.kind==='coordinator').map(role=>[role.role_id,role.task_id,role.board_unread])),
+      (this.roster.orchestrators||[]).flatMap(orch=>(orch.roles||[]).filter(role=>role.kind==='coordinator').map(role=>[role.role_id,role.task_id,role.board_unread,role.board_blockers])),
       [...this.hierarchy.parents], [...this.hierarchy.attention], [...this.hierarchy.failed],
       this.tasks.map(task => this.actions.pinKnown?.(task) ?? true),
     ]);
@@ -153,7 +153,8 @@ export class TaskNavigation {
     const key=task.id;
     const role=this.roles?.get(task.id);
     const coordinator=coordinatorMap.get(task.id);
-    const row=compactTaskRow({task,role,selected:this.selected,needsInput,ownInput:!task.archived&&(task.needs_input||this.hierarchy.attention.has(task.id)),failed:role?.status==='failed'||this.hierarchy.failed.has(task.id),pinned:!task.archived&&(coordinator?coordinator.pinned:this.pinned.has(task.id)),select:selected=>this.select(selected)});
+    const blockers=coordinatorRoles(this.roster,task.id).reduce((total,held)=>total+(held.board_blockers||0),0);
+    const row=compactTaskRow({blockers,task,role,selected:this.selected,needsInput,ownInput:!task.archived&&(task.needs_input||this.hierarchy.attention.has(task.id)),failed:role?.status==='failed'||this.hierarchy.failed.has(task.id),pinned:!task.archived&&(coordinator?coordinator.pinned:this.pinned.has(task.id)),select:selected=>this.select(selected)});
     row.dataset.rowKey=key;
     const item = node('div', 'task-item');
     item.append(row);taskTriage(item,row,{task,query,coordinatorMap,hierarchy:this.hierarchy});

@@ -57,6 +57,8 @@ type Config struct {
 	// agent.ResolveCacheDirs.
 	CacheDirs map[string]string `toml:"cache_dirs"`
 	Todo      TodoConfig        `toml:"todo"`
+	// Assistants holds webhook secrets, so it is never serialized to REST clients.
+	Assistants AssistantsConfig `toml:"assistants" json:"-"`
 	// Accounts are named identities (work / personal) selectable per task, each
 	// carrying a Claude config dir and/or a Codex home; the reserved name
 	// "default" is each tool's own default dir and needs no entry.

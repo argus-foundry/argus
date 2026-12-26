@@ -3,8 +3,14 @@ import Foundation
 extension HeraBoardItem {
     /// Mirrors the daemon's `AttentionUnread`: what the unread badge counts.
     public var attentionUnread: Bool {
-        !isDeferred && !resolved && !read && !triggerPending && kind != "todo"
+        !isDeferred && !resolved && !read && !triggerPending && kind != "todo" && sentBack == nil
     }
+
+    /// Dismiss is refused by the daemon for actions and todos.
+    public var isDismissable: Bool { kind != "action" && kind != "todo" }
+
+    /// A sent-back item waits on the agent, so it cannot be deferred.
+    public var isDeferrable: Bool { sentBack == nil }
 
     /// A decision the human can answer from this app.
     public var isAnswerable: Bool {
@@ -23,7 +29,7 @@ extension HeraBoardCoordinator {
 public enum HeraBoardOrdering {
     public static func band(_ item: HeraBoardItem) -> Int {
         if item.kind == "todo" || item.triggerPending { return 2 }
-        return item.kind == "action" && item.blocking ? 0 : 1
+        return item.kind == "action" && item.blocking && item.sentBack == nil ? 0 : 1
     }
 
     public static func ordered(_ items: [HeraBoardItem]) -> [HeraBoardItem] {

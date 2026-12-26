@@ -28,6 +28,7 @@ const (
 	takkReplyUploadLimit    = 26 << 20 // Leave room for Takk to enforce its 25 MiB image limit.
 	takkReplyUploadTooLarge = "Image upload exceeds 26 MiB"
 	takkIdentifier          = `[A-Za-z0-9_-]{1,128}`
+	takkCurrentSession      = "/api/v1/human-sessions/current"
 )
 
 type decideVersionObserver interface {
@@ -133,6 +134,7 @@ func (s *Server) SetTakkDecide(endpoint string) error {
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("Cache-Control")
 			response.Header.Del("Referrer-Policy")
+			setDecideLocalFileCookie(response)
 			uxlog.Log("[decide] Takk %s %s status=%d", response.Request.Method, response.Request.URL.Path, response.StatusCode)
 			return nil
 		},
@@ -156,7 +158,7 @@ func takkDecideRoute(method, path string) bool {
 		return method == http.MethodGet || method == http.MethodPost
 	case "/api/v1/settings":
 		return method == http.MethodGet || method == http.MethodPatch
-	case "/api/v1/boards", "/api/v1/events", "/api/v1/human-sessions/current", "/api/v1/search":
+	case "/api/v1/boards", "/api/v1/events", takkCurrentSession, "/api/v1/search":
 		return method == http.MethodGet
 	case "/api/v1/human-sessions":
 		return method == http.MethodPost

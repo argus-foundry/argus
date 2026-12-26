@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argus-foundry/argus/internal/model"
 	"github.com/argus-foundry/argus/internal/testutil"
@@ -192,6 +193,30 @@ func TestArchiveHeraUnit_ForcedReasonInDigest(t *testing.T) {
 	in, _ := f.d.HeraInbox(f.coord.ID)
 	testutil.Equal(t, len(in), 1)
 	testutil.Contains(t, in[0].Body, "Forced archive reason: batch owns it")
+}
+
+func TestArchiveHeraUnit_ForwardsBoardImages(t *testing.T) {
+	f := newHandoffFixture(t)
+	refs := []BoardReplyAttachment{
+		{BoardID: 14, ItemID: 2332, PrincipalID: "argus-human", ActionID: "answer", AttachmentID: "screen", MediaType: "image/png", Size: 123},
+	}
+	testutil.NoError(t, f.d.InsertTakkBoardNotice(f.worker.ID, 1, time.Now(), []HeraMessage{{
+		Body: "See screenshot.", Tldr: "Board reply", BoardAttachments: refs,
+	}}))
+	var forwarded *HeraMessage
+	_, err := f.d.ArchiveHeraUnit(ArchiveUnitInput{
+		RoleID: f.worker.ID, Kind: ArchiveKindForced, Reason: "Closing board",
+		PostCommit: func(m *HeraMessage) { forwarded = m },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.DeepEqual(t, forwarded.BoardAttachments, refs)
+	inbox, err := f.d.HeraInbox(f.coord.ID)
+	testutil.NoError(t, err)
+	testutil.Equal(t, len(inbox), 1)
+	testutil.Contains(t, inbox[0].HistoryBody(), "[image attached]")
+	testutil.DeepEqual(t, inbox[0].BoardAttachments, refs)
 }
 
 func TestArchiveHeraUnit_DigestFailureRollsBackAndKeepsMailUnread(t *testing.T) {

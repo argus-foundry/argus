@@ -51,6 +51,7 @@ type takkStore struct {
 	attentionRefresh sync.Mutex
 	attentionCursor  string
 	attention        map[int64]boardAttention
+	quietKinds       sync.Map // kindVersion -> true
 	attentionErr     error
 	disabled         bool // [board] enabled = false: no listener, nothing to retry or log
 	attentionVersion uint64
@@ -262,7 +263,7 @@ func (s *takkStore) reconcileDuplicateBoards(ctx context.Context, role int64, ca
 	rank := make(map[int64]int, len(ids))
 	var openBoard int64
 	for _, b := range counts.Boards {
-		if b.Open+b.Deferred > 0 {
+		if b.Open+b.Deferred+b.Returned > 0 {
 			if openBoard != 0 {
 				return client.Board{}, unavailable("reconcile duplicate boards",
 					fmt.Errorf("role %d has open items on boards %d and %d", role, openBoard, b.BoardID))

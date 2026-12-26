@@ -1,0 +1,38 @@
+.local-path > a:first-child { overflow-wrap: anywhere; }
+.local-path-action {
+  display: inline-block;
+  margin-inline-start: .35rem;
+  padding: .15rem .4rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .25rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: .75em;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+/* Controls contribute no text to a selectable board field. */
+.local-path-action::after { content: attr(data-label); }
+.local-path-action:hover, .local-path-action:focus-visible { outline: 1px solid currentColor; }
+.local-path-notice, .local-path-copy {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .4rem;
+  padding: .75rem;
+}
+.local-path-notice {
+  position: fixed;
+  inset: auto 1rem 5rem auto;
+  z-index: 100;
+  max-width: calc(100% - 2rem);
+  box-sizing: border-box;
+  box-shadow: 0 4px 16px #0004;
+}
+.local-path-copy { width: min(30rem, calc(100% - 2rem)); box-sizing: border-box; }
+.local-path-copy textarea { display: block; width: 100%; box-sizing: border-box; margin-block: .5rem; font: inherit; }
+@media (pointer: coarse) {
+  .local-path-action { padding: .4rem .5rem; }
+}
