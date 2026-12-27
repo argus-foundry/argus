@@ -15,6 +15,7 @@ type ProjectSaveOptions struct {
 	afterRead       func()
 	PreserveProfile bool
 	RequireExisting bool
+	RequireAbsent   bool
 }
 
 // SaveProject preserves omitted profiles and detects no-ops against the committed row.
@@ -42,6 +43,9 @@ func (d *DB) SaveProject(name string, p config.Project, options ProjectSaveOptio
 	}
 	if !exists && options.RequireExisting {
 		return config.Project{}, false, ErrProjectNotFound
+	}
+	if exists && options.RequireAbsent {
+		return config.Project{}, false, ErrProjectExists
 	}
 	if options.PreserveProfile && exists {
 		p.Profile = before[7]

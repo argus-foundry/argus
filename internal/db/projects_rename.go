@@ -27,6 +27,11 @@ func validProjectName(name string) error {
 	return nil
 }
 
+// ValidateProjectName reports whether name is a legal project identifier.
+func ValidateProjectName(name string) error {
+	return validProjectName(name)
+}
+
 // RenameProject rewrites every reference to a project name in one transaction.
 func (d *DB) RenameProject(oldName, newName string) error {
 	newName = strings.TrimSpace(newName)

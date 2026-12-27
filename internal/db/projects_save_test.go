@@ -55,6 +55,17 @@ func TestSaveProject_FailureLeavesRowUnchanged(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.Equal(t, len(rows), 0)
 	})
+	t.Run("duplicate", func(t *testing.T) {
+		d := testDB(t)
+		orig := config.Project{Path: "/repo"}
+		testutil.NoError(t, d.SetProject("p", orig))
+		_, changed, err := d.SaveProject("p", config.Project{Path: "/other"}, ProjectSaveOptions{RequireAbsent: true})
+		testutil.ErrorIs(t, err, ErrProjectExists)
+		testutil.Equal(t, changed, false)
+		rows, err := d.Projects()
+		testutil.NoError(t, err)
+		testutil.DeepEqual(t, rows["p"], orig)
+	})
 	t.Run("closed", func(t *testing.T) {
 		d := testDB(t)
 		testutil.NoError(t, d.Close())

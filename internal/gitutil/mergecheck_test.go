@@ -8,6 +8,19 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
+func TestIsRepo(t *testing.T) {
+	t.Parallel()
+	t.Run("git work tree", func(t *testing.T) {
+		testutil.Equal(t, IsRepo(initRepo(t, t.TempDir())), true)
+	})
+	t.Run("plain directory", func(t *testing.T) {
+		testutil.Equal(t, IsRepo(t.TempDir()), false)
+	})
+	t.Run("empty path", func(t *testing.T) {
+		testutil.Equal(t, IsRepo(""), false)
+	})
+}
+
 func TestIsAncestor(t *testing.T) {
 	t.Parallel()
 	t.Run("true when commit is an ancestor of target", func(t *testing.T) {
