@@ -139,6 +139,9 @@ func TestProjectCreate_Validation(t *testing.T) {
 		{"empty name", `{"name":"","path":"` + repo + `"}`, "invalid project name"},
 		{"slash name", `{"name":"a/b","path":"` + repo + `"}`, "invalid project name"},
 		{"missing required path", `{"name":"nopath"}`, "path is required"},
+		{"relative path", `{"name":"rel2","path":"."}`, "absolute"},
+		{"option-like branch", `{"name":"br","path":"` + repo + `","branch":"--lock"}`, "invalid branch"},
+		{"apple events", `{"name":"ae","path":"` + repo + `","allow_apple_events":["com.apple.x"]}`, "allow_apple_events"},
 		{"sandbox disabled", `{"name":"sand","path":"` + repo + `","sandbox_mode":"disabled"}`, "not allowed"},
 		{"sandbox grants", `{"name":"grant","path":"` + repo + `","extra_write":["/tmp"]}`, "extra_write"},
 		{"unknown backend", `{"name":"be","path":"` + repo + `","backend":"nope"}`, "unknown backend"},
@@ -342,7 +345,7 @@ func TestProjectUpdate_MoreFields(t *testing.T) {
 		t.Fatalf("seed: %s", cr.Content[0].Text)
 	}
 
-	upd := callProject(t, s, "project_update", `{"name":"app","branch":"dev","profile":"lean","account":"work","sandbox_mode":"inherit"}`)
+	upd := callProject(t, s, "project_update", `{"name":"app","branch":"dev","profile":"lean","account":"work","sandbox_mode":"enabled"}`)
 	if upd.IsError {
 		t.Fatalf("update: %s", upd.Content[0].Text)
 	}
@@ -351,7 +354,7 @@ func TestProjectUpdate_MoreFields(t *testing.T) {
 	testutil.Equal(t, view.Branch, "dev")
 	testutil.Equal(t, view.Profile, "lean")
 	testutil.Equal(t, view.Account, "work")
-	testutil.Equal(t, view.SandboxMode, "inherit")
+	testutil.Equal(t, view.SandboxMode, "enabled")
 
 	clear := callProject(t, s, "project_update", `{"name":"app","account":"","profile":""}`)
 	if clear.IsError {
@@ -386,6 +389,49 @@ func TestProjectUpdate_MoreFields(t *testing.T) {
 	if bad := callProject(t, s, "project_update", `{"name":"app","sandbox":{}}`); !bad.IsError {
 		t.Fatal("expected sandbox reject")
 	}
+}
+
+func TestProjectUpdate_RejectedCallChangesNothing(t *testing.T) {
+	s, d := testProjectServer(t)
+	repo := initMCPRepo(t)
+	on := true
+	seed := config.Project{Path: repo, Branch: "main", Sandbox: config.ProjectSandboxConfig{
+		Enabled: &on, DenyRead: []string{"/secret"}, ExtraWrite: []string{"/scratch"}, AllowAppleEvents: []string{"com.apple.Notes"},
+	}}
+	testutil.NoError(t, d.SetProject("app", seed))
+	testutil.NoError(t, d.SetProject("taken", config.Project{Path: repo}))
+
+	for _, tc := range []struct{ name, args, want string }{
+		{"inherit on enabled", `{"name":"app","new_name":"app2","sandbox_mode":"inherit"}`, "back to inherit"},
+		{"empty mode on enabled", `{"name":"app","sandbox_mode":""}`, "back to inherit"},
+		{"bad path", `{"name":"app","new_name":"app2","path":"/no/such"}`, "does not exist"},
+		{"bad backend", `{"name":"app","new_name":"app2","backend":"nope"}`, "unknown backend"},
+		{"bad profile", `{"name":"app","new_name":"app2","profile":"ghost"}`, "unknown profile"},
+		{"bad account", `{"name":"app","new_name":"app2","account":"ghost"}`, "unknown account"},
+		{"bad branch", `{"name":"app","new_name":"app2","branch":"-x"}`, "invalid branch"},
+		{"rename onto existing", `{"name":"app","new_name":"taken","branch":"dev"}`, "already exists"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := callProject(t, s, "project_update", tc.args)
+			if !got.IsError {
+				t.Fatalf("expected error, got %s", got.Content[0].Text)
+			}
+			testutil.Contains(t, got.Content[0].Text, tc.want)
+			rows, err := d.Projects()
+			testutil.NoError(t, err)
+			testutil.DeepEqual(t, rows["app"], seed)
+		})
+	}
+
+	ok := callProject(t, s, "project_update", `{"name":"app","branch":"dev"}`)
+	if ok.IsError {
+		t.Fatalf("update: %s", ok.Content[0].Text)
+	}
+	rows, err := d.Projects()
+	testutil.NoError(t, err)
+	want := seed
+	want.Branch = "dev"
+	testutil.DeepEqual(t, rows["app"], want)
 }
 
 func initMCPRepoAt(t *testing.T, dir string) {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/argus-foundry/argus/internal/config"
 	"github.com/argus-foundry/argus/internal/db"
@@ -44,7 +45,7 @@ var projectToolDefs = []Tool{
 		Name: "project_create",
 		Description: `Register a new Argus project so task_create can start work in it. Does not require the REST API token and does not edit SQLite by hand.
 
-Required: ` + "`name`" + ` and ` + "`path`" + `. ` + "`path`" + ` must be an existing git repository (tilde and relative paths are expanded). Optional ` + "`branch`" + ` defaults to the repo's remote HEAD (` + "`origin/main`" + ` / ` + "`origin/master`" + `) when omitted. Optional ` + "`backend`" + `, ` + "`profile`" + `, and ` + "`account`" + ` must name configured values.
+Required: ` + "`name`" + ` and ` + "`path`" + `. ` + "`path`" + ` must be an existing git repository (absolute or ~-prefixed; relative paths are rejected). Optional ` + "`branch`" + ` defaults to the repo's remote HEAD (` + "`origin/main`" + ` / ` + "`origin/master`" + `) when omitted. Optional ` + "`backend`" + `, ` + "`profile`" + `, and ` + "`account`" + ` must name configured values.
 
 Sandbox: omit ` + "`sandbox_mode`" + ` (or pass ` + "`inherit`" + `) to keep the global default. ` + "`enabled`" + ` forces the project sandbox on. ` + "`disabled`" + ` and sandbox path grants (` + "`extra_write`" + `, ` + "`deny_read`" + `, Apple Events) are rejected — those stay on the human Settings / REST surfaces.
 
@@ -53,7 +54,7 @@ A duplicate name, including a project defined in config.toml, is rejected. There
 			"type": "object",
 			"properties": map[string]interface{}{
 				"name":         map[string]interface{}{"type": "string", "description": "Project name. Must be unique; no path separators."},
-				"path":         map[string]interface{}{"type": "string", "description": "Absolute, ~-prefixed, or relative path to an existing git repository."},
+				"path":         map[string]interface{}{"type": "string", "description": "Absolute or ~-prefixed path to an existing git repository."},
 				"branch":       map[string]interface{}{"type": "string", "description": "Optional default start branch (e.g. origin/main). Empty = resolve from the repo."},
 				"backend":      map[string]interface{}{"type": "string", "description": "Optional configured backend name for tasks in this project."},
 				"profile":      map[string]interface{}{"type": "string", "description": "Optional diligence profile name. Empty = default."},
@@ -67,7 +68,7 @@ A duplicate name, including a project defined in config.toml, is rejected. There
 		Name: "project_update",
 		Description: `Partial update of a registered project. Only fields you pass are changed. ` + "`name`" + ` selects the project; optional ` + "`new_name`" + ` renames it and rewrites tasks, schedules, hera roles, and the per-project account mapping.
 
-` + "`path`" + `, when supplied, must still be an existing git repository. Omitted ` + "`profile`" + ` keeps the stored profile; empty string clears it. Sandbox rules match project_create: ` + "`disabled`" + ` and path grants are rejected. Projects defined in config.toml cannot be edited here.`,
+` + "`path`" + `, when supplied, must still be an existing git repository. Omitted ` + "`profile`" + ` keeps the stored profile; empty string clears it. Sandbox rules match project_create: ` + "`disabled`" + ` and path grants are rejected, and a project whose sandbox is ` + "`enabled`" + ` cannot be set back to ` + "`inherit`" + `. Projects defined in config.toml cannot be edited here.`,
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -78,7 +79,7 @@ A duplicate name, including a project defined in config.toml, is rejected. There
 				"backend":      map[string]interface{}{"type": "string", "description": "Backend override. Empty string clears it."},
 				"profile":      map[string]interface{}{"type": "string", "description": "Diligence profile. Empty string clears it to default."},
 				"account":      map[string]interface{}{"type": "string", "description": "Project default account. Empty string clears the mapping."},
-				"sandbox_mode": map[string]interface{}{"type": "string", "description": "'inherit' or 'enabled'. 'disabled' is rejected."},
+				"sandbox_mode": map[string]interface{}{"type": "string", "description": "'inherit' or 'enabled'. 'disabled' is rejected, as is 'inherit' on a project whose sandbox is enabled."},
 			},
 			"required": []string{"name"},
 		},
@@ -127,11 +128,12 @@ func (s *Server) toolProjectCreate(id interface{}, args json.RawMessage) *Respon
 		Sandbox     json.RawMessage `json:"sandbox"`
 		ExtraWrite  json.RawMessage `json:"extra_write"`
 		DenyRead    json.RawMessage `json:"deny_read"`
+		AppleEvents json.RawMessage `json:"allow_apple_events"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return toolError(id, fmt.Sprintf("invalid project_create arguments: %v", err))
 	}
-	if err := rejectSandboxWidening(p.Sandbox, p.ExtraWrite, p.DenyRead, p.SandboxMode); err != nil {
+	if err := checkSandboxArgs(p.SandboxMode, p.Sandbox, p.ExtraWrite, p.DenyRead, p.AppleEvents); err != nil {
 		return toolError(id, err.Error())
 	}
 	name := strings.TrimSpace(p.Name)
@@ -159,11 +161,14 @@ func (s *Server) toolProjectCreate(id interface{}, args json.RawMessage) *Respon
 	}
 	account := strings.TrimSpace(p.Account)
 	if account != "" {
-		if err := cfg.ValidateAccount(account); err != nil {
+		if err := s.checkProjectAccount(cfg, name, account); err != nil {
 			return toolError(id, err.Error())
 		}
 	}
 	branch := strings.TrimSpace(p.Branch)
+	if err := validateProjectBranch(branch); err != nil {
+		return toolError(id, err.Error())
+	}
 	if branch == "" {
 		branch = defaultProjectBranch(path)
 	}
@@ -180,16 +185,17 @@ func (s *Server) toolProjectCreate(id interface{}, args json.RawMessage) *Respon
 		logMCPProject("create", name, err)
 		return toolError(id, fmt.Sprintf("failed to create project: %v", err))
 	}
-	if account != "" {
-		if err := s.setProjectAccount(name, account); err != nil {
-			return toolError(id, err.Error())
-		}
-	}
-	if changed || account != "" {
+	if changed {
 		emitProjectChanged(name)
 	}
+	if account != "" {
+		if err := s.projectDB.SetProjectAccount(name, account); err != nil {
+			logMCPProject("create", name, err)
+			return toolError(id, fmt.Sprintf("project %q was created, but saving its account failed (retry with project_update): %v", name, err))
+		}
+	}
 	logMCPProjectOK("create", name, stored.Path, stored.Branch)
-	return toolJSON(id, s.viewFor(name, stored))
+	return toolJSON(id, viewFor(s.projectDB.Config(), name, stored))
 }
 
 func (s *Server) toolProjectUpdate(id interface{}, args json.RawMessage) *Response {
@@ -208,6 +214,7 @@ func (s *Server) toolProjectUpdate(id interface{}, args json.RawMessage) *Respon
 		Sandbox     json.RawMessage `json:"sandbox"`
 		ExtraWrite  json.RawMessage `json:"extra_write"`
 		DenyRead    json.RawMessage `json:"deny_read"`
+		AppleEvents json.RawMessage `json:"allow_apple_events"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return toolError(id, fmt.Sprintf("invalid project_update arguments: %v", err))
@@ -216,7 +223,7 @@ func (s *Server) toolProjectUpdate(id interface{}, args json.RawMessage) *Respon
 	if p.SandboxMode != nil {
 		mode = *p.SandboxMode
 	}
-	if err := rejectSandboxWidening(p.Sandbox, p.ExtraWrite, p.DenyRead, mode); err != nil {
+	if err := checkSandboxArgs(mode, p.Sandbox, p.ExtraWrite, p.DenyRead, p.AppleEvents); err != nil {
 		return toolError(id, err.Error())
 	}
 	name := strings.TrimSpace(p.Name)
@@ -231,56 +238,95 @@ func (s *Server) toolProjectUpdate(id interface{}, args json.RawMessage) *Respon
 	if !ok {
 		return toolError(id, fmt.Sprintf("project %q not found", name))
 	}
-	changed := false
+	target := name
 	if p.NewName != nil {
-		newName := strings.TrimSpace(*p.NewName)
-		if newName != "" && newName != name {
-			if err := s.projectDB.RenameProject(name, newName); err != nil {
+		if newName := strings.TrimSpace(*p.NewName); newName != "" && newName != name {
+			if err := db.ValidateProjectName(newName); err != nil {
 				return toolError(id, err.Error())
 			}
-			emitProjectChanged(name)
-			emitProjectChanged(newName)
-			name = newName
-			changed = true
-			cfg = s.projectDB.Config()
-			stored = cfg.Projects[name]
+			if s.projectDB.ProjectInConfigToml(newName) {
+				return toolError(id, "project is defined in config.toml")
+			}
+			if _, exists := cfg.Projects[newName]; exists {
+				return toolError(id, fmt.Sprintf("project %q already exists", newName))
+			}
+			target = newName
 		}
 	}
+	// Everything is validated before the first write so a bad field cannot leave a partial update.
+	var path, branch, backend, profile, account string
 	if p.Path != nil {
-		path, err := normalizeProjectRepoPath(*p.Path)
-		if err != nil {
+		var err error
+		if path, err = normalizeProjectRepoPath(*p.Path); err != nil {
 			return toolError(id, err.Error())
 		}
-		stored.Path = path
 	}
 	if p.Branch != nil {
-		stored.Branch = strings.TrimSpace(*p.Branch)
+		branch = strings.TrimSpace(*p.Branch)
+		if err := validateProjectBranch(branch); err != nil {
+			return toolError(id, err.Error())
+		}
 	}
 	if p.Backend != nil {
-		backend := strings.TrimSpace(*p.Backend)
+		backend = strings.TrimSpace(*p.Backend)
 		if err := validateProjectBackend(cfg, backend); err != nil {
 			return toolError(id, err.Error())
 		}
-		stored.Backend = backend
 	}
-	preserveProfile := p.Profile == nil
 	if p.Profile != nil {
-		profile := strings.TrimSpace(*p.Profile)
+		profile = strings.TrimSpace(*p.Profile)
 		if err := validateProjectProfile(profile); err != nil {
 			return toolError(id, err.Error())
 		}
-		stored.Profile = profile
 	}
-	if p.SandboxMode != nil {
-		switch strings.TrimSpace(*p.SandboxMode) {
-		case "", "inherit":
-			stored.Sandbox.Enabled = nil
-		case "enabled":
-			v := true
-			stored.Sandbox.Enabled = &v
+	if p.Account != nil {
+		account = strings.TrimSpace(*p.Account)
+		if err := s.checkProjectAccount(cfg, target, account); err != nil {
+			return toolError(id, err.Error())
 		}
 	}
-	saved, wrote, err := s.projectDB.SaveProject(name, stored, db.ProjectSaveOptions{PreserveProfile: preserveProfile, RequireExisting: true})
+	patch := func(proj *config.Project) error {
+		if p.SandboxMode != nil {
+			if err := applySandboxMode(proj, *p.SandboxMode); err != nil {
+				return err
+			}
+		}
+		if p.Path != nil {
+			proj.Path = path
+		}
+		if p.Branch != nil {
+			proj.Branch = branch
+		}
+		if p.Backend != nil {
+			proj.Backend = backend
+		}
+		if p.Profile != nil {
+			proj.Profile = profile
+		}
+		return nil
+	}
+	preview := stored
+	if err := patch(&preview); err != nil {
+		return toolError(id, err.Error())
+	}
+
+	changed, renamedFrom := false, ""
+	defer func() {
+		if renamedFrom != "" {
+			emitProjectChanged(renamedFrom)
+		}
+		if changed {
+			emitProjectChanged(name)
+		}
+	}()
+	if target != name {
+		if err := s.projectDB.RenameProject(name, target); err != nil {
+			logMCPProject("update", name, err)
+			return toolError(id, err.Error())
+		}
+		renamedFrom, name, changed = name, target, true
+	}
+	saved, wrote, err := s.projectDB.SaveProject(name, config.Project{}, db.ProjectSaveOptions{RequireExisting: true, Patch: patch})
 	if err != nil {
 		if errors.Is(err, db.ErrProjectNotFound) {
 			return toolError(id, fmt.Sprintf("project %q not found", name))
@@ -288,20 +334,16 @@ func (s *Server) toolProjectUpdate(id interface{}, args json.RawMessage) *Respon
 		logMCPProject("update", name, err)
 		return toolError(id, fmt.Sprintf("failed to update project: %v", err))
 	}
-	if wrote {
-		changed = true
-	}
-	if p.Account != nil {
-		if err := s.setProjectAccount(name, strings.TrimSpace(*p.Account)); err != nil {
-			return toolError(id, err.Error())
+	changed = changed || wrote
+	if p.Account != nil && account != s.projectDB.Config().ProjectAccounts[name] {
+		if err := s.projectDB.SetProjectAccount(name, account); err != nil {
+			logMCPProject("update", name, err)
+			return toolError(id, fmt.Sprintf("other changes were saved, but saving the account failed: %v", err))
 		}
 		changed = true
 	}
-	if changed {
-		emitProjectChanged(name)
-	}
 	logMCPProjectOK("update", name, saved.Path, saved.Branch)
-	return toolJSON(id, s.viewFor(name, saved))
+	return toolJSON(id, viewFor(s.projectDB.Config(), name, saved))
 }
 
 func (s *Server) listProjectViews() []projectView {
@@ -313,13 +355,12 @@ func (s *Server) listProjectViews() []projectView {
 	sort.Strings(names)
 	out := make([]projectView, 0, len(names))
 	for _, name := range names {
-		out = append(out, s.viewFor(name, cfg.Projects[name]))
+		out = append(out, viewFor(cfg, name, cfg.Projects[name]))
 	}
 	return out
 }
 
-func (s *Server) viewFor(name string, p config.Project) projectView {
-	cfg := s.projectDB.Config()
+func viewFor(cfg config.Config, name string, p config.Project) projectView {
 	return projectView{
 		Name:        name,
 		Path:        p.Path,
@@ -331,17 +372,14 @@ func (s *Server) viewFor(name string, p config.Project) projectView {
 	}
 }
 
-func (s *Server) setProjectAccount(project, account string) error {
+func (s *Server) checkProjectAccount(cfg config.Config, project, account string) error {
 	if account != "" {
-		if err := s.projectDB.Config().ValidateAccount(account); err != nil {
+		if err := cfg.ValidateAccount(account); err != nil {
 			return err
 		}
 	}
 	if s.projectDB.AccountsFromConfigToml().Projects[project] {
 		return fmt.Errorf("project %s account is defined in config.toml and is read-only", project)
-	}
-	if err := s.projectDB.SetProjectAccount(project, account); err != nil {
-		return fmt.Errorf("failed to save project account: %w", err)
 	}
 	return nil
 }
@@ -356,15 +394,14 @@ func sandboxModeOf(p config.Project) string {
 	return "disabled"
 }
 
-func rejectSandboxWidening(sandbox, extraWrite, denyRead json.RawMessage, mode string) error {
-	if len(sandbox) > 0 && string(sandbox) != "null" {
-		return errors.New("sandbox grants cannot be set over MCP; use sandbox_mode inherit or enabled")
-	}
-	if len(extraWrite) > 0 && string(extraWrite) != "null" {
-		return errors.New("extra_write cannot be set over MCP")
-	}
-	if len(denyRead) > 0 && string(denyRead) != "null" {
-		return errors.New("deny_read cannot be set over MCP")
+func checkSandboxArgs(mode string, sandbox, extraWrite, denyRead, appleEvents json.RawMessage) error {
+	for _, grant := range []struct {
+		name  string
+		value json.RawMessage
+	}{{"sandbox", sandbox}, {"extra_write", extraWrite}, {"deny_read", denyRead}, {"allow_apple_events", appleEvents}} {
+		if len(grant.value) > 0 && string(grant.value) != "null" {
+			return fmt.Errorf("%s cannot be set over MCP", grant.name)
+		}
 	}
 	switch strings.TrimSpace(mode) {
 	case "", "inherit", "enabled":
@@ -374,6 +411,27 @@ func rejectSandboxWidening(sandbox, extraWrite, denyRead json.RawMessage, mode s
 	default:
 		return fmt.Errorf("sandbox_mode must be inherit or enabled, got %q", mode)
 	}
+}
+
+// applySandboxMode sets an already-checked mode, refusing to drop a forced-on sandbox.
+func applySandboxMode(p *config.Project, mode string) error {
+	if strings.TrimSpace(mode) == "enabled" {
+		v := true
+		p.Sandbox.Enabled = &v
+		return nil
+	}
+	if p.Sandbox.Enabled != nil && *p.Sandbox.Enabled {
+		return errors.New("sandbox_mode cannot go from enabled back to inherit over MCP")
+	}
+	p.Sandbox.Enabled = nil
+	return nil
+}
+
+func validateProjectBranch(branch string) error {
+	if strings.HasPrefix(branch, "-") || strings.IndexFunc(branch, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid branch %q", branch)
+	}
+	return nil
 }
 
 func validateProjectBackend(cfg config.Config, backend string) error {
@@ -387,16 +445,10 @@ func validateProjectBackend(cfg config.Config, backend string) error {
 }
 
 func validateProjectProfile(name string) error {
-	if name == "" || name == "default" {
-		return nil
+	if !profiles.Known(filepath.Join(db.DataDir(), "profiles"), name) {
+		return fmt.Errorf("unknown profile %q", name)
 	}
-	loader := &profiles.Loader{LibraryDir: filepath.Join(db.DataDir(), "profiles")}
-	for _, n := range loader.Discover() {
-		if n == name {
-			return nil
-		}
-	}
-	return fmt.Errorf("unknown profile %q", name)
+	return nil
 }
 
 func normalizeProjectRepoPath(path string) (string, error) {
@@ -415,10 +467,10 @@ func normalizeProjectRepoPath(path string) (string, error) {
 			p = filepath.Join(home, p[2:])
 		}
 	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", fmt.Errorf("resolve path: %w", err)
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("path must be absolute or ~-prefixed: %s", p)
 	}
+	abs := filepath.Clean(p)
 	info, err := os.Stat(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -438,6 +490,7 @@ func normalizeProjectRepoPath(path string) (string, error) {
 func defaultProjectBranch(path string) string {
 	_, ref, err := gitutil.ResolveDefaultBranch(path, "")
 	if err != nil {
+		uxlog.Log("[mcp] no default branch for %s: %v", path, err)
 		return ""
 	}
 	return ref
