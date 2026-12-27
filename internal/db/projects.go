@@ -25,26 +25,30 @@ func (d *DB) Projects() (map[string]config.Project, error) {
 		if err := rows.Scan(&name, &p.Path, &p.Branch, &p.Backend, &sandboxEnabled, &sandboxDenyRead, &sandboxExtraWrite, &sandboxAllowAppleEvents, &p.Profile); err != nil {
 			continue
 		}
-		switch sandboxEnabled {
-		case "true":
-			v := true
-			p.Sandbox.Enabled = &v
-		case "false":
-			v := false
-			p.Sandbox.Enabled = &v
-		}
-		if sandboxDenyRead != "" {
-			p.Sandbox.DenyRead = splitCSV(sandboxDenyRead)
-		}
-		if sandboxExtraWrite != "" {
-			p.Sandbox.ExtraWrite = splitCSV(sandboxExtraWrite)
-		}
-		if sandboxAllowAppleEvents != "" {
-			p.Sandbox.AllowAppleEvents = splitCSV(sandboxAllowAppleEvents)
-		}
+		decodeProjectSandbox(&p, sandboxEnabled, sandboxDenyRead, sandboxExtraWrite, sandboxAllowAppleEvents)
 		projects[name] = p
 	}
 	return projects, nil
+}
+
+func decodeProjectSandbox(p *config.Project, enabled, denyRead, extraWrite, allowAppleEvents string) {
+	switch enabled {
+	case "true":
+		v := true
+		p.Sandbox.Enabled = &v
+	case "false":
+		v := false
+		p.Sandbox.Enabled = &v
+	}
+	if denyRead != "" {
+		p.Sandbox.DenyRead = splitCSV(denyRead)
+	}
+	if extraWrite != "" {
+		p.Sandbox.ExtraWrite = splitCSV(extraWrite)
+	}
+	if allowAppleEvents != "" {
+		p.Sandbox.AllowAppleEvents = splitCSV(allowAppleEvents)
+	}
 }
 
 func (d *DB) SetProject(name string, p config.Project) error {

@@ -7,6 +7,31 @@ import (
 	"github.com/argus-foundry/argus/internal/testutil"
 )
 
+func TestValidateProjectName(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wantErr bool
+	}{
+		{"ok", false},
+		{"holyarrs", false},
+		{"", true},
+		{".", true},
+		{"..", true},
+		{"a/b", true},
+		{"a\\b", true},
+		{"a\nb", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateProjectName(tc.name)
+			if tc.wantErr {
+				testutil.ErrorIs(t, err, ErrInvalidProjectName)
+				return
+			}
+			testutil.NoError(t, err)
+		})
+	}
+}
+
 func seedRenameProject(t *testing.T, d *DB) {
 	t.Helper()
 	testutil.NoError(t, d.SetProject("old", config.Project{Path: "/repo"}))

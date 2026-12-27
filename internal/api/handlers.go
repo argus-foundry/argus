@@ -2197,16 +2197,7 @@ func sortProjects(items []projectJSON, less func(a, b projectJSON) bool) {
 // knownProfile reports whether name resolves to a diligence profile: the
 // canonical "default" or any profile in the library directory.
 func knownProfile(name string) bool {
-	if name == "" || name == "default" {
-		return true
-	}
-	loader := &profiles.Loader{LibraryDir: filepath.Join(db.DataDir(), "profiles")}
-	for _, n := range loader.Discover() {
-		if n == name {
-			return true
-		}
-	}
-	return false
+	return profiles.Known(filepath.Join(db.DataDir(), "profiles"), name)
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,10 @@ type ProjectSaveOptions struct {
 	afterRead       func()
 	PreserveProfile bool
 	RequireExisting bool
+	RequireAbsent   bool
+	// Patch edits an existing row inside the write transaction, replacing p.
+	// It runs under the DB lock, so it must not call back into DB.
+	Patch func(*config.Project) error
 }
 
 // SaveProject preserves omitted profiles and detects no-ops against the committed row.
@@ -43,8 +47,18 @@ func (d *DB) SaveProject(name string, p config.Project, options ProjectSaveOptio
 	if !exists && options.RequireExisting {
 		return config.Project{}, false, ErrProjectNotFound
 	}
+	if exists && options.RequireAbsent {
+		return config.Project{}, false, ErrProjectExists
+	}
 	if options.PreserveProfile && exists {
 		p.Profile = before[7]
+	}
+	if options.Patch != nil && exists {
+		p = config.Project{Path: before[0], Branch: before[1], Backend: before[2], Profile: before[7]}
+		decodeProjectSandbox(&p, before[3], before[4], before[5], before[6])
+		if err := options.Patch(&p); err != nil {
+			return config.Project{}, false, err
+		}
 	}
 	enabled := ""
 	if p.Sandbox.Enabled != nil {

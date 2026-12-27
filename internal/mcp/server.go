@@ -239,6 +239,7 @@ type Server struct {
 	sandboxProp SandboxProposer   // optional; set via SetSandboxProposer
 	schedDB     ScheduleStore     // optional; set via SetScheduleManager
 	schedRunner ScheduleRunner    // optional; set via SetScheduleManager
+	projectDB   ProjectStore      // optional; set via SetProjectManager
 	messages    MessageStore      // optional; set via SetMessageManager
 	nudger      MessageNudger     // optional; set via SetMessageManager (best-effort)
 	artifacts   ArtifactStore     // optional; set via SetArtifactManager
@@ -1183,6 +1184,9 @@ func (s *Server) handleToolsList(req *Request) *Response {
 	if s.scheduleMgmtEnabled() {
 		tools = append(tools, scheduleToolDefs...)
 	}
+	if s.projectMgmtEnabled() {
+		tools = append(tools, projectToolDefs...)
+	}
 	if s.messagingEnabled() {
 		tools = append(tools, messagingToolDefs...)
 	}
@@ -1330,6 +1334,12 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		return s.toolScheduleDelete(req.ID, params.Arguments)
 	case "schedule_run_now":
 		return s.toolScheduleRunNow(req.ID, params.Arguments)
+	case "project_list":
+		return s.toolProjectList(req.ID, params.Arguments)
+	case "project_create":
+		return s.toolProjectCreate(req.ID, params.Arguments)
+	case "project_update":
+		return s.toolProjectUpdate(req.ID, params.Arguments)
 	case "task_message_send":
 		return s.toolTaskMessageSend(req.ID, params.Arguments)
 	case "task_inbox":
@@ -1516,7 +1526,7 @@ func canonicalArgKey(k string) bool {
 func builtinToolDefs() []Tool {
 	var out []Tool
 	for _, defs := range [][]Tool{toolDefs, taskToolDefs, taskRecycleToolDefs, todoToolDefs, clipboardToolDefs,
-		sandboxProposalToolDefs, scheduleToolDefs, messagingToolDefs, artifactToolDefs, artifactOpenToolDefs,
+		sandboxProposalToolDefs, scheduleToolDefs, projectToolDefs, messagingToolDefs, artifactToolDefs, artifactOpenToolDefs,
 		artifactPublishToolDefs, heraToolDefs, profileToolDefs, apiGetToolDefs, accountMoveToolDefs, residentTimerToolDefs,
 		voiceToolDefs, lumiToolDefs, assistantToolDefs} {
 		out = append(out, defs...)

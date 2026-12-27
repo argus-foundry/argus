@@ -7,6 +7,16 @@ import (
 	"strings"
 )
 
+// IsRepo reports whether dir is inside a git work tree. It performs no
+// network operation.
+func IsRepo(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	out, err := runGit(dir, "rev-parse", "--is-inside-work-tree")
+	return err == nil && strings.TrimSpace(out) == "true"
+}
+
 // IsAncestor reports whether commit is an ancestor of target via
 // `git merge-base --is-ancestor`. A `--` separator guards commit/target
 // against being parsed as a git option (e.g. a branch name starting with
