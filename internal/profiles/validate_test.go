@@ -16,7 +16,7 @@ func testKnownModels(command string) []string {
 	case "claude":
 		return []string{"opus", "sonnet", "haiku", "fable"}
 	case "codex":
-		return []string{"gpt-6.2-sol", "gpt-6.2-astra"}
+		return []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"}
 	default:
 		return nil
 	}

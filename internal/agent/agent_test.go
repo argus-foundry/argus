@@ -2312,6 +2312,7 @@ func TestBuildCmd_ModelInjection(t *testing.T) {
 		{"claude task model", "claude", "sonnet", "claude --model 'sonnet' -- 'go'"},
 		{"claude no model", "claude", "", "claude -- 'go'"},
 		{"codex task model", "codex", "gpt-6.2-sol", "codex --dangerously-bypass-approvals-and-sandbox --model 'gpt-6.2-sol' -- 'go'"},
+		{"codex Astra task model", "codex", "gpt-6.3-astra", "codex --dangerously-bypass-approvals-and-sandbox --model 'gpt-6.3-astra' -- 'go'"},
 		{"pi task model", "pi", "glm", "pi --model 'glm' 'go'"},
 		{"unknown backend skipped", "bare", "sonnet", "my-agent -- 'go'"},
 	}

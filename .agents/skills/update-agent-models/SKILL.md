@@ -15,7 +15,7 @@ disable-model-invocation: true
 
 Codex retires and renames its model identifiers on every release (its lineup went from
 gpt-5-codex/gpt-5 to a ten-id gpt-6/gpt-5.6 lineup in one jump, and Argus has since narrowed the
-selectable list to just gpt-6.2-sol/gpt-6.2-astra). Claude's CLI aliases (opus/sonnet/haiku/fable) are deliberately alias-indirected and
+selectable list to current models, including gpt-6.3-astra alongside gpt-6.2-sol and gpt-6.2-astra). Claude's CLI aliases (opus/sonnet/haiku/fable) are deliberately alias-indirected and
 rarely change, but this skill checks both. `internal/agent.KnownModels(command)` is the single
 source of truth both the new-task model picker and `backendAllowsModel`'s strict validation read —
 when it goes stale, a task pinned to (or profile-resolved onto) a retired model silently drops its
@@ -34,6 +34,8 @@ its lineup.
 - Claude CLI help (confirms current alias set, if the CLI is on PATH): !`claude --help 2>/dev/null | grep -iE "opus|sonnet|haiku|fable" | head -10`
 
 ## Your task
+
+For an additive request, confirm the new ID and keep existing accepted IDs and seed tier assignments unless the user asks to replace them. Update the curated list, its mirrors and the supervisor spawn surface together.
 
 ### Step 1: Confirm this is warranted
 
