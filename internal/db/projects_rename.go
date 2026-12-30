@@ -15,7 +15,8 @@ var (
 	ErrProjectConfigDefined = errors.New("project is defined in config.toml")
 )
 
-func validProjectName(name string) error {
+// ValidateProjectName reports whether name is a legal project identifier.
+func ValidateProjectName(name string) error {
 	if name == "" || name == "." || name == ".." {
 		return fmt.Errorf("%w: %q", ErrInvalidProjectName, name)
 	}
@@ -30,7 +31,7 @@ func validProjectName(name string) error {
 // RenameProject rewrites every reference to a project name in one transaction.
 func (d *DB) RenameProject(oldName, newName string) error {
 	newName = strings.TrimSpace(newName)
-	if err := validProjectName(newName); err != nil {
+	if err := ValidateProjectName(newName); err != nil {
 		return err
 	}
 	if newName == oldName {

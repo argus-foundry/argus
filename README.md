@@ -926,6 +926,14 @@ If the recipient has a live agent session the daemon also writes a single notifi
 | `schedule_delete`  | Remove a schedule by `id`. Tasks already created by previous fires are unaffected.                                                                                                                        |
 | `schedule_run_now` | Fire a schedule immediately, out of cycle. Bookkeeping is updated so the next regular tick will not double-fire. One-shot rows auto-disable. Does NOT send a push notification — only cron-tick fires do. |
 
+**Projects** (register a repo without the REST token or a manual SQLite edit):
+
+| Tool             | Description                                                                                                                                                                                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_list`   | List registered projects with name, path, branch, backend, profile, account, and sandbox_mode.                                                                                                                                                                              |
+| `project_create` | Register a project. Params: `name`, `path` (existing git repo; absolute or `~`-prefixed); optional `branch` (defaults to the repo remote HEAD), `backend`, `profile`, `account`, `sandbox_mode` (`inherit` or `enabled`). Duplicate names and missing paths error. `sandbox_mode=disabled` and sandbox path grants are rejected. |
+| `project_update` | Partial update. Params: `name` plus any of `new_name`, `path`, `branch`, `backend`, `profile`, `account`, `sandbox_mode`. Same sandbox limits as create, and an `enabled` project cannot go back to `inherit`. There is no `project_delete` tool.                                                                                |
+
 **Assistant notes** (listed only while an assistant target is configured; requires `kb.enabled`):
 
 | Tool | Description |

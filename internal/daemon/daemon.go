@@ -1998,6 +1998,7 @@ func (d *Daemon) Serve(sockPath string) error {
 		mcpSrv.SetClipboard(d.clipboard)
 		mcpSrv.SetSandboxProposer(sandboxprop.Proposer{DB: d.db})
 		mcpSrv.SetScheduleManager(d.db, sch)
+		mcpSrv.SetProjectManager(d.db)
 		mcpSrv.SetMessageManager(d.db, runnerNudger{notifier: d.notifier})
 		// Gate on cfg.Hera.Enabled: when disabled, the native hera_* tools are
 		// not registered so the MCP server exposes no hera-scope tools. An
