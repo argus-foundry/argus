@@ -61,9 +61,9 @@ func projectItem(roleID int64, wire client.Item) (*db.HeraBoardItem, error) {
 			if i.ResolutionChoice == "" {
 				i.ResolutionChoice = wire.Outcome
 			}
-			// Takk withdraws a sent-back action with dismiss; Argus calls
+			// Takk withdraws a sent-back item with dismiss; Argus calls
 			// every "closed, not done" work outcome dropped.
-			if wire.Kind == "action" && i.ResolutionChoice == "dismiss" {
+			if wire.Kind != takkTaskKind && i.ResolutionChoice == "dismiss" {
 				i.ResolutionChoice = "dropped"
 			}
 		}

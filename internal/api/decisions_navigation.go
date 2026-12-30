@@ -171,11 +171,13 @@ func (s *Server) handleDecideItems(w http.ResponseWriter, r *http.Request) {
 		case "fyi":
 			fyis++
 		case "action":
-			if item.SentBack == nil {
+			if item.SentBack == nil && !item.TriggerPending {
 				actions++
 			}
 		case "todo":
-			todos++
+			if item.SentBack == nil {
+				todos++
+			}
 		case db.HeraBoardKindTask:
 			tasks++
 			evidence := item.Task.Evidence

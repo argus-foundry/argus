@@ -233,8 +233,8 @@ test('pastes a screenshot into the Projects board frame and reads the receipt im
   expect(createHash('sha256').update(await image.body()).digest()).toEqual(Buffer.from(screenshot.hash));
 });
 
-test('sends an action back through the Argus proxy and tells the agent it is not done', async ({ page, request }) => {
-  const fixture = await request.post(control + '/test/takk-decision?action=1');
+for (const kind of ['action', 'todo']) test(`sends back an item of kind ${kind} through the Argus proxy and tells the agent it is not done`, async ({ page, request }) => {
+  const fixture = await request.post(control + `/test/takk-decision?${kind}=1`);
   await expect(fixture).toBeOK();
   const { role_id, item_id } = await fixture.json();
   const link = await request.post(origin + '/api/hera/roles/' + role_id + '/board/decision-link', {
@@ -243,7 +243,7 @@ test('sends an action back through the Argus proxy and tells the agent it is not
   });
   await expect(link).toBeOK();
   await page.goto(origin + (await link.json()).url);
-  await page.locator('[data-tab="action"]').click();
+  await page.locator(`[data-tab="${kind}"]`).click();
   const card = page.locator('#decision-' + item_id);
   const sendBack = card.locator('[data-response="send_back"]');
 
@@ -252,7 +252,7 @@ test('sends an action back through the Argus proxy and tells the agent it is not
   await expect(card.getByRole('alert')).toContainText('Add a reason to send this back');
   await expect(page.locator('#submit')).toBeDisabled();
 
-  const reason = 'I cannot do this: I have no access to that host.';
+  const reason = `Cannot do this ${kind}: I have no access to that host.`;
   await page.locator('#note-' + item_id).fill(reason);
   const submission = page.waitForResponse(response =>
     response.request().method() === 'POST' && /\/api\/v1\/boards\/\d+\/responses$/.test(response.url()),
@@ -260,20 +260,20 @@ test('sends an action back through the Argus proxy and tells the agent it is not
   await page.locator('#submit').click();
   const answer = await submission;
   expect(answer.ok(), await answer.text()).toBe(true);
-  await expect(card.locator('.sent-back')).toContainText('Sent back — not done');
+  await expect(card.locator('.sent-back')).toContainText(kind === 'todo' ? 'Sent back — not started, not done' : 'Sent back — not done');
   await expect(card.locator('.sent-back')).toContainText(reason);
   await expect(card.locator('[data-act="defer"]')).toHaveCount(0);
   const persisted = await page.request.get(`${origin}/api/v1/items/${item_id}`);
   await expect(persisted).toBeOK();
   expect(await persisted.json()).toMatchObject({ terminal: false });
   const shots = process.env.ARGUS_SCREENSHOT_DIR;
-  if (shots) await page.screenshot({ path: `${shots}/decide-sent-back-${test.info().project.name}.png` });
+  if (shots) await page.screenshot({ path: `${shots}/decide-sent-back-${kind}-${test.info().project.name}.png` });
 
   await expect.poll(async () => {
     const response = await request.get(`${control}/test/takk-notices?role_id=${role_id}`);
     const messages: { tldr?: string; body?: string; Tldr?: string; Body?: string }[] = (await response.json()) ?? [];
     return messages.map(m => `${m.tldr ?? m.Tldr}\n${m.body ?? m.Body}`).join('\n');
-  }).toMatch(new RegExp(`SENT BACK action #${item_id}: NOT done[\\s\\S]*Reason: ${reason}`));
+  }).toMatch(new RegExp(`SENT BACK ${kind} #${item_id}: ${kind === 'todo' ? 'not started, ' : ''}NOT done[\\s\\S]*Reason: ${reason}`));
 });
 
 test('counts only decisions, FYIs and actions as items left', async ({ page, request }) => {
@@ -287,8 +287,10 @@ test('counts only decisions, FYIs and actions as items left', async ({ page, req
   await expect(link).toBeOK();
   await page.goto(origin + (await link.json()).url);
   await expect(page.locator('#decision-' + decision)).toBeVisible();
-  // The todo and the task are on the board, and neither is waiting on the person.
+  // The todo and the task are on the board, and neither is waiting on the
+  // person. Nor is the action whose trigger is pending, which stays in its tab.
   await expect(page.locator('[data-tab="todo"] .count-badge')).toHaveText('1');
+  await expect(page.locator('[data-tab="action"] .count-badge')).toHaveText('2');
   await expect(page.locator('.hero-stat')).toHaveAttribute('aria-label', '3 items left, 0 queued');
   const shots = process.env.ARGUS_SCREENSHOT_DIR;
   if (shots) await page.screenshot({ path: `${shots}/decide-items-left-${test.info().project.name}.png` });

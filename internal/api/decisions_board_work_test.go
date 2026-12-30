@@ -105,7 +105,7 @@ func TestBoardWorkHTTPCountsAndCompletion(t *testing.T) {
 	testutil.Equal(t, w.Code, 200)
 	testutil.Contains(t, w.Body.String(), `"trigger_pending":true`)
 	testutil.Contains(t, w.Body.String(), `"todos":1`)
-	testutil.Contains(t, w.Body.String(), `"actions":1`)
+	testutil.Contains(t, w.Body.String(), `"actions":0`)
 	actions := []db.HeraBoardFYIAction{
 		{ActionID: "human_step", ItemID: pending.ID, ExpectedUpdatedAt: pending.UpdatedAt, Action: "done"},
 		{ActionID: "team_drop", ItemID: todo.ID, ExpectedUpdatedAt: todo.UpdatedAt, Action: "dropped", Note: "no longer needed"},
@@ -177,4 +177,35 @@ func TestBoardSentBackActionIsNotCountedAsAnAction(t *testing.T) {
 	w = decideCall(t, s, "GET", base+"/decide-items", "", "test-token")
 	testutil.Contains(t, w.Body.String(), `"actions":0`)
 	testutil.Contains(t, w.Body.String(), `"note":"no access"`)
+}
+
+func TestDecideItemCountsSkipSentBackTodosAndPendingActions(t *testing.T) {
+	s, _, c, _, _ := boardRESTFixture(t)
+	blocking, trigger := false, "after the release"
+	_, err := s.board.PostHeraBoardItemWithMetadata(c.ID, "action", "later", "body",
+		db.HeraBoardMetadataPatch{Blocking: &blocking, Trigger: &trigger})
+	testutil.NoError(t, err)
+	todo, err := s.board.PostHeraBoardItem(c.ID, "todo", "story", "body")
+	testutil.NoError(t, err)
+	_, err = s.board.PostHeraBoardItem(c.ID, "todo", "kept", "body")
+	testutil.NoError(t, err)
+	raw, err := json.Marshal(map[string]any{"actions": []db.HeraBoardFYIAction{
+		{ActionID: "back", ItemID: todo.ID, ExpectedUpdatedAt: todo.UpdatedAt, Action: "send_back", Note: "not now"},
+	}})
+	testutil.NoError(t, err)
+	base := fmt.Sprintf("/api/hera/roles/%d/board", c.ID)
+	w := decideCall(t, s, "POST", base+"/fyi-actions", string(raw), "test-token")
+	testutil.Contains(t, w.Body.String(), `"sent_back"`)
+
+	w = decideCall(t, s, "GET", base+"/decide-items", "", "test-token")
+	testutil.Equal(t, w.Code, 200)
+	var got struct {
+		Actions int                 `json:"actions"`
+		Todos   int                 `json:"todos"`
+		Items   []*db.HeraBoardItem `json:"items"`
+	}
+	testutil.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	testutil.Equal(t, got.Actions, 0)
+	testutil.Equal(t, got.Todos, 1)
+	testutil.Equal(t, len(got.Items), 4) // plus the fixture's decision
 }

@@ -31,8 +31,8 @@ type HeraBoardItem struct {
 	Command          string              `json:"command"`
 	Structured       *HeraBoardStructure `json:"structured"`
 	ResolutionChoice string              `json:"resolution_choice"`
-	// SentBack is set while the human has returned an action to its agent. It is
-	// not done and never counts as resolved.
+	// SentBack is set while the human has returned an action or todo to its
+	// agent. It is not done and never counts as resolved.
 	SentBack         *HeraBoardSentBack `json:"sent_back,omitempty"`
 	ID               int64              `json:"id"`
 	RoleID           int64              `json:"role_id"`

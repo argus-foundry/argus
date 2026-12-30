@@ -346,7 +346,8 @@ const (
 	// 82: materialized Hera skills describe the Markdown Decide renders in board bodies.
 	// 83: the materialized Hera skill explains sent-back board actions.
 	// 84: Codex launches accept GPT-6.3 Astra as a curated model.
-	SupervisorSpawnSurface = 84
+	// 85: the materialized Hera skill covers sent-back board todos.
+	SupervisorSpawnSurface = 85
 
 	// SupervisorStreamSurface names the observable behavior of the live-session
 	// stream core.
@@ -718,7 +719,7 @@ var SupervisorStreamPaths = []string{
 // To re-record after an intentional change: run the guard test; its failure
 // message prints the computed digest to paste back here.
 const (
-	SpawnSurfaceDigest  = "7c145fe7d3e992c87153c3c0ab1c86fb8b490489b9c6d59d0163f8b3291337cc"
+	SpawnSurfaceDigest  = "031aea9b8de37c47b8d492fb7f052d268fd9f6e156bd5dd55d178a1e5bb17098"
 	StreamSurfaceDigest = "339df9f0e3c2ae9b0af2cac93a020f21522a951b75660ad09df0d3ba8f9941b0"
 )
 
