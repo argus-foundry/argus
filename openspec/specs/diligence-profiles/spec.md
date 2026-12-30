@@ -262,7 +262,7 @@ The embedded `default` and `customer_grade` profiles SHALL use `gpt-6.2-astra` f
 #### Scenario: Curated Codex models can be selected and delivered
 
 - **WHEN** a Codex backend uses the curated model list
-- **THEN** `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra` are selectable and valid profile choices, and a task resolved to either receives that model through the existing model-delivery mechanism
+- **THEN** `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra` are selectable and valid profile choices, and a task resolved to any of these models receives that model through the existing model-delivery mechanism
 
 #### Scenario: Older Codex ids are no longer selectable
 
