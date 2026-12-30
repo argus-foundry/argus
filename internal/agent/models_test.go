@@ -16,7 +16,7 @@ func TestKnownModels(t *testing.T) {
 	}{
 		{"claude bare", "claude", []string{"opus", "sonnet", "haiku", "fable"}},
 		{"claude abs path", "/usr/local/bin/claude", []string{"opus", "sonnet", "haiku", "fable"}},
-		{"codex with flags", "codex --dangerously-bypass-approvals-and-sandbox", []string{"gpt-6.2-sol", "gpt-6.2-astra"}},
+		{"codex with flags", "codex --dangerously-bypass-approvals-and-sandbox", []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"}},
 		{"pi is empty", "pi", nil},
 		{"opencode is empty (custom-only)", "opencode", nil},
 		{"custom is empty", "bash", nil},
@@ -45,7 +45,7 @@ func TestBackendModels(t *testing.T) {
 		testutil.DeepEqual(t, got, []string{"x", "y"})
 	})
 	t.Run("empty override falls back", func(t *testing.T) {
-		testutil.DeepEqual(t, BackendModels(config.Backend{Command: "codex", Models: []string{}}), []string{"gpt-6.2-sol", "gpt-6.2-astra"})
+		testutil.DeepEqual(t, BackendModels(config.Backend{Command: "codex", Models: []string{}}), []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"})
 	})
 	t.Run("override slice is copied", func(t *testing.T) {
 		src := []string{"a", "b"}

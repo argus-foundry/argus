@@ -186,7 +186,7 @@ func TestProfileResolve_ArchetypePassthroughVerbatim(t *testing.T) {
 	s, _ := testProfileServer(t)
 	writeLibraryProfile(t, "full", `
 [archetype.review]
-models = { claude = "opus", codex = "gpt-6.2-astra" }
+models = { claude = "opus", codex = "gpt-6.3-astra" }
 effort = "high"
 window = "1m"
 
@@ -210,7 +210,7 @@ security_spot_check = true
 	}
 	testutil.NoError(t, json.Unmarshal(out.Archetype["review"], &review))
 	testutil.Equal(t, review.Models["claude"], "opus")
-	testutil.Equal(t, review.Models["codex"], "gpt-6.2-astra")
+	testutil.Equal(t, review.Models["codex"], "gpt-6.3-astra")
 	testutil.Equal(t, review.Effort, "high")
 	testutil.Equal(t, review.Window, "1m")
 
@@ -221,7 +221,7 @@ security_spot_check = true
 	// the raw JSON needs the exact case, not just something Go's
 	// case-insensitive json.Unmarshal happens to tolerate.
 	raw := cr.Content[0].Text
-	testutil.Contains(t, raw, `"models":{"claude":"opus","codex":"gpt-6.2-astra"}`)
+	testutil.Contains(t, raw, `"models":{"claude":"opus","codex":"gpt-6.3-astra"}`)
 	testutil.Contains(t, raw, `"effort":"high"`)
 	testutil.Contains(t, raw, `"window":"1m"`)
 	testutil.Contains(t, raw, `"review_passes":2`)

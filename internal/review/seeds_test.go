@@ -21,7 +21,7 @@ func testKnownModels(command string) []string {
 		// agent.KnownModels' backend recognition rather than assuming a bare
 		// executable name.
 		if strings.HasPrefix(command, "codex ") {
-			return []string{"gpt-6.2-sol", "gpt-6.2-astra"}
+			return []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"}
 		}
 		return nil
 	}
