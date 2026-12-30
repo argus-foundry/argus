@@ -25,6 +25,7 @@ func TestHandleBackends_ModelPolicy(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	srv := New(d, agent.NewRunner(nil), "test-token", nil, nil)
 	testutil.NoError(t, d.SetBackend("cur", config.Backend{Command: "claude"}))
+	testutil.NoError(t, d.SetBackend("codex", config.Backend{Command: "codex"}))
 	testutil.NoError(t, d.SetBackend("cfgd", config.Backend{Command: "claude"}))
 	testutil.NoError(t, d.SetBackend("free", config.Backend{Command: "my-wrapper"}))
 
@@ -40,6 +41,8 @@ func TestHandleBackends_ModelPolicy(t *testing.T) {
 		got[b.Name] = b
 	}
 	testutil.Equal(t, got["cur"].ModelPolicy, agent.ModelPolicyCurated)
+	testutil.Equal(t, got["codex"].ModelPolicy, agent.ModelPolicyCurated)
+	testutil.DeepEqual(t, got["codex"].Models, []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"})
 	testutil.Equal(t, got["cfgd"].ModelPolicy, agent.ModelPolicyConfigured)
 	testutil.DeepEqual(t, got["cfgd"].Models, []string{"only-this"})
 	testutil.Equal(t, got["free"].ModelPolicy, agent.ModelPolicyFreeform)

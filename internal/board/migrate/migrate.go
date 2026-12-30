@@ -488,9 +488,11 @@ func importBatch(ctx context.Context, conn *client.Client, batch []client.Import
 		i := result.Items[n]
 		want := batch[n].Item
 		want.AttentionUnread = i.AttentionUnread
-		// Takk imports an open version 1 action as version 2, so a resumed
-		// migration with pinned older definitions still matches.
-		if want.Kind == "action" && want.KindVersion == 1 && !want.Terminal {
+		// Takk imports an open version 1 action as version 2, and an open todo
+		// below version 4 as version 4, so a resumed migration with pinned
+		// older definitions still matches.
+		if want.Kind == "action" && want.KindVersion == 1 && !want.Terminal ||
+			want.Kind == "todo" && want.KindVersion < 4 && want.State == "open" {
 			want.KindVersion = i.KindVersion
 		}
 		previouslyVerified := verification != nil && verification.previous[want.ID].RoleID != 0

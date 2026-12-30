@@ -109,7 +109,7 @@ func BoardWorkOutcome(kind, outcome string) bool {
 }
 
 func BoardHumanWorkAction(kind, action string) bool {
-	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || kind == "action" && action == "send_back" || action == "comment"
+	return BoardWorkOutcome(kind, action) || kind == "todo" && action == "start" || (kind == "action" || kind == "todo") && action == "send_back" || action == "comment"
 }
 
 func RenderBoardWorkNotice(i *HeraBoardItem, outcome, note string) (string, string) {

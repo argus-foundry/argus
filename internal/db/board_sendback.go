@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// HeraBoardSentBack is why the human returned an action without doing it.
+// HeraBoardSentBack is why the human returned an action or todo without doing it.
 type HeraBoardSentBack struct {
 	By          string                `json:"by,omitempty"`
 	Note        string                `json:"note,omitempty"`
@@ -39,9 +39,14 @@ func (s *HeraBoardSentBack) Reason() string {
 
 const sendBackQuoteLimit = 2000
 
-// RenderBoardSendBackNotice tells the agent the action was returned, not done.
+// RenderBoardSendBackNotice tells the agent the action or todo was returned,
+// not done.
 func RenderBoardSendBackNotice(i *HeraBoardItem, note string, annotations []HeraBoardAnnotation, images int) (string, string) {
-	tldr := fmt.Sprintf("Aaron (board) SENT BACK action #%d: NOT done", i.ID)
+	state := "NOT done"
+	if i.Kind == "todo" {
+		state = "not started, NOT done"
+	}
+	tldr := fmt.Sprintf("Aaron (board) SENT BACK %s #%d: %s", i.Kind, i.ID, state)
 	var body strings.Builder
 	body.WriteString(tldr + ": " + i.Subject)
 	if note != "" {
@@ -57,7 +62,7 @@ func RenderBoardSendBackNotice(i *HeraBoardItem, note string, annotations []Hera
 	if images > 0 {
 		fmt.Fprintf(&body, "\n\nImages: %d attached to this message.", images)
 	}
-	fmt.Fprintf(&body, "\n\nThe action is waiting on you. Rewrite it (hera_board_update returns it to Aaron), "+
-		"replace it, or withdraw it (hera_board_resolve id=%d outcome=\"dropped\"). Never report it as done.", i.ID)
+	fmt.Fprintf(&body, "\n\nThe %s is waiting on you. Rewrite it (hera_board_update returns it to Aaron), "+
+		"replace it, or withdraw it (hera_board_resolve id=%d outcome=\"dropped\"). Never report it as done.", i.Kind, i.ID)
 	return body.String(), tldr
 }

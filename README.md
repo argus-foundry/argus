@@ -326,7 +326,7 @@ When a **worker** is selected the details region shows its live agent terminal. 
 | `PgUp` / `PgDn` | Scroll expanded text |
 | `r` | Compose a coordinator reply without submitting; on a resident approval item, review the expanded exact call and confirm **Approve once** (the agent then has 60 minutes to run it); a decided or lapsed item shows its state instead |
 | `x` | Clear the selected item: dismiss an **FYI** or **decision**, mark an **action** or **unstarted todo** **Done** at the revision on screen (no note; stale revisions report a conflict), or confirm **Deny** on a resident approval call. Decisions and completed work leave durable coordinator notices. Web Decide also offers **Dropped** for unstarted todos. Rebind with `[keybindings.hera_board] dismiss` |
-| `S` | **Send back** an open action from a focused task or coordinator board, with a required reason. The action is not done: it shows as Sent back, cannot be deferred, and waits for the owning agent to rewrite, replace or withdraw it. Rebind with `[keybindings.hera_board] send_back`. |
+| `S` | **Send back** an open action or unstarted todo from a focused task or coordinator board, with a required reason. It is not done: it shows as Sent back, cannot be deferred, and waits for the owning agent to rewrite, replace or withdraw it. Rebind with `[keybindings.hera_board] send_back`. |
 | `s` | **Start it** on an open todo in a focused task or coordinator board. Records Aaron's approval and notifies the owning agent. The todo shows as Started until the owner marks it done or dropped. Rebind with `[keybindings.hera_board] start`. |
 | `d` | Defer / restore a selected Decision, FYI, Action or Todo at the displayed revision. Deferred items stay unread when updated but do not ring attention. Rebind with `[keybindings.hera_board] defer` |
 | `D` | Show / hide deferred items (hidden by default); the board header shows the deferred count. Rebind with `[keybindings.hera_board] show_deferred` |
@@ -561,7 +561,7 @@ For tasks without an explicit name, Argus tries the on-device model for up to fi
 
 #### Model-naming convention
 
-A profile's `model` field uses each backend's built-in model list. Claude's are **stable CLI aliases** that always map to the current model, so a profile does not churn per model release: `opus`, `sonnet`, `haiku`, `fable`. Codex has no such alias layer — its model IDs are versioned and OpenAI renames/retires them per release, so this list drifts and needs refreshing from time to time (Argus offers only `gpt-6.2-sol` and `gpt-6.2-astra`; `agent.KnownModels` is the source of truth). Validation accepts any model in the **union** of these built-in aliases and every configured backend's `models` list – so adding a foreign reviewer model under `[backends.<name>] models` makes it a valid profile model with no Argus code change. A profile model is applied only when it is valid for the worker's *resolved* backend; otherwise resolution falls through (e.g. `opus` named for a codex worker falls open to that backend's default).
+A profile's `model` field uses each backend's built-in model list. Claude's are **stable CLI aliases** that always map to the current model, so a profile does not churn per model release: `opus`, `sonnet`, `haiku`, `fable`. Codex has no such alias layer — its model IDs are versioned and OpenAI renames/retires them per release, so this list drifts and needs refreshing from time to time (see `agent.KnownModels` for the curated list). Validation accepts any model in the **union** of these built-in aliases and every configured backend's `models` list – so adding a foreign reviewer model under `[backends.<name>] models` makes it a valid profile model with no Argus code change. A profile model is applied only when it is valid for the worker's *resolved* backend; otherwise resolution falls through (e.g. `opus` named for a codex worker falls open to that backend's default).
 
 #### Profiles
 
@@ -934,9 +934,9 @@ If the recipient has a live agent session the daemon also writes a single notifi
 | `hera_mark_read`        | Mark a specific list of message IDs read and cancel their pending deliveries.                                                                     |
 | `hera_board_post` | Post to the caller's coordinator or standalone task board, with `subject` and `body`. Kinds are `decision`, `fyi`, `action` (Aaron-only step), `todo` (Aaron-owned follow-up) and `task` (work owned by the team or solo task). The Task kind requires `task.state` and accepts a blocker, work link and PR URL. Actions require explicit `blocking` and accept a copyable `command`. Actions and todos accept `trigger` and `trigger_pending`; a trigger starts pending except on a blocking action. Decisions accept 2–4 `options`, `recommended` and `reason`. Returns a stable numeric ID. |
 | `hera_board_update` | Supply `id`, `kind`, `subject` and `body` for an edit. Use `change_note` to explain what changed and why, and `reopen_answered` with a material edit to ask for a new answer. Use `redact_previous` with an edit or by itself to redact an existing comparison, including on closed items. Omitted metadata and options retain their values, and `options: []` clears structure. Task kind is fixed. Null clears a task link, and leaving Blocked clears the blocker. Setting `task.allow_no_ci` requires Ready to release and fresh evidence of an open non-draft PR without checks. Resident approval items are immutable. |
-| `hera_board_resolve` | Resolve own item by `id`; outcome defaults to `done`, except on a sent-back action, which needs an explicit outcome (`dropped` withdraws it without claiming it was done). Action and board todo outcomes produce a durable notice. Tasks resolve quietly. Task `done` requires a confirmed merge for any tracked PR, and `dropped` requires a nonblank `note`. For a resident approval this withdraws the coordinator's own pending request. |
+| `hera_board_resolve` | Resolve own item by `id`; outcome defaults to `done`, except on a sent-back action or todo, which needs an explicit outcome (`dropped` withdraws it without claiming it was done). Action and board todo outcomes produce a durable notice. Tasks resolve quietly. Task `done` requires a confirmed merge for any tracked PR, and `dropped` requires a nonblank `note`. For a resident approval this withdraws the coordinator's own pending request. |
 | `hera_board_kinds` | Kinds that are on for your board, read live from Takk: `key` (pass as `kind`), `label`, Aaron's `guidance` and authored `fields`. Aaron manages kinds in Takk Settings (on/off, guidance, custom `namespace/name` kinds), so call this before choosing a kind; the orientation's Board kinds section is fixed at spawn. Returns the disabled error when `[board] enabled = false`. |
-| `hera_board_list` | List own open items from Takk (sent-back actions carry `sent_back` with the reason; they are not done) with optional `kind` filter, or include history with `include_resolved=true`. Use `scope=task` to select a standalone task board. Task rows include effective state and cached evidence. Todos approved by Aaron via Start it include `started_at`. Blocking actions sort first. Tasks, todos and trigger-pending items stay quiet. Board todos are separate from Things 3 `todo_*`. |
+| `hera_board_list` | List own open items from Takk (sent-back actions and todos carry `sent_back` with the reason; they are not done) with optional `kind` filter, or include history with `include_resolved=true`. Use `scope=task` to select a standalone task board. Task rows include effective state and cached evidence. Todos approved by Aaron via Start it include `started_at`. Blocking actions sort first. Tasks, todos and trigger-pending items stay quiet. Board todos are separate from Things 3 `todo_*`. |
 | `hera_status`           | Set the caller role's status (`idle`/`working`/`blocked`/`done`/`failed`), mirrored to `task_meta`; `done` rolls the worker's task to in-review + `ready_to_close`; `failed` rolls to in-review without `ready_to_close`. Optional `handoff_note` (string) and `request_recycle` (bool) are accepted from **any hera-bound role kind** (coordinator, worker, or freelance): `handoff_note` is stamped to `task_meta` for the next recycle's seed prompt, `request_recycle=true` flags a pending [self-service recycle](#context-budget-stop-hook) that the daemon acts on once the session goes idle — for a coordinator this is driven by the `coord-hook` budget nudge, for a worker/freelance role only by a human-initiated rail `B` bounce. |
 | `hera_revive`           | Coordinator-only PULL-revive of one role the caller coordinates, by `role_name`. A dead session (no live process) restarts in place; a live session that is idle and not blocked on a prompt is **kicked** (stopped and resumed in place, recovering fresh with its original prompt when its transcript is missing). A kick restarts the agent and kills any background jobs it started in-session, so it is a last resort for a truly wedged session, not a progress check. Anything else (busy, blocked on a question, a live coordinator, a kick already in flight) is left untouched and reported as such. `hera_send`'s auto-revive only ever restarts a *dead* recipient; it never kicks a live one. |
 | `hera_archive`          | Coordinator-only, fail-closed archive of finished roles. **Merged:** task `complete`, not blocked, nothing sent left unread, no live plan dependents, sub-coordinator children archived + no open decisions, actions, todos or Tasks (`fyi` items pushed to the parent board), git work confirmed landed with a clean worktree. **Handed off** (no merge wait): PR open and CI not failing, branch pushed (local == remote == PR head), clean worktree, task `in_review`/`complete`; the PR poller keeps watching it (merge settles it, a close without merge un-archives + revives the role and posts a board decision). Unread mail to the role is marked read and forwarded as one digest to the coordinator. Params: `role_name` (omit to sweep), `dry_run`, `force` + `reason` (single role only; overrides the checks, reason stored durably; coordinators, pinned, resident, standing-team and multi-bound tasks stay refused). Archives the task, h…1252 tokens truncated…ts and Solo recycles. Fires arrive in Solo's task inbox as `[argus]` notes and wake it when idle; missed recurrences coalesce into one late fire. Solo keeps timer ids in open-loops memory and cancels closed loops. Web/macOS timer views are follow-ups `add-web-resident-timers` / `add-mac-resident-timers`; full TUI management is `add-tui-resident-timer-management`.
@@ -948,6 +948,20 @@ If the recipient has a live agent session the daemon also writes a single notifi
 | `schedule_update`  | Partial update. Pass `id` plus any fields to change. Toggling `enabled`, rotating prompts, setting/clearing the `model` override, or converting between cron and one-shot (set the new field; the other clears automatically). The effective model is validated before saving. |
 | `schedule_delete`  | Remove a schedule by `id`. Tasks already created by previous fires are unaffected.                                                                                                                        |
 | `schedule_run_now` | Fire a schedule immediately, out of cycle. Bookkeeping is updated so the next regular tick will not double-fire. One-shot rows auto-disable. Does NOT send a push notification — only cron-tick fires do. |
+
+**Projects** (register a repo without the REST token or a manual SQLite edit):
+
+| Tool             | Description                                                                                                                                                                                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_list`   | List registered projects with name, path, branch, backend, profile, account, and sandbox_mode.                                                                                                                                                                              |
+| `project_create` | Register a project. Params: `name`, `path` (existing git repo; absolute or `~`-prefixed); optional `branch` (defaults to the repo remote HEAD), `backend`, `profile`, `account`, `sandbox_mode` (`inherit` or `enabled`). Duplicate names and missing paths error. `sandbox_mode=disabled` and sandbox path grants are rejected. |
+| `project_update` | Partial update. Params: `name` plus any of `new_name`, `path`, `branch`, `backend`, `profile`, `account`, `sandbox_mode`. Same sandbox limits as create, and an `enabled` project cannot go back to `inherit`. There is no `project_delete` tool.                                                                                |
+
+**Assistant notes** (listed only while an assistant target is configured; requires `kb.enabled`):
+
+| Tool | Description |
+|------|-------------|
+| `assistant_note_send` | POST a note to an external assistant's webhook. Params: `message` (required, ≤ 64 KiB), `agent` (default: the configured default assistant), `title`, `category`, `links` (≤ 20), plus `id` or `cwd` to attach the caller's task. See [`[assistants]`](#assistants). |
 
 **To-Do List** (served only while a backend is configured — see [Settings](#reference) → To-Do List; today's only backend is Things 3, macOS-only; requires `kb.enabled` like every other MCP tool family below, since that flag gates the MCP server's existence, not just the KB tools specifically):
 
@@ -1761,6 +1775,33 @@ Supported resident approval requests become durable board items while Solo conti
 Resident workers use bypass-active mode and disallow `AskUserQuestion`, `EnterPlanMode`, and `ExitPlanMode` only while wrapped in the Argus sandbox. Launch, resume, kick and recycle refuse when confinement is unavailable. Questions go through `hera_send(status=blocked)`; the resident receives one prompt-backstop message per blocked episode. Codex 0.167.0 failed the unattended verification spike and is ineligible. Restart the supervisor after installing this behavior (spawn surface 43, stream surface 17).
 
 Disabling the resident leaves its workers running. Settings → Resident shows how many worker sessions remain; recycle, crash recovery and daemon bounce preserve the standing team and unread Hera messages.
+
+#### `[assistants]`
+
+External assistants that tasks can send notes to with `assistant_note_send`. Also editable live from Settings → Assistants (`n` add, `e` edit, `d` delete, or clear a secret; `→` cycles the default). A config.toml target wins over a Settings entry of the same name and is read-only in Settings.
+
+```toml
+[assistants]
+default = "lumi"
+
+[assistants.targets.lumi]
+webhook_url = "https://assistant.example/webhook"
+secret = "keychain://argus-lumi-webhook"
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `default` | string | `""` | Target used when `agent` is omitted or has no target of its own. |
+| `targets.<name>.webhook_url` | string | `""` | Absolute `http` or `https` URL, without userinfo. Use `https` off this machine: the token travels in the request. |
+| `targets.<name>.secret` | string | `""` | Bearer token, or a `keychain://`, `op://` or `env://` reference resolved by the daemon. Optional. |
+
+`agent` matches target names case-insensitively. A name with no target goes to the default with `"agent"` set to the requested name, so the assistant can route it. The request is a `POST` with `Content-Type: application/json`, `Authorization: Bearer <secret>`, a 10s timeout and no redirect following; any non-2xx status is an error. Body:
+
+```json
+{"agent": "lumi", "message": "…", "project": "…", "task_id": "…", "task_name": "…", "branch": "…", "status": "in_progress", "title": "…", "category": "…", "links": ["…"], "timestamp": "2026-01-01T00:00:00Z"}
+```
+
+Empty fields are omitted. A literal secret is stored unencrypted in `~/.argus/data.sql`, which local agents may be able to read; prefer a reference. Targets are never served over REST, so web, macOS and `--remote` cannot view or edit them.
 
 #### `[todo]`
 

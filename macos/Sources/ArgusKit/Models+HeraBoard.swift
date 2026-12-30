@@ -37,7 +37,7 @@ public struct HeraBoardStructure: Sendable, Equatable, Decodable {
     enum CodingKeys: String, CodingKey { case options, recommended, reason }
 }
 
-/// Why the human returned an action without doing it (`db.HeraBoardSentBack`).
+/// Why the human returned an action or todo without doing it (`db.HeraBoardSentBack`).
 public struct HeraBoardSentBack: Sendable, Equatable, Decodable {
     /// The parts of an annotation a reason can be read from.
     public struct Annotation: Sendable, Equatable, Decodable {
@@ -100,7 +100,7 @@ public struct HeraBoardItem: Sendable, Equatable, Identifiable, Decodable {
     public let residentApproval: Bool
     /// Resident approval state; "" for an ordinary item.
     public let approvalState: String
-    /// Non-nil while the human has returned an action: it is not done.
+    /// Non-nil while the human has returned an action or todo: it is not done.
     public let sentBack: HeraBoardSentBack?
 
     public var isDeferred: Bool { deferredAt != nil }
@@ -321,7 +321,7 @@ public struct HeraBoardCoordinator: Sendable, Equatable, Identifiable, Decodable
     public let todos: Int
     public let readyActions: Int
     public let deferred: Int
-    /// Sent-back actions waiting on the agent; not part of ``total``.
+    /// Sent-back actions and todos waiting on the agent; not part of ``total``.
     public let returned: Int
 
     public var id: Int64 { roleID }

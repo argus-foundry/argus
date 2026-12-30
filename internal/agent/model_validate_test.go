@@ -200,7 +200,7 @@ func TestValidateExplicitModel_RejectsRetiredCodexModels(t *testing.T) {
 			testutil.ErrorIs(t, ValidateExplicitModel("codex", b, m), ErrModelNotAllowed)
 		})
 	}
-	for _, m := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, m := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		t.Run(m, func(t *testing.T) {
 			testutil.NoError(t, ValidateExplicitModel("codex", b, m))
 		})

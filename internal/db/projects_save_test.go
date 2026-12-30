@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/argus-foundry/argus/internal/config"
@@ -55,6 +56,17 @@ func TestSaveProject_FailureLeavesRowUnchanged(t *testing.T) {
 		testutil.NoError(t, err)
 		testutil.Equal(t, len(rows), 0)
 	})
+	t.Run("duplicate", func(t *testing.T) {
+		d := testDB(t)
+		orig := config.Project{Path: "/repo"}
+		testutil.NoError(t, d.SetProject("p", orig))
+		_, changed, err := d.SaveProject("p", config.Project{Path: "/other"}, ProjectSaveOptions{RequireAbsent: true})
+		testutil.ErrorIs(t, err, ErrProjectExists)
+		testutil.Equal(t, changed, false)
+		rows, err := d.Projects()
+		testutil.NoError(t, err)
+		testutil.DeepEqual(t, rows["p"], orig)
+	})
 	t.Run("closed", func(t *testing.T) {
 		d := testDB(t)
 		testutil.NoError(t, d.Close())
@@ -82,5 +94,36 @@ func TestSaveProject_FailureLeavesRowUnchanged(t *testing.T) {
 		rows, err := d.Projects()
 		testutil.NoError(t, err)
 		testutil.DeepEqual(t, rows["p"], p)
+	})
+}
+
+func TestSaveProjectPatch(t *testing.T) {
+	d := testDB(t)
+	on := true
+	seed := config.Project{Path: "/repo", Profile: "lean", Sandbox: config.ProjectSandboxConfig{Enabled: &on, DenyRead: []string{"/secret"}}}
+	testutil.NoError(t, d.SetProject("app", seed))
+
+	t.Run("patches the stored row", func(t *testing.T) {
+		got, changed, err := d.SaveProject("app", config.Project{}, ProjectSaveOptions{Patch: func(p *config.Project) error {
+			p.Branch = "dev"
+			return nil
+		}})
+		testutil.NoError(t, err)
+		testutil.Equal(t, changed, true)
+		want := seed
+		want.Branch = "dev"
+		testutil.DeepEqual(t, got, want)
+	})
+
+	t.Run("patch error writes nothing", func(t *testing.T) {
+		boom := errors.New("boom")
+		_, _, err := d.SaveProject("app", config.Project{}, ProjectSaveOptions{Patch: func(p *config.Project) error {
+			p.Path = "/other"
+			return boom
+		}})
+		testutil.ErrorIs(t, err, boom)
+		rows, err := d.Projects()
+		testutil.NoError(t, err)
+		testutil.Equal(t, rows["app"].Path, "/repo")
 	})
 }

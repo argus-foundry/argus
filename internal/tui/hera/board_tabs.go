@@ -44,7 +44,7 @@ func (b *boardView) firstOpenTab() (int, bool) {
 			return tab, true
 		}
 	}
-	// Sent-back actions are not counted but stay reachable.
+	// Sent-back items are not counted but stay reachable.
 	for _, item := range b.sourceItems() {
 		if item.SentBack != nil && !item.Resolved {
 			return slices.Index(boardTabKinds[:], item.Kind), true

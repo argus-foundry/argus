@@ -291,6 +291,15 @@ func (d *DB) Config() config.Config {
 		cfg.Todo.Things3.Tag = v
 	}
 
+	if v, ok := kv[configKeyAssistantDefault]; ok {
+		cfg.Assistants.Default = v
+	}
+	if v := kv[configKeyAssistantTargets]; v != "" {
+		if err := json.Unmarshal([]byte(v), &cfg.Assistants.Targets); err != nil {
+			slog.Warn("[assistant] invalid stored targets")
+		}
+	}
+
 	// Overlay the optional ~/.argus/config.toml on top of defaults + DB. Fields
 	// present in the file win; absent fields keep the value resolved above.
 	// Nil loader (in-memory/test DB) is a no-op.

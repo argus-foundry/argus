@@ -39,7 +39,7 @@ type BoardReader interface {
 
 const boardAnnotationRecovery = "Feedback includes COMMENT and DELETION annotations with quoted text and comments: address every annotation. DELETION is a suggestion, never an applied board edit; comment-only decisions remain open. Recover full shortened feedback at authenticated GET /api/hera/roles/{role_id}/board/fyi-actions/{action_id} through the API proxy (master/device only, never a page session). Keep settled follow-up reflected on the board.\n"
 
-const boardSentBackRecovery = "Aaron can send an action back: it is NOT done and waits on you. Rewrite it (hera_board_update returns it to him), replace it, or withdraw it with hera_board_resolve outcome=dropped.\n"
+const boardSentBackRecovery = "Aaron can send an action or an unstarted todo back: it is NOT done (a todo was not started) and waits on you. Rewrite it (hera_board_update returns it to him), replace it, or withdraw it with hera_board_resolve outcome=dropped.\n"
 
 const BoardTasksUnavailable = "\nTasks board unavailable. Call hera_board_list(kind=\"task\") to recover open Tasks.\n"
 

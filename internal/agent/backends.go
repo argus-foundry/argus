@@ -887,7 +887,7 @@ var families = []*Family{
 		HintHistory:     readCodexHintHistory,
 		// Keep this list synced with the Codex CLI's own `/model` picker and
 		// the seed diligence profiles' archetype.*.models.codex entries.
-		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra"},
+		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"},
 		ModelDelivery: ModelFlag,
 		SkillDelivery: SkillsCodexHome,
 		MCPFlag:       codexMCPFlag,

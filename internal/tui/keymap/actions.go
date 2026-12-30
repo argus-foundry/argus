@@ -330,7 +330,7 @@ var actionLabels = map[Action]string{
 	ActBoardShowFinished: "show / hide finished items on the current tab",
 	ActBoardDismiss:      "clear (dismiss FYI · done action/todo · deny call)",
 	ActBoardStart:        "start selected todo",
-	ActBoardSendBack:     "send selected action back with a reason",
+	ActBoardSendBack:     "send selected action or todo back with a reason",
 	ActBoardDown:         "next board item",
 	ActBoardUp:           "previous board item",
 	ActBoardCopy:         "copy action command / step",

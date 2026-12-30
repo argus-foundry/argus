@@ -1766,9 +1766,15 @@ func TestNewTaskForm_BackendChangeRebuildsAndResetsModel(t *testing.T) {
 	handler(tcell.NewEventKey(tcell.KeyRight, 0, 0), nil)
 
 	// Model options rebuilt for codex, selection reset to default.
-	testutil.DeepEqual(t, f.modelOptions, []string{"gpt-6.2-sol", "gpt-6.2-astra"})
+	testutil.DeepEqual(t, f.modelOptions, []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"})
 	testutil.Equal(t, f.modelIdx, 0)
 	testutil.Equal(t, f.Task().Model, "")
+
+	f.focused = ntFieldModel
+	for range 3 {
+		handler(tcell.NewEventKey(tcell.KeyRight, 0, 0), nil)
+	}
+	testutil.Equal(t, f.Task().Model, "gpt-6.3-astra")
 }
 
 func TestNewTaskForm_BackendDefaultModel(t *testing.T) {

@@ -63,7 +63,7 @@ func (b *boardView) itemKey(act keymap.Action, key tcell.Key, i *db.HeraBoardIte
 	case act == keymap.ActBoardSendBack:
 		switch {
 		case !canSendBack(i):
-			ops.notify("Send back applies to open actions")
+			ops.notify("Send back applies to open actions and unstarted todos")
 		case ops.sendBack != nil:
 			uxlog.Log("[board] send back prompt role=%d item=%d", i.RoleID, i.ID)
 			ops.sendBack(i)
@@ -111,9 +111,10 @@ func (b *boardView) decideApproval(i *db.HeraBoardItem, approve bool, ops boardO
 }
 
 // canSendBack reports whether an item can be returned to its agent: an open
-// action that is not already sent back and is not a resident approval.
+// action or unstarted todo that is not already sent back and is not a resident
+// approval.
 func canSendBack(i *db.HeraBoardItem) bool {
-	return i != nil && i.Kind == "action" && !i.Resolved && i.SentBack == nil && !i.ResidentApproval
+	return i != nil && (i.Kind == "action" || todoCanStart(i)) && !i.Resolved && i.SentBack == nil && !i.ResidentApproval
 }
 
 // completeBoardItem requests a work action for the selected item at its
