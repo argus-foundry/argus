@@ -15,4 +15,4 @@
 - [x] 3.3 Fresh-context review
 
 ## 4. Release
-- [ ] 4.1 Pin the Takk v1.17.0 tag; archive the change
+- [x] 4.1 Pin the Takk v1.17.0 tag; archive the change
