@@ -12,7 +12,7 @@ func TestPasteRoute(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d, err := db.OpenInMemory()
 	testutil.NoError(t, err)
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	for _, backend := range []string{"codex", "claude"} {
 		testutil.NoError(t, d.Add(&model.Task{ID: backend, Name: backend, Backend: backend}))
 	}
