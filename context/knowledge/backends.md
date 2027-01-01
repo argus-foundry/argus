@@ -27,6 +27,7 @@ commands get `customFamily`. To add one, follow `.agents/skills/add-backend/SKIL
 | Unattended worker | eligible: bypass-active + disallow question/plan tools; Argus sandbox required | **ineligible on 0.167.0**: question tools survive bypass and candidate disable flags ([evidence](../spikes/2026-11-09-codex-unattended-worker.md)) | unverified | unverified | unverified | unverified | unverified | unverified |
 | Session switcher | yes | — | — | — | — | — | — | yes |
 | Bridge mod | `--plugin-dir` | — | — | — | — | — | — | — |
+| Typed delivery | raw text, Enter | bracketed paste, Enter, input box checked | raw | raw | raw | raw | raw | raw |
 | Chrome redirect | `--settings` PreToolUse hook (`argus chrome-hook`) | — | — | — | — | — | — | — |
 | Native artifacts | built-in claude.ai artifact tool | `ARGUS_ARTIFACT_ACCOUNT` (`artifact_publish`) | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` | `ARGUS_ARTIFACT_ACCOUNT` |
 | Prelaunch | — | — | Ollama warmup only for explicit local selection (20s Start RPC) | — | — | — | — | — |
@@ -42,7 +43,7 @@ Capture → `Capture`, Recapture → `RecaptureEveryExit`, Resume availability �
 `PermissionFlags`/`PermissionFlagTokens`, Launch flag → `LaunchFlag`, MCP → `MCPFlag`/`InjectGlobal`,
 Skills → `SkillDelivery`, Routing → `RoutingDelivery`, Sandbox grant → `SandboxGrants`/
 `SandboxGrantsLaunchOnly`/`PrecreateSandboxGrants`, Session switcher → `SessionSwitcher`,
-Prelaunch → `Prelaunch`/`StartTimeout`, Bridge mod → `BridgeMod`, Native artifacts → `NativeArtifacts`, Cost source → `CostSource`, Context source → `ContextReader`/`ContextProvider`/`ContextSource`.
+Prelaunch → `Prelaunch`/`StartTimeout`, Bridge mod → `BridgeMod`, Typed delivery → `PasteDelivery`, Native artifacts → `NativeArtifacts`, Cost source → `CostSource`, Context source → `ContextReader`/`ContextProvider`/`ContextSource`.
 
 ## Why the non-obvious cells are what they are
 

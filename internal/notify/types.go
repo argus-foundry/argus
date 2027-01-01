@@ -34,6 +34,13 @@ const (
 	// session output counter while waiting for recipient-side evidence.
 	outputPollInterval = 10 * time.Millisecond
 
+	// boxPollInterval is coarser than outputPollInterval: each look at an input
+	// box renders a screen.
+	boxPollInterval = 50 * time.Millisecond
+
+	// boxVisibleTimeout bounds the wait for a pasted message to show in the box.
+	boxVisibleTimeout = time.Second
+
 	// textSettleTimeout is the longest one delivery waits for the recipient to
 	// consume and redraw injected text before attempting Enter anyway.
 	textSettleTimeout = 5 * time.Second

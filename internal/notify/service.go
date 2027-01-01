@@ -52,6 +52,7 @@ type Notifier struct {
 	bridgeRoute    func(string) BridgeRoute
 	bridgeEvidence func(BridgeClaim) BridgeEvidence
 	decorate       Decorator
+	pasteRoute     func(taskID string) bool
 }
 
 // Decorator may extend a delivery's text as it is about to be typed. The result
@@ -284,7 +285,13 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 	//   2. text – notice, with stable drafts restored only after acknowledgment
 	//   3. wait for recipient output to settle
 	//   4. \r – submit; retry standalone CR until acknowledged
-	if clearDraft {
+	//
+	// A paste-delivery CLI (see SetPasteRoute) takes step 2 as one bracketed
+	// paste. Text already waiting in its box from an earlier pass needs only
+	// Enter: its Ctrl+U clears one line, so retyping could join two copies.
+	paste := n.deliversAsPaste(taskID)
+	waiting := paste && n.boxHolds(sess, d.text)
+	if clearDraft && !waiting {
 		if _, err := sess.WriteInput([]byte("\x15"), agentview.OriginSystem); err != nil {
 			logDelivery(slog.LevelWarn, "delivery write failed", taskID, d.deliveryID, "phase", "ctrl+u", "error", err)
 			return
@@ -326,13 +333,25 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 		}
 	}
 	payload = strings.Replace(payload, d.text, text, 1)
-	textBaseline := sess.TotalWritten()
-	if _, err := sess.WriteInput([]byte(payload), agentview.OriginSystem); err != nil {
-		logDelivery(slog.LevelWarn, "delivery write failed", taskID, d.deliveryID, "phase", "text", "error", err)
-		return
+	if paste {
+		payload = bracketedPaste(payload)
 	}
-	if !n.waitForSettled(sess, textBaseline, textSettleTimeout, textQuietWindow) {
-		logDelivery(slog.LevelWarn, "delivery text settle unconfirmed", taskID, d.deliveryID)
+	if waiting {
+		logDelivery(slog.LevelInfo, "delivery text already in input box: sending enter only", taskID, d.deliveryID)
+	} else {
+		textBaseline := sess.TotalWritten()
+		if _, err := sess.WriteInput([]byte(payload), agentview.OriginSystem); err != nil {
+			logDelivery(slog.LevelWarn, "delivery write failed", taskID, d.deliveryID, "phase", "text", "error", err)
+			return
+		}
+		if !n.waitForSettled(sess, textBaseline, textSettleTimeout, textQuietWindow) {
+			logDelivery(slog.LevelWarn, "delivery text settle unconfirmed", taskID, d.deliveryID)
+		}
+	}
+	// Only a message seen in the box can be confirmed by leaving it.
+	boxed := waiting || (paste && n.waitForBox(sess, d.text, true, boxVisibleTimeout))
+	if paste && !boxed {
+		logDelivery(slog.LevelWarn, "delivery input box unobserved: using output fallback", taskID, d.deliveryID)
 	}
 
 	// An identifiable composer needs a visible snapshot of the injected text
@@ -369,7 +388,9 @@ func (n *Notifier) processOne(taskID string, d *delivery, now time.Time) {
 			return
 		}
 		acknowledged := false
-		if composerKnown && composerAckable {
+		if boxed {
+			acknowledged = n.waitForBox(sess, d.text, false, timeout)
+		} else if composerKnown && composerAckable {
 			acknowledged = n.waitForConsume(sess, submittedDraft, timeout)
 		} else {
 			// A rendered composer is authoritative only after it reflected the
