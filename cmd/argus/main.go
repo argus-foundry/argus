@@ -360,6 +360,7 @@ func runTUI() {
 		n := notify.New(notify.AdaptRunner(func(id string) notify.SessionHandleIface {
 			return runner.Get(id)
 		}), ft)
+		n.SetPasteRoute(daemon.PasteRoute(database))
 		watchCtx, stopWatch := context.WithCancel(context.Background())
 		defer stopWatch()
 		go func() {

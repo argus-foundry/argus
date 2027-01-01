@@ -1792,6 +1792,7 @@ func (d *Daemon) Serve(sockPath string) error {
 	d.notifier = notify.New(notify.AdaptRunner(func(id string) notify.SessionHandleIface {
 		return d.runner.Get(id)
 	}), d.focusTracker)
+	d.notifier.SetPasteRoute(PasteRoute(d.db))
 
 	// Plugin substrate (PR 4): build the runtime MCP-tool registry up front
 	// so both the MCP server (which consults it on tools/list and tools/call)

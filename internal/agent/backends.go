@@ -169,6 +169,10 @@ type Family struct {
 	// (finish-board-hint). Nil means no such hint: Claude gets it from the
 	// argus-hint mod instead.
 	HintHistory func(task *model.Task, cfg config.Config) (boardhint.History, error)
+	// PasteDelivery: text Argus types into this CLI must arrive as a bracketed
+	// paste. Codex reads fast raw characters as a paste and turns an Enter that
+	// closely follows into a new line, so the message is never submitted.
+	PasteDelivery bool
 	// MCPAgentTag: MCPFlag's URL is per launch, so BuildCmd appends
 	// `?agent=<task id>` and the MCP server can tell this agent's calls from a
 	// person's relay (task_send_input).
@@ -879,6 +883,7 @@ var families = []*Family{
 		UsageSource:     ContextSourceCodex,
 		ChecklistReader: readCodexChecklist,
 		HintHistory:     readCodexHintHistory,
+		PasteDelivery:   true,
 		// Keep this list synced with the Codex CLI's own `/model` picker and
 		// the seed diligence profiles' archetype.*.models.codex entries.
 		KnownModels:   []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"},
